@@ -412,7 +412,8 @@ jobs:
   # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
   # imports another, lib imports no unit, the modules agree on every dependency, the scripts of
   # image/ and packaging/ pass shellcheck, no Go test reads a file that its group's path filter
-  # leaves out, mica builds as the static binary it ships as, and the glob
+  # leaves out, no .proto file breaks a caller of a beta or v1 package, mica builds as the static
+  # binary it ships as, and the glob
   # cases of the Guest Agent and of the daemon's in-memory Guest are one file.
   repo:
     needs: changes
@@ -423,6 +424,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # breaking compares with the commit this one is made on.
+          fetch-depth: 2
       - uses: ./.github/actions/setup
         with:
           cache-dependency-path: |
@@ -432,7 +435,7 @@ jobs:
             tooling/importcheck/go.sum
           rust: "false"
       - name: Check what reads the whole repository
-        run: make lint-imports lint-modules lint-shell lint-filters test-glob build-bin
+        run: make lint-imports lint-modules lint-shell lint-filters test-glob breaking build-bin BREAKING_BASE=HEAD^1
 
   # Each Rust workspace of the group: clippy, format, test and the dev and release builds, over the
   # workspace the group names. Its dev-profile build is kept between runs (see the setup action);

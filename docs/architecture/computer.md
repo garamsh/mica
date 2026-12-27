@@ -1,8 +1,8 @@
 # The Computer contract
 
-What a client may ask of a computer, whoever the client is: the description, the session and its bindings, the rights, and the rules of version `v1alpha1` ([ADR 0232](./adr/0232-the-computer-contracts-v1alpha1-is-messages-over-an-upgraded-http-connection-the-first-holder-of-a-role-keeps-a-device-and-the-role-is-asked-for-as-a-resource-of-its-own-amending-adr-0125-items-6-and-7.md), after [ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md) and [ADR 0215](./adr/0215-the-session-has-a-unix-socket-binding-on-one-host-and-a-websocket-binding-over-a-network-and-webrtc-can-join-later-as-a-third-amending-adr-0118-items-13-and-18.md)). The encoding is `lib/computerapi/proto/mica/`; the comments there say what each field holds, and this file says what a computer must do. A `[CC-<n>]` tag names a requirement, and each scenario of the conformance suite, `lib/computerapi/computer/v1alpha1/computertest/`, names those it covers.
+What a client may ask of a computer, whoever the client is: the description, the session and its bindings, the rights, and the rules of version `v1alpha1` ([ADR 0232](./adr/0232-the-computer-contracts-v1alpha1-is-messages-over-an-upgraded-http-connection-the-first-holder-of-a-role-keeps-a-device-and-the-role-is-asked-for-as-a-resource-of-its-own-amending-adr-0125-items-6-and-7.md), after [ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md) and [ADR 0215](./adr/0215-the-session-has-a-unix-socket-binding-on-one-host-and-a-websocket-binding-over-a-network-and-webrtc-can-join-later-as-a-third-amending-adr-0118-items-13-and-18.md)). The encoding is `lib/computerapi/proto/mica/`; the comments there say what each field holds, and this file says what a computer must do. A `[CC-<n>]` tag names a requirement for the conformance suite.
 
-**The contract is defined and no program of MICA serves it yet.** A fake computer, `lib/computerapi/computer/v1alpha1/computerfake/`, serves all of it for a client's tests. The session is built by [#1373](https://github.com/garamsh/mica/issues/1373), the devices by [#1372](https://github.com/garamsh/mica/issues/1372) and [#1374](https://github.com/garamsh/mica/issues/1374). What a computer answers today is the node API ([workspace.md](./workspace.md)), whose tests run the suite's base part.
+**The contract is defined and no program of MICA serves it yet.** The session is built by [#1373](https://github.com/garamsh/mica/issues/1373), the devices by [#1372](https://github.com/garamsh/mica/issues/1372) and [#1374](https://github.com/garamsh/mica/issues/1374). What a computer answers today is the node API ([workspace.md](./workspace.md)).
 
 ## Contents
 
@@ -40,18 +40,22 @@ A client needs a URL and a credential. The base calls, `describe` and the sessio
 
 - **[CC-3] Two bindings.** Over a network the upgrade is a WebSocket (RFC 6455) with the subprotocol `mica.session.v1alpha1`, and each binary message is one protobuf message. On a Unix socket the same request carries `Upgrade: mica.session.v1alpha1`, and after `101` each message is its length, four bytes with the highest first, then the protobuf message. Everything else is the same in both. A Unix socket serves HTTP/1.1 and, for the terminal, HTTP/2 without TLS.
 - **[CC-4] Bounds.** A message on the control connection is at most 1 MiB, and one on the media connection at most 16 MiB. A longer one, or one that is not a protobuf message, ends the connection.
-- **[CC-42] Limits.** A computer bounds what clients can make it keep, and allows at least this much:
+- **[CC-42] Limits.** A computer bounds what clients can make it keep ([ADR 0237](./adr/0237-a-computer-counts-its-limits-by-caller-and-keeps-room-for-a-session-that-names-the-role-person-at-its-upgrade-amending-adr-0232-item-13.md)). It counts by caller, and a caller acting through an actor is another caller. Each may have at least this much:
 
 | What | At least | Past it |
 |---|---|---|
-| Open sessions of a computer | 8 | the upgrade is refused with status 429 and the problem `limit` |
+| Open sessions | 8 | the upgrade is refused with status 429 and the problem `limit` |
 | Leases of a session | 16 | `LIMIT` |
 | Requests of a session that wait for their answer | 32 | `LIMIT`; a `Halt` is always taken |
-| Running processes of a computer that sessions started | 64 | `LIMIT` |
-| Bytes of a computer's open pools | two pools of its largest picture, for one reader each | `LIMIT`; a `SetReaders` refused so keeps the old pool |
-| Bytes of the key of an action or a process | 128 | `INVALID` |
+| Running processes that sessions started | 64 | `LIMIT` |
+| Bytes of pools | two pools of its largest picture, for one reader each | `LIMIT`; a `SetReaders` refused so keeps the old pool |
+| New pools its requests open in a minute, in all its sessions | 8 | `LIMIT`, the same |
 | Bytes that wait to be sent on a control connection | 4 MiB | the connection ends, since its client does not read |
 
+- **A pool that a client's request closed counts until its session ends**, since the client may still hold its memory. One that the computer replaced by itself, as after a new size or a wake, does not. The memory of an ended session's pools cannot be counted, which is why new ones are bounded by the minute too.
+- A computer may bound all callers together too, at no less than twice what one may have. **Room is kept for a person** beyond both bounds: one more session of each caller, and one more pool of one reader for it, go only to a session that named the role `person` at its upgrade. So whatever agents hold within these limits, a person can open a session and halt the computer. They can see the screen too, unless clients on the same host keep the memory of so many closed pools that the devices went down ([device-driver.md](./device-driver.md)).
+- **The room that is kept goes to the newest.** When a caller comes again naming `person` and its places are full, its session on the kept place ends as `REPLACED`, and the new one gets the place and the kept pool. A person whose connection was lost need not wait until the old session ends by itself.
+- **A client may name its role at the upgrade**, as `session/v1alpha1/control?role=person`. The policy is asked for the role then, a refusal is status 403, and it is the session's role (CC-46). A client that passes on what a person does names it there; one that does not can name it later and gets none of the room that is kept.
 - The credential is given at the upgrade as to a base call: a bearer token, a client certificate, or on one host the socket itself, which MICA made for the computers and roles it opens. An error before the upgrade is a problem of RFC 9457, as the node API's are.
 - **[CC-43] An upgrade with an `Origin` header is refused** with status 403 and the problem `origin`, unless the operator listed that origin; the list is empty by default. A browser sends the header by itself and cannot send a token or a proof, so a page reaches a computer through a program of its own server, which holds the credential. This contract has no other way to give one.
 - **[CC-5] A token bound to a key** has the claim `cnf.jkt` and comes with a DPoP proof (RFC 9449): the header `DPoP` at the upgrade and at `describe`, and `Renew.proof` at a renewal. A renewal's proof has `htm` `GET`, the control connection's URL as `htu`, `ath` for the token, and the `nonce` last given. A bound token without its proof is refused, and so is a token with another member of `cnf`. A token with no `cnf` is accepted as today.
@@ -70,7 +74,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 | Asked at | AuthZEN action | Property | RBAC verb and subresource |
 |---|---|---|---|
 | `describe`, and opening a session | `sandbox.describe` | | `get` `describe` |
-| `acquire`, for the role | `sandbox.role.assume` on the resource type `sandbox-role` | | `create` `person` or `create` `agent` |
+| `acquire`, and an upgrade that names a role, for the role | `sandbox.role.assume` on the resource type `sandbox-role` | | `create` `person` or `create` `agent` |
 | `acquire` to watch a device | `sandbox.device.watch` | `device`, such as `monitor` | `get` and the device's name |
 | `acquire` to control a device | `sandbox.device.control` | `device` | `update` and the device's name |
 | `acquire` of `process` | `sandbox.process` | | `create` `process` |
@@ -79,7 +83,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 
 - **[CC-9] The role is a resource of its own.** Its id is `<namespace>/<name>/<role>`, and its properties are the Sandbox's and `role`. `acquire`, and `halt` and `resume` of the computer, ask for the role and for the action, and need both. So RBAC grants a role without seeing the actor, which it cannot read.
 - **[CC-10] A lost right ends the lease within one renewal.** `Renew` asks both questions again for each lease, past any cached decision. A refused lease ends at once. When no decision can be had the renewal is refused as `POLICY_UNAVAILABLE`, the leases and the session keep the time they had, and the client may ask again.
-- **[CC-44] A session is renewed too.** `Renew` asks for `sandbox.describe` again as well, and needs no lease. A session that was not renewed for `Welcome.session_ttl`, 60 seconds, ends, and one whose `sandbox.describe` is refused ends at once: the computer closes its connections.
+- **[CC-44] A session is renewed too.** `Renew` asks for `sandbox.describe` again as well, and for the role if the upgrade named one, and needs no lease. A session that was not renewed for `Welcome.session_ttl`, 60 seconds, ends, and one that is refused either ends at once. The computer sends `SessionEnded` with the reason as the last message, where the connection still takes one, and closes both connections.
 - **[CC-45] What an expired credential may still do.** Once the token or certificate last given has expired, the session's requests are refused as `CREDENTIAL_EXPIRED`, except `Renew`, `Cancel`, `ReleaseLease`, `ReleaseSlot` and a `Halt` of the session. A `Renew` with a valid token ends that. A certificate cannot be renewed, so its session ends within the `session_ttl`.
 - A renewal's token names the same caller and the same actor as the one before; another is refused.
 - A socket made for a client on one host names its computers and roles, and stands for these answers where no policy is set.
@@ -87,8 +91,8 @@ The computer asks the policy when a right is taken, not at each action: the deci
 ## Sessions and leases
 
 - **[CC-11] A session lives as long as its control connection.** When that ends, for whatever reason, its leases end at once.
-- **[CC-46] A session has one role.** The first request that names a role and is taken sets it, and one that names the other is refused as `INVALID`. A client that needs both opens two sessions.
-- **[CC-12] A lease lasts its `ttl`**, 1 to 60 seconds and 10 when the client names none, and a renewal extends all of the session's. A `ttl` outside that range is given as the nearest end of it, and `Acquired.ttl` says what was given. A lease that ends makes the device it controlled neutral: keys and buttons up, sound stopped. Neutral ends no watch: frames, trees and sound of the speaker go on. This does not need the client, and a driver does it alone when the host is silent ([device-driver.md](./device-driver.md)).
+- **[CC-46] A session has one role.** The upgrade or the first request that names a role sets it, and one that names the other is refused as `INVALID`. A client that needs both opens two sessions.
+- **[CC-12] A lease lasts its `ttl`**, 1 to 60 seconds and 10 when the client names none, and a renewal extends all of the session's. A `ttl` outside that range is given as the nearest end of it, and `Acquired.ttl` says what was given. A lease that ends makes the device it controlled neutral: keys and buttons up, sound stopped. It does so only when its role has the device now: while a person has the devices the end of an agent's lease lets nothing go, and while none has them the end of a person's lease that was never used lets nothing of an agent's go. Neutral ends no watch: frames, trees and sound of the speaker go on. This does not need the client, and a driver does it alone when the host is silent ([device-driver.md](./device-driver.md)).
 - An `Acquire` names one capability. Watching and controlling one device are two leases.
 - **[CC-13]** Watching, renewing and an open session do not keep a computer awake; an action and a running process do.
 - Every event carries its header: the stream, a sequence number that shows a gap, when it happened and arrived, the generation, what led to it, its source and who says so. The keys of another session's actions are never among the causes.
@@ -105,7 +109,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 - **[CC-15] Accepted or refused, then one end.** An accepted action has zero or more progress events and exactly one end: done, failed, cancelled, expired or uncertain. A refused one did nothing. Actions of one device run in the order they were accepted.
 - **[CC-16] A key is done once.** The same action under the same key is accepted with `repeated` and its end is sent again; another action under it is refused as `KEY_REUSED`. It is the same action when everything but its epoch and its expiry is equal, so a client may send it again with new ones. A key is remembered until 60 seconds after its action ended. This is looked at before the checks below.
 - **[CC-17] An action expires.** `expires_ns` is required, at most 60 seconds ahead, on the computer's clock. An action that arrives after it is refused as `EXPIRED`, and one whose turn comes after it ends as expired.
-- **[CC-18] An action that carries a position or names an element needs an observation** this session was given, a frame or a tree. Without one it is refused as `OBSERVATION_REQUIRED`, and with one of an earlier generation as `OBSERVATION_STALE`. Every frame and tree the session was given in the present generation holds, however old it is, so a client may think as long as it needs; only a tree older than 60 seconds is refused as `OBSERVATION_STALE` too. Press, release and typing need none.
+- **[CC-18] An action that carries a position or names an element needs an observation** this session was given, a frame or a tree. Without one it is refused as `OBSERVATION_REQUIRED`, and with one of an earlier generation as `OBSERVATION_STALE`. Every frame and tree the session was given in the present generation holds, however old it is, so a client may think as long as it needs; only a tree older than 60 seconds when the action arrives is refused as `OBSERVATION_STALE` too. Press, release and typing need none.
 - A position is in pixels of the frame the action names. The computer converts it to the monitor.
 - **[CC-19]** With `unchanged`, a pointer action is refused as `OBSERVATION_STALE` when that part of the frame has changed since, or when the computer no longer knows whether it has. A computer that cannot tell says so in `describe` and refuses the field as `UNSUPPORTED`.
 - **[CC-20] Busy.** A device's queue holds `max_pending` actions of a lease; one more is refused as `BUSY`, so the client waits and no queue grows.
@@ -118,14 +122,14 @@ The computer asks the policy when a right is taken, not at each action: the deci
 - **[CC-23] The first holder of a role keeps the device.** A second client that asks to control it in the same role is refused as `HELD`, whoever it is, until the lease ends. `Holders` tells every session when that is, so nobody has to ask in a loop. A session that holds the device and asks again is refused the same way.
 - A person and an agent can each hold control of one device at the same time.
 - **[CC-24] A person wins at once.** The first action of a person takes every device of the computer that takes actions: the generation goes up, the devices are made neutral, agents' accepted actions are cancelled and their new ones refused as `HELD`. The agents keep their leases, and an agent may acquire one meanwhile; its actions are refused as `HELD`.
-- **[CC-25]** The person has the devices until their last lease of control ends, or until they have done nothing for the time `still` named, when it named one. Then the generation goes up again, so an agent looks before it acts.
+- **[CC-25]** The person has the devices until their last lease of control ends, or until they have done nothing for the time `still` named, when it named one. When their hold ends, by `still` too, the devices they had are made neutral first, so nothing they held down passes to an agent. Then the generation goes up again, so an agent looks before it acts.
 - A person's own action is refused as stale only for an observation from before a resize, a wake or the end of a device's program, not for the generations their taking over raised.
 - This holds for sessions. A program that already runs in the computer can inject input in it.
 
 ## Halt
 
-- **[CC-26] A halt of the session** needs no right but the session. Its epoch goes up, its actions are cancelled, its devices made neutral and the groups of its processes sent SIGTERM, and SIGKILL after 5 seconds. A `Resume` leaves the epoch as the halt made it. Until its `Resume`, every action and start is refused as `HALTED`. An action that carries an epoch from before is refused after it too, so nothing sent before the halt is done after it.
-- **[CC-27] A halt of the computer** does this to every session of the role agent, ends agents' running `exec` and `terminal` calls, and refuses new ones. It ends every process an agent's session started, also one whose session is over: the computer keeps with each process the role it was started in. A session whose epoch this raised is told by `EpochRaised`. A person's sessions and processes go on. So does a program that neither a session nor a base call started, or that left its process group, unless the computer is paused.
+- **[CC-26] A halt of the session** needs no right but the session. Its epoch goes up, its actions are cancelled, the devices are made neutral that it controls by a lease of its own and its role has now, and the groups of its processes sent SIGTERM, and SIGKILL after 5 seconds. A `Resume` leaves the epoch as the halt made it. What another session of the role holds down stays, and its actions go on. Until its `Resume`, every action and start is refused as `HALTED`. An action of a device that does not answer the stop within 1 second ends as uncertain and not as cancelled, since its program is then taken as ended (CC-21, CC-47). An action that carries an epoch from before is refused after it too, so nothing sent before the halt is done after it.
+- **[CC-27] A halt of the computer** does this to every session of the role agent, ends agents' running `exec` and `terminal` calls, and refuses new ones. It ends every process an agent's session started, also one whose session is over: the computer keeps with each process the role it was started in. In a computer that sleeps they are ended when it wakes, before anything else is asked of the guest. A session whose epoch this raised is told by `EpochRaised`. A person's sessions and processes go on. So does a program that neither a session nor a base call started, or that left its process group, unless the computer is paused.
 - **[CC-28] What a person halted, only a person resumes.** A resume in the role agent is then refused as `FORBIDDEN`, and an agent's later halt does not change who halted it. A computer an agent halted is resumed by either role.
 - **[CC-29] Who a base call counts as.** `exec` and `terminal` state no role. While the computer is halted, and for a call that runs when it is, a caller with an actor is an agent; another is a person if the policy grants them that role, and an agent when it refuses or cannot be asked. Such a call is refused with status 409 and the problem `halted`.
 - A halt survives sleep and a restart of MICA's programs, since it is about the computer and not about a connection.
@@ -138,7 +142,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 - **[CC-31] The client states its readers.** `readers` is how many hold slots at once, up to `max_readers`, and the pool has at least two slots more: one being written and one waiting. A slot is not written again until the client gave it back. While no slot is free, frames are left out and counted, and the newest is sent when one is.
 - **[CC-32] Removing a reader takes a new pool.** An old mapping would go on showing new frames, so `SetReaders` makes a new pool, sends `PoolClosed` for the old one and writes nothing to it again.
 - Over a network a frame comes as bytes, in H.264, and `readers` has no effect.
-- **[CC-48] The host makes the H.264**, from the frames it copied, so no client decodes what the guest wrote. A computer's screen is encoded once and every watch gets the same. Where frames were left out for a slow client, the next one it gets is whole.
+- **[CC-48] The host makes the H.264**, from the frames it copied, so no client decodes what the guest wrote. This holds while the process that makes it is not broken into ([ADR 0236](./adr/0236-the-reader-of-a-guests-messages-is-not-trusted-and-ends-with-mica-node-and-micad-hands-it-descriptors-on-a-socket-of-their-own-for-a-ticket-amending-adr-0233-item-8.md)). A computer's screen is encoded once and every watch gets the same. Where frames were left out for a slow client, the next one it gets is whole. Since that one goes to every watch, the computer makes one for a slow client at most once a second, and the slow client waits for it.
 - **[CC-33]** The first frame of a watch, and the first after the generation went up, is whole. An encoder that is shared makes a whole frame then, for every watch.
 - **[CC-34]** A frame or tree that shows the effect of a session's action names the action among its causes, where the driver knows it.
 
@@ -154,18 +158,17 @@ The computer asks the policy when a right is taken, not at each action: the deci
 ## Sleep, wake and copy
 
 - **[CC-40]** `Acquire` wakes a sleeping computer, as a base call does. An action on a sleeping computer is refused as `ASLEEP`. Leases go on through sleep while they are renewed.
-- **[CC-41]** A wake raises the generation, makes every device neutral and opens a new pool for each watch.
+- **[CC-41]** A wake raises the generation, makes every device neutral and opens a new pool for each watch. Until a device's driver is connected again, an `Act` on it is refused as `DEVICE_DOWN`.
 - A copy is a computer with an identifier of its own and has no session.
 
 ## Rationale
 
-- ADR 0232 holds the choices this version made and what each rejected; ADR 0213 and ADR 0215 hold the shape.
+- ADR 0232 and ADR 0237 hold the choices this version made and what each rejected; ADR 0213 and ADR 0215 hold the shape.
 - The session names its devices in its messages, rather than carrying any message by name, because a computer checks every action and can check only a device it knows.
 - The messages of a device are shared with the Driver contract, so that a device has one meaning on both sides of the host.
 
 ## Open questions
 
-- [CC-13] and [CC-48] have no scenario: when a computer goes to sleep by itself is its owner's rule, which the suite cannot set, and where a picture was encoded does not show in it.
 - How a tree of elements and a frame are joined under one observation: with the `elements` driver ([#1375](https://github.com/garamsh/mica/issues/1375)).
 - `touch`, `camera`, `clipboard`, `snapshot`, `restore` and `copy` have names and no messages.
 - A second monitor of one computer: the contract has one device of each kind.

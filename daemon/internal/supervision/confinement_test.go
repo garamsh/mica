@@ -22,7 +22,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/hostcapacity"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/sharedmemory"
 	"github.com/garamsh/mica/daemon/internal/statedir"
 	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
@@ -174,6 +176,34 @@ func TestConfinement_TheVMMCannotOpenAHostFileOutsideItsGrant(t *testing.T) {
 	assert.Equal(t, "ok", ctl["opendir:/"], "control: the same user lists the root without the supervisor")
 	assert.Equal(t, "ok", rep["write:"+filepath.Join(machine.InRunDir, "mine")], "the run directory is writable")
 	assert.FileExists(t, filepath.Join(run, "mine"), "and it is the Machine's run directory on the host")
+}
+
+// A guest that broke into its VMM can neither cut short the memory the host reads, nor take more of
+// the host's memory through it than it was given.
+func TestConfinement_TheVMMWritesItsSharedMemoryAndCannotChangeItsSize(t *testing.T) {
+	shared, err := sharedmemory.New(filepath.Join(shortDir(t), "shared"), 1<<30, hostcapacity.AvailableMemory)
+	require.NoError(t, err)
+	host, err := shared.Dir("m")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, shared.Release("m")) })
+	require.NoError(t, shared.Make("m", vmmUser, 1<<20))
+	path := filepath.Join(machine.InSharedDir, machine.SharedMemoryFile)
+	beside := filepath.Join(machine.InSharedDir, "beside")
+
+	n := newNode(t)
+	tries := []string{"openw:" + path, "truncate:" + path, "opentruncated:" + path, "append:" + path, "write:" + beside}
+	rep := reportOf(t, n.started(t, "m", vmmUser, tries, func(p *machine.ProcessDescription) {
+		*p = p.For(machine.BootSpec{RunDir: p.RunDir, Resources: p.Guest, SharedDir: host})
+	}))
+
+	assert.Equal(t, "ok", rep["openw:"+path])
+	assert.Equal(t, "EACCES", rep["truncate:"+path])
+	assert.Equal(t, "EACCES", rep["opentruncated:"+path])
+	assert.Equal(t, "ENOSPC", rep["append:"+path], "its file system is as large as the file")
+	assert.Equal(t, "EACCES", rep["write:"+beside])
+	info, err := os.Stat(filepath.Join(host, machine.SharedMemoryFile))
+	require.NoError(t, err)
+	assert.Equal(t, int64(16<<20), info.Size())
 }
 
 func TestConfinement_TheVMMCannotReachAnotherMachinesRunDirectory(t *testing.T) {
