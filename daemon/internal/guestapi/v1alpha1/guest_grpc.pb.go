@@ -23,36 +23,38 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GuestService_Boot_FullMethodName            = "/mica.guest.v1alpha1.GuestService/Boot"
-	GuestService_UpdateNetwork_FullMethodName   = "/mica.guest.v1alpha1.GuestService/UpdateNetwork"
-	GuestService_CatchUp_FullMethodName         = "/mica.guest.v1alpha1.GuestService/CatchUp"
-	GuestService_CreateContainer_FullMethodName = "/mica.guest.v1alpha1.GuestService/CreateContainer"
-	GuestService_StartContainer_FullMethodName  = "/mica.guest.v1alpha1.GuestService/StartContainer"
-	GuestService_StopContainer_FullMethodName   = "/mica.guest.v1alpha1.GuestService/StopContainer"
-	GuestService_DeleteContainer_FullMethodName = "/mica.guest.v1alpha1.GuestService/DeleteContainer"
-	GuestService_Exec_FullMethodName            = "/mica.guest.v1alpha1.GuestService/Exec"
-	GuestService_ReadExecOutput_FullMethodName  = "/mica.guest.v1alpha1.GuestService/ReadExecOutput"
-	GuestService_Signal_FullMethodName          = "/mica.guest.v1alpha1.GuestService/Signal"
-	GuestService_WriteExecInput_FullMethodName  = "/mica.guest.v1alpha1.GuestService/WriteExecInput"
-	GuestService_ResizeTerminal_FullMethodName  = "/mica.guest.v1alpha1.GuestService/ResizeTerminal"
-	GuestService_WatchProbes_FullMethodName     = "/mica.guest.v1alpha1.GuestService/WatchProbes"
-	GuestService_ReadFile_FullMethodName        = "/mica.guest.v1alpha1.GuestService/ReadFile"
-	GuestService_WriteFile_FullMethodName       = "/mica.guest.v1alpha1.GuestService/WriteFile"
-	GuestService_PatchFile_FullMethodName       = "/mica.guest.v1alpha1.GuestService/PatchFile"
-	GuestService_RemoveFile_FullMethodName      = "/mica.guest.v1alpha1.GuestService/RemoveFile"
-	GuestService_ListFiles_FullMethodName       = "/mica.guest.v1alpha1.GuestService/ListFiles"
-	GuestService_SearchFiles_FullMethodName     = "/mica.guest.v1alpha1.GuestService/SearchFiles"
-	GuestService_Terminate_FullMethodName       = "/mica.guest.v1alpha1.GuestService/Terminate"
-	GuestService_FindDisk_FullMethodName        = "/mica.guest.v1alpha1.GuestService/FindDisk"
-	GuestService_ReleaseDisk_FullMethodName     = "/mica.guest.v1alpha1.GuestService/ReleaseDisk"
-	GuestService_GrowDisk_FullMethodName        = "/mica.guest.v1alpha1.GuestService/GrowDisk"
-	GuestService_OnlineVcpus_FullMethodName     = "/mica.guest.v1alpha1.GuestService/OnlineVcpus"
-	GuestService_ApplyPlugins_FullMethodName    = "/mica.guest.v1alpha1.GuestService/ApplyPlugins"
-	GuestService_SyncClaims_FullMethodName      = "/mica.guest.v1alpha1.GuestService/SyncClaims"
-	GuestService_FreezeClaims_FullMethodName    = "/mica.guest.v1alpha1.GuestService/FreezeClaims"
-	GuestService_ThawClaims_FullMethodName      = "/mica.guest.v1alpha1.GuestService/ThawClaims"
-	GuestService_Health_FullMethodName          = "/mica.guest.v1alpha1.GuestService/Health"
-	GuestService_Hello_FullMethodName           = "/mica.guest.v1alpha1.GuestService/Hello"
+	GuestService_Boot_FullMethodName                = "/mica.guest.v1alpha1.GuestService/Boot"
+	GuestService_UpdateNetwork_FullMethodName       = "/mica.guest.v1alpha1.GuestService/UpdateNetwork"
+	GuestService_CatchUp_FullMethodName             = "/mica.guest.v1alpha1.GuestService/CatchUp"
+	GuestService_CreateContainer_FullMethodName     = "/mica.guest.v1alpha1.GuestService/CreateContainer"
+	GuestService_StartContainer_FullMethodName      = "/mica.guest.v1alpha1.GuestService/StartContainer"
+	GuestService_StopContainer_FullMethodName       = "/mica.guest.v1alpha1.GuestService/StopContainer"
+	GuestService_DeleteContainer_FullMethodName     = "/mica.guest.v1alpha1.GuestService/DeleteContainer"
+	GuestService_Exec_FullMethodName                = "/mica.guest.v1alpha1.GuestService/Exec"
+	GuestService_ReadExecOutput_FullMethodName      = "/mica.guest.v1alpha1.GuestService/ReadExecOutput"
+	GuestService_Signal_FullMethodName              = "/mica.guest.v1alpha1.GuestService/Signal"
+	GuestService_WriteExecInput_FullMethodName      = "/mica.guest.v1alpha1.GuestService/WriteExecInput"
+	GuestService_ResizeTerminal_FullMethodName      = "/mica.guest.v1alpha1.GuestService/ResizeTerminal"
+	GuestService_WatchProbes_FullMethodName         = "/mica.guest.v1alpha1.GuestService/WatchProbes"
+	GuestService_ReadFile_FullMethodName            = "/mica.guest.v1alpha1.GuestService/ReadFile"
+	GuestService_WriteFile_FullMethodName           = "/mica.guest.v1alpha1.GuestService/WriteFile"
+	GuestService_PatchFile_FullMethodName           = "/mica.guest.v1alpha1.GuestService/PatchFile"
+	GuestService_RemoveFile_FullMethodName          = "/mica.guest.v1alpha1.GuestService/RemoveFile"
+	GuestService_ListFiles_FullMethodName           = "/mica.guest.v1alpha1.GuestService/ListFiles"
+	GuestService_SearchFiles_FullMethodName         = "/mica.guest.v1alpha1.GuestService/SearchFiles"
+	GuestService_Terminate_FullMethodName           = "/mica.guest.v1alpha1.GuestService/Terminate"
+	GuestService_FindDisk_FullMethodName            = "/mica.guest.v1alpha1.GuestService/FindDisk"
+	GuestService_ReleaseDisk_FullMethodName         = "/mica.guest.v1alpha1.GuestService/ReleaseDisk"
+	GuestService_GrowDisk_FullMethodName            = "/mica.guest.v1alpha1.GuestService/GrowDisk"
+	GuestService_FindSharedMemory_FullMethodName    = "/mica.guest.v1alpha1.GuestService/FindSharedMemory"
+	GuestService_ReleaseSharedMemory_FullMethodName = "/mica.guest.v1alpha1.GuestService/ReleaseSharedMemory"
+	GuestService_OnlineVcpus_FullMethodName         = "/mica.guest.v1alpha1.GuestService/OnlineVcpus"
+	GuestService_ApplyPlugins_FullMethodName        = "/mica.guest.v1alpha1.GuestService/ApplyPlugins"
+	GuestService_SyncClaims_FullMethodName          = "/mica.guest.v1alpha1.GuestService/SyncClaims"
+	GuestService_FreezeClaims_FullMethodName        = "/mica.guest.v1alpha1.GuestService/FreezeClaims"
+	GuestService_ThawClaims_FullMethodName          = "/mica.guest.v1alpha1.GuestService/ThawClaims"
+	GuestService_Health_FullMethodName              = "/mica.guest.v1alpha1.GuestService/Health"
+	GuestService_Hello_FullMethodName               = "/mica.guest.v1alpha1.GuestService/Hello"
 )
 
 // GuestServiceClient is the client API for GuestService service.
@@ -196,6 +198,18 @@ type GuestServiceClient interface {
 	// disk_id the agent never found, or has released, is NOT_FOUND. It is
 	// served before Boot has succeeded.
 	GrowDisk(ctx context.Context, in *GrowDiskRequest, opts ...grpc.CallOption) (*GrowDiskResponse, error)
+	// Find the memory micad has just given the Machine, which the guest and the
+	// host both map: the agent rescans the PCI bus, since a VMM may send no
+	// hotplug notification, and waits for the one device DAX to appear. None
+	// within the agent's bound, or more than one, fails the call. A repeat
+	// returns the same device. It is served before Boot has succeeded. Feature
+	// "shared-memory/v1", as the next.
+	FindSharedMemory(ctx context.Context, in *FindSharedMemoryRequest, opts ...grpc.CallOption) (*FindSharedMemoryResponse, error)
+	// Remove that device from the PCI bus, so that micad can unplug it, and
+	// return when it is gone. The kernel refuses no removal: a program that still
+	// has the memory mapped gets SIGBUS at its next access, so its user is ended
+	// first. With no device there the call does nothing.
+	ReleaseSharedMemory(ctx context.Context, in *ReleaseSharedMemoryRequest, opts ...grpc.CallOption) (*ReleaseSharedMemoryResponse, error)
 	// Bring vCPUs online up to a target count. The kernel does not bring a
 	// hot-added vCPU online, so the agent counts the online CPUs and, while
 	// fewer than the target are online, writes 1 to the online file of the
@@ -531,6 +545,26 @@ func (c *guestServiceClient) GrowDisk(ctx context.Context, in *GrowDiskRequest, 
 	return out, nil
 }
 
+func (c *guestServiceClient) FindSharedMemory(ctx context.Context, in *FindSharedMemoryRequest, opts ...grpc.CallOption) (*FindSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FindSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, GuestService_FindSharedMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) ReleaseSharedMemory(ctx context.Context, in *ReleaseSharedMemoryRequest, opts ...grpc.CallOption) (*ReleaseSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReleaseSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, GuestService_ReleaseSharedMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestServiceClient) OnlineVcpus(ctx context.Context, in *OnlineVcpusRequest, opts ...grpc.CallOption) (*OnlineVcpusResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OnlineVcpusResponse)
@@ -742,6 +776,18 @@ type GuestServiceServer interface {
 	// disk_id the agent never found, or has released, is NOT_FOUND. It is
 	// served before Boot has succeeded.
 	GrowDisk(context.Context, *GrowDiskRequest) (*GrowDiskResponse, error)
+	// Find the memory micad has just given the Machine, which the guest and the
+	// host both map: the agent rescans the PCI bus, since a VMM may send no
+	// hotplug notification, and waits for the one device DAX to appear. None
+	// within the agent's bound, or more than one, fails the call. A repeat
+	// returns the same device. It is served before Boot has succeeded. Feature
+	// "shared-memory/v1", as the next.
+	FindSharedMemory(context.Context, *FindSharedMemoryRequest) (*FindSharedMemoryResponse, error)
+	// Remove that device from the PCI bus, so that micad can unplug it, and
+	// return when it is gone. The kernel refuses no removal: a program that still
+	// has the memory mapped gets SIGBUS at its next access, so its user is ended
+	// first. With no device there the call does nothing.
+	ReleaseSharedMemory(context.Context, *ReleaseSharedMemoryRequest) (*ReleaseSharedMemoryResponse, error)
 	// Bring vCPUs online up to a target count. The kernel does not bring a
 	// hot-added vCPU online, so the agent counts the online CPUs and, while
 	// fewer than the target are online, writes 1 to the online file of the
@@ -867,6 +913,12 @@ func (UnimplementedGuestServiceServer) ReleaseDisk(context.Context, *ReleaseDisk
 }
 func (UnimplementedGuestServiceServer) GrowDisk(context.Context, *GrowDiskRequest) (*GrowDiskResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GrowDisk not implemented")
+}
+func (UnimplementedGuestServiceServer) FindSharedMemory(context.Context, *FindSharedMemoryRequest) (*FindSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FindSharedMemory not implemented")
+}
+func (UnimplementedGuestServiceServer) ReleaseSharedMemory(context.Context, *ReleaseSharedMemoryRequest) (*ReleaseSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReleaseSharedMemory not implemented")
 }
 func (UnimplementedGuestServiceServer) OnlineVcpus(context.Context, *OnlineVcpusRequest) (*OnlineVcpusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OnlineVcpus not implemented")
@@ -1278,6 +1330,42 @@ func _GuestService_GrowDisk_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestService_FindSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FindSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).FindSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_FindSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).FindSharedMemory(ctx, req.(*FindSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_ReleaseSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReleaseSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).ReleaseSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_ReleaseSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).ReleaseSharedMemory(ctx, req.(*ReleaseSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GuestService_OnlineVcpus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(OnlineVcpusRequest)
 	if err := dec(in); err != nil {
@@ -1478,6 +1566,14 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GrowDisk",
 			Handler:    _GuestService_GrowDisk_Handler,
+		},
+		{
+			MethodName: "FindSharedMemory",
+			Handler:    _GuestService_FindSharedMemory_Handler,
+		},
+		{
+			MethodName: "ReleaseSharedMemory",
+			Handler:    _GuestService_ReleaseSharedMemory_Handler,
 		},
 		{
 			MethodName: "OnlineVcpus",

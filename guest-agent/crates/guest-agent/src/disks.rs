@@ -171,6 +171,18 @@ fn own_fresh_root(target: &Path, uid: u32, gid: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// The PCI address of the virtio device the resolved `/sys` path of a device leads through: the
+/// path component before the `virtio` one. `None` when it is on no PCI device.
+pub(crate) fn pci_address(device: &Path) -> Option<String> {
+    let parts: Vec<_> = device
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    let virtio = parts.iter().position(|part| part.starts_with("virtio"))?;
+    let address = &parts[virtio.checked_sub(1)?];
+    (address.contains(':') && address.contains('.')).then(|| address.to_string())
+}
+
 /// Claims a block device for the agent alone, or fails.
 type Claim = fn(&Path) -> io::Result<File>;
 
@@ -270,7 +282,7 @@ impl LinuxDisks {
     }
 
     /// The virtio block devices on the PCI bus, whole devices only, by name with the PCI address
-    /// they sit at. A device's address is the path component before its `virtio` one.
+    /// they sit at.
     fn block_devices(&self) -> io::Result<HashMap<String, String>> {
         let mut found = HashMap::new();
         for entry in fs::read_dir(self.sys.join("class/block"))? {
@@ -281,21 +293,8 @@ impl LinuxDisks {
             let Ok(real) = fs::canonicalize(entry.path()) else {
                 continue;
             };
-            let parts: Vec<_> = real.components().map(|c| c.as_os_str()).collect();
-            let Some(virtio) = parts
-                .iter()
-                .position(|part| part.to_string_lossy().starts_with("virtio"))
-            else {
-                continue;
-            };
-            let Some(address) = virtio.checked_sub(1).map(|i| parts[i].to_string_lossy()) else {
-                continue;
-            };
-            if address.contains(':') && address.contains('.') {
-                found.insert(
-                    entry.file_name().to_string_lossy().into_owned(),
-                    address.into_owned(),
-                );
+            if let Some(address) = pci_address(&real) {
+                found.insert(entry.file_name().to_string_lossy().into_owned(), address);
             }
         }
         Ok(found)

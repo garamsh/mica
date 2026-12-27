@@ -76,6 +76,10 @@ const FeatureRemoveFile = "remove-file/v1"
 // (guest.md §Hello).
 const FeatureHoldOutput = "hold-output/v1"
 
+// FeatureSharedMemory is the Guest Agent's feature of FindSharedMemory and
+// ReleaseSharedMemory (guest.md §Hello).
+const FeatureSharedMemory = "shared-memory/v1"
+
 // GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
 // boot: its version, and the features both it and the daemon serve.
 type GuestAgent struct {
@@ -503,4 +507,11 @@ type Guest interface {
 	// the disk. A disk it already released is released again without effect, so
 	// a repeat after a release succeeds.
 	ReleaseDisk(ctx context.Context, id MachineID, disk DiskID) error
+	// FindSharedMemory asks the agent to find the memory the Driver has just
+	// attached (Driver.AttachSharedMemory), and ReleaseSharedMemory to let it go
+	// so that the Driver may detach it; a program of the guest that still has it
+	// mapped is ended by its next access. Both are served before the guest has
+	// booted and are safe to repeat.
+	FindSharedMemory(ctx context.Context, id MachineID) error
+	ReleaseSharedMemory(ctx context.Context, id MachineID) error
 }
