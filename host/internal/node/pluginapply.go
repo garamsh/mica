@@ -315,11 +315,14 @@ func pluginServices(c plugin.Config, on []deviceOn) []*v1alpha2.PluginService {
 	named, drivers := plugin.NameServices(c.Services), driverServices(c)
 	out := make([]*v1alpha2.PluginService, 0, len(named))
 	for _, s := range named {
-		isDriver := drivers[s.Name]
-		if isDriver && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.Service == s.Name }) {
-			continue
+		svc := &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv}
+		if drivers[s.Name] {
+			if !slices.ContainsFunc(on, func(d deviceOn) bool { return d.Service == s.Name }) {
+				continue
+			}
+			svc.Restart = v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS
 		}
-		out = append(out, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv, Restart: isDriver})
+		out = append(out, svc)
 	}
 	return out
 }

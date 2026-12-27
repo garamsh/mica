@@ -271,6 +271,7 @@ const (
 	camerad   = `{"kind":"camera/v1alpha1","contract":"v1alpha1","service":"camerad","port":"another form"}`
 )
 
+// services are those that run in the VM, and whether each is always started again.
 func (f *devicesFixture) services(t *testing.T) map[string]bool {
 	t.Helper()
 	f.rt.mu.Lock()
@@ -278,7 +279,7 @@ func (f *devicesFixture) services(t *testing.T) map[string]bool {
 	restart := map[string]bool{}
 	for _, p := range f.rt.merged[f.machine(t, ws1)] {
 		for _, s := range p.GetServices() {
-			restart[s.GetName()] = s.GetRestart()
+			restart[s.GetName()] = s.GetRestart() == v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS
 		}
 	}
 	return restart
