@@ -258,13 +258,13 @@ jobs:
               - '!**/*_test.go'
             # Data: what saves and restores a snapshot, the volumes and disks, and what removes them.
             vm-data:
-              - daemon/internal/{boltstore,catalog,claimfile,diskfile,disksnapshotstore,imagestore}/**
+              - daemon/internal/{catalog,claimfile,diskfile,disksnapshotstore,imagestore}/**
               - daemon/internal/{layerdir,pageserver,snapshotroom,snapshotstore,sparsecopy}/**
               - daemon/internal/machine/{catalog,claims,disk,disks,diskstream,disksnapshots}.go
               - daemon/internal/machine/{disksnapshotstore,imagestore,layers,restore,snapshot}.go
               - daemon/internal/machine/{snapshotstore,unwind}.go
-              - host/internal/node/{claims,disksleep,reclaim,sleep,snapshot,store,suspend}.go
-              - host/internal/node/{templatebake,templates}.go
+              - host/internal/node/{claims,disksleep,reclaim,sleep,snapshot,suspend}.go
+              - host/internal/node/templatebake.go
               - '!**/*_test.go'
             # Logins and secrets: authentication, authorisation, tickets and credentials.
             vm-auth:
@@ -274,24 +274,34 @@ jobs:
               - daemon/internal/app/registry_auth.go
               - daemon/internal/image/{credentials,pull}.go
               - '!**/*_test.go'
-            # The cluster's side of them, and the controller, which the Kubernetes node checks.
+            # The cluster's side, which the Kubernetes node checks: the RBAC rules, who the node
+            # agent and the controller let in and what they allow, the secrets the node agent
+            # handles, and the controller's code that suspends and deletes.
             vm-cluster:
-              - controller/internal/**
-              - deploy/helm/mica/templates/{controller,gateway,node}.yaml
-              - host/internal/node/nodeauth/**
+              - controller/internal/{snapshotref,snapshotrelease,suspendrelease,webhook}/**
+              - deploy/helm/mica/templates/{controller,node}.yaml
+              - host/internal/node/nodeauth/{authenticator,authorizer,authzen,certificate,config,jwt}.go
+              - host/internal/node/nodeauth/{kubelet,sar,server,watchedfile}.go
               - host/internal/node/oci/**
               - host/internal/node/session/**
               - host/internal/node/{connections,modelprovider,pullsecrets}.go
               - '!**/*_test.go'
-            # CI itself, where it defines the jobs that boot a VM.
+            # The definitions of the jobs that boot a VM that are in files of their own. ci.yml and
+            # the setup actions define the fast jobs too, so a change to a slow job there is given
+            # the full-ci label.
             vm-ci:
-              - .github/workflows/ci.yml
-              - .github/actions/{erofs-downloads,kvm,setup}/**
+              - .github/actions/kvm/**
             vm-ci-kubernetes:
               - .github/workflows/kubernetes.yml
-            vm-ci-plugins:
+            # What changes a default plugin or how one is built.
+            vm-plugins:
               - .github/workflows/plugins.yml
               - .github/actions/build-plugins/**
+              - plugins/**
+              - mica/internal/plugin/**
+              - '!plugins/*-test.sh'
+              - '!**/*.md'
+              - '!**/*_test.go'
       # The paths the filters above classify, and those no job reads. Any other path is one this file
       # has not classified, a new directory among them, and the run takes it for a change to
       # everything. A directory added under daemon/internal, host/internal, lib or tooling is added
@@ -399,7 +409,7 @@ jobs:
           vm cloud-hypervisor vm-isolation vm-ci
           vm e2e vm-isolation vm-data vm-auth vm-ci
           vm kubernetes vm-cluster vm-ci vm-ci-kubernetes
-          vm plugins vm-ci vm-ci-plugins
+          vm plugins vm-plugins
           repo=false
           if [ "$all" = true ] || [ "$go" != '[]' ] || [ "$rust" != '[]' ] || [ "$(on repo-paths)" = true ]; then repo=true; fi
 

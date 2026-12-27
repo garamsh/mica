@@ -25,9 +25,11 @@ These documents assign authority to two roles. One party may hold both; the rule
 
 ## What runs before a merge and what after
 
-A pull request runs the checks of what it changes. The jobs that boot a VM run on `dev` after the merge, except where the `vm-` filters of `.github/workflows/ci.yml` run one before it; the label `full-ci` runs them all. The merges that land while a run of `dev` is going are checked together, on the newest.
+`docs/convention/ci.md` §What runs before and after a merge decides it. Here:
 
-The PM watches the runs of `dev`. A failed one is fixed or reverted before new work in its area, and merges elsewhere go on. A directory added under `daemon/internal`, `host/internal`, `lib` or `tooling` is classified in those filters by the pull request that adds it; until then every job runs for it.
+- **The slow checks** are the jobs that boot a VM: `firecracker`, `cloud-hypervisor`, `e2e`, `kubernetes` and `plugins`. The `vm-` filters of `.github/workflows/ci.yml` name the changes that pass one before the merge, and the label `full-ci` runs them all. A directory added under `daemon/internal`, `host/internal`, `lib` or `tooling` is classified in those filters by the pull request that adds it; until then every job runs for it.
+- **The run after the merge** is the push to `dev`. One runs and one waits, so the merges that land meanwhile are checked together, on the newest.
+- **The repository's lead watches those runs, and the worker of the area that broke repairs it.**
 
 ## What this file outranks
 
