@@ -34,6 +34,8 @@ const (
 	envPreviousVMM     = "MICA_E2E_PREVIOUS_VMM"
 	envPreviousVMMSHA  = "MICA_E2E_PREVIOUS_VMM_SHA256"
 	envPreviousVersion = "MICA_E2E_PREVIOUS_VMM_VERSION"
+	// The mica CLI, which writes a packaged node's configuration.
+	envMica = "MICA_E2E_MICA"
 )
 
 // vmm is what differs between the Drivers the tests run under: the name the node's configuration
@@ -54,7 +56,7 @@ var requiredInputs = []string{
 	envMicad, envSupervisor, envConverterInitrd, envDriver,
 	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs,
 	envContainerd, envCrictl, envShim, envNodeAgent,
-	envPreviousMicad, envPreviousVMM, envPreviousVMMSHA, envPreviousVersion,
+	envPreviousMicad, envPreviousVMM, envPreviousVMMSHA, envPreviousVersion, envMica,
 }
 
 // TestMain checks the inputs, then runs the tests as root. The daemon starts supervisors, makes

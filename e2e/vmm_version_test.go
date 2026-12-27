@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -57,11 +58,15 @@ func TestE2E_AVMSavedUnderAnEarlierVMMIsRestoredAfterTheUpgrade(t *testing.T) {
 	n.arm(t)
 	n.refuseRestore(t, ctx, "saved-earlier", "without-the-binary", "this node has "+driver.driver+" "+current+" on ")
 
-	upgraded := map[string]any{
-		"binary": binary, "binary_sha256": digest,
-		"restores": []any{map[string]any{"version": previous, "binary": earlierBinary, "binary_sha256": earlierDigest}},
+	// The upgrade as a package brings it: its vmm.json names each version by the upstream tag, and
+	// mica gen micad-config writes the node's configuration from it.
+	upgrade := func() {
+		t.Helper()
+		n.restartFromPackage(t,
+			map[string]any{"version": "v" + current, "path": binary, "sha256": digest},
+			map[string]any{"version": "v" + previous, "path": earlierBinary, "sha256": earlierDigest})
 	}
-	n.restartAs(t, upgraded)
+	upgrade()
 	assert.Equal(t, []string{previous}, n.driverInfo(t, ctx).GetRestores())
 	n.arm(t)
 	woken := n.restore(t, ctx, "saved-earlier", "woken")
@@ -92,7 +97,7 @@ func TestE2E_AVMSavedUnderAnEarlierVMMIsRestoredAfterTheUpgrade(t *testing.T) {
 
 	// The refusal kept the snapshot.
 	n.micad = os.Getenv(envMicad)
-	n.restartAs(t, upgraded)
+	upgrade()
 	n.arm(t)
 	forward := n.restore(t, ctx, "saved-now", "forward")
 	assert.Equal(t, current, forward.GetVmmVersion())
@@ -115,6 +120,40 @@ func (n *node) restartAs(t *testing.T, vmm map[string]any) {
 	raw, err = json.Marshal(config)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(n.configFile, raw, 0o600))
+	n.startDaemon()
+}
+
+// restartFromPackage ends the daemon and starts n.micad on the configuration mica gen micad-config
+// writes from the node's, as its template, and a VMM package's vmm.json that names booted and
+// restores earlier.
+func (n *node) restartFromPackage(t *testing.T, booted, earlier map[string]any) {
+	t.Helper()
+	n.stopDaemon()
+	raw, err := os.ReadFile(n.configFile)
+	require.NoError(t, err)
+	var config map[string]any
+	require.NoError(t, json.Unmarshal(raw, &config))
+	section := config[driver.section].(map[string]any)
+	delete(section, "restores")
+	section["binary"], section["binary_sha256"] = booted["path"], booted["sha256"]
+
+	dir := t.TempDir()
+	write := func(name string, v any) string {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		require.NoError(t, err)
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, raw, 0o600))
+		return path
+	}
+	manifest := maps.Clone(booted)
+	manifest["restores"] = []any{earlier}
+	write(filepath.Join("vmm", driver.section, "vmm.json"), manifest)
+	out, err := exec.Command(os.Getenv(envMica), "gen", "micad-config",
+		"--template", write("micad.json.tmpl", config), "--guest", write("guest.json", map[string]any{}),
+		"--vmm-dir", filepath.Join(dir, "vmm"), "--out", n.configFile).CombinedOutput()
+	require.NoError(t, err, "%s", out)
 	n.startDaemon()
 }
 

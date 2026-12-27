@@ -93,7 +93,8 @@ var specs = []spec{
 			"/usr/bin/micad": exe, "/usr/libexec/mica/micad-supervisor": exe, unit + "micad.service": data,
 			unit + "var-lib-mica-images.mount": data, sysctld + "60-mica.conf": data,
 			"/usr/share/mica/micad.json.tmpl": data}},
-	{name: "mica-vmm-firecracker", scripts: true, license: upstreamVMM, restarts: []string{"micad.service"},
+	{name: "mica-vmm-firecracker", scripts: true, license: upstreamVMM, release: []string{"mica"},
+		restarts: []string{"micad.service"},
 		files: map[string]fs.FileMode{vmmDir + "firecracker/firecracker": exe, vmmDir + "firecracker/vmm.json": data,
 			"/usr/share/doc/mica-vmm-firecracker/LICENSE": data, "/usr/share/doc/mica-vmm-firecracker/NOTICE": data,
 			"/usr/share/doc/mica-vmm-firecracker/THIRD-PARTY": data}},
@@ -122,8 +123,10 @@ func rpmFile(name, version string) string  { return name + "-" + version + ".x86
 func archFile(name, version string) string { return name + "-" + version + "-x86_64" + pkgfile.ArchExt }
 
 // Dir checks the packages of the release tag in dir, which must hold those and nothing else, and
-// returns one line for each package it checked.
-func Dir(dir, tag string) ([]string, error) {
+// returns one line for each package it checked. restored names, by VMM, the earlier versions the
+// packages restore a saved VM with, without a leading v: each VMM package carries exactly those
+// (ADR 0234).
+func Dir(dir, tag string, restored map[string][]string) ([]string, error) {
 	debV, rpmV, archV := Versions(tag)
 	want := map[string]bool{}
 	for _, s := range specs {
@@ -202,7 +205,7 @@ func Dir(dir, tag string) ([]string, error) {
 		lines = append(lines, fmt.Sprintf("%s %s: %d file(s), %d script(s), %d unit(s) restarted on an upgrade, in the .deb, the .rpm and the Arch package",
 			s.name, debV, len(deb.Files), len(deb.Scripts), len(s.units)+len(s.restarts)))
 	}
-	errs = append(errs, verifyRoot(root, units)...)
+	errs = append(errs, verifyRoot(root, units, restored)...)
 	return lines, errors.Join(errs...)
 }
 
@@ -318,7 +321,7 @@ const hostUnits = "/usr/lib/systemd/system"
 // verifyRoot checks what the packages extracted under root install for systemd: each of units with
 // systemd-analyze verify, which also checks that each command a unit runs is in the root. Its
 // warning is a failure, since systemd-analyze warns of an unknown key and still exits 0.
-func verifyRoot(root string, units []string) []error {
+func verifyRoot(root string, units []string, restored map[string][]string) []error {
 	var errs []error
 	// The one command of a unit, micad.service's, that no package installs.
 	mkdir, err := os.ReadFile("/usr/bin/mkdir")
@@ -340,7 +343,7 @@ func verifyRoot(root string, units []string) []error {
 	}
 	errs = append(errs, checkGuest(root)...)
 	errs = append(errs, checkNode(root)...)
-	return append(errs, checkVMMs(root)...)
+	return append(errs, checkVMMs(root, restored)...)
 }
 
 // checkNode reads what mica-node installs and fails unless each runtime handler's shim
@@ -491,8 +494,10 @@ func (s spec) withRestores(p pkgfile.Package) spec {
 
 // checkVMMs reads the vmm.json each VMM package installs and fails unless it names, by its path and
 // SHA-256, the binary the package installs beside it, with an upstream version (ADR 0090), and in
-// the same way each earlier version it restores, listed once and not the one it boots (ADR 0234).
-func checkVMMs(root string) []error {
+// the same way each earlier version it restores, listed once and not the one it boots, and those
+// versions are restored's for the VMM, whose name is the manifest's directory with "-" for "_"
+// (ADR 0234).
+func checkVMMs(root string, restored map[string][]string) []error {
 	var errs []error
 	n := 0
 	for _, s := range specs {
@@ -529,6 +534,14 @@ func checkVMMs(root string) []error {
 				}
 				seen[r.Version] = true
 				named = append(named, r)
+			}
+			var carried []string
+			for _, r := range named[1:] {
+				carried = append(carried, strings.TrimPrefix(r.Version, "v"))
+			}
+			want := slices.Sorted(slices.Values(restored[strings.ReplaceAll(dir, "_", "-")]))
+			if slices.Sort(carried); !slices.Equal(carried, want) {
+				errs = append(errs, fmt.Errorf("%s: %s restores the versions %q, and the release restores %q", s.name, path, carried, want))
 			}
 			for _, v := range named {
 				f, err := os.ReadFile(filepath.Join(root, v.Path))

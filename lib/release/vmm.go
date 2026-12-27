@@ -3,6 +3,7 @@ package release
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // The VMMs a release boots Machines on, by the name each micad reports, at the
@@ -16,10 +17,22 @@ const (
 
 // restored are the other versions of each VMM that a release ships beside the
 // one it boots Machines on, each to restore the VMs that version saved: the
-// versions the minor release before booted them on (ADR 0234). That release
-// ran the versions above, so there is none. Each is pinned in the VMM's
-// tooling/*/fetch.sh too.
+// versions the minor release before and the earlier patch releases of this
+// minor booted them on, without one that has a known vulnerability a guest
+// could leave the VMM by (ADR 0234). Those releases ran the versions above, so
+// there is none. Each is pinned in the VMM's tooling/*/fetch.sh too, and
+// mica-pkgcheck fails a release whose packages do not carry it.
 var restored = map[string][]string{Firecracker: nil, CloudHypervisor: nil}
+
+// Restored answers the versions of each VMM, by name, that a release built from
+// this tree ships beside the one it boots Machines on, to restore with.
+func Restored() map[string][]string {
+	out := map[string][]string{}
+	for name, versions := range restored {
+		out[name] = slices.Clone(versions)
+	}
+	return out
+}
 
 // ShippedVMMs answers the versions of each VMM, by name, whose saved VMs the
 // release tag restores, the one it boots Machines on first. A program knows only its own release's, so any other tag, and every

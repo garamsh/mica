@@ -370,6 +370,8 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
 	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mica-v2 ./cmd/containerd-shim-mica-v2); \
 	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node); \
+	(cd mica && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica ./cmd/mica); \
+	export MICA_E2E_MICA=$(CURDIR)/e2e/target/mica; \
 	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
 	rm -rf e2e/target/sluice-source; git clone -q https://github.com/garamsh/sluice e2e/target/sluice-source; \
 	git -C e2e/target/sluice-source checkout -q "$$v"; \
@@ -591,20 +593,7 @@ packages: guest-initrd converter-initrd $(PACKAGES_KERNEL)
 	cp converter/target/initrd.cpio $(PACKAGE_INPUTS)/guest/converter-initrd.cpio; \
 	tooling/firecracker/fetch.sh $(VMM_FETCH)/firecracker; \
 	tooling/cloud-hypervisor/fetch.sh $(VMM_FETCH)/cloud-hypervisor; \
-	mkdir -p $(PACKAGE_INPUTS)/vmm/firecracker $(PACKAGE_INPUTS)/vmm/cloud_hypervisor; \
-	. $(VMM_FETCH)/firecracker/inputs.env; . $(VMM_FETCH)/cloud-hypervisor/inputs.env; \
-	cp "$$MICA_FIRECRACKER" $(VMM_FETCH)/firecracker/firecracker-notices/* $(PACKAGE_INPUTS)/vmm/firecracker/; \
-	echo "$$MICA_FIRECRACKER_VERSION" >$(PACKAGE_INPUTS)/vmm/firecracker/version; \
-	cp "$$MICA_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
-	echo "$$MICA_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
-	for vmm in firecracker:firecracker:firecracker cloud-hypervisor:cloud_hypervisor:cloud-hypervisor; do \
-	  fetched=$${vmm%%:*}; bin=$${vmm##*:}; dir=$${vmm#*:}; dir=$${dir%:*}; \
-	  for d in $(VMM_FETCH)/$$fetched/restores/*/; do \
-	    [ -d "$$d" ] || continue; \
-	    mkdir -p $(PACKAGE_INPUTS)/vmm/$$dir/restores/$$(basename $$d); \
-	    cp $$d$$bin $(PACKAGE_INPUTS)/vmm/$$dir/restores/$$(basename $$d)/; \
-	  done; \
-	done; \
+	packaging/vmm-inputs.sh $(VMM_FETCH)/firecracker $(VMM_FETCH)/cloud-hypervisor $(PACKAGE_INPUTS); \
 	RELEASES_URL="$(RELEASES_URL)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
 	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(PACKAGE_INPUTS)/bin/containerd-shim-mica-v2 $(TALOS_EXTENSION_DIR); \
 	cd tooling/packages && go run ./cmd/mica-pkgcheck $(PACKAGES_DIR) "$(VERSION)"

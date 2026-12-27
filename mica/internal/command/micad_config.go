@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"text/template"
 
 	"github.com/spf13/pflag"
@@ -51,7 +52,7 @@ func genMicadConfig(fs *pflag.FlagSet) runner {
 			return fmt.Errorf("%s rendered over %s is not JSON", tmpl, guest)
 		}
 		if vmmDir != "" {
-			if b, err = addRestores(b, vmmDir); err != nil {
+			if b, err = addRestores(b, vmmDir, stderr); err != nil {
 				return err
 			}
 		}
@@ -92,7 +93,13 @@ func render(path, content string, data []byte) ([]byte, error) {
 // template does not carry them, so one an operator kept through an upgrade
 // still has the node restore the VMs saved before it (ADR 0234). A
 // configuration that gains none is returned as rendered.
-func addRestores(config []byte, vmmDir string) ([]byte, error) {
+//
+// A manifest names a version by its upstream tag, v1.2.3, and micad compares
+// versions as the VMM reports them and a snapshot records them, 1.2.3.
+//
+// A section that names another binary than the package of its name, which has
+// versions to restore, gets none, and notices says so.
+func addRestores(config []byte, vmmDir string, notices io.Writer) ([]byte, error) {
 	vmms, err := readVMMs(vmmDir)
 	if err != nil {
 		return nil, err
@@ -112,13 +119,16 @@ func addRestores(config []byte, vmmDir string) ([]byte, error) {
 		if _, stated := section["restores"]; stated {
 			continue
 		}
+		if m := vmms[key]; len(m.Restores) > 0 && m.Path != section["binary"] {
+			_, _ = fmt.Fprintf(notices, "%s names the binary %v and not the package's %s, so it restores none of the earlier versions the package carries\n", key, section["binary"], m.Path)
+		}
 		for _, m := range vmms {
 			if m.Path != section["binary"] || len(m.Restores) == 0 {
 				continue
 			}
 			restores := make([]map[string]string, 0, len(m.Restores))
 			for _, r := range m.Restores {
-				restores = append(restores, map[string]string{"version": r.Version, "binary": r.Path, "binary_sha256": r.SHA256})
+				restores = append(restores, map[string]string{"version": strings.TrimPrefix(r.Version, "v"), "binary": r.Path, "binary_sha256": r.SHA256})
 			}
 			section["restores"] = restores
 			raw, err := json.Marshal(section)
