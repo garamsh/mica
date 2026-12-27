@@ -518,6 +518,8 @@ struct TestLayers {
     /// `releases` names the layer.
     dir: PathBuf,
     releases: Mutex<HashMap<String, String>>,
+    /// No tree can be merged.
+    fail_merge: AtomicBool,
 }
 
 impl Layers for TestLayers {
@@ -547,6 +549,9 @@ impl Layers for TestLayers {
     }
 
     fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()> {
+        if self.fail_merge.load(Ordering::Relaxed) {
+            return Err(io::Error::other("no merge"));
+        }
         let names: Vec<String> = lowers
             .iter()
             .map(|lower| {
@@ -832,6 +837,7 @@ impl Agent {
         });
         let layers = Arc::new(TestLayers {
             log: log.clone(),
+            fail_merge: AtomicBool::new(false),
             os_release: if setup.os_release.is_empty() {
                 DEBIAN_12
             } else {
@@ -4823,6 +4829,86 @@ async fn a_change_whose_client_left_part_way_leaves_no_service_behind() -> Resul
     within(agent.client.apply_plugins(plugins(vec![]))).await??;
     assert_eq!(alive(&new), [""; 0]);
     Ok(())
+}
+
+#[tokio::test]
+async fn services_start_however_many_commands_run() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    for n in 0..16 {
+        let mut command = exec_request(&format!("c{n}"), "sleep");
+        command.argv.push("30".into());
+        agent.client.exec(command).await?;
+    }
+    let ids = agent.dir.path().join("ids");
+    let daemon = format!("echo $$ >> {}; exec sleep 30", ids.display());
+    let node = plugin("node", 1, &[("daemon", &daemon)]);
+
+    let applied = agent.client.apply_plugins(plugins(vec![node])).await?;
+
+    assert_eq!(applied.into_inner().services.len(), 1);
+    eventually("the service", || alive(&ids).len() == 1).await?;
+    let one_more = agent.client.exec(exec_request("c16", "true")).await;
+    assert_eq!(
+        one_more.err().map(|status| status.code()),
+        Some(Code::ResourceExhausted)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeat_of_the_list_starts_a_service_that_never_ran_and_none_that_ended() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let dir = agent.dir.path();
+    let (program, ended, ids) = (dir.join("program"), dir.join("ended"), dir.join("ids"));
+    let ends = format!("echo >> {}", ended.display());
+    let late = format!("echo $$ >> {}; exec sleep 30", ids.display());
+    let mut node = plugin("node", 1, &[("ends", &ends), ("late", &late)]);
+    node.services[1].argv[0] = program.display().to_string();
+    let list = plugins(vec![node]);
+    agent.client.apply_plugins(list.clone()).await?;
+    eventually("the service that ends", || lines(&ended) == 1).await?;
+    std::os::unix::fs::symlink(SH, &program)?;
+
+    let first = agent.client.apply_plugins(list.clone()).await?.into_inner();
+    eventually("the service that never ran", || alive(&ids).len() == 1).await?;
+    let second = agent.client.apply_plugins(list).await?.into_inner();
+
+    let now: Vec<&str> = first.services.iter().map(|s| s.exec_id.as_str()).collect();
+    assert_eq!(now, ["service/node/ends/1", "service/node/late/3"]);
+    assert_eq!(second, first);
+    assert_eq!((lines(&ended), lines(&ids)), (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_console_says_why_a_change_failed_whose_client_left() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let ids = agent.dir.path().join("ids");
+    let stays = format!(
+        "trap '' TERM; echo $$ >> {}; while :; do sleep 1; done",
+        ids.display()
+    );
+    let node = plugin("node", 1, &[("stays", &stays)]);
+    agent.client.apply_plugins(plugins(vec![node])).await?;
+    eventually("the service", || alive(&ids).len() == 1).await?;
+    agent.layers.fail_merge.store(true, Ordering::Relaxed);
+    let other = plugins(vec![plugin("go", 2, &[])]);
+
+    let cut = tokio::time::timeout(Duration::from_secs(1), agent.client.apply_plugins(other)).await;
+
+    assert!(cut.is_err(), "the service takes no SIGTERM: {cut:?}");
+    // The service is killed after 10 seconds, and the change fails then.
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    eventually("the failure on the console", || {
+        agent.console().iter().any(|line| {
+            line.starts_with("mica-guest-agent: failed to apply the plugins: ")
+                && line.contains("no merge")
+        })
+    })
+    .await
 }
 
 #[tokio::test]

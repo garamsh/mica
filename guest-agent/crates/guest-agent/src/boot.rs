@@ -155,6 +155,7 @@ impl Boot {
                     pod: system.pod.clone(),
                     layers: system.layers.clone(),
                     execs: self.execs.clone(),
+                    console: system.console.clone(),
                     network: pod.network.clone(),
                     volumes: pod.volumes.clone().into(),
                 }),
@@ -337,6 +338,7 @@ impl Boot {
         let run = self.run_config();
         let context = plugins::Context {
             layers: system.layers.clone(),
+            console: system.console.clone(),
             execs: self.execs.clone(),
             env: run.as_ref().map(|run| run.env.clone()).unwrap_or_default(),
             working_dir: run.map(|run| run.working_dir).unwrap_or_default(),

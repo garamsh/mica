@@ -232,9 +232,10 @@ type GuestServiceClient interface {
 	// keeps the files it has open, detaches the layers no plugin names, and
 	// starts the services of the plugins that arrive. Writes under the three
 	// trees stay in the root disk whatever is merged. A repeat of the list
-	// applied changes nothing; an empty list unmerges every plugin. It is refused
-	// until Boot has succeeded, and the calls are serialised. Feature
-	// "plugins/v1".
+	// applied starts the services that never ran, and changes nothing else; an
+	// empty list unmerges every plugin. A change that has begun runs to its end
+	// when its caller leaves. It is refused until Boot has succeeded, and the
+	// calls are serialised. Feature "plugins/v1".
 	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
 	// Write out what the guest holds of its claim volumes, however long that
 	// takes (ADR 0221). A write-out that fails, now or since the last call, fails
@@ -810,9 +811,10 @@ type GuestServiceServer interface {
 	// keeps the files it has open, detaches the layers no plugin names, and
 	// starts the services of the plugins that arrive. Writes under the three
 	// trees stay in the root disk whatever is merged. A repeat of the list
-	// applied changes nothing; an empty list unmerges every plugin. It is refused
-	// until Boot has succeeded, and the calls are serialised. Feature
-	// "plugins/v1".
+	// applied starts the services that never ran, and changes nothing else; an
+	// empty list unmerges every plugin. A change that has begun runs to its end
+	// when its caller leaves. It is refused until Boot has succeeded, and the
+	// calls are serialised. Feature "plugins/v1".
 	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
 	// Write out what the guest holds of its claim volumes, however long that
 	// takes (ADR 0221). A write-out that fails, now or since the last call, fails

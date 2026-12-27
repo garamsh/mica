@@ -12,11 +12,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nix::sys::signal::Signal;
+use tokio::sync::oneshot;
 
 use crate::boot::ENTRYPOINT;
 use crate::error::Error;
 use crate::exec::{Execs, lock};
-use crate::system::{Layers, MERGED_TREES};
+use crate::init::failure_line;
+use crate::system::{Console, Layers, MERGED_TREES};
 use crate::uuid::Uuid;
 use crate::v1alpha1::{
     self as proto, ExecRecord, ExecRequest, ExecStatus, RestartPolicy, RunningService,
@@ -316,6 +318,8 @@ pub(crate) fn refusal(plugin: &Plugin, guest: &Base, releases: &[String]) -> Opt
 /// What a change acts with.
 pub(crate) struct Context {
     pub(crate) layers: Arc<dyn Layers>,
+    /// Where a failure goes that no caller is left to be told.
+    pub(crate) console: Arc<dyn Console>,
     pub(crate) execs: Arc<Execs>,
     /// The run configuration's environment and working directory, which a service starts with.
     pub(crate) env: HashMap<String, String>,
@@ -418,6 +422,15 @@ impl Running {
         }
     }
 
+    /// Whether it is one that never ran, as when its program could not be started, and that
+    /// nothing starts again.
+    fn never_ran(&self, execs: &Execs) -> bool {
+        self.again.is_none()
+            && execs
+                .record(&lock(&self.now))
+                .is_some_and(|record| record.status() == ExecStatus::NotStarted)
+    }
+
     /// End it for good.
     async fn stop(mut self, execs: &Arc<Execs>) {
         if let Some(again) = self.again.take() {
@@ -440,19 +453,27 @@ impl Drop for Running {
 /// Make `wanted` the plugins merged, once it is this call's turn.
 ///
 /// The change runs to its end when the call is dropped part-way, as when its client is gone: else the
-/// services it was stopping and the layers it mounted would be nobody's.
+/// services it was stopping and the layers it mounted would be nobody's. The console then says why it
+/// failed.
 pub(crate) async fn apply(
     applied: &Arc<tokio::sync::Mutex<Applied>>,
     context: Context,
     wanted: Vec<Plugin>,
 ) -> Result<Vec<RunningService>, Error> {
     let mut turn = applied.clone().lock_owned().await;
-    tokio::spawn(async move { turn.apply(&context, wanted).await })
-        .await
-        .map_err(|joined| Error::Io {
-            context: "apply the plugins".into(),
-            source: io::Error::other(joined),
-        })?
+    let (tell, told) = oneshot::channel();
+    tokio::spawn(async move {
+        let result = turn.apply(&context, wanted).await;
+        if let Err(Err(failed)) = tell.send(result) {
+            context
+                .console
+                .line(&failure_line("apply the plugins", failed));
+        }
+    });
+    told.await.map_err(|gone| Error::Io {
+        context: "apply the plugins".into(),
+        source: io::Error::other(gone),
+    })?
 }
 
 /// The plugins merged now, and their services.
@@ -469,14 +490,16 @@ pub(crate) struct Applied {
 
 impl Applied {
     /// Make `wanted` the plugins merged, in its order, the first lowest, and answer the services
-    /// that run for them. A repeat of the list applied changes nothing. A failure leaves the list
-    /// applied before.
+    /// that run for them. A repeat of the list applied starts the services that never ran, and changes
+    /// nothing else. A failure leaves the list applied before, but for one of a service's start,
+    /// which a repeat tries again.
     async fn apply(
         &mut self,
         context: &Context,
         wanted: Vec<Plugin>,
     ) -> Result<Vec<RunningService>, Error> {
         if wanted == self.plugins {
+            self.run_services(context)?;
             return Ok(self.told());
         }
         let same_files = wanted.len() == self.plugins.len()
@@ -548,10 +571,15 @@ impl Applied {
         }
     }
 
-    /// Start each service of the plugins merged that does not run, and list them in the plugins'
-    /// order. Every service is started that can be; the first failure is returned after.
+    /// Start each service of the plugins merged that was not started or never ran, and list them in
+    /// the plugins' order. One that ran and ended is left ended. Every service is started that can be; the first failure is returned after.
     fn run_services(&mut self, context: &Context) -> Result<(), Error> {
-        let mut kept = std::mem::take(&mut self.services);
+        let (never, mut kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.services)
+            .into_iter()
+            .partition(|running| running.never_ran(&context.execs));
+        for running in never {
+            context.execs.forget(&lock(&running.now));
+        }
         let mut failure = None;
         for plugin in &self.plugins {
             for service in &plugin.services {
