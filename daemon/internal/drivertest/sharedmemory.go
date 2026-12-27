@@ -38,7 +38,7 @@ func sharedMemoryScenario(t *testing.T, s Subject) {
 	store := filepath.Join(dir, "store")
 	require.NoError(t, os.Mkdir(store, 0o700))
 	d := s.Driver(t, runs)
-	shared, err := sharedmemory.New(filepath.Join(dir, "shared"), 1<<30, hostcapacity.AvailableMemory)
+	shared, err := sharedmemory.New(filepath.Join(dir, "shared"), dir, 1<<30, hostcapacity.AvailableMemory)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, errors.Join(shared.Release("m1"), shared.Release("m2"))) })
 	me := machine.User{UID: uint32(os.Getuid()), GID: uint32(os.Getgid())}
@@ -97,8 +97,9 @@ func sharedMemoryScenario(t *testing.T, s Subject) {
 	<-first.Exited()
 	require.NoError(t, shared.Release("m1"))
 
+	dir2 := dirOf("m2")
 	require.NoError(t, shared.Make("m2", me, 30<<20))
-	spec2 := machine.BootSpec{Kernel: s.Kernel, Devices: []machine.BlockDevice{image, root2}, Resources: resources, RunDir: runs["m2"], SharedDir: dirOf("m2")}
+	spec2 := machine.BootSpec{Kernel: s.Kernel, Devices: []machine.BlockDevice{image, root2}, Resources: resources, RunDir: runs["m2"], SharedDir: dir2}
 	p2, err := d.DescribeRestore(ctx, "m2", spec2, held)
 	require.NoError(t, err)
 	startLogged(t, s, p2.For(spec2), runs["m2"])

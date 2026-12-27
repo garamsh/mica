@@ -37,6 +37,7 @@ func TestConformance_TheDaemonPassesTheRuntimeAPISuite(t *testing.T) {
 	cfg.HostDirectory = &app.HostDirectoryConfig{Root: root, Virtiofsd: "/usr/libexec/virtiofsd"}
 	layerDir, layers, corrupt := layerDirectory(t)
 	cfg.Layers = &app.LayersConfig{Directory: layerDir}
+	cfg.SharedMemory = &app.SharedMemoryConfig{Directory: "/run/mica/shared", MaxBytes: 1 << 30}
 	platform := image.Platform{OS: "linux", Architecture: runtime.GOARCH}
 	var pull, docker, schema1 image.Reference
 	n := startWith(t, cfg, func(a *app.App) {

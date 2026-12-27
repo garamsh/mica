@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 21, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 22, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -210,6 +210,9 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-202 | Observation: A Driver lists the other VMM versions whose snapshots it restores | None | Nothing: a suite cannot save a VM under another VMM version. `TestE2E_AVMSavedUnderAnEarlierVMMIsRestoredAfterTheUpgrade` of `e2e/` checks it on both Drivers |
 | RA-204 | Guest access: A command may run in a process group of its own | `Exec` (a command with a group ended by a signal, or refused without the feature) | What the group holds after the command ended, the 192 at once, that they take none of the 16 places, and the reading of a start's answer |
 | RA-205 | Images: Get image pull | `PullDockerImage` (nothing for a digest no pull runs for, and an empty digest refused) | How far a running pull is: a suite cannot hold a pull running |
+| RA-206 | Shared memory: Attach and Detach shared memory | `SharedMemory`, or unsupported without the capability | An older Guest Agent or VMM, the node's limit and the host's memory, a program that maps the memory at a detach |
+| RA-207 | Shared memory: Open shared memory | `SharedMemory` (a ticket and an offset; the run and the memory, before and after a detach and an attach; refused for a Created Machine and one with none) | The descriptor, which the tests of the daemon check, and a micad that lost the directory |
+| RA-208 | Shared memory: The memory is new and empty at each start and each restore | `SharedMemory` (the size after a start and a restore) | That it is empty and freed; a restore on a node without the capability |
 
 ## What an implementation supplies
 

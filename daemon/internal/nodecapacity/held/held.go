@@ -14,15 +14,17 @@ type Reader struct {
 	measured nodecapacity.Reader
 	limit    uint32
 	count    func() (uint32, error)
+	reserved uint64
 }
 
 var _ nodecapacity.Reader = (*Reader)(nil)
 
 // New returns a Reader that reports limit as the most Machines the node can
 // hold and what count returns as the Machines it holds, beside what measured
-// reads.
-func New(measured nodecapacity.Reader, limit uint32, count func() (uint32, error)) *Reader {
-	return &Reader{measured: measured, limit: limit, count: count}
+// reads, and reserved bytes less memory than that, which the node keeps for what
+// guests share with the host.
+func New(measured nodecapacity.Reader, limit uint32, count func() (uint32, error), reserved uint64) *Reader {
+	return &Reader{measured: measured, limit: limit, count: count, reserved: reserved}
 }
 
 // Read implements nodecapacity.Reader. A count that cannot be read fails it.
@@ -36,5 +38,6 @@ func (r *Reader) Read() (nodecapacity.Capacity, error) {
 		return nodecapacity.Capacity{}, fmt.Errorf("count the Machines: %w", err)
 	}
 	c.MachineLimit, c.Machines = r.limit, n
+	c.MemoryBytes -= min(r.reserved, c.MemoryBytes)
 	return c, nil
 }

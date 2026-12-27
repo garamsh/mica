@@ -181,7 +181,7 @@ func TestConfinement_TheVMMCannotOpenAHostFileOutsideItsGrant(t *testing.T) {
 // A guest that broke into its VMM can neither cut short the memory the host reads, nor take more of
 // the host's memory through it than it was given.
 func TestConfinement_TheVMMWritesItsSharedMemoryAndCannotChangeItsSize(t *testing.T) {
-	shared, err := sharedmemory.New(filepath.Join(shortDir(t), "shared"), 1<<30, hostcapacity.AvailableMemory)
+	shared, err := sharedmemory.New(filepath.Join(shortDir(t), "shared"), "test", 1<<30, hostcapacity.AvailableMemory)
 	require.NoError(t, err)
 	host, err := shared.Dir("m")
 	require.NoError(t, err)
