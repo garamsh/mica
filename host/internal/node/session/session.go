@@ -119,6 +119,11 @@ func (c *Computer) end(s *Session, reason computerv1alpha1.SessionEndReason) {
 	s.ended = true
 	delete(c.sessions, s)
 	s.cancel()
+	// The media connection has no last message to take, and one that stayed to be flushed would be
+	// counted by no bound.
+	if s.media != nil && s.media.drop != nil {
+		go s.media.drop()
+	}
 }
 
 func (s *Session) expire() {

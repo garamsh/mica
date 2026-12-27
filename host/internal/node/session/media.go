@@ -42,8 +42,9 @@ type Media struct {
 // OpenMedia makes the session's media connection, in place of one it had (CC-6).
 func (s *Session) OpenMedia() (*Media, error) { return s.openMedia(nil) }
 
-// openMedia is OpenMedia for a binding, whose drop closes the connection. A replaced one is dropped
-// at once, so that a client that does not read keeps no second connection of a session open.
+// openMedia is OpenMedia for a binding, whose drop closes the connection. One that is replaced, or
+// whose session ends, is dropped at once, so that a client that does not read keeps no connection
+// open beside the one of each session.
 func (s *Session) openMedia(drop func()) (*Media, error) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
