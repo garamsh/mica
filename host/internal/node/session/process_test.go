@@ -345,7 +345,7 @@ func TestSessionHaltEndsItsProcesses(t *testing.T) {
 		s, other := runs(t, c, anAgent), runs(t, c, Principal{Name: "other"})
 		f := commandsOf(c)
 		s.start("obeys")
-		s.start("stubborn")
+		stubborn := s.start("stubborn").GetProcess()
 		other.start("others")
 		f.set(func() { f.order[1].ignores = true })
 
@@ -355,6 +355,7 @@ func TestSessionHaltEndsItsProcesses(t *testing.T) {
 		assert.Equal(t, []int32{sigTerm}, f.signals(0))
 		assert.Equal(t, []int32{sigTerm}, f.signals(1))
 		assert.Empty(t, f.signals(2))
+		s.refused(reasonHalted, signal(s.l, stubborn, sigKill))
 		s.next(ended)
 		e := s.next(ended)
 		assert.Equal(t, int32(sigKill), e.GetProcessEnded().GetEnd().GetSignal())
