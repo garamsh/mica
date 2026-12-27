@@ -399,3 +399,23 @@ func TestPodForm_ASharedProcessNamespaceIsBootedAfterARestartAndARestore(t *test
 	require.NoError(t, svc.Start(ctx, "q"))
 	assert.True(t, shares("q", 1), "at the restored Machine's first boot of its own")
 }
+
+// The process of a container that exited may have left others in its cgroup, so
+// a SIGKILL reaches the guest and the record of the exit stands.
+func TestContainers_ASIGKILLOfAnExitedContainerReachesTheGuest(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	spec := podSpec()
+	spec.Pod.Volumes = spec.Pod.Volumes[:1]
+	e.podRunning(t, "p", spec)
+	const name = "web"
+	e.createContainer(t, "p", name)
+	require.NoError(t, e.svc.StartContainer(ctx, "p", name))
+	require.NoError(t, e.svc.StopContainer(ctx, "p", name, 15, 0))
+	calls := e.guest.Calls("stop-container")
+
+	require.NoError(t, e.svc.StopContainer(ctx, "p", name, 15, 0))
+	assert.Equal(t, calls, e.guest.Calls("stop-container"), "a signal that is not SIGKILL reaches no exited container")
+	require.NoError(t, e.svc.StopContainer(ctx, "p", name, 9, 0))
+	assert.Equal(t, calls+1, e.guest.Calls("stop-container"))
+}

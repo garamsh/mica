@@ -1283,16 +1283,23 @@ func (s *Shim) kill(c *container, execID string, p *process, signal uint32) func
 		s.stop(c.ID, "", p, signalExitOffset+signal)
 		return nil
 	}
-	// The stop runs beside the call: a graceful one takes as long as the
-	// guest needs, and Wait answers once it ends.
 	if c.Kind == kindContainer {
-		grace := StopGrace
-		if signal == sigKill {
-			grace = 0
-		}
-		s.wg.Go(func() { s.stopContainer(c.ID, sandbox.MachineID, c.Name, signal, grace) })
+		// The grace is the kubelet's to keep (ADR 0245). A signal other than
+		// SIGKILL is only delivered: a Stop container holds the Machine until
+		// the process ends, and the Pod's other containers would get theirs
+		// after it.
+		runtime := s.runtimes[c.Handler]
+		s.wg.Go(func() {
+			if signal != sigKill {
+				s.signalEntrypoint(runtime, sandbox.MachineID, c.Name, signal)
+				return
+			}
+			s.stopContainer(c.ID, sandbox.MachineID, c.Name)
+		})
 		return nil
 	}
+	// The stop runs beside the call: a graceful one takes as long as the
+	// guest needs, and Wait answers once it ends.
 	runtime, machineID, claims := s.runtimes[c.Handler], c.MachineID, len(c.Claims) > 0
 	s.wg.Go(func() {
 		_, err := runtime.StopMachine(s.ctx, &v1alpha2.StopMachineRequest{MachineId: machineID, GracePeriod: s.stopGraceOf(s.ctx, runtime, machineID, signal, claims)})
@@ -1323,9 +1330,22 @@ func (s *Shim) endContainersOf(sandboxID string, exitStatus uint32) {
 	}
 }
 
-// stopContainer signals a container's process in its Machine, waits for it to
-// end, and records the end of every container the Machine then reports ended.
-func (s *Shim) stopContainer(id, machineID, name string, signal uint32, grace time.Duration) {
+// signalEntrypoint sends signal to a container's process. One that has ended
+// takes none. It runs on the shim's context: a signal the kubelet asked for is
+// sent though the kubelet's call has ended, as after a suspend's snapshot.
+func (s *Shim) signalEntrypoint(runtime v1alpha2.RuntimeServiceClient, machineID, name string, signal uint32) {
+	_, err := runtime.SignalExec(s.ctx, &v1alpha2.SignalExecRequest{MachineId: machineID, Container: name, ExecId: entrypointExec, Signal: int32(cmp.Or(signal, sigTerm))})
+	switch v1alpha2.KindOf(err) {
+	case v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED:
+		return
+	}
+	if err != nil {
+		s.log.Warn("signal container", "machine", machineID, "container", name, "signal", signal, "error", err)
+	}
+}
+
+// stopContainer kills every process of a container in its Machine and records the end of every container the Machine then reports ended.
+func (s *Shim) stopContainer(id, machineID, name string) {
 	s.mu.Lock()
 	c, ok := s.recs.Containers[id]
 	if !ok {
@@ -1334,9 +1354,9 @@ func (s *Shim) stopContainer(id, machineID, name string, signal uint32, grace ti
 	}
 	runtime, sandboxID := s.runtimes[c.Handler], c.SandboxID
 	s.mu.Unlock()
-	resp, err := runtime.StopContainer(s.ctx, &v1alpha2.StopContainerRequest{MachineId: machineID, Name: name, Signal: int32(signal), GracePeriod: durationpb.New(grace)})
+	resp, err := runtime.StopContainer(s.ctx, &v1alpha2.StopContainerRequest{MachineId: machineID, Name: name, Signal: sigKill, GracePeriod: durationpb.New(0)})
 	if err != nil {
-		s.log.Warn("stop container", "machine", machineID, "container", name, "signal", signal, "error", err)
+		s.log.Warn("stop container", "machine", machineID, "container", name, "error", err)
 		return
 	}
 	s.settle(sandboxID, machineID, resp.GetMachine())

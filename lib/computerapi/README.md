@@ -9,6 +9,8 @@ MICA's Computer contract and Driver contract, version `v1alpha1`, for modules th
 - `wire/` carries the messages of a session over a WebSocket or a Unix socket, for a client and for a computer.
 - `computer/v1alpha1/computertest/` is the conformance suite of the Computer contract: `Run` checks a computer against all of it, and `RunBase` one that serves only the base calls. It reaches the computer as a client does and runs `sh`, `echo`, `cat`, `seq` and `sleep` in it. `Config` says what else the computer under test has to have. Each scenario names the requirements it covers, and a test holds the list of them equal to the tags of the document.
 - `computer/v1alpha1/computerfake/` is an in-memory computer that passes the suite, for a client's tests: `New` answers an `http.Handler` to serve at any path, over TLS or on a Unix socket, which has to take HTTP/2 without TLS for the terminal. It knows the commands of the suite and no other, and its screen shows a text field and a button.
+- `driver/v1alpha1/drivertest/` is the conformance suite of the Driver contract: `Run` is the host of one driver, which it reaches over the connections `Config` dials, so it runs against a driver in a guest too.
+- `driver/v1alpha1/driverfake/` is an in-memory driver of one device, any of the six, that passes the suite, for a host's tests.
 - `tooling/protogen/` at the repository root pins the generator. Run `make generate` from the repository root after editing a `.proto` file, and commit the output.
 
 An alpha may change in any release. A module that requires this one pins its exact release, whose tag is `lib/computerapi/<release>`, pushed with the release's own.

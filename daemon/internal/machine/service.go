@@ -269,6 +269,9 @@ type machineLock struct {
 }
 
 type service struct {
+	// stopWaits holds, under mu, what ends the waits of a Machine's graceful
+	// stops.
+	stopWaits map[MachineID]chan struct{}
 	// layers is nil where the node has no layer directory (ADR 0180).
 	layers Layers
 	// sharedMemory is nil where the node shares no memory with guests.

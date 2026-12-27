@@ -746,6 +746,14 @@ func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) boo
 
 // stop ends a Machine's VMM, asking the guest first only when graceful.
 func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, graceful bool) error {
+	// A Stop with a grace holds the Machine for as long as it waits for the
+	// guest, so one with none ends that wait before it takes its turn (ADR 0245).
+	var cut <-chan struct{}
+	if grace <= 0 {
+		s.endStopWaits(id)
+	} else {
+		cut = s.stopWait(id)
+	}
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, grace)
 	defer cancel()
@@ -769,7 +777,16 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 	// A guest cannot be trusted to stop, so its answer to the request does not
 	// decide the outcome: the VMM is ended either way.
 	if graceful {
-		s.askGuest(ctx, id, grace, m.State == StatePaused || m.OS != nil)
+		asking, done := context.WithCancel(ctx)
+		defer done()
+		go func() {
+			select {
+			case <-cut:
+				done()
+			case <-asking.Done():
+			}
+		}()
+		s.askGuest(asking, id, grace, m.State == StatePaused || m.OS != nil)
 	}
 	if err := s.supervisor.Terminate(ctx, id); err != nil {
 		if errors.Is(err, ErrNotAttempted) {
@@ -785,6 +802,30 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 	}
 
 	return s.stopped(ctx, id, rec)
+}
+
+// stopWait answers the channel that is closed when the graceful stops of id
+// are to wait no longer.
+func (s *service) stopWait(id MachineID) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopWaits == nil {
+		s.stopWaits = map[MachineID]chan struct{}{}
+	}
+	if s.stopWaits[id] == nil {
+		s.stopWaits[id] = make(chan struct{})
+	}
+	return s.stopWaits[id]
+}
+
+// endStopWaits closes what stopWait answered for id.
+func (s *service) endStopWaits(id MachineID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wait := s.stopWaits[id]; wait != nil {
+		close(wait)
+		delete(s.stopWaits, id)
+	}
 }
 
 // stopped records the Machine, whose VMM has ended, as Stopped once its tap has
