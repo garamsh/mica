@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/garamsh/mica/daemon/internal/api/handover"
+	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -29,12 +30,18 @@ func (s *Server) ConnectGuestPort(ctx context.Context, req *v1alpha2.ConnectGues
 	if err != nil {
 		return nil, status(err)
 	}
+	ticket, err := s.offer(id, f)
+	if err != nil {
+		return nil, err
+	}
+	return &v1alpha2.ConnectGuestPortResponse{Ticket: ticket, Run: run}, nil
+}
+
+// offer leaves f, which it takes, for the client that brings the ticket.
+func (s *Server) offer(id machine.MachineID, f *os.File) ([]byte, error) {
 	ticket, err := s.desk.Offer(string(id), f)
 	if errors.Is(err, handover.ErrTooMany) {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, err.Error())
 	}
-	if err != nil {
-		return nil, status(err)
-	}
-	return &v1alpha2.ConnectGuestPortResponse{Ticket: ticket, Run: run}, nil
+	return ticket, status(err)
 }

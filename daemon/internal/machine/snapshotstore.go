@@ -105,6 +105,10 @@ type Snapshot struct {
 	// listed them, which a restore attaches again (ADR 0184). A snapshot made
 	// before they were recorded has none.
 	Layers []Layer
+	// SharedMemoryBytes is the size of the memory the guest shared with the host,
+	// zero for none. The VMM's saved state has the device and not its bytes, so a
+	// restore gives it new memory of this size and of no other.
+	SharedMemoryBytes uint64
 	// Images are the images a Pod-form Machine had attached, with the
 	// filesystem UUIDs its guest holds them by, and Containers its containers
 	// as they stood; a restore attaches the same images and holds the same

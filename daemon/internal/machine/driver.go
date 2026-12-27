@@ -47,6 +47,9 @@ const (
 	// CapabilityHostDirectory gives a Machine one directory of the host through
 	// virtio-fs (ADR 0110).
 	CapabilityHostDirectory Capability = "host-directory"
+	// CapabilitySharedMemory is the node's more than the Driver's, which all have
+	// it: a node whose configuration has a shared_memory section reports it.
+	CapabilitySharedMemory Capability = "shared-memory"
 	// CapabilityNestedVirtualization gives a Machine's guest nested
 	// virtualization when a start asks for it (ADR 0180 item 7).
 	CapabilityNestedVirtualization Capability = "nested-virtualization"
@@ -73,6 +76,9 @@ type DriverInfo struct {
 	// by chunk from the store, which DescribeRestore is then given as their
 	// StateIndex (ADR 0177).
 	IndexedState []string
+	// SharedMemoryFrom is the lowest version of the Driver's VMM that a Machine
+	// is given shared memory in; empty for any.
+	SharedMemoryFrom string
 	// GuestAgentDigest is the hex SHA-256 of the Guest Agent initrd the Driver
 	// boots every Machine with, which a client keys a template snapshot by
 	// (ADR 0184); empty for a Driver that pins none.
@@ -255,6 +261,10 @@ const (
 
 // SharedMemoryFile is the name of a Machine's shared memory in its SharedDir.
 const SharedMemoryFile = "memory"
+
+// SharedMemoryOffset is where the shared bytes begin in the file. The guest's
+// kernel keeps its own header of the device before it.
+const SharedMemoryOffset = 2 << 20
 
 // InDisk is the path of the block device at a position of BootSpec.Devices.
 // For a Machine the positions are its image (0), its root disk (1) and its
