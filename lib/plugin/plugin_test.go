@@ -99,3 +99,42 @@ func TestNameServices(t *testing.T) {
 		{Name: "service-3", Argv: []string{"/opt/a+b"}},
 	}, plugin.NameServices([]string{"/usr/bin/Xvfb :1", " ", "/opt/Xvfb", "/opt/a+b"}))
 }
+
+func TestConfig_GuestServices(t *testing.T) {
+	var c plugin.Config
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"services": ["/usr/bin/plain", "/usr/bin/named -x", "/usr/bin/pointerd", "/usr/bin/keyd", "/usr/bin/newer"],
+		"drivers": [{"kind": "pointer/v1alpha1", "service": "pointerd"}, {"kind": "keyboard/v1alpha1", "service": "keyd"}],
+		"restart": {"named": "always", "keyd": "on-failure", "newer": "unless-stopped"}
+	}`), &c))
+	services, unknown := c.GuestServices()
+	policies := map[string]plugin.RestartPolicy{}
+	for _, s := range services {
+		policies[s.Name] = s.Restart
+	}
+	assert.Equal(t, map[string]plugin.RestartPolicy{
+		"plain": plugin.RestartNo, "named": plugin.RestartAlways,
+		"pointerd": plugin.RestartAlways, "keyd": plugin.RestartOnFailure, "newer": plugin.RestartNo,
+	}, policies)
+	assert.Equal(t, []string{"/usr/bin/named", "-x"}, services[1].Argv)
+	assert.Equal(t, []string{`service newer is not started again when it ends: the restart policy "unless-stopped" is not known`}, unknown)
+}
+
+// The schema takes the policies that are known.
+func TestRestartPolicy_Known(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Restart struct {
+				AdditionalProperties struct {
+					Enum []plugin.RestartPolicy `json:"enum"`
+				} `json:"additionalProperties"`
+			} `json:"restart"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(plugin.Schema, &s))
+	assert.Equal(t, []plugin.RestartPolicy{plugin.RestartNo, plugin.RestartOnFailure, plugin.RestartAlways}, s.Properties.Restart.AdditionalProperties.Enum)
+	for _, p := range s.Properties.Restart.AdditionalProperties.Enum {
+		assert.True(t, p.Known(), p)
+	}
+	assert.False(t, plugin.RestartPolicy("").Known())
+}

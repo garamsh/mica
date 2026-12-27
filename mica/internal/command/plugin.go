@@ -36,7 +36,9 @@ naming the paths, a Feature that writes or removes anything else outside tempora
 logs and package databases, and one that sets an entrypoint, a lifecycle command or a container
 setting. The devices a Feature has drivers of are customizations.mica.drivers in its
 devcontainer-feature.json, each naming one of --service by its program's base name; those of a
-Feature it dependsOn are not taken. The builder VM reaches the internet and is deleted at the end. The base needs GNU
+Feature it dependsOn are not taken. Beside them, customizations.mica.restart gives a service, by the
+same name, what is done when it ends: no, on-failure or always. Without it a driver's is always and
+any other's no. The builder VM reaches the internet and is deleted at the end. The base needs GNU
 find, tar and coreutils; the EROFS is made here with --mkfs-erofs, the converter's pinned
 mkfs.erofs where make built it.`
 
