@@ -2,6 +2,7 @@ package driverfake
 
 import (
 	"net"
+	"slices"
 	"time"
 
 	"github.com/garamsh/mica/lib/computerapi"
@@ -57,7 +58,7 @@ func (p *pair) complete() bool { return p.actions != nil && p.stop != nil }
 func (d *Driver) join(conn *wire.Conn, m *driverv1alpha1.Preamble) *pair {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if m.GetPair() == 0 || d.closed || d.ended[m.GetPair()] {
+	if m.GetPair() == 0 || d.closed || slices.Contains(d.ended, m.GetPair()) {
 		return nil
 	}
 	p := d.pair
@@ -97,7 +98,10 @@ func (d *Driver) drop(p *pair) {
 	if p == nil || d.pair != p {
 		return
 	}
-	d.ended[p.id] = true
+	if !d.faults[faultForgetsOldPairs] {
+		d.ended = append(d.ended, p.id)
+		d.ended = d.ended[max(0, len(d.ended)-keptPairs):]
+	}
 	for _, conn := range []*wire.Conn{p.actions, p.stop} {
 		if conn != nil {
 			_ = conn.Close()

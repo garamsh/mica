@@ -39,7 +39,9 @@ const (
 	partnerWait = 5 * time.Second
 	// maxTreeBytes and treeMemory are the most a tree has and how long its nodes can be named.
 	maxTreeBytes = 1_000_000
-	treeMemory   = time.Minute
+	treeMemory   = 2 * time.Minute
+	// keptPairs is how many pairs that ended a driver keeps the numbers of.
+	keptPairs = 8
 )
 
 // Kinds are the devices the fake can be the driver of.
@@ -70,7 +72,7 @@ type Driver struct {
 
 	// pair is the connections of the host the driver has now, and ended the numbers of those before.
 	pair  *pair
-	ended map[uint64]bool
+	ended []uint64
 	open  bool
 	epoch uint64
 	// deaf says that the device went neutral by itself, and takes no action until a stop.
@@ -110,7 +112,7 @@ func New(opts Options) *Driver {
 	}
 	d := &Driver{
 		kind: opts.Kind, silence: opts.MaxSilence, made: time.Now(), stopping: make(chan struct{}),
-		conns: map[*wire.Conn]struct{}{}, ended: map[uint64]bool{}, faults: map[fault]bool{},
+		conns: map[*wire.Conn]struct{}{}, faults: map[fault]bool{},
 	}
 	d.changed = sync.NewCond(&d.mu)
 	d.screen.resize(320, 200)

@@ -97,6 +97,7 @@ func serve(t *testing.T, onSocket bool, s computertest.Scenario, broken ...compu
 		PolicyDown:  func() func() { p.set(true, ""); return func() { p.set(false, "") } },
 		Expire:      func() func() { c.SetExpired("agent", true); return func() { c.SetExpired("agent", false) } },
 		EndDevice:   c.EndDevice,
+		StallDevice: c.StallDevice,
 		ClickAt:     &pointerv1alpha1.Position{X: 20, Y: 40},
 		KnowsCauses: true,
 	}
@@ -189,6 +190,10 @@ var scenariosThatFail = map[string]string{
 	"nothing is bounded":                       "SessionLimit LeaseLimit ProcessLimit PoolLimit ClientThatDoesNotRead",
 	"a browser's page is let in":               "Origin",
 	"new media begins anywhere":                "MediaAgain",
+	"no room is kept for a person":             "RoomForAPerson PoolLimit",
+	"the end of any lease lets go":             "LeaseOfTheOtherRole",
+	"a silent device's action is cancelled":    "HaltOfASilentDevice",
+	"a session is ended untold":                "SessionNotRenewed",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {

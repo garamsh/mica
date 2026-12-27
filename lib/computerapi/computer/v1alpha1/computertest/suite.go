@@ -53,6 +53,9 @@ type Config struct {
 	Expire func() (restore func())
 	// EndDevice ends the program of a device, as a crash does.
 	EndDevice func(capability string)
+	// StallDevice makes the program of a device answer nothing, as one that is stopped, until the
+	// computer starts it again.
+	StallDevice func(capability string)
 	// ClickAt is where a click changes the picture at that pixel each time; typing has to change
 	// the picture too.
 	ClickAt *pointerv1alpha1.Position

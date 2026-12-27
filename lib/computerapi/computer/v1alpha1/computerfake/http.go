@@ -135,12 +135,56 @@ func (c *Computer) refuseUpgrade(w http.ResponseWriter, r *http.Request) bool {
 	return !allowed
 }
 
+// namedRole answers the role the upgrade names, 0 when it names none, or refuses the upgrade.
+func (c *Computer) namedRole(w http.ResponseWriter, r *http.Request, caller Caller) (computerv1alpha1.Role, bool) {
+	var role computerv1alpha1.Role
+	switch name := r.URL.Query().Get(computerapi.QueryRole); name {
+	case "":
+		return 0, true
+	case computerapi.RolePerson:
+		role = person
+	case computerapi.RoleAgent:
+		role = agent
+	default:
+		refuseHTTP(w, http.StatusBadRequest, "invalid-request", "no such role")
+		return 0, false
+	}
+	switch c.ask(Ask{Caller: caller, Action: computerapi.ActionRoleAssume, Role: role}) {
+	case Refuse:
+		refuseHTTP(w, http.StatusForbidden, "forbidden", "")
+		return 0, false
+	case Unavailable:
+		refuseHTTP(w, http.StatusServiceUnavailable, "authorization-unavailable", "")
+		return 0, false
+	}
+	return role, true
+}
+
+// sessionFits answers whether caller may have one more session. One that named the role person has
+// one more than the bounds.
+func (c *Computer) sessionFits(caller Caller, named computerv1alpha1.Role) bool {
+	mine := 0
+	for _, s := range c.sessions {
+		if s.caller.same(caller) {
+			mine++
+		}
+	}
+	if named == person && !c.faults[faultKeepsNoRoomForAPerson] {
+		return mine <= maxSessions
+	}
+	return mine < maxSessions && len(c.sessions) < maxAllSessions
+}
+
 func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller Caller) {
 	if c.refuseUpgrade(w, r) {
 		return
 	}
+	named, ok := c.namedRole(w, r, caller)
+	if !ok {
+		return
+	}
 	c.mu.Lock()
-	full := len(c.sessions) >= maxSessions && !c.faults[faultBoundsNothing]
+	full := !c.sessionFits(caller, named) && !c.faults[faultBoundsNothing]
 	c.mu.Unlock()
 	if full {
 		refuseHTTP(w, http.StatusTooManyRequests, computerapi.ProblemLimit, "too many sessions")
@@ -152,10 +196,10 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 	}
 	defer conn.Close()
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	s := c.openSession(conn, caller, requestURL(r), token)
+	s := c.openSession(conn, caller, requestURL(r), token, named)
 	defer func() {
 		c.mu.Lock()
-		c.endSession(s)
+		c.endSession(s, 0)
 		c.mu.Unlock()
 	}()
 	go s.sendControl()

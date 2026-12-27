@@ -97,7 +97,7 @@ func (c *Computer) newWatch(s *session, l *lease, r *computerv1alpha1.Acquire) (
 		w.format = offered
 		if offered == monitorv1alpha1.Format_FORMAT_XRGB8888 {
 			readers := int(max(r.GetMonitor().GetReaders(), 1))
-			if !c.poolFits(readers, nil) {
+			if !c.poolFits(s, readers, nil) {
 				return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too much memory for pools"
 			}
 			p, err := c.newPool(readers)
@@ -122,17 +122,25 @@ func (c *Computer) newWatch(s *session, l *lease, r *computerv1alpha1.Acquire) (
 	return w, 0, ""
 }
 
-// poolFits answers whether one more pool is within what the computer allows, in place of instead.
-func (c *Computer) poolFits(readers int, instead *pool) bool {
-	slots := readers + 2
-	for _, s := range c.sessions {
-		for _, l := range s.leases {
-			if l.watch != nil && l.watch.pool != nil && l.watch.pool != instead {
-				slots += l.watch.pool.slots
+// poolFits answers whether s may have one more pool, in place of instead. A session that named the
+// role person at its upgrade may have one of one reader beyond the bounds.
+func (c *Computer) poolFits(s *session, readers int, instead *pool) bool {
+	mine, all := readers+2, readers+2
+	for _, other := range c.sessions {
+		for _, l := range other.leases {
+			if l.watch == nil || l.watch.pool == nil || l.watch.pool == instead {
+				continue
+			}
+			all += l.watch.pool.slots
+			if other.caller.same(s.caller) {
+				mine += l.watch.pool.slots
 			}
 		}
 	}
-	return slots <= maxPoolSlots || c.faults[faultBoundsNothing]
+	if s.named == person && readers == 1 && !c.faults[faultKeepsNoRoomForAPerson] {
+		return mine <= maxPoolSlots+readers+2
+	}
+	return (mine <= maxPoolSlots && all <= maxAllPoolSlots) || c.faults[faultBoundsNothing]
 }
 
 func (c *Computer) setReaders(s *session, id uint64, r *computerv1alpha1.SetReaders) {
@@ -144,7 +152,7 @@ func (c *Computer) setReaders(s *session, id uint64, r *computerv1alpha1.SetRead
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the lease has no pool")
 	case r.GetReaders() > maxReaders:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "too many readers")
-	case !c.poolFits(int(max(r.GetReaders(), 1)), l.watch.pool):
+	case !c.poolFits(s, int(max(r.GetReaders(), 1)), l.watch.pool):
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too much memory for pools")
 	default:
 		if !c.faults[faultKeepsPoolForNewReaders] {

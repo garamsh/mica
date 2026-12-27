@@ -51,10 +51,14 @@ var faultNames = map[string]Fault{
 	"nothing is bounded":                       faultBoundsNothing,
 	"a browser's page is let in":               faultLetsPagesIn,
 	"new media begins anywhere":                faultNewMediaBeginsAnywhere,
+	"no room is kept for a person":             faultKeepsNoRoomForAPerson,
+	"the end of any lease lets go":             faultAnyLeaseEndLetsGo,
+	"a silent device's action is cancelled":    faultSilentStopIsCancelled,
+	"a session is ended untold":                faultEndsASessionUntold,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultNewMediaBeginsAnywhere; f++ {
+	for f := faultLeaseNeverEnds; f <= faultEndsASessionUntold; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

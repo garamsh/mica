@@ -440,6 +440,7 @@ message ControlEvent {
     mica.keyboard.v1alpha1.State keyboard = 9;
     ProcessEnded process_ended = 10;
     EpochRaised epoch_raised = 11;
+    SessionEnded session_ended = 12;
   }
 }
 
@@ -447,6 +448,23 @@ message ControlEvent {
 // its epoch. It is on the stream "computer".
 message EpochRaised {
   uint64 epoch = 1;
+}
+
+// SessionEnded is the last message of a session the computer ends, on the stream "computer". A client
+// that lost its connection, or does not read it, does not get one.
+message SessionEnded {
+  SessionEndReason reason = 1;
+}
+
+// SessionEndReason is why the computer ended a session.
+enum SessionEndReason {
+  SESSION_END_REASON_UNSPECIFIED = 0;
+  // It was not renewed within Welcome.session_ttl.
+  SESSION_END_REASON_NOT_RENEWED = 1;
+  // The policy refused sandbox.describe, or the role the upgrade named.
+  SESSION_END_REASON_FORBIDDEN = 2;
+  // The computer is being removed, or the program that serves it stops.
+  SESSION_END_REASON_COMPUTER_GONE = 3;
 }
 
 // Holders is who controls a device now, on the stream "computer".

@@ -51,13 +51,18 @@ const (
 	maxAhead        = soundRate
 	tickEvery       = 5 * time.Millisecond
 	restartDelay    = 200 * time.Millisecond
-	maxSessions     = 16
-	maxLeases       = 32
-	maxProcesses    = 64
-	maxKeyBytes     = 128
-	maxUnread       = 4 << 20
-	// maxPoolSlots is the most slots the pools of all sessions have.
-	maxPoolSlots = 32
+	// maxSessions is how many a caller may have, and maxAllSessions how many all callers.
+	maxSessions    = 16
+	maxAllSessions = 32
+	maxLeases      = 32
+	maxProcesses   = 64
+	maxKeyBytes    = 128
+	maxUnread      = 4 << 20
+	// maxPoolSlots is the most slots the pools of a caller have, and maxAllPoolSlots those of all.
+	maxPoolSlots    = 32
+	maxAllPoolSlots = 64
+	// stopWait is how long a device may take to answer a stop.
+	stopWait = time.Second
 )
 
 // Caller is who a credential speaks for.
@@ -180,7 +185,7 @@ func (c *Computer) Close() {
 	c.closed = true
 	close(c.stop)
 	for _, s := range slices.Collect(maps.Values(c.sessions)) {
-		c.endSession(s)
+		c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE)
 	}
 	for call := range c.calls {
 		call.prog.signal(sigKill)
@@ -193,10 +198,22 @@ func (c *Computer) Close() {
 func (c *Computer) EndDevice(capability string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d := c.devices[capability]
-	if d == nil {
-		return
+	if d := c.devices[capability]; d != nil {
+		c.endDevice(d)
 	}
+}
+
+// StallDevice makes the program of a device answer nothing any more, until it is started again.
+func (c *Computer) StallDevice(capability string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if d := c.devices[capability]; d != nil {
+		d.stalled = true
+	}
+}
+
+func (c *Computer) endDevice(d *device) {
+	d.stalled, d.unanswered = false, time.Time{}
 	c.endActions(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	c.desk.letGo(d.name)
 	d.restarts = time.Now().Add(restartDelay)
@@ -256,7 +273,7 @@ func (c *Computer) run() {
 func (c *Computer) tick(now time.Time) {
 	for _, s := range slices.Collect(maps.Values(c.sessions)) {
 		if now.After(s.until) && !c.faults[faultSessionNeedsNoRenewal] {
-			c.endSession(s)
+			c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED)
 			continue
 		}
 		for _, l := range slices.Collect(maps.Values(s.leases)) {
@@ -269,6 +286,9 @@ func (c *Computer) tick(now time.Time) {
 	for _, d := range c.devices {
 		if !d.restarts.IsZero() && now.After(d.restarts) {
 			c.startAgain(d)
+		}
+		if !d.unanswered.IsZero() && now.Sub(d.unanswered) > stopWait {
+			c.endDevice(d)
 		}
 		c.pump(d, now)
 	}

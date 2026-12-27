@@ -96,6 +96,7 @@ func TestABrokenFakeFailsTheSuite(t *testing.T) {
 		driverfake.NamesNoAnswer:        {monitor, "SendWhole"},
 		driverfake.ForgetsTrees:         {elements, "SetValue"},
 		driverfake.CutsNoTree:           {elements, "Tree"},
+		driverfake.ForgetsOldPairs:      {keyboard, "OldPairEnds"},
 	}
 	require.Len(t, broken, int(driverfake.LastFault), "every fault has a scenario")
 	for fault, found := range broken {

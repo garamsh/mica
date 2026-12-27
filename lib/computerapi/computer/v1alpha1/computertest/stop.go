@@ -35,6 +35,7 @@ func stopScenarios() []Scenario {
 		{Name: "ComputerHaltOfDetachedProcesses", Part: PartSession, Covers: []string{"CC-27"}, Needs: needsProcess, run: checkDetachedHalt},
 		{Name: "ComputerHaltOfBaseCalls", Part: PartSession, Covers: []string{"CC-27", "CC-29"}, run: checkBaseHalt},
 		{Name: "HaltWithAFullQueue", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkHaltNotBlocked},
+		{Name: "HaltOfASilentDevice", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkSilentHalt},
 		{Name: "SleepAndWake", Part: PartSession, Covers: []string{"CC-40", "CC-41"}, Needs: needsPointer, run: checkSessionSleep},
 	}
 }
@@ -250,6 +251,17 @@ func checkHaltNotBlocked(s *suite) {
 	}
 }
 
+func checkSilentHalt(s *suite) {
+	s.need(s.StallDevice != nil, "StallDevice")
+	c := s.speaks()
+	a, from, sent := c.begun(), c.mark(), time.Now()
+	s.StallDevice(computerapi.CapabilityMicrophone)
+	c.halt(ofSession, 0)
+	assert.Less(s, time.Since(sent), time.Second, "a halt waits for no device")
+	c.ended(a.GetKey(), computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
+	assert.False(s, c.neutral(computerapi.CapabilityMicrophone, from).GetConfirmed())
+}
+
 func checkSessionSleep(s *suite) {
 	c := s.looks(s.Agent, agent)
 	first := c.frame(0, 0)
@@ -272,7 +284,12 @@ func checkSessionSleep(s *suite) {
 	})).GetState()
 	assert.Greater(s, awake.GetGeneration(), first.GetHeader().GetGeneration(), "a wake raises the generation")
 	c.neutral(computerapi.CapabilityPointer, from)
-	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(c.click(first.GetObservation())))
+	reason := computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN
+	s.eventually("the pointer's driver to be connected again", func() bool {
+		reason = c.ask(acting(c.click(first.GetObservation()))).GetRefusal().GetReason()
+		return reason != computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN
+	})
+	assert.Equal(s, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE.String(), reason.String())
 	fresh := c.frame(first.GetObservation(), awake.GetGeneration())
 	assert.True(s, fresh.GetFrame().GetWhole())
 	if old := first.GetFrame().GetSlot(); old != nil {

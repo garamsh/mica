@@ -11,7 +11,7 @@ func (d *Driver) Break(f Fault) {
 }
 
 // LastFault is the last there is, so a test can see that it names them all.
-const LastFault = faultCutsNoTree
+const LastFault = faultForgetsOldPairs
 
 // The faults, for the test beside this file.
 const (
@@ -35,4 +35,5 @@ const (
 	NamesNoAnswer        = faultNamesNoAnswer
 	ForgetsTrees         = faultForgetsTrees
 	CutsNoTree           = faultCutsNoTree
+	ForgetsOldPairs      = faultForgetsOldPairs
 )

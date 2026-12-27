@@ -31,6 +31,8 @@ type session struct {
 	until  time.Time
 	// role is the one role of the session, once a request named it.
 	role computerv1alpha1.Role
+	// named is the role the upgrade named, if it did.
+	named computerv1alpha1.Role
 
 	conn   *wire.Conn
 	ended  bool
@@ -91,11 +93,11 @@ func refusal(reason computerv1alpha1.RefusalReason, detail string) *computerv1al
 	return &computerv1alpha1.Refusal{Reason: reason, Detail: detail}
 }
 
-func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer string) *session {
+func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer string, named computerv1alpha1.Role) *session {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := &session{
-		c: c, id: rand.Text(), token: rand.Text(), caller: caller, url: url, bearer: bearer, nonce: rand.Text(), conn: conn, epoch: 1, until: time.Now().Add(c.opts.SessionTTL),
+		c: c, id: rand.Text(), token: rand.Text(), caller: caller, url: url, bearer: bearer, nonce: rand.Text(), conn: conn, epoch: 1, role: named, named: named, until: time.Now().Add(c.opts.SessionTTL),
 		sequences: map[string]uint64{}, leases: map[string]*lease{}, acts: map[string]*action{},
 		mediaSeq: map[string]uint64{}, readers: map[string]*reader{}, procs: map[string]*process{},
 	}
@@ -104,13 +106,14 @@ func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer strin
 		Session: s.id, MediaToken: s.token, Epoch: s.epoch, State: c.state(), NowNs: c.nowNS(), Nonce: s.nonce, SessionTtl: durationpb.New(c.opts.SessionTTL),
 	}}}, "")
 	if c.closed {
-		c.endSession(s)
+		c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE)
 	}
 	return s
 }
 
 // endSession ends the session's leases with its connections.
-func (c *Computer) endSession(s *session) {
+// endSession ends a session, and tells its client why where the computer had a reason of its own.
+func (c *Computer) endSession(s *session, reason computerv1alpha1.SessionEndReason) {
 	if s.ended {
 		return
 	}
@@ -123,7 +126,14 @@ func (c *Computer) endSession(s *session) {
 	}
 	s.mediaOut = nil
 	delete(c.sessions, s.id)
-	_ = s.conn.Close()
+	s.outbox = nil
+	if reason == 0 || c.faults[faultEndsASessionUntold] {
+		_ = s.conn.Close()
+	} else {
+		s.event("computer", &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_SessionEnded{SessionEnded: &computerv1alpha1.SessionEnded{Reason: reason}}}, "")
+		// sendControl closes it once that was sent, and this if the client does not read.
+		time.AfterFunc(time.Second, func() { _ = s.conn.Close() })
+	}
 	if s.media != nil {
 		_ = s.media.Close()
 	}
@@ -191,8 +201,9 @@ func (s *session) sendControl() {
 		for len(s.outbox) == 0 && !s.ended {
 			c.changed.Wait()
 		}
-		if s.ended {
+		if len(s.outbox) == 0 {
 			c.mu.Unlock()
+			_ = s.conn.Close()
 			return
 		}
 		m := s.outbox[0].msg
@@ -269,6 +280,11 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 		return true
 	}
 	c.mu.Lock()
+	if s.ended {
+		// Its connection stays only for the last message.
+		c.mu.Unlock()
+		return true
+	}
 	if needsCredential(req) && s.lapsed() {
 		s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
 		c.mu.Unlock()
@@ -431,6 +447,9 @@ func (c *Computer) renewals(s *session) map[string]Decision {
 	c.mu.Unlock()
 	// The session itself is asked for under the empty name.
 	got := map[string]Decision{"": c.ask(Ask{Caller: s.caller, Action: computerapi.ActionDescribe})}
+	if s.named != 0 && got[""] == Allow {
+		got[""] = c.ask(Ask{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: s.named})
+	}
 	for _, l := range leases {
 		if c.faults[faultRenewalAsksNobody] {
 			got[l.id] = Allow
@@ -472,7 +491,8 @@ func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, inval
 		}
 	}
 	if decisions[""] == Refuse && !c.faults[faultRenewalAsksNobody] {
-		return false
+		c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
+		return true
 	}
 	s.nonce, s.bearer, s.until = rand.Text(), r.GetToken(), time.Now().Add(c.opts.SessionTTL)
 	got := &computerv1alpha1.Renewed{NowNs: c.nowNS(), Nonce: s.nonce}
@@ -521,8 +541,7 @@ func (c *Computer) endLease(l *lease) {
 		}
 		mine := func(a *action) bool { return a.lease == l }
 		c.cancelActions(d, mine)
-		// While a person has the devices an agent holds nothing in them.
-		if l.role == person || c.personSince.IsZero() {
+		if l.role == c.has() || c.faults[faultAnyLeaseEndLetsGo] {
 			c.neutral(d)
 		}
 		c.tellHolders(d)
@@ -559,6 +578,14 @@ func (c *Computer) personActs() {
 }
 
 // settlePerson gives the devices back once the person who has them released them or is still.
+// has answers the role that has the devices now.
+func (c *Computer) has() computerv1alpha1.Role {
+	if c.personSince.IsZero() {
+		return agent
+	}
+	return person
+}
+
 func (c *Computer) settlePerson(now time.Time) {
 	if c.personSince.IsZero() {
 		return
@@ -636,9 +663,16 @@ func (c *Computer) stopSession(s *session) {
 		s.epoch++
 	}
 	for _, d := range c.devices {
-		c.cancelActions(d, func(a *action) bool { return a.s == s })
+		mine := func(a *action) bool { return a.s == s }
+		if d.stalled && !c.faults[faultSilentStopIsCancelled] {
+			if d.unanswered.IsZero() && ((d.running != nil && mine(d.running)) || slices.ContainsFunc(d.queue, mine)) {
+				d.unanswered = time.Now()
+			}
+			continue
+		}
+		c.cancelActions(d, mine)
 		for role, l := range d.held {
-			if l.s == s && (role == person || c.personSince.IsZero()) {
+			if l.s == s && role == c.has() {
 				c.neutral(d)
 			}
 		}

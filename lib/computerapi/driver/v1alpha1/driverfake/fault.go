@@ -24,4 +24,5 @@ const (
 	faultNamesNoAnswer
 	faultForgetsTrees
 	faultCutsNoTree
+	faultForgetsOldPairs
 )
