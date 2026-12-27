@@ -37,6 +37,10 @@ const AgentVersion = "runtimeapifake"
 // featureTerminal is the Guest Agent feature a command on a terminal needs; the fake serves it.
 const featureTerminal = "terminal/v1"
 
+// featureProcessGroup is the feature a command with a process group of its own
+// needs; the fake serves it.
+const featureProcessGroup = "process-group/v1"
+
 // entrypointExec is the exec identifier of a Machine's own entrypoint.
 const entrypointExec = "entrypoint"
 

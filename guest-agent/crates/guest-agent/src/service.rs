@@ -18,6 +18,7 @@ use crate::description::{CatchUp, Description, NetworkConfig, boot_time};
 use crate::error::{BootStep, Error, Expected, Unbooted};
 use crate::exec::{self, Execs};
 use crate::files::{self, Locks, Owner, Reader, Upload};
+use crate::group;
 use crate::plugins::{self, SERVICE_PREFIX};
 use crate::system::{DiskError, DiskMount};
 use crate::user::UserSpec;
@@ -47,7 +48,7 @@ const API_VERSIONS: [&str; 1] = ["v1alpha1"];
 
 /// The features the agent serves, each a name and a major version, which `Hello` answers with
 /// those the client also serves.
-const FEATURES: [&str; 7] = [
+const FEATURES: [&str; 8] = [
     "terminal/v1",
     "plugins/v1",
     "remove-file/v1",
@@ -55,6 +56,7 @@ const FEATURES: [&str; 7] = [
     "claims/v1",
     "hold-output/v1",
     "shared-memory/v1",
+    "process-group/v1",
 ];
 
 /// The features of `FEATURES` that the client lists, in the agent's order.
@@ -62,6 +64,8 @@ fn common_features(client: &[String]) -> Vec<String> {
     FEATURES
         .iter()
         .filter(|feature| client.iter().any(|named| named == *feature))
+        // A kernel that cannot signal a group by handle runs no command in one.
+        .filter(|feature| **feature != "process-group/v1" || group::supported())
         .map(|feature| (*feature).to_owned())
         .collect()
 }

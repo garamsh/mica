@@ -8997,7 +8997,16 @@ type ExecRequest struct {
 	// feature "hold-output/v1" of the Machine's Guest Agent; with an agent that
 	// does not serve it the command runs as without the field. Part of the
 	// request's repeat key.
-	HoldOutput    bool `protobuf:"varint,12,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
+	HoldOutput bool `protobuf:"varint,12,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
+	// Optional (release 20, runtime-api.md, RA-204). Run the command in a process
+	// group of its own, which SignalExec then signals as a whole, also after the
+	// command has ended while a process of the group lives. A command on a
+	// terminal leads its group already. Such commands are counted apart: at most
+	// 192 run at once, and they take none of the 16 places of the others. It
+	// needs the feature "process-group/v1" of the Machine's Guest Agent, and is
+	// PRECONDITION_FAILED on a Machine whose agent does not serve it. Part of the
+	// request's repeat key.
+	ProcessGroup  bool `protobuf:"varint,13,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9112,6 +9121,13 @@ func (x *ExecRequest) GetContainer() string {
 func (x *ExecRequest) GetHoldOutput() bool {
 	if x != nil {
 		return x.HoldOutput
+	}
+	return false
+}
+
+func (x *ExecRequest) GetProcessGroup() bool {
+	if x != nil {
+		return x.ProcessGroup
 	}
 	return false
 }
@@ -12590,7 +12606,7 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\vterm_signal\x18\x05 \x01(\x05R\n" +
 	"termSignal\x125\n" +
 	"\bended_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1b\n" +
-	"\ttimed_out\x18\a \x01(\bR\btimedOut\"\xe9\x03\n" +
+	"\ttimed_out\x18\a \x01(\bR\btimedOut\"\x8e\x04\n" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x1d\n" +
 	"\n" +
@@ -12608,7 +12624,8 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	" \x01(\v2#.mica.runtime.v1alpha2.TerminalSizeR\bterminal\x12\x1c\n" +
 	"\tcontainer\x18\v \x01(\tR\tcontainer\x12\x1f\n" +
 	"\vhold_output\x18\f \x01(\bR\n" +
-	"holdOutput\x1a6\n" +
+	"holdOutput\x12#\n" +
+	"\rprocess_group\x18\r \x01(\bR\fprocessGroup\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +

@@ -418,6 +418,7 @@ impl Applied {
                 terminal: None,
                 container: String::new(),
                 hold_output: false,
+                process_group: false,
             },
             None,
         )?;

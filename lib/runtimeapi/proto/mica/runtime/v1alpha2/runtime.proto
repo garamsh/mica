@@ -1634,6 +1634,15 @@ message ExecRequest {
   // does not serve it the command runs as without the field. Part of the
   // request's repeat key.
   bool hold_output = 12;
+  // Optional (release 20, runtime-api.md, RA-204). Run the command in a process
+  // group of its own, which SignalExec then signals as a whole, also after the
+  // command has ended while a process of the group lives. A command on a
+  // terminal leads its group already. Such commands are counted apart: at most
+  // 192 run at once, and they take none of the 16 places of the others. It
+  // needs the feature "process-group/v1" of the Machine's Guest Agent, and is
+  // PRECONDITION_FAILED on a Machine whose agent does not serve it. Part of the
+  // request's repeat key.
+  bool process_group = 13;
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to

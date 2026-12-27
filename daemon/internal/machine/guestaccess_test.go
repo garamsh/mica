@@ -879,6 +879,28 @@ func TestExec_InputAndTimeoutAreInTheRepeatKey(t *testing.T) {
 	requireKind(t, err, machine.ErrConflict)
 }
 
+// A command with a process group of its own is refused, and not run, where the
+// guest's agent would ignore the field.
+func TestExec_AsksAProcessGroupOnlyOfAnAgentThatServesIt(t *testing.T) {
+	ctx := context.Background()
+	for name, features := range map[string][]string{"served": {machine.FeatureProcessGroup}, "not served": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv()
+			e.guest.SetAgent(machine.GuestAgent{Version: "x", Features: features})
+			e.inState(t, "m", machine.StateRunning)
+
+			_, err := e.svc.Exec(ctx, "m", "x", "r", machine.ExecSpec{Command: []string{"cat"}, ProcessGroup: true})
+			if features == nil {
+				requireKind(t, err, machine.ErrPreconditionFailed)
+				_, err = e.svc.ReadExecOutput(ctx, "m", "x", 0, 0, func(machine.OutputChunk) error { return nil })
+				requireKind(t, err, machine.ErrNotFound)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 // A held command is asked of the guest only where its agent serves the hold,
 // and runs all the same where it does not. Its reads are the held ones either
 // way, and a repeat is compared by what was asked.
