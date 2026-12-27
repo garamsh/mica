@@ -118,7 +118,7 @@ func New(cfg Config) (*Driver, error) {
 func (d *Driver) Info() machine.DriverInfo {
 	info := machine.DriverInfo{Name: release.Firecracker, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256,
 		Limits:       machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(bootParams(d.goarch))},
-		Capabilities: []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug}}
+		Capabilities: []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug, machine.CapabilitySharedMemory}}
 	if d.cfg.Userfaultfd != "" {
 		info.IndexedState = []string{memoryName}
 	}
