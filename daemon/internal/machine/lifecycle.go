@@ -3,7 +3,6 @@ package machine
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -453,7 +452,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 		// The Machine's lock is held meanwhile, so a repeated Start waits for the
 		// outcome of this one.
 		guest: func(ctx context.Context, image LocatedImage) error {
-			if len(m.Disks) > 0 || len(m.Layers) > 0 || len(m.Images) > 0 {
+			if len(m.Disks) > 0 || len(m.Layers) > 0 || len(m.Images) > 0 || m.SharedMemoryBytes > 0 {
 				// A find reaches the agent only once it listens, which Boot
 				// waits for itself.
 				if err := s.awaitAgent(ctx, id); err != nil {
@@ -467,6 +466,14 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 			}
 			if err := s.plugLayersAtStart(ctx, m); err != nil {
 				return err
+			}
+			if m.SharedMemoryBytes > 0 {
+				if err := s.driver.AttachSharedMemory(ctx, id); err != nil {
+					return fmt.Errorf("attach the shared memory: %w", err)
+				}
+				if err := s.guest.FindSharedMemory(ctx, id); err != nil {
+					return fmt.Errorf("the guest could not find the shared memory: %w", err)
+				}
 			}
 			description := GuestBoot{RootDiskUUID: m.RootDiskUUID, Network: m.Network.guestNetwork(), HostDirectory: m.HostDirectory, Clock: s.clock}
 			if m.Pod != nil {
@@ -541,7 +548,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	next.BootMemoryBytes = m.Resources.MemoryBytes
 	next.KernelDigest = res.kernelDigest
 	next.VMMVersion = s.driver.Info().Version
-	next.Run = rand.Text()
+	next.beginRun()
 	next.Entrypoint = booted.Entrypoint
 	if m.OS == nil {
 		// An OS-form Machine has no agent to answer.
@@ -828,6 +835,7 @@ func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error 
 	next.State = StateStopped
 	// The VMM is gone by now; what it ended for stays.
 	next.FailureReason, _, _ = strings.Cut(next.FailureReason, vmmNotGone)
+	s.dropSharedMemory(id)
 	if err := s.network.Withdraw(ctx, id); err != nil {
 		next.State = StateFaulted
 		next.FailureReason = fmt.Sprintf("the VMM ended and the network could not be removed: %v", err)
@@ -857,6 +865,7 @@ func (s *service) vacate(ctx context.Context, next *Machine, ended error) {
 		next.FailureReason += vmmNotGone + ended.Error()
 		return
 	}
+	s.dropSharedMemory(next.ID)
 	if err := s.network.Withdraw(ctx, next.ID); err != nil {
 		next.State = StateFaulted
 		next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
@@ -1009,6 +1018,9 @@ func (s *service) remove(ctx context.Context, id MachineID, rec *Record, keep *R
 	// Last of the host's state, so that a failure keeps the record and the
 	// Machine's identifier, and a repeat removes the directory again.
 	if err := s.supervisor.RemoveState(ctx, id); err != nil {
+		return fail(ErrFailed, "%v", err)
+	}
+	if err := s.releaseSharedMemory(id); err != nil {
 		return fail(ErrFailed, "%v", err)
 	}
 	var attempt *Record
