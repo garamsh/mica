@@ -266,6 +266,9 @@ type File struct {
 	// pinned. The supervisor checks it against the file it opens and mounts
 	// that file, so the file checked is the file the VMM is given (ADR 0019).
 	SHA256 string
+	// FixedSize keeps the VMM from cutting the file, or each file of a
+	// directory, shorter, or from opening one truncated; it can still write.
+	FixedSize bool
 }
 
 // DeviceFiles are the devices of a boot description as files at their fixed
@@ -381,7 +384,7 @@ func (p ProcessDescription) For(boot BootSpec) ProcessDescription {
 	p.HostDirectory, p.Virtiofsd, p.HostDirectoryRoot = boot.HostDirectory, boot.Virtiofsd, boot.HostDirectoryRoot
 	p.Cgroup = boot.Cgroup
 	if boot.SharedDir != "" {
-		p.BootFiles = append(slices.Clip(p.BootFiles), File{Host: boot.SharedDir, In: InSharedDir})
+		p.BootFiles = append(slices.Clip(p.BootFiles), File{Host: boot.SharedDir, In: InSharedDir, FixedSize: true})
 	}
 	return p
 }
@@ -463,10 +466,11 @@ type Driver interface {
 	// the Machine's SharedDir as a device of its guest, and DetachSharedMemory
 	// has it let go, once the guest has released the device. A restore of a
 	// snapshot whose Machine had it opens the file at the same path, so a new one
-	// is there before the VMM starts.
+	// of the same size is there before the VMM starts.
 	AttachSharedMemory(ctx context.Context, id MachineID) error
 	DetachSharedMemory(ctx context.Context, id MachineID) error
-	// HasSharedMemory reads the VMM and changes nothing.
+	// HasSharedMemory reads the VMM and changes nothing. It answers true until the
+	// VMM has let the file go, so also while a detach waits for the guest.
 	HasSharedMemory(ctx context.Context, id MachineID) (bool, error)
 	// Snapshot, DescribeRestore and Restore need CapabilitySnapshot.
 	//

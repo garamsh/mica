@@ -14,14 +14,19 @@ func TestSharedMemory_IsAPmemDeviceOverTheFileInTheVMMsRoot(t *testing.T) {
 	f := &fakeAPI{}
 	n.booted(f)
 	before := len(f.seen())
-	held := false
+	// A removal takes the device out of the configuration at once, and out of the tree when the
+	// guest has ejected it, which here takes the VMM one more look.
+	held, ejecting := false, false
 	f.mu.Lock()
 	f.answer = func(r request) (int, string) {
 		switch {
 		case r.Path == "/vm.add-pmem":
 			held = true
 		case r.Path == "/vm.remove-device":
-			held = false
+			held, ejecting = false, true
+		case ejecting:
+			ejecting = false
+			return http.StatusOK, `{"config":{},"device_tree":{"shared_memory":{}}}`
 		case held:
 			return http.StatusOK, `{"config":{"pmem":[{"id":"shared_memory","file":"/shared/memory"}]},"device_tree":{"shared_memory":{}}}`
 		default:
@@ -43,6 +48,10 @@ func TestSharedMemory_IsAPmemDeviceOverTheFileInTheVMMsRoot(t *testing.T) {
 	require.NoError(t, n.driver.DetachSharedMemory(ctx, "m1"))
 	require.False(t, holds())
 	require.NoError(t, n.driver.DetachSharedMemory(ctx, "m1"), "a repeat asks for no second removal")
+	f.mu.Lock()
+	ejecting = true
+	f.mu.Unlock()
+	require.True(t, holds(), "the VMM has the file until the guest has ejected the device")
 
 	var changes []request
 	for _, r := range since(f, before) {

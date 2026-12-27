@@ -661,7 +661,7 @@ func toProcess(p machine.ProcessDescription) *pb.Process {
 		out.EndOn = &pb.EndOn{Fd: uint32(p.EndOn.FD), Match: p.EndOn.Match}
 	}
 	for _, f := range p.BootFiles {
-		out.BootFiles = append(out.BootFiles, &pb.BlockDevice{Path: f.Host, InPath: f.In, ReadOnly: f.ReadOnly, Sha256: f.SHA256})
+		out.BootFiles = append(out.BootFiles, &pb.BlockDevice{Path: f.Host, InPath: f.In, ReadOnly: f.ReadOnly, Sha256: f.SHA256, FixedSize: f.FixedSize})
 	}
 	return out
 }

@@ -1,6 +1,6 @@
 // Package sharedmemory makes the files a Machine's guest shares with the host: one for each
-// Machine, on a tmpfs, which its VMM maps as a virtio-pmem device and the guest as device DAX
-// (ADR 0214 item 2).
+// Machine, on a tmpfs of its own, which its VMM maps as a virtio-pmem device and the guest as device
+// DAX (ADR 0214 item 2).
 package sharedmemory
 
 import (
@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -23,36 +25,57 @@ const Offset = 2 << 20
 // fileAlign is what a file's size is a multiple of, which the guest's kernel needs to map it.
 const fileAlign = 16 << 20
 
-// maxBytes bounds what one Machine shares.
+// maxBytes bounds what one Machine shares, whatever the limit.
 const maxBytes = 1 << 40
 
+// emptyBytes is the size of a tmpfs that holds no file: one page, since zero would be no limit.
+const emptyBytes = 4 << 10
+
+var (
+	// ErrLimit is shared memory that would take the node over its limit.
+	ErrLimit = errors.New("the node's shared memory would be over its limit")
+	// ErrNoMemory is shared memory the host has no memory left for.
+	ErrNoMemory = errors.New("the host has too little memory available")
+)
+
 // Directory is the node's directory of shared memory. It holds a directory for each Machine, which
-// is bound in the root of the Machine's VMM and holds the one file.
+// is the mount point of the Machine's tmpfs, is bound in the root of its VMM and holds the one file.
+// The tmpfs is as large as the file, so whoever has the file, a guest that broke into its VMM too,
+// can take no memory beyond it.
 type Directory struct {
-	root string
+	root      string
+	limit     uint64
+	available func() (uint64, error)
+	// mu keeps two calls from both taking what is left of the limit.
+	mu sync.Mutex
 }
 
-// New returns the directory at root, which it makes. It refuses one that is not on a tmpfs: a guest
-// writes to the file at every frame, and could make the host write each to a disk.
-func New(root string) (*Directory, error) {
+// New returns the directory at root, which it makes. The files of all Machines together take at most
+// limit bytes, and none is made that is larger than what available says the host has left. A root
+// that another user owns or can write to is refused.
+func New(root string, limit uint64, available func() (uint64, error)) (*Directory, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return nil, fmt.Errorf("the shared memory directory %q is not an absolute, clean path", root)
 	}
 	if err := os.MkdirAll(root, 0o711); err != nil {
 		return nil, fmt.Errorf("make the shared memory directory: %w", err)
 	}
-	var st unix.Statfs_t
-	if err := unix.Statfs(root, &st); err != nil {
-		return nil, fmt.Errorf("read the file system of %s: %w", root, err)
+	info, err := os.Lstat(root)
+	if err != nil {
+		return nil, fmt.Errorf("read the shared memory directory: %w", err)
 	}
-	if st.Type != unix.TMPFS_MAGIC {
-		return nil, fmt.Errorf("the shared memory directory %s is not on a tmpfs", root)
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", root)
 	}
-	return &Directory{root: root}, nil
+	if uid := info.Sys().(*syscall.Stat_t).Uid; int(uid) != os.Geteuid() || info.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("the shared memory directory %s has mode %v and user %d; only micad's user may own it and write to it", root, info.Mode().Perm(), uid)
+	}
+	return &Directory{root: root, limit: limit, available: available}, nil
 }
 
-// Dir makes the Machine's directory and returns its path. The VMM's user can open what is in it and
-// can neither add nor remove a file.
+// Dir makes the Machine's directory with its tmpfs and returns its path. It is called before the VMM
+// starts, whose root sees no mount made later. The VMM's user can open what is in it and can neither
+// add nor remove a file.
 func (d *Directory) Dir(id machine.MachineID) (string, error) {
 	dir, err := d.dir(id)
 	if err != nil {
@@ -61,12 +84,19 @@ func (d *Directory) Dir(id machine.MachineID) (string, error) {
 	if err := os.Mkdir(dir, 0o711); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", fmt.Errorf("make the Machine's shared memory directory: %w", err)
 	}
-	// The mode of Mkdir is cut by the umask.
-	if err := os.Chmod(dir, 0o711); err != nil {
+	mounted, err := d.mounted(dir)
+	if err != nil {
 		return "", err
+	}
+	if !mounted {
+		if err := unix.Mount("tmpfs", dir, "tmpfs", mountFlags, fmt.Sprintf("mode=0711,size=%d", emptyBytes)); err != nil {
+			return "", fmt.Errorf("mount the Machine's shared memory: %w", err)
+		}
 	}
 	return dir, nil
 }
+
+const mountFlags = unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC
 
 func (d *Directory) dir(id machine.MachineID) (string, error) {
 	s := string(id)
@@ -76,62 +106,168 @@ func (d *Directory) dir(id machine.MachineID) (string, error) {
 	return filepath.Join(d.root, s), nil
 }
 
+// mounted says whether a Machine's directory has its tmpfs. One that is not there has none.
+func (d *Directory) mounted(dir string) (bool, error) {
+	var root, st unix.Stat_t
+	if err := unix.Stat(d.root, &root); err != nil {
+		return false, fmt.Errorf("read %s: %w", d.root, err)
+	}
+	if err := unix.Lstat(dir, &st); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("read %s: %w", dir, err)
+	}
+	return st.Dev != root.Dev, nil
+}
+
 // Make gives the Machine a new, empty file that shares at least sizeBytes from Offset on, in place
-// of the one it had. Its memory is taken from the host now, so a guest's write never finds the tmpfs
-// full, which would end its VMM. A host without the memory is an error that leaves the old file.
-func (d *Directory) Make(id machine.MachineID, user machine.User, sizeBytes uint64) (err error) {
-	if sizeBytes == 0 || sizeBytes > maxBytes {
-		return fmt.Errorf("%d bytes of shared memory is not 1 to %d", sizeBytes, uint64(maxBytes))
+// of the one it had, which no VMM may still have. A restored VMM needs a file of the size its
+// snapshot was taken with. The memory is taken from the host now, so a guest's write never finds the
+// tmpfs full, which would end its VMM. It counts as micad's in the kernel's accounts, not as the
+// Machine's.
+func (d *Directory) Make(id machine.MachineID, user machine.User, sizeBytes uint64) error {
+	if sizeBytes == 0 {
+		return errors.New("shared memory of 0 bytes")
 	}
 	dir, err := d.Dir(id)
 	if err != nil {
 		return err
 	}
-	total := (Offset + int64(sizeBytes) + fileAlign - 1) / fileAlign * fileAlign
-	next := filepath.Join(dir, machine.SharedMemoryFile+".new")
-	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if sizeBytes > min(d.limit, maxBytes) {
+		return fmt.Errorf("%w: %d bytes, of %d", ErrLimit, sizeBytes, min(d.limit, maxBytes))
+	}
+	total := (Offset + sizeBytes + fileAlign - 1) / fileAlign * fileAlign
+	others, err := d.others(dir)
+	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(next, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if others+total > d.limit {
+		return fmt.Errorf("%w: %d bytes beside the %d of other Machines, of %d", ErrLimit, total, others, d.limit)
+	}
+	if err := d.remove(dir); err != nil {
+		return err
+	}
+	left, err := d.available()
+	if err != nil {
+		return fmt.Errorf("read the memory available: %w", err)
+	}
+	if total > left {
+		return fmt.Errorf("%w: %d bytes, of %d", ErrNoMemory, total, left)
+	}
+	if err := resize(dir, total); err != nil {
+		return err
+	}
+	if err := write(filepath.Join(dir, machine.SharedMemoryFile), user, total); err != nil {
+		return errors.Join(err, d.remove(dir))
+	}
+	return nil
+}
+
+// others is what the tmpfs of every Machine but the one at dir may hold, in bytes, leaving out those
+// with no file.
+func (d *Directory) others(dir string) (sum uint64, err error) {
+	entries, err := os.ReadDir(d.root)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		other := filepath.Join(d.root, e.Name())
+		if other == dir {
+			continue
+		}
+		mounted, err := d.mounted(other)
+		if err != nil {
+			return 0, err
+		}
+		if !mounted {
+			continue
+		}
+		var st unix.Statfs_t
+		if err := unix.Statfs(other, &st); err != nil {
+			return 0, fmt.Errorf("read the size of %s: %w", other, err)
+		}
+		if size := st.Blocks * uint64(st.Bsize); size > emptyBytes {
+			sum += size
+		}
+	}
+	return sum, nil
+}
+
+// resize sets how much the tmpfs at dir may hold. The kernel refuses less than it holds, which it
+// does while a VMM still has a file that was removed.
+func resize(dir string, bytes uint64) error {
+	if err := unix.Mount("tmpfs", dir, "tmpfs", unix.MS_REMOUNT|mountFlags, fmt.Sprintf("size=%d", bytes)); err != nil {
+		return fmt.Errorf("set the size of %s to %d bytes: %w", dir, bytes, err)
+	}
+	return nil
+}
+
+// write makes the file at path, takes its memory and gives it to the user.
+func write(path string, user machine.User, total uint64) (err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("make the shared memory: %w", err)
 	}
-	defer func() {
-		err = errors.Join(err, f.Close())
-		if err != nil {
-			_ = os.Remove(next)
-		}
-	}()
-	if err := unix.Fallocate(int(f.Fd()), 0, 0, total); err != nil {
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if err := unix.Fallocate(int(f.Fd()), 0, 0, int64(total)); err != nil {
 		return fmt.Errorf("take %d bytes of the host's memory: %w", total, err)
 	}
-	if _, err := f.WriteAt(daxHeader(uint64(total)), daxHeaderAt); err != nil {
+	if _, err := f.WriteAt(daxHeader(total), daxHeaderAt); err != nil {
 		return fmt.Errorf("write the device's header: %w", err)
 	}
 	if err := f.Chown(int(user.UID), int(user.GID)); err != nil {
 		return fmt.Errorf("give the shared memory to the Machine's user: %w", err)
 	}
-	return os.Rename(next, filepath.Join(dir, machine.SharedMemoryFile))
+	return nil
 }
 
-// Remove removes the Machine's file and keeps its directory. The memory is the host's again once no
-// VMM maps it. A Machine with none succeeds.
+// Remove removes the Machine's file and keeps its directory. The memory is the host's again, and out
+// of the limit, once no VMM has the file. A Machine with none succeeds.
 func (d *Directory) Remove(id machine.MachineID) error {
 	dir, err := d.dir(id)
 	if err != nil {
 		return err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	mounted, err := d.mounted(dir)
+	if err != nil || !mounted {
+		return err
+	}
+	return d.remove(dir)
+}
+
+func (d *Directory) remove(dir string) error {
 	if err := os.Remove(filepath.Join(dir, machine.SharedMemoryFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove the shared memory: %w", err)
+	}
+	if err := resize(dir, emptyBytes); err != nil && !errors.Is(err, unix.EINVAL) {
+		return err
 	}
 	return nil
 }
 
-// Release removes the Machine's directory and what it holds.
+// Release removes the Machine's directory and what it holds, once its VMM has ended.
 func (d *Directory) Release(id machine.MachineID) error {
 	dir, err := d.dir(id)
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	mounted, err := d.mounted(dir)
+	if err != nil {
+		return err
+	}
+	if mounted {
+		if err := unix.Unmount(dir, unix.MNT_DETACH); err != nil {
+			return fmt.Errorf("unmount the Machine's shared memory: %w", err)
+		}
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove the Machine's shared memory directory: %w", err)
+	}
+	return nil
 }

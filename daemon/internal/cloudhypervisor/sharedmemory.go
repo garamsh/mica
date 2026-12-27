@@ -29,11 +29,11 @@ func (d *Driver) DetachSharedMemory(ctx context.Context, id machine.MachineID) e
 	if err != nil {
 		return err
 	}
-	has, err := d.HasSharedMemory(ctx, id)
+	info, err := c.info(ctx)
 	if err != nil {
 		return err
 	}
-	if has {
+	if info.configuresSharedMemory() {
 		if err := c.do(ctx, "PUT", "/vm.remove-device", map[string]string{"id": sharedMemoryID}, nil); err != nil {
 			return err
 		}
@@ -41,26 +41,17 @@ func (d *Driver) DetachSharedMemory(ctx context.Context, id machine.MachineID) e
 	return awaitEjected(ctx, c, sharedMemoryID)
 }
 
-// HasSharedMemory implements machine.Driver. It reads the VMM's own configuration.
+// HasSharedMemory implements machine.Driver. The VMM drops a device from its configuration when its
+// removal is asked for and from its device tree when the guest has ejected it, so either is enough.
 func (d *Driver) HasSharedMemory(ctx context.Context, id machine.MachineID) (bool, error) {
 	c, err := d.api(id)
 	if err != nil {
 		return false, err
 	}
-	var info struct {
-		Config struct {
-			Pmem []struct {
-				ID string `json:"id"`
-			} `json:"pmem"`
-		} `json:"config"`
-	}
-	if err := c.do(ctx, "GET", "/vm.info", nil, &info); err != nil {
+	info, err := c.info(ctx)
+	if err != nil {
 		return false, err
 	}
-	for _, have := range info.Config.Pmem {
-		if have.ID == sharedMemoryID {
-			return true, nil
-		}
-	}
-	return false, nil
+	_, held := info.Tree[sharedMemoryID]
+	return held || info.configuresSharedMemory(), nil
 }

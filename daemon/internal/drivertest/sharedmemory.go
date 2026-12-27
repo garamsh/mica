@@ -2,6 +2,7 @@ package drivertest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/garamsh/mica/daemon/internal/hostcapacity"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/nstest"
 	"github.com/garamsh/mica/daemon/internal/sharedmemory"
 )
 
@@ -20,6 +23,11 @@ import (
 //
 // What the guest does with the device is not seen here: the Guest Agent has no call for it yet.
 func AMachineGetsSharedMemoryAndItsSnapshotRestoresOverANewFile(t *testing.T, s Subject) {
+	// A Machine's shared memory is a mount.
+	nstest.Run(t, func(t *testing.T) { sharedMemoryScenario(t, s) })
+}
+
+func sharedMemoryScenario(t *testing.T, s Subject) {
 	dir := tempDir(t, "dtshm")
 	runs := RunDirs{}
 	for _, id := range []machine.MachineID{"m1", "m2"} {
@@ -29,11 +37,9 @@ func AMachineGetsSharedMemoryAndItsSnapshotRestoresOverANewFile(t *testing.T, s 
 	store := filepath.Join(dir, "store")
 	require.NoError(t, os.Mkdir(store, 0o700))
 	d := s.Driver(t, runs)
-	tmpfs, err := os.MkdirTemp("/dev/shm", "dtshm")
+	shared, err := sharedmemory.New(filepath.Join(dir, "shared"), 1<<30, hostcapacity.AvailableMemory)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(tmpfs) })
-	shared, err := sharedmemory.New(filepath.Join(tmpfs, "shared"))
-	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, errors.Join(shared.Release("m1"), shared.Release("m2"))) })
 	me := machine.User{UID: uint32(os.Getuid()), GID: uint32(os.Getgid())}
 	dirOf := func(id machine.MachineID) string {
 		path, err := shared.Dir(id)

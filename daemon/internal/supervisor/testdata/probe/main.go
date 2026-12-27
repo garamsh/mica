@@ -197,6 +197,23 @@ func attempt(kind, arg string) string {
 		return hex.EncodeToString(sum[:])
 	case "write":
 		return errName(closing(unix.Open(arg, unix.O_WRONLY|unix.O_CREAT, 0o600)))
+	case "truncate":
+		fd, err := unix.Open(arg, unix.O_RDWR, 0)
+		if err != nil {
+			return "open " + errName(err)
+		}
+		defer unix.Close(fd)
+		return errName(unix.Ftruncate(fd, 0))
+	case "opentruncated":
+		return errName(closing(unix.Open(arg, unix.O_WRONLY|unix.O_TRUNC, 0)))
+	case "append":
+		fd, err := unix.Open(arg, unix.O_WRONLY|unix.O_APPEND, 0)
+		if err != nil {
+			return "open " + errName(err)
+		}
+		defer unix.Close(fd)
+		_, err = unix.Write(fd, []byte("x"))
+		return errName(err)
 	case "ioctl":
 		fd, err := unix.Open(arg, unix.O_RDWR, 0)
 		if err != nil {
