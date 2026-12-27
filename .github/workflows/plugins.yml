@@ -16,6 +16,7 @@ on:
       - "e2e/plugins/**"
       - "guest-agent/crates/guest-agent/src/plugins.rs"
       - "lib/computerapi/proto/**"
+      - "lib/plugin/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
