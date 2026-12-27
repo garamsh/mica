@@ -104,6 +104,9 @@ type fakeRuntime struct {
 	onDelete func(id string)
 	onExec   func(id string)
 	onSignal func(id string)
+	// ignoresTerm names the containers whose processes run on after any
+	// signal but SIGKILL.
+	ignoresTerm map[string]bool
 	// outlives, when set, has a command run on after its signal.
 	outlives         bool
 	onDeleteSnapshot func(id string)
@@ -752,6 +755,15 @@ func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequ
 	defer f.mu.Unlock()
 	f.record("SignalExec " + req.GetExecId())
 	e, ok := f.execs[req.GetExecId()]
+	if req.GetExecId() == entrypointExec {
+		c := f.container(req.GetMachineId(), req.GetContainer())
+		if ok = c != nil && c.exec != nil; ok {
+			e = c.exec
+		}
+		if f.ignoresTerm[req.GetContainer()] && req.GetSignal() != sigKill {
+			return &v1alpha2.SignalExecResponse{}, nil
+		}
+	}
 	if !ok || e.record != nil {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}
