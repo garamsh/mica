@@ -976,6 +976,25 @@ func TestLink_AFrameNobodyWatchesGoesBack(t *testing.T) {
 	assert.Equal(t, []uint64{8}, next[*driverv1alpha1.DriverEvent](t, l).GetAfter(), "an action is named once, and only one that was asked")
 }
 
+func TestRelayed_AnswersNothingThatNobodyWatches(t *testing.T) {
+	r := driver.NewRelayed(computerapi.CapabilitySpeaker, nil)
+	bytes := func(m proto.Message) []byte {
+		b, err := proto.Marshal(m)
+		require.NoError(t, err)
+		return b
+	}
+	_, err := r.Ready(bytes(ready(computerapi.CapabilitySpeaker)))
+	require.NoError(t, err)
+	event := func(n uint64) *driverv1alpha1.DriverEvent {
+		e, err := r.Event(bytes(&driverv1alpha1.DriverEvent{Sequence: n, Event: &driverv1alpha1.DriverEvent_Sound{Sound: &speakerv1alpha1.Sound{}}}))
+		require.NoError(t, err)
+		return e
+	}
+	assert.Nil(t, event(1))
+	require.NoError(t, r.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{Speaker: &speakerv1alpha1.Watch{}}}))
+	assert.NotNil(t, event(2))
+}
+
 func TestCopy_ReadsTheRowsOfTheSlotAlone(t *testing.T) {
 	m := memory(t)
 	f := frame(nil).GetFrame()

@@ -778,6 +778,16 @@ func settled(t *testing.T, f func() error) {
 	require.Eventually(t, func() bool { return !errors.Is(f(), devices.ErrDown) }, slow, time.Millisecond)
 }
 
+func TestComputer_SaysWhetherTheGuestKnewTheEnd(t *testing.T) {
+	x, k := started(t, keyboard)
+	settled(t, func() error { return x.Perform(press(1)) })
+	require.NoError(t, x.Perform(press(2)))
+	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1})})
+	assert.Equal(t, devices.End{ID: 1, Outcome: computerv1alpha1.Outcome_OUTCOME_UNCERTAIN}, next[devices.End](x.told))
+	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 2, Outcome: driverv1alpha1.Outcome_OUTCOME_FAILED})})
+	assert.Equal(t, devices.End{ID: 2, Outcome: computerv1alpha1.Outcome_OUTCOME_FAILED, FromGuest: true}, next[devices.End](x.told))
+}
+
 func TestNeutral_IsConfirmedByTheDriverAlone(t *testing.T) {
 	x, k := started(t, keyboard)
 	settled(t, func() error { return x.Perform(press(1)) })
