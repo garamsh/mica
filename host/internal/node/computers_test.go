@@ -575,11 +575,12 @@ func TestDevices_MemoryThatCannotBeTakenOutIsTriedAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDevices(t)
-			f.drivers.listen(5003, aMonitor, "monitord")
-			p := withDrivers(t, f, "screen", "["+monitord+"]", "/bin/monitord")
+			f.drivers.listen(5001, aPointer, "pointerd")
+			p := withDrivers(t, f, "screen", "["+pointerd+"]", "/bin/pointerd")
 			id := f.machine(t, ws1)
-			f.want(t, listed("screen", p, wantedDevices{aMonitor: map[string]any{}}))
-			f.plugins.computers.sleep(id) // No driver opens it anew meanwhile.
+			f.want(t, listed("screen", p, wantedDevices{aPointer: map[string]any{}}))
+			f.eventually(t, "screen", "is up")
+			// A monitor, which this is not, takes it out by itself too.
 			f.rt.mu.Lock()
 			f.drivers.memory[id] = 4096
 			f.rt.mu.Unlock()
