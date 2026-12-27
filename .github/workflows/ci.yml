@@ -175,6 +175,7 @@ jobs:
             go-lib:
               - lib/**
               - '!lib/initrd/**'
+              - docs/architecture/computer.md
               - tooling/firecracker/fetch.sh
               - tooling/cloud-hypervisor/fetch.sh
               - *check-host
