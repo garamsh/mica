@@ -18,7 +18,7 @@ use crate::exec::{self, Execs, lock};
 use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, ProbeSpec, Probes, parse_probes};
 use crate::system::{Console, Layers, Medium, Pod, Sandbox, VolumeSpec};
-use crate::user::UserSpec;
+use crate::user::{UserSpec, with_groups};
 use crate::uuid::Uuid;
 use crate::v1alpha1::{
     self as proto, ContainerState, ExecRequest, ExecStatus, Ids, RunningService, TerminalSize,
@@ -148,6 +148,8 @@ pub struct ContainerSpec {
     pub no_new_privileges: bool,
     /// Whether its root is mounted read-only.
     pub read_only_root: bool,
+    /// Supplementary groups of its process beside those its user's name brings.
+    pub additional_gids: Vec<u32>,
 }
 
 /// Why `name` cannot name a container: it names its directories, so it is 1 to 128 bytes of
@@ -259,6 +261,7 @@ impl ContainerSpec {
             mounts,
             no_new_privileges: request.no_new_privileges,
             read_only_root: request.read_only_root,
+            additional_gids: request.additional_gids,
         })
     }
 }
@@ -322,6 +325,7 @@ pub(crate) struct Defaults {
     pub(crate) env: HashMap<String, String>,
     pub(crate) working_dir: String,
     pub(crate) user: Option<UserSpec>,
+    pub(crate) additional_gids: Vec<u32>,
 }
 
 /// What the containers are made and run with: the kernel side of the Pod and the guest's own.
@@ -521,6 +525,7 @@ impl Containers {
             env: spec.env.clone(),
             working_dir: spec.working_dir.clone(),
             user: spec.user.clone(),
+            additional_gids: spec.additional_gids.clone(),
         })
     }
 
@@ -591,6 +596,7 @@ impl Containers {
             Some(user) => Some(exec::resolve(container.execs.clone(), user).await?),
             None => None,
         };
+        let identity = with_groups(identity, &spec.additional_gids);
         let record = container.execs.start(
             ExecRequest {
                 exec_id: ENTRYPOINT.into(),
@@ -604,6 +610,7 @@ impl Containers {
                 container: String::new(),
                 hold_output: false,
                 process_group: false,
+                additional_gids: Vec::new(),
             },
             identity.as_ref(),
         )?;

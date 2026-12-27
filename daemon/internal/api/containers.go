@@ -64,6 +64,7 @@ func containerSpecOf(req *v1alpha2.CreateContainerRequest) machine.ContainerSpec
 		Args:               req.GetArgs(),
 		Env:                envOf(req.GetEnv()),
 		User:               req.GetUser(),
+		AdditionalGIDs:     req.GetAdditionalGids(),
 		Files:              filesOf(req.GetFiles()),
 		WorkingDir:         req.GetWorkingDir(),
 		Probes:             probesOf(req.GetProbes()),

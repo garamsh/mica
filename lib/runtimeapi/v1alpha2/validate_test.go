@@ -3,6 +3,7 @@ package v1alpha2_test
 import (
 	"fmt"
 	"github.com/stretchr/testify/require"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -473,6 +474,10 @@ func TestCreateContainerRequest_Validate(t *testing.T) {
 		"a name over 128":             func(r *v1alpha2.CreateContainerRequest) { r.Name = strings.Repeat("a", 129) },
 		"a Kubernetes name, no label": func(r *v1alpha2.CreateContainerRequest) { r.KubernetesName = "Not A Label" },
 		"an image that is a tag":      func(r *v1alpha2.CreateContainerRequest) { r.ImageDigest = "latest" },
+		"the id that is no group":     func(r *v1alpha2.CreateContainerRequest) { r.AdditionalGids = []uint32{2000, math.MaxUint32} },
+		"more groups than a process takes": func(r *v1alpha2.CreateContainerRequest) {
+			r.AdditionalGids = make([]uint32, 65537)
+		},
 		"a capability in lower case":  func(r *v1alpha2.CreateContainerRequest) { r.Capabilities = []string{"cap_net_admin"} },
 		"a capability with no prefix": func(r *v1alpha2.CreateContainerRequest) { r.Capabilities = []string{"NET_ADMIN"} },
 		"a mount of a relative path": func(r *v1alpha2.CreateContainerRequest) {
@@ -491,6 +496,18 @@ func TestCreateContainerRequest_Validate(t *testing.T) {
 			assert.Error(t, good(mutate).Validate())
 		})
 	}
+}
+
+// Root's group and a group named twice are ids like any other, as they are to
+// Kubernetes; the one that stands for none and a list no process takes are not.
+func TestAdditionalGIDs_Validate(t *testing.T) {
+	exec := func(gids []uint32) error {
+		return (&v1alpha2.ExecRequest{ExecId: "e", RequestId: "r", AdditionalGids: gids}).Validate()
+	}
+	assert.NoError(t, exec([]uint32{0, 2000, 2000, math.MaxUint32 - 1}))
+	assert.NoError(t, exec(make([]uint32, 65536)))
+	assert.Error(t, exec([]uint32{math.MaxUint32}))
+	assert.Error(t, exec(make([]uint32, 65537)))
 }
 
 func TestContainerRequests_Validate(t *testing.T) {

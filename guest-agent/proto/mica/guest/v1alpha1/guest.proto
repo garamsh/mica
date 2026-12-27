@@ -366,6 +366,8 @@ message CreateContainerRequest {
   bool no_new_privileges = 19;
   // Mount the container's root read-only; its volumes keep their own flag.
   bool read_only_root = 20;
+  // Supplementary groups of the process beside those the user's name brings.
+  repeated uint32 additional_gids = 21;
 }
 
 // Where a container stands.
@@ -749,6 +751,9 @@ message ExecRequest {
   // ends what is left in the group after the command ended too. Feature
   // "process-group/v1".
   bool process_group = 11;
+  // Supplementary groups of the command beside those the user's name brings.
+  // With an empty user and none, the command has the container's.
+  repeated uint32 additional_gids = 12;
 }
 
 // The window size of a terminal, in character cells. Each is 1 to 65535.

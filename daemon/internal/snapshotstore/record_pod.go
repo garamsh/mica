@@ -58,6 +58,7 @@ type recordContainer struct {
 	User               string        `json:"user,omitempty"`
 	Files              []recordFile  `json:"files,omitempty"`
 	WorkingDir         string        `json:"working_dir,omitempty"`
+	AdditionalGIDs     []uint32      `json:"additional_gids,omitempty"`
 	Probes             []recordProbe `json:"probes,omitempty"`
 	Capabilities       []string      `json:"capabilities,omitempty"`
 	CapabilitiesSet    bool          `json:"capabilities_set,omitempty"`
@@ -149,7 +150,7 @@ func encodeContainers(in []machine.Container) ([]recordContainer, error) {
 	var out []recordContainer
 	for _, c := range in {
 		rc := recordContainer{
-			Name: c.Name, KubernetesName: c.KubernetesName, Image: string(c.Image), Command: c.Command, Args: c.Args, User: c.User,
+			Name: c.Name, KubernetesName: c.KubernetesName, Image: string(c.Image), Command: c.Command, Args: c.Args, User: c.User, AdditionalGIDs: c.AdditionalGIDs,
 			WorkingDir: c.WorkingDir, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes,
 			WritableLayerBytes: c.WritableLayerBytes, Stdin: c.Stdin, NoNewPrivileges: c.NoNewPrivileges, ReadOnlyRoot: c.ReadOnlyRoot,
 			Request: string(c.Request), StartedUnixNano: unixNano(c.StartedAt), EndedUnixNano: unixNano(c.EndedAt),
@@ -194,7 +195,7 @@ func decodeContainers(in []recordContainer) ([]machine.Container, error) {
 	for _, rc := range in {
 		c := machine.Container{
 			ContainerSpec: machine.ContainerSpec{
-				Name: rc.Name, KubernetesName: rc.KubernetesName, Image: machine.ImageDigest(rc.Image), Command: rc.Command, Args: rc.Args, User: rc.User,
+				Name: rc.Name, KubernetesName: rc.KubernetesName, Image: machine.ImageDigest(rc.Image), Command: rc.Command, Args: rc.Args, User: rc.User, AdditionalGIDs: rc.AdditionalGIDs,
 				WorkingDir: rc.WorkingDir, Capabilities: rc.Capabilities, CapabilitiesSet: rc.CapabilitiesSet, CPUMillis: rc.CPUMillis, MemoryBytes: rc.MemoryBytes,
 				WritableLayerBytes: rc.WritableLayerBytes, Stdin: rc.Stdin, NoNewPrivileges: rc.NoNewPrivileges, ReadOnlyRoot: rc.ReadOnlyRoot,
 			},

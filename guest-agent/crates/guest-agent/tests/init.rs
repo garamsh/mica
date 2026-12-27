@@ -3905,6 +3905,27 @@ mod probe_tests {
         )
     }
 
+    #[tokio::test]
+    async fn a_containers_exec_probe_runs_with_the_containers_additional_groups() -> Result {
+        let mut agent = Agent::start().await?;
+        agent.boot_pod().await?;
+        let mut request = container_request("app", IMAGE_A, "sleep 30");
+        request.user = "1000:3000".into();
+        request.additional_gids = vec![2000];
+        request.probes = vec![sh_probe("up", "true")];
+        agent.client.create_container(request).await?;
+
+        agent
+            .client
+            .start_container(StartContainerRequest { name: "app".into() })
+            .await?;
+
+        eventually("the probe to run", || lock(&agent.users.ran_as).len() > 1).await?;
+        let expected = identity(1000, 3000, &[2000], None);
+        assert_eq!(lock(&agent.users.ran_as)[..2], [expected.clone(), expected]);
+        Ok(())
+    }
+
     fn tcp_probe(name: &str, port: u16) -> Probe {
         probe(
             name,
@@ -5406,6 +5427,7 @@ async fn a_signal_in_a_container_reaches_the_whole_group_of_a_command_started_wi
         ],
         container: "app".into(),
         process_group: true,
+        additional_gids: Vec::new(),
         ..ExecRequest::default()
     };
     agent.client.exec(request).await?;
@@ -5472,6 +5494,68 @@ async fn the_container_s_user_is_resolved_in_its_own_root() -> Result {
     assert_eq!(
         lock(&agent.users.ran_as).clone(),
         [identity(1000, 3000, &[], Some("/home/app"))]
+    );
+    Ok(())
+}
+
+// The groups a call names are the process's beside its user's, root's group among them, and a
+// group no call names is none of its: the guest adds nothing of its own to a numeric user's.
+#[tokio::test]
+async fn a_containers_process_and_its_commands_take_the_additional_groups_named_for_them() -> Result
+{
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let mut request = container_request("app", IMAGE_A, "sleep 30");
+    request.user = "1000:3000".into();
+    request.additional_gids = vec![0, 2000, 2000];
+    agent.client.create_container(request).await?;
+    agent
+        .client
+        .start_container(StartContainerRequest { name: "app".into() })
+        .await?;
+    let exec = |id: &str, user: &str, gids: &[u32]| {
+        let mut exec = sh_exec(id, "true");
+        exec.container = "app".into();
+        exec.user = user.into();
+        exec.additional_gids = gids.to_vec();
+        exec
+    };
+
+    exec_output_in(&mut agent, exec("defaults", "", &[])).await?;
+    exec_output_in(&mut agent, exec("named", "1000:3000", &[])).await?;
+    exec_output_in(&mut agent, exec("added", "1000:3000", &[5])).await?;
+    exec_output_in(&mut agent, exec("groups-alone", "", &[5])).await?;
+
+    assert_eq!(
+        lock(&agent.users.ran_as).clone(),
+        [
+            identity(1000, 3000, &[0, 2000], None),
+            identity(1000, 3000, &[0, 2000], None),
+            identity(1000, 3000, &[], None),
+            identity(1000, 3000, &[5], None),
+            identity(1000, 3000, &[5], None),
+        ]
+    );
+    Ok(())
+}
+
+// A process of no named user is root, and keeps the groups named for it.
+#[tokio::test]
+async fn groups_named_without_a_user_are_given_to_root() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let mut request = container_request("app", IMAGE_A, "true");
+    request.additional_gids = vec![2000];
+    agent.client.create_container(request).await?;
+
+    agent
+        .client
+        .start_container(StartContainerRequest { name: "app".into() })
+        .await?;
+
+    assert_eq!(
+        lock(&agent.users.ran_as).clone(),
+        [identity(0, 0, &[2000], None)]
     );
     Ok(())
 }

@@ -119,6 +119,26 @@ pub struct Identity {
     pub home: Option<String>,
 }
 
+/// `identity` with `additional` among its supplementary groups. With none to add it is `identity`
+/// as it is; a command with no identity of its own runs as root with them.
+pub(crate) fn with_groups(identity: Option<Identity>, additional: &[u32]) -> Option<Identity> {
+    if additional.is_empty() {
+        return identity;
+    }
+    let mut identity = identity.unwrap_or(Identity {
+        uid: 0,
+        gid: 0,
+        groups: Vec::new(),
+        home: None,
+    });
+    for gid in additional {
+        if !identity.groups.contains(gid) {
+            identity.groups.push(*gid);
+        }
+    }
+    Some(identity)
+}
+
 /// The contents of the passwd and group files of the booted root.
 #[derive(Debug, Clone, Default)]
 pub struct Accounts {
@@ -288,6 +308,12 @@ mod tests {
         assert_eq!(identity.gid, 2000);
         assert_eq!(identity.groups, [2000, 10]);
         assert_eq!(identity.home.as_deref(), Some("/home/app"));
+    }
+
+    #[test]
+    fn additional_groups_are_added_beside_those_a_name_brings_each_once() {
+        let identity = with_groups(resolve("app").ok(), &[10, 5]).unwrap();
+        assert_eq!(identity.groups, [2000, 10, 5]);
     }
 
     #[test]
