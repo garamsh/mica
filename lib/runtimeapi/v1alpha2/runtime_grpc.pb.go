@@ -66,6 +66,7 @@ const (
 	RuntimeService_ListFiles_FullMethodName            = "/mica.runtime.v1alpha2.RuntimeService/ListFiles"
 	RuntimeService_SearchFiles_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/SearchFiles"
 	RuntimeService_Console_FullMethodName              = "/mica.runtime.v1alpha2.RuntimeService/Console"
+	RuntimeService_ConnectGuestPort_FullMethodName     = "/mica.runtime.v1alpha2.RuntimeService/ConnectGuestPort"
 	RuntimeService_PullImage_FullMethodName            = "/mica.runtime.v1alpha2.RuntimeService/PullImage"
 	RuntimeService_ListImages_FullMethodName           = "/mica.runtime.v1alpha2.RuntimeService/ListImages"
 	RuntimeService_RemoveImage_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/RemoveImage"
@@ -136,6 +137,7 @@ type RuntimeServiceClient interface {
 	ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error)
 	SearchFiles(ctx context.Context, in *SearchFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SearchFilesResponse], error)
 	Console(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsoleRequest, ConsoleResponse], error)
+	ConnectGuestPort(ctx context.Context, in *ConnectGuestPortRequest, opts ...grpc.CallOption) (*ConnectGuestPortResponse, error)
 	// Images.
 	PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*PullImageResponse, error)
 	ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error)
@@ -662,6 +664,16 @@ func (c *runtimeServiceClient) Console(ctx context.Context, opts ...grpc.CallOpt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type RuntimeService_ConsoleClient = grpc.BidiStreamingClient[ConsoleRequest, ConsoleResponse]
 
+func (c *runtimeServiceClient) ConnectGuestPort(ctx context.Context, in *ConnectGuestPortRequest, opts ...grpc.CallOption) (*ConnectGuestPortResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectGuestPortResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_ConnectGuestPort_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*PullImageResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PullImageResponse)
@@ -814,6 +826,7 @@ type RuntimeServiceServer interface {
 	ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error
 	SearchFiles(*SearchFilesRequest, grpc.ServerStreamingServer[SearchFilesResponse]) error
 	Console(grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]) error
+	ConnectGuestPort(context.Context, *ConnectGuestPortRequest) (*ConnectGuestPortResponse, error)
 	// Images.
 	PullImage(context.Context, *PullImageRequest) (*PullImageResponse, error)
 	ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error)
@@ -968,6 +981,9 @@ func (UnimplementedRuntimeServiceServer) SearchFiles(*SearchFilesRequest, grpc.S
 }
 func (UnimplementedRuntimeServiceServer) Console(grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]) error {
 	return status.Error(codes.Unimplemented, "method Console not implemented")
+}
+func (UnimplementedRuntimeServiceServer) ConnectGuestPort(context.Context, *ConnectGuestPortRequest) (*ConnectGuestPortResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConnectGuestPort not implemented")
 }
 func (UnimplementedRuntimeServiceServer) PullImage(context.Context, *PullImageRequest) (*PullImageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PullImage not implemented")
@@ -1734,6 +1750,24 @@ func _RuntimeService_Console_Handler(srv interface{}, stream grpc.ServerStream) 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type RuntimeService_ConsoleServer = grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]
 
+func _RuntimeService_ConnectGuestPort_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConnectGuestPortRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).ConnectGuestPort(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_ConnectGuestPort_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).ConnectGuestPort(ctx, req.(*ConnectGuestPortRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_PullImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PullImageRequest)
 	if err := dec(in); err != nil {
@@ -2031,6 +2065,10 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveFile",
 			Handler:    _RuntimeService_RemoveFile_Handler,
+		},
+		{
+			MethodName: "ConnectGuestPort",
+			Handler:    _RuntimeService_ConnectGuestPort_Handler,
 		},
 		{
 			MethodName: "PullImage",
