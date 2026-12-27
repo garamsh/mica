@@ -87,6 +87,9 @@ jobs:
           cache-dependency-path: |
             **/go.sum
 
+      - uses: ./.github/actions/package-downloads
+        if: steps.gate.outputs.push == 'true'
+
       # The .deb files the node image holds, built as release.yml's build job builds them.
       - name: Build the packages
         if: steps.gate.outputs.push == 'true'
