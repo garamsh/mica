@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/garamsh/mica/lib/computerapi"
 )
 
 // ContractVersion is the version of the Driver contract this package encodes, as a declaration
@@ -32,9 +36,6 @@ const (
 // maxSettingsBytes bounds the schema of a device's settings, which another party wrote and the host
 // runs.
 const maxSettingsBytes = 64 << 10
-
-// deviceMonitor is the one device that is given shared memory, whatever its version.
-const deviceMonitor = "monitor"
 
 const schemaDialect = "https://json-schema.org/draft/2020-12/schema"
 
@@ -76,34 +77,47 @@ func (d Declaration) Device() string {
 	return name
 }
 
-// ParseDeclarations answers the drivers of a plugin's config that serve this version of the
-// contract, and as others the kinds of those that serve another, which a host leaves out. It refuses
-// a declaration that breaks a rule of the schema, and two of one device or on one port. It ignores a
-// field it does not know.
-func ParseDeclarations(data []byte) (ds []Declaration, others []string, err error) {
-	var raw []json.RawMessage
+// Unknown is a driver that a host leaves out, and says so: it serves another version of the contract,
+// or drives a device that this version does not name. The plugin's other devices work.
+type Unknown struct {
+	Kind, Contract string
+	// Service is the plugin's service that is its program, and empty where it names none as this version
+	// does.
+	Service string
+}
+
+// Kinds are the devices this version of the contract knows.
+func Kinds() []string {
+	return []string{
+		computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard,
+		computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone, computerapi.CapabilityElements,
+	}
+}
+
+// ParseDeclarations answers the drivers of a plugin's config that this version of the contract knows,
+// and those it does not, of which it reads nothing but what Unknown holds. It refuses the whole list
+// for one it knows that breaks a rule of the schema, and for two of one device or on one port. It
+// ignores a field it does not know.
+func ParseDeclarations(data []byte) (ds []Declaration, unknown []Unknown, err error) {
+	var raw []map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, nil, fmt.Errorf("drivers: %w", err)
 	}
 	devices, ports := map[string]bool{}, map[uint32]bool{}
 	for i, one := range raw {
-		// The fields of another version may differ, so only these two are read before it is known.
-		var head struct{ Kind, Contract string }
-		if err := json.Unmarshal(one, &head); err != nil {
-			return nil, nil, fmt.Errorf("drivers[%d]: %w", i, err)
+		u := Unknown{Kind: text(one["kind"]), Contract: text(one["contract"]), Service: text(one["service"])}
+		if !versionForm.MatchString(u.Contract) {
+			return nil, nil, fmt.Errorf("drivers[%d]: contract %q is not a version", i, u.Contract)
 		}
-		if !versionForm.MatchString(head.Contract) {
-			return nil, nil, fmt.Errorf("drivers[%d]: contract %q is not a version", i, head.Contract)
+		if u.Contract == ContractVersion && !kindForm.MatchString(u.Kind) {
+			return nil, nil, fmt.Errorf("drivers[%d]: kind %q is not <device>/<version>", i, u.Kind)
 		}
-		if head.Contract != ContractVersion {
-			others = append(others, head.Kind)
+		if u.Contract != ContractVersion || !slices.Contains(Kinds(), u.Kind) {
+			unknown = append(unknown, u)
 			continue
 		}
-		var d Declaration
-		if err := json.Unmarshal(one, &d); err != nil {
-			return nil, nil, fmt.Errorf("drivers[%d]: %w", i, err)
-		}
-		if err := d.validate(); err != nil {
+		d, err := parse(one)
+		if err != nil {
 			return nil, nil, fmt.Errorf("drivers[%d]: %w", i, err)
 		}
 		if devices[d.Device()] {
@@ -115,19 +129,75 @@ func ParseDeclarations(data []byte) (ds []Declaration, others []string, err erro
 		devices[d.Device()], ports[d.Port] = true, true
 		ds = append(ds, d)
 	}
-	return ds, others, nil
+	return ds, unknown, nil
+}
+
+// text is a JSON string, and empty for anything else.
+func text(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+// whole is an integer as JSON Schema has it, which 5001.0 is too.
+type whole uint64
+
+func (w *whole) UnmarshalJSON(data []byte) error {
+	var f float64
+	if err := json.Unmarshal(data, &f); err != nil {
+		return err
+	}
+	if f < 0 || f > maxPort || f != math.Trunc(f) {
+		return fmt.Errorf("%s is not an integer of 0 to %d", data, uint32(maxPort))
+	}
+	*w = whole(f)
+	return nil
+}
+
+// parse reads and checks a declaration of a device this version knows. It takes a field by its exact
+// name, which encoding/json does not.
+func parse(fields map[string]json.RawMessage) (Declaration, error) {
+	var port, slots, slotBytes whole
+	if err := integer(fields, "port", &port); err != nil {
+		return Declaration{}, err
+	}
+	d := Declaration{Kind: text(fields["kind"]), Contract: ContractVersion, Service: text(fields["service"]), Port: uint32(port), Settings: fields["settings"]}
+	memory, there := fields["sharedMemory"]
+	if (d.Kind == computerapi.CapabilityMonitor) != there {
+		return Declaration{}, errors.New("sharedMemory is for a monitor, and required there")
+	}
+	if there {
+		var layout map[string]json.RawMessage
+		if err := json.Unmarshal(memory, &layout); err != nil {
+			return Declaration{}, fmt.Errorf("sharedMemory: %w", err)
+		}
+		if err := errors.Join(integer(layout, "slots", &slots), integer(layout, "slotBytes", &slotBytes)); err != nil {
+			return Declaration{}, fmt.Errorf("sharedMemory: %w", err)
+		}
+		d.SharedMemory = &SlotLayout{Slots: uint32(slots), SlotBytes: uint64(slotBytes)}
+	}
+	return d, d.validate()
+}
+
+func integer(fields map[string]json.RawMessage, name string, into *whole) error {
+	raw, there := fields[name]
+	if !there {
+		return fmt.Errorf("%s is required", name)
+	}
+	if err := json.Unmarshal(raw, into); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
 }
 
 func (d Declaration) validate() error {
 	switch {
-	case !kindForm.MatchString(d.Kind):
-		return fmt.Errorf("kind %q is not <device>/<version>", d.Kind)
 	case d.Service == "":
 		return errors.New("service is required")
 	case d.Port < MinPort || d.Port > maxPort:
 		return fmt.Errorf("port %d is not %d to %d", d.Port, MinPort, uint32(maxPort))
-	case (d.Device() == deviceMonitor) != (d.SharedMemory != nil):
-		return errors.New("sharedMemory is for a monitor, and required there")
 	}
 	if m := d.SharedMemory; m != nil {
 		if m.Slots < MinSlots || m.Slots > MaxSlots {
