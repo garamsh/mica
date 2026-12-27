@@ -180,6 +180,7 @@ jobs:
               - packaging/containerd/20-mica.toml
               - packaging/systemd/micad.service
               - *lib-computerapi
+              - *lib-plugin
               - *lib-runtimeapi
               - shim/**
               - docs/architecture/shim-api.md
@@ -663,16 +664,14 @@ jobs:
           cache-dependency-path: |
             lib/runtimeapi/go.sum
             tooling/protogen/go.sum
-      # The downloads of both fetch.sh scripts are kept between
-      # runs under a key made of their pinned digests; each file's digest is checked on every use.
+      # The downloads of fetch.sh are kept between runs under a key made of its pinned digests; each
+      # file's digest is checked on every use.
       - name: Name the pinned downloads
         id: pins
-        run: echo "key=$(cat tooling/firecracker/fetch.sh tooling/cloud-hypervisor/fetch.sh | grep -E '^[A-Za-z0-9_]+=[0-9a-f]{64}$' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(grep -E '^[A-Za-z0-9_]+=[0-9a-f]{64}$' tooling/cloud-hypervisor/fetch.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            tooling/firecracker/target/dl
-            tooling/cloud-hypervisor/target/dl
+          path: tooling/cloud-hypervisor/target/dl
           key: cloud-hypervisor-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
       # The guest kernel the tests boot is built by make guest-kernel in BuildKit, and kept between
       # runs under a key over the files it is built from, so it is built only when one changes.
@@ -747,6 +746,8 @@ jobs:
             host/go.sum
             shim/go.sum
             tooling/protogen/go.sum
+          # The initrds come from the initrd job; only a new virtiofsd needs Rust, below.
+          rust: "false"
       # Each initrd into its workspace's target directory, where make test-e2e reads it. An artifact
       # keeps no file mode, so the tools get theirs back.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -773,6 +774,12 @@ jobs:
             tooling/containerd/target/dl
           key: e2e-inputs-${{ matrix.driver }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
           restore-keys: e2e-inputs-${{ matrix.driver }}-${{ runner.os }}-${{ runner.arch }}-
+      # The gateway the containerd path's test runs, which make test-e2e builds from its tag only when
+      # the version host/go.mod names has no binary here.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: e2e/target/sluice-v*
+          key: sluice-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('host/go.mod', 'go.work') }}
       # The built virtiofsd is kept under its version, so only a new version builds it again.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ matrix.driver == 'cloud-hypervisor' }}
@@ -785,7 +792,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libseccomp-dev libcap-ng-dev
-          env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS cargo install --locked --root "$RUNNER_TEMP/virtiofsd" "virtiofsd@$VIRTIOFSD_VERSION"
+          toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' guest-agent/rust-toolchain.toml)
+          rustup toolchain install --profile minimal "$toolchain"
+          env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS cargo "+$toolchain" install --locked --root "$RUNNER_TEMP/virtiofsd" "virtiofsd@$VIRTIOFSD_VERSION"
       - name: Install the host's virtiofsd
         if: ${{ matrix.driver == 'cloud-hypervisor' }}
         run: |

@@ -5,7 +5,8 @@
 #
 #   release.sh node-start <dir>   starts micad as root on this KVM host from the release's installed
 #                                 packages, its state and socket under <dir>, and arms its fencing
-#                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162).
+#                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162). A VM
+#                                 attaches the plugin layers of <dir>/layers.
 #   release.sh node-config <dir> <resolver>...
 #                                 writes <dir>/config.json from <dir>/template.json, the part of
 #                                 node-start that needs neither root nor KVM.
@@ -16,7 +17,8 @@
 #                                 build), the EROFS made with $MKFS_EROFS, the converter's pinned
 #                                 mkfs.erofs that make erofs-utils builds. It builds the resolve
 #                                 check of plugins/resolve-check into <layouts>/resolve-check first,
-#                                 which nothing pushes.
+#                                 which nothing pushes. The display plugin takes the device driver
+#                                 make display-driver built.
 #   release.sh tags <prefix>      prints the tag every plugin of this release is published under,
 #                                 <prefix>/<id>:<Feature version>-<os ID>-<VERSION_ID>-amd64, which
 #                                 lib/plugin's Tag names (ADR 0182). A tag publishes once: a plugin
@@ -49,7 +51,7 @@ declare -A flags=(
   [go]="--option version=1.27.5"
   [rust]="--option version=1.100.1"
   [docker]="--service mica-docker --listen unix:/var/run/docker.sock"
-  [display]="--option resolution=1280x800 --option depth=24 --service mica-display-screen --service mica-display-wm --service mica-display-vnc --service mica-display-web --listen tcp:5900 --listen tcp:6080"
+  [display]="--option resolution=1280x800 --option depth=24 --service mica-display-screen --service mica-display-wm --service mica-display-vnc --service mica-display-web --service mica-display-monitor --service mica-display-pointer --service mica-display-keyboard --listen tcp:5900 --listen tcp:6080"
   [git-trailer]=""
 )
 # The names the Features download from, which build's resolve check resolves first.
@@ -74,8 +76,8 @@ node_config() {
   local dir=$1
   shift
   # The image cache is on the runner's disk, whose file system takes no fs-verity.
-  jq --arg socket "$dir/micad.sock" --arg state "$dir/state" --args \
-    '.socket.path = $socket | .state_dir = $state | .image_store.integrity = "digest-at-pull"
+  jq --arg socket "$dir/micad.sock" --arg state "$dir/state" --arg layers "$dir/layers" --args \
+    '.socket.path = $socket | .state_dir = $state | .layers.directory = $layers | .image_store.integrity = "digest-at-pull"
      | .network.resolvers = $ARGS.positional' "$@" <"$dir/template.json" >"$dir/config.json"
   [ -s "$dir/config.json" ] || fail "the micad configuration at $dir/config.json is empty"
 }
@@ -100,7 +102,7 @@ forward_taps() {
 node_start() {
   local dir=$1 upstream=()
   [ -n "${GRPCURL:-}" ] || fail "GRPCURL names no grpcurl"
-  mkdir -p "$dir/state" /sys/fs/cgroup/mica-supervisors
+  mkdir -p "$dir/state" "$dir/layers" /sys/fs/cgroup/mica-supervisors
   sysctl -qw net.ipv4.ip_forward=1
   forward_taps -I
   # The guest's resolvers are the host's upstream ones: systemd-resolved's stub on the loopback is

@@ -251,6 +251,8 @@ func (s *screen) buttons() []uint32 {
 type driver struct {
 	cmd    *exec.Cmd
 	socket string
+	// log is the file that holds what the program writes to its standard error.
+	log string
 }
 
 func (s *screen) drive(kind string) *driver {
@@ -261,15 +263,21 @@ func (s *screen) drive(kind string) *driver {
 	dir, err := os.MkdirTemp("", "drv")
 	require.NoError(s.t, err)
 	s.t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	d := &driver{socket: filepath.Join(dir, "s")}
+	d := &driver{socket: filepath.Join(dir, "s"), log: filepath.Join(dir, "log")}
+	log, err := os.Create(d.log)
+	require.NoError(s.t, err)
+	defer log.Close()
 	name, _, _ := strings.Cut(kind, "/")
 	d.cmd = exec.Command(program, name, d.socket)
 	d.cmd.Env = append(os.Environ(), "DISPLAY="+s.display)
-	d.cmd.Stderr = os.Stderr
+	d.cmd.Stderr = log
 	require.NoError(s.t, d.cmd.Start())
 	s.t.Cleanup(func() {
 		_ = d.cmd.Process.Signal(syscall.SIGTERM)
 		_ = d.cmd.Wait()
+		if said, err := os.ReadFile(d.log); err == nil && len(said) > 0 {
+			s.t.Logf("the driver of the %s said:\n%s", name, said)
+		}
 	})
 	require.Eventually(s.t, func() bool { _, err := os.Stat(d.socket); return err == nil }, 10*time.Second, 5*time.Millisecond, "the driver listens")
 	return d
