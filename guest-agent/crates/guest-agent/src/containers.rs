@@ -418,7 +418,7 @@ struct Container {
     /// Its probes, from its process's start.
     probes: OnceLock<Arc<Probes>>,
     /// The plugins merged over its trees. Held while a change runs.
-    plugins: tokio::sync::Mutex<Applied>,
+    plugins: Arc<tokio::sync::Mutex<Applied>>,
 }
 
 impl Container {
@@ -570,7 +570,7 @@ impl Containers {
             ids: Mutex::new(None),
             turn: tokio::sync::Mutex::new(()),
             probes: OnceLock::new(),
-            plugins: tokio::sync::Mutex::default(),
+            plugins: Arc::default(),
         });
         let record = container.record();
         lock(&self.table).insert(container.spec.name.clone(), container);
@@ -704,7 +704,7 @@ impl Containers {
     ) -> Result<Vec<RunningService>, Error> {
         let container = self.get(name)?;
         let context = container.plugin_context(host, &self.counted);
-        container.plugins.lock().await.apply(&context, wanted).await
+        plugins::apply(&container.plugins, context, wanted).await
     }
 }
 

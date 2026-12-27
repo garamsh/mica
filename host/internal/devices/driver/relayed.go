@@ -6,6 +6,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
 )
 
 // Relayed checks what the process that runs a Link passed on from it. The guest may have broken into
@@ -36,6 +37,9 @@ func (r *Relayed) Perform(p *driverv1alpha1.Perform) error { return r.check.perf
 func (r *Relayed) Watch(w *driverv1alpha1.Watch) error { return r.check.watch(w) }
 
 func (r *Relayed) SendWhole() { r.check.asked++ }
+
+// Sound notes samples the process was given for a Speak.
+func (r *Relayed) Sound(id uint64, s *microphonev1alpha1.Sound) { r.check.sound(id, s) }
 
 // Progress, End and Event decode and check a message.
 func (r *Relayed) Progress(raw []byte) (*driverv1alpha1.ActionProgress, error) {
@@ -78,8 +82,9 @@ func (r *Relayed) Event(raw []byte) (*driverv1alpha1.DriverEvent, error) {
 // Left answers the actions that have no end, the oldest first, and forgets them.
 func (r *Relayed) Left() []uint64 { return r.check.left() }
 
+// decode leaves out what the host does not know, as a Link does.
 func decode(raw []byte, m proto.Message) error {
-	if err := proto.Unmarshal(raw, m); err != nil {
+	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, m); err != nil {
 		return fmt.Errorf("%w: %w", ErrProtocol, err)
 	}
 	return nil

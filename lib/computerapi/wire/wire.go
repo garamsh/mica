@@ -111,9 +111,20 @@ func (c *Conn) SendBytes(data []byte, files ...*os.File) error {
 // the caller's to close. Only a connection that was made by Dial or told to by TakeFiles takes any; on another they are a
 // break of the protocol, so that a peer cannot fill the table of this process. It closes the connection when the peer broke the protocol.
 func (c *Conn) Receive(m proto.Message) ([]*os.File, error) {
+	_, files, err := c.receiveInto(m, proto.UnmarshalOptions{})
+	return files, err
+}
+
+// ReceiveKnown is Receive without the fields m does not know, at any depth. It answers how long the
+// message was with them.
+func (c *Conn) ReceiveKnown(m proto.Message) (int, []*os.File, error) {
+	return c.receiveInto(m, proto.UnmarshalOptions{DiscardUnknown: true})
+}
+
+func (c *Conn) receiveInto(m proto.Message, how proto.UnmarshalOptions) (int, []*os.File, error) {
 	data, files, err := c.receive()
 	if err == nil {
-		if uerr := proto.Unmarshal(data, m); uerr != nil {
+		if uerr := how.Unmarshal(data, m); uerr != nil {
 			err = fmt.Errorf("%w: %v", ErrProtocol, uerr)
 		}
 	}
@@ -124,9 +135,9 @@ func (c *Conn) Receive(m proto.Message) ([]*os.File, error) {
 		if errors.Is(err, ErrProtocol) {
 			c.abort()
 		}
-		return nil, err
+		return 0, nil, err
 	}
-	return files, nil
+	return len(data), files, nil
 }
 
 func (c *Conn) receive() ([]byte, []*os.File, error) {

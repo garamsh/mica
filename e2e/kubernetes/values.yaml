@@ -9,5 +9,14 @@ node:
   devices:
     enabled: true
     sharedMemoryBytes: 1073741824
+  # Each handler's micad trusts the certificate of the tests' registry, which node.sh puts in the
+  # state directory (registry.sh).
+  handlers:
+    mica-light:
+      config:
+        registry: {ca_file: /var/lib/mica/registry-ca.crt}
+    mica-computer:
+      config:
+        registry: {ca_file: /var/lib/mica/registry-ca.crt}
 gateway:
   enabled: false

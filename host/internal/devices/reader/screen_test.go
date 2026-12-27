@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"io"
 	"math/rand/v2"
+	"net"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/host/internal/devices/driver"
+	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
 // painted is a guest's memory of one slot with a picture of w times h.
@@ -109,4 +112,22 @@ func TestScreen_HasNoPictureAfterAReadFailed(t *testing.T) {
 	changed, same := p.take(t, &s)
 	assert.Empty(t, changed)
 	assert.False(t, same, "what was read before the failure is compared with nothing")
+}
+
+// The link gives a picture on that it looked at just before the watch was turned off.
+func TestListener_KeepsNoPictureThatComesAfterTheWatch(t *testing.T) {
+	node, far := net.Pipe()
+	t.Cleanup(func() { _ = node.Close() })
+	go func() { _, _ = io.Copy(io.Discard, far) }()
+	p, link, up := paint(4, 4), new(driver.Link), make(chan struct{})
+	close(up)
+	r := &reader{node: wire.NewConn(node, wire.MaxMedia), pools: map[uint64]*pool{}}
+	l := &listener{r: r, link: link, up: up, memory: &driver.Memory{Slots: 1, SlotBytes: uint64(len(p.raw)), At: bytes.NewReader(p.raw)}}
+	picture := &driverv1alpha1.DriverEvent{Event: &driverv1alpha1.DriverEvent_Frame{Frame: p.frame()}}
+
+	l.Observed(picture, 0)
+	assert.Nil(t, r.shown, "a picture of a watch that is off")
+	r.watched = link
+	l.Observed(picture, 0)
+	assert.Same(t, link, r.shown, "control: one that is watched")
 }

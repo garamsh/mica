@@ -167,6 +167,11 @@ func TestStart_WhatHoldsAProgramIsSeenFromTheHost(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, strconv.Itoa(want), strings.TrimSpace(string(got)), file)
 	}
+	for dir, want := range map[string]string{"": "20", "dumpable": "100"} {
+		got, err := os.ReadFile(filepath.Join(confinetest.Cgroup(), dir, "cpu.weight"))
+		require.NoError(t, err)
+		assert.Equal(t, want, strings.TrimSpace(string(got)), "the readers have a small share together, and each as much as another")
+	}
 }
 
 func owner(t *testing.T, path string) uint32 {
