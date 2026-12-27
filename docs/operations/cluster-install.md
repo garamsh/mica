@@ -295,7 +295,7 @@ gateway:
 
 A workspace then reaches the addresses of each name listed only on that name's ports, and every other port of them is refused. The chart passes each to the gateway as `--limited-name`, which a gateway knows from v0.1.0-dev.10: with a list that is not empty, a `gateway.image.tag` not read as that release or later, a digest alone among them, fails the render. The chart also refuses a name that is not a lowercase DNS name, a name given twice, and a name without a port from 1 to 65535.
 
-How sluice v0.1.0-dev.10 applies the list is in its ADR 0026 (garamsh/sluice):
+How sluice v0.1.0-dev.12 applies the list is in its ADR 0026 (garamsh/sluice):
 
 - Leave the address a name leads to out of `node.egressForbidden`, though the paragraph above asks for the installation's own ranges there: a range that holds it closes every port of it, the listed ones too.
 - While the gateway finds no public address for a name, a workspace reaches no public destination its `EgressPolicy`'s `hosts` do not name. So it is until the first lookup finds one, and again once 10 minutes pass without one that does: a misspelled name, a name answered with private addresses only, or a failing IPv4 or IPv6 lookup does this on every node while the render succeeds. The gateway looks up through the cluster's DNS (`ClusterFirstWithHostNet`), so the name must resolve there to its public address. The gateway logs `egress limited name` when a name is found, fails or is not known.

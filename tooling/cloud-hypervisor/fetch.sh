@@ -105,15 +105,16 @@ if digest_is "$out/cloud-hypervisor" "$bin_sha256"; then
   echo "fetch.sh: $out/cloud-hypervisor is the pinned Cloud Hypervisor $CLOUD_HYPERVISOR_VERSION"
 else
   # The download is kept in <output-dir>/dl, which the pipeline keeps between runs. curl retries
-  # at most 5 attempts, waiting 1, 2, 4 and 8 seconds between them, --retry-all-errors including an
-  # HTTP 5xx, which GitHub's release host returns now and then; each attempt gives up connecting
-  # after 30 seconds. The project publishes no second official URL, so there is none to fall back to.
+  # at most 8 attempts, waiting 1 second and then twice as long each time (127 seconds of waiting in
+  # all), --retry-all-errors including an HTTP 5xx, which a release host answers now and then; each
+  # attempt gives up connecting after 30 seconds. The project publishes no second official URL, so
+  # there is none to fall back to.
   asset=$(pin CLOUD_HYPERVISOR_ASSET)
   mkdir -p "$dl"
   file="$dl/$CLOUD_HYPERVISOR_VERSION-$asset"
   if ! digest_is "$file" "$bin_sha256"; then
     rm -f "$file" "$file.part"
-    curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+    curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
       --output "$file.part" "$CLOUD_HYPERVISOR_URL_BASE/$asset" || { echo "fetch.sh: downloading $asset failed" >&2; exit 1; }
     verified "$file.part" "$bin_sha256"
     mv "$file.part" "$file"
@@ -140,7 +141,7 @@ for n in $CLOUD_HYPERVISOR_NOTICES; do
   file="$dl/$CLOUD_HYPERVISOR_VERSION-$n"
   if ! digest_is "$file" "$sum"; then
     rm -f "$file" "$file.part"
-    curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+    curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
       --output "$file.part" "$CLOUD_HYPERVISOR_NOTICE_URL_BASE/$n" || { echo "fetch.sh: downloading $n failed" >&2; exit 1; }
     verified "$file.part" "$sum"
     mv "$file.part" "$file"

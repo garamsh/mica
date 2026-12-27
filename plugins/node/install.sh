@@ -65,14 +65,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 base=https://nodejs.org/dist/$dir
-curl -fsSL "$base/SHASUMS256.txt" -o "$work/SHASUMS256.txt"
+curl -fsSL --retry 7 "$base/SHASUMS256.txt" -o "$work/SHASUMS256.txt"
 line=$(grep -E "  node-v[0-9]+\.[0-9]+\.[0-9]+-linux-$arch\.tar\.gz$" "$work/SHASUMS256.txt") \
   || fail "$base/SHASUMS256.txt lists no linux-$arch archive"
 sum=${line%% *}
 archive=${line##* }
 release=${archive#node-v}
 release=${release%%-linux-*}
-curl -fsSL "$base/$archive" -o "$work/$archive"
+curl -fsSL --retry 7 "$base/$archive" -o "$work/$archive"
 echo "$sum  $work/$archive" | sha256sum -c --quiet - || fail "$archive does not match its SHA-256 in SHASUMS256.txt"
 
 dest=$prefix/lib/node/$release
