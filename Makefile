@@ -213,6 +213,8 @@ test-scripts:
 	packaging/release-index-test.sh
 	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
+	packaging/repository-kept-test.sh
+	packaging/repository-upload-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
 	packaging/bundle/talos-image-test.sh
@@ -353,6 +355,11 @@ E2E_DRIVER ?= firecracker
 # below the e2e job's timeout in ci.yml, which runs the target once per Driver, so a hung test fails
 # its run with the log printed instead of the job being cancelled before the log is.
 E2E_TIMEOUT ?= 30m
+# The VMM versions before the ones lib/release boots, which test-e2e saves a VM with, as the release
+# before did, and restores under this tree (ADR 0234). tooling/*/fetch.sh pins each; a VMM bump
+# moves its line to the version it leaves.
+E2E_PREVIOUS_FIRECRACKER := v1.16.2
+E2E_PREVIOUS_CLOUD_HYPERVISOR := v53.1
 .PHONY: converter-initrd test-e2e
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
@@ -363,6 +370,8 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
 	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mica-v2 ./cmd/containerd-shim-mica-v2); \
 	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node); \
+	(cd mica && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica ./cmd/mica); \
+	export MICA_E2E_MICA=$(CURDIR)/e2e/target/mica; \
 	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
 	rm -rf e2e/target/sluice-source; git clone -q https://github.com/garamsh/sluice e2e/target/sluice-source; \
 	git -C e2e/target/sluice-source checkout -q "$$v"; \
@@ -381,6 +390,22 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 		set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
 	fi; \
 	export MICA_E2E_DRIVER=$(E2E_DRIVER); \
+	if [ "$(E2E_DRIVER)" = firecracker ]; then \
+		previous=$(E2E_PREVIOUS_FIRECRACKER); tooling=firecracker; name=MICA_FIRECRACKER; \
+	else \
+		previous=$(E2E_PREVIOUS_CLOUD_HYPERVISOR); tooling=cloud-hypervisor; name=MICA_CLOUD_HYPERVISOR; \
+	fi; \
+	FETCH_DL=tooling/$$tooling/target/dl tooling/$$tooling/fetch.sh tooling/$$tooling/target/previous $$previous; \
+	export MICA_E2E_PREVIOUS_VMM=$$(. tooling/$$tooling/target/previous/inputs.env; eval echo \$$$$name); \
+	export MICA_E2E_PREVIOUS_VMM_SHA256=$$(. tooling/$$tooling/target/previous/inputs.env; eval echo \$$$${name}_SHA256); \
+	export MICA_E2E_PREVIOUS_VMM_VERSION=$${previous#v}; \
+	mkdir -p e2e/target/_previous; \
+	sed -e 's/^\(\tFirecrackerVersion *= \)"[^"]*"/\1"$(patsubst v%,%,$(E2E_PREVIOUS_FIRECRACKER))"/' \
+		-e 's/^\(\tCloudHypervisorVersion *= \)"[^"]*"/\1"$(patsubst v%,%,$(E2E_PREVIOUS_CLOUD_HYPERVISOR))"/' \
+		lib/release/vmm.go >e2e/target/_previous/vmm.go; \
+	printf '{"Replace": {"%s": "%s"}}\n' $(CURDIR)/lib/release/vmm.go $(CURDIR)/e2e/target/_previous/vmm.go >e2e/target/previous-overlay.json; \
+	(cd daemon && CGO_ENABLED=0 go build -overlay=$(CURDIR)/e2e/target/previous-overlay.json -o $(CURDIR)/e2e/target/micad-previous ./cmd/micad); \
+	export MICA_E2E_PREVIOUS_MICAD=$(CURDIR)/e2e/target/micad-previous; \
 	export MICA_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
 	export MICA_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	export MICA_E2E_CONVERTER_INITRD=$(CURDIR)/converter/target/initrd.cpio; \
@@ -568,12 +593,7 @@ packages: guest-initrd converter-initrd $(PACKAGES_KERNEL)
 	cp converter/target/initrd.cpio $(PACKAGE_INPUTS)/guest/converter-initrd.cpio; \
 	tooling/firecracker/fetch.sh $(VMM_FETCH)/firecracker; \
 	tooling/cloud-hypervisor/fetch.sh $(VMM_FETCH)/cloud-hypervisor; \
-	mkdir -p $(PACKAGE_INPUTS)/vmm/firecracker $(PACKAGE_INPUTS)/vmm/cloud_hypervisor; \
-	. $(VMM_FETCH)/firecracker/inputs.env; . $(VMM_FETCH)/cloud-hypervisor/inputs.env; \
-	cp "$$MICA_FIRECRACKER" $(VMM_FETCH)/firecracker/firecracker-notices/* $(PACKAGE_INPUTS)/vmm/firecracker/; \
-	echo "$$MICA_FIRECRACKER_VERSION" >$(PACKAGE_INPUTS)/vmm/firecracker/version; \
-	cp "$$MICA_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
-	echo "$$MICA_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
+	packaging/vmm-inputs.sh $(VMM_FETCH)/firecracker $(VMM_FETCH)/cloud-hypervisor $(PACKAGE_INPUTS); \
 	RELEASES_URL="$(RELEASES_URL)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
 	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(PACKAGE_INPUTS)/bin/containerd-shim-mica-v2 $(TALOS_EXTENSION_DIR); \
 	cd tooling/packages && go run ./cmd/mica-pkgcheck $(PACKAGES_DIR) "$(VERSION)"

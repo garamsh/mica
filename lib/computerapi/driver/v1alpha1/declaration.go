@@ -151,14 +151,11 @@ func validateSettings(data json.RawMessage) error {
 	if err := json.Unmarshal(data, &schema); err != nil || schema == nil {
 		return errors.New("settings is not a JSON schema object")
 	}
-	if dialect, ok := schema["$schema"]; ok && dialect != schemaDialect {
-		return fmt.Errorf("settings is not of %s", schemaDialect)
-	}
 	return refersInside(schema)
 }
 
-// refersInside refuses a schema that refers to anything outside itself, which a host would have to
-// fetch.
+// refersInside refuses a schema that refers to anything outside itself, or that names another dialect
+// at any depth, either of which a validator could try to fetch.
 func refersInside(v any) error {
 	switch v := v.(type) {
 	case map[string]any:
@@ -166,6 +163,9 @@ func refersInside(v any) error {
 			ref, isText := value.(string)
 			if isText && (key == "$ref" || key == "$dynamicRef") && !strings.HasPrefix(ref, "#") {
 				return fmt.Errorf("settings refers to %q, outside itself", ref)
+			}
+			if isText && key == "$schema" && ref != schemaDialect {
+				return fmt.Errorf("settings names %q, which is not %s", ref, schemaDialect)
 			}
 			if err := refersInside(value); err != nil {
 				return err

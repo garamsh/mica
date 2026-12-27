@@ -25,6 +25,7 @@ import (
 	"github.com/garamsh/mica/daemon/internal/image"
 	"github.com/garamsh/mica/daemon/internal/imagestore"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 	handoverclient "github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -262,8 +263,9 @@ func platform() image.Platform {
 	return image.Platform{OS: "linux", Architecture: runtime.GOARCH}
 }
 
-// RegistryConfig is how the node authenticates to registries and which CA it
-// trusts for their TLS. At least one key is set.
+// RegistryConfig is how the node authenticates to registries, which CA it
+// trusts for their TLS and which mirrors it asks before them. At least one key
+// is set.
 type RegistryConfig struct {
 	// CredentialsFile is the absolute path of a JSON file mapping a registry,
 	// as a repository names it (host, and :port when it has one), to an
@@ -282,6 +284,13 @@ type RegistryConfig struct {
 	// for registry TLS. It is read at each pull, and refused at start when it
 	// is not a regular file or holds no certificate.
 	CAFile string `json:"ca_file,omitempty"`
+	// Mirrors maps a registry, named as a repository names it, to the base
+	// URLs a pull asks, in order, for an image's manifest and blobs before the
+	// registry: http://host[:port] or https://host[:port]. The registry still
+	// says whether the pull may read the image, and serves what no mirror
+	// does. A mirror gets no credential a call brings; over https it gets the
+	// node's own credential for the mirror's host, over http none.
+	Mirrors map[string][]string `json:"mirrors,omitempty"`
 }
 
 // callTimeout returns the configured bound, or the default when none is set.
@@ -377,6 +386,10 @@ type DiskConfig struct {
 type VMMConfig struct {
 	Binary       string `json:"binary"`
 	BinarySHA256 string `json:"binary_sha256"`
+	// Restores are the VMMs of earlier versions the node restores a snapshot
+	// with, each the version that made it (ADR 0234). mica gen micad-config
+	// fills it from a package's vmm.json.
+	Restores []RestoredVMMConfig `json:"restores"`
 	// Kernels are the guest kernels the node offers, by name; a name is 1 to
 	// 63 characters of lowercase letters, digits and "-". A Machine records
 	// the name it is created with and boots the file the name maps to.
@@ -389,6 +402,23 @@ type VMMConfig struct {
 	// BootSets are the kernel and initrd pairs the node offers an OS-form
 	// Machine by name (ADR 0058); a name is as a kernel's. None is allowed.
 	BootSets map[string]BootSetConfig `json:"boot_sets"`
+}
+
+// RestoredVMMConfig is a VMM of another version: its version, and its binary
+// by absolute path and SHA-256 in hex.
+type RestoredVMMConfig struct {
+	Version      string `json:"version"`
+	Binary       string `json:"binary"`
+	BinarySHA256 string `json:"binary_sha256"`
+}
+
+// restores are Restores as the Drivers take them.
+func (c VMMConfig) restores() []vmmconfig.Executable {
+	var out []vmmconfig.Executable
+	for _, r := range c.Restores {
+		out = append(out, vmmconfig.Executable{Version: r.Version, Binary: r.Binary, SHA256: r.BinarySHA256})
+	}
+	return out
 }
 
 // BootSetConfig is one boot set: a kernel and an initrd, each by absolute path
@@ -484,7 +514,7 @@ func (c VMMConfig) checkKernels() error {
 // and the node's userfaultfd device, where its kernel offers one (ADR 0177).
 func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 	return firecracker.Config{
-		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
+		Binary: c.Binary, BinarySHA256: c.BinarySHA256, Restores: c.restores(),
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
 		Userfaultfd: firecracker.UserfaultfdDevice(),
@@ -495,7 +525,7 @@ func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 // directories.
 func (c VMMConfig) cloudHypervisor(dirs cloudhypervisor.RunDirs) cloudhypervisor.Config {
 	return cloudhypervisor.Config{
-		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
+		Binary: c.Binary, BinarySHA256: c.BinarySHA256, Restores: c.restores(),
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
 	}

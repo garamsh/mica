@@ -90,3 +90,7 @@ func TestReal_AGuestFindsAHotPluggedDiskAndReleasesItBeforeTheUnplug(t *testing.
 func TestReal_AMachineIsResizedWhileRunningAndItsGuestSeesTheNewSize(t *testing.T) {
 	drivertest.AMachineIsResizedWhileRunningAndItsGuestSeesTheNewSize(t, subject(t))
 }
+
+func TestReal_AMachineGetsSharedMemoryAndItsSnapshotRestoresOverANewFile(t *testing.T) {
+	drivertest.AMachineGetsSharedMemoryAndItsSnapshotRestoresOverANewFile(t, subject(t))
+}

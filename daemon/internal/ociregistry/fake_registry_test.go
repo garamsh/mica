@@ -57,6 +57,8 @@ type fakeRegistry struct {
 	manifests map[string]served
 	blobs     map[string]http.HandlerFunc
 	requests  []string
+	// blobsRead counts the GETs of a blob.
+	blobsRead int
 	accepts   []string
 	tokens    int
 	// withAuthHeader counts the requests that carried an Authorization header.
@@ -182,6 +184,9 @@ func (f *fakeRegistry) authorized(r *http.Request) bool {
 func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, r.URL.Path)
+	if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/") {
+		f.blobsRead++
+	}
 	if r.Header.Get("Authorization") != "" {
 		f.withAuthHeader++
 	}
