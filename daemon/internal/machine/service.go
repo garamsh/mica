@@ -356,7 +356,11 @@ type service struct {
 	probeRetry         time.Duration
 	// boot names the host's boot, or is nil where the node names none.
 	boot BootIdentity
-	// restarts counts the restarts, and the ends of VMMs, that Watch has begun and that have not ended.
+	// unfound has the SharedMemoryID of each Machine whose guest is to find its shared memory again
+	// after Restore; mu guards it.
+	unfound map[MachineID]string
+	// restarts counts what Watch has begun and has not ended: restarts, ends of VMMs, and guests asked for
+	// their shared memory.
 	restarts sync.WaitGroup
 	// endWarned is when the log last said that the VMM of a Machine marked
 	// EndPending still does not end; mu guards it.
@@ -534,6 +538,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		events:             events,
 		records:            make(map[MachineID]*Record),
 		locks:              make(map[MachineID]*machineLock),
+		unfound:            make(map[MachineID]string),
 		endWarned:          make(map[MachineID]time.Time),
 		held:               make(map[DiskID]MachineID),
 		following:          make(map[MachineID]*probeFollow),

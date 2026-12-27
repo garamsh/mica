@@ -57,8 +57,8 @@ type Computers struct {
 	held map[string]*heldComputer
 	// gave names the VMs that may have shared memory a device was given.
 	gave map[string]bool
-	// asking names the VMs whose shared memory micad is asked about.
-	asking map[string]bool
+	// asking has the VMs whose shared memory micad is asked about, each until its channel is closed.
+	asking map[string]chan struct{}
 }
 
 type heldComputer struct {
@@ -72,7 +72,7 @@ type heldComputer struct {
 // NewComputers answers the Computers of shim's VMs, which shim tells of each sleep and wake. It is
 // called before the shim serves anything.
 func NewComputers(shim *Shim, opts ComputerOptions, log *slog.Logger) *Computers {
-	c := &Computers{shim: shim, opts: opts, log: log, held: map[string]*heldComputer{}, gave: map[string]bool{}, asking: map[string]bool{}}
+	c := &Computers{shim: shim, opts: opts, log: log, held: map[string]*heldComputer{}, gave: map[string]bool{}, asking: map[string]chan struct{}{}}
 	shim.computers = c
 	return c
 }
@@ -157,11 +157,12 @@ var errAsking = errors.New("micad has not answered yet about the VM's shared mem
 // last. So ask goes on too, and no other is made before it has its answer.
 func (c *Computers) askAlone(ctx context.Context, key string, ask func(context.Context) error) error {
 	c.mu.Lock()
-	if c.asking[key] {
+	if c.asking[key] != nil {
 		c.mu.Unlock()
 		return errAsking
 	}
-	c.asking[key] = true
+	answered := make(chan struct{})
+	c.asking[key] = answered
 	c.mu.Unlock()
 	answer := make(chan error, 1)
 	go func() {
@@ -169,6 +170,7 @@ func (c *Computers) askAlone(ctx context.Context, key string, ask func(context.C
 		c.mu.Lock()
 		delete(c.asking, key)
 		c.mu.Unlock()
+		close(answered)
 		answer <- err
 	}()
 	select {
@@ -176,6 +178,29 @@ func (c *Computers) askAlone(ctx context.Context, key string, ask func(context.C
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// askInTurn is askAlone for a caller that waits, until ctx ends, for what micad was asked before it.
+func (c *Computers) askInTurn(ctx context.Context, key string, ask func(context.Context) error) error {
+	for {
+		err := c.askAlone(ctx, key, ask)
+		if !errors.Is(err, errAsking) {
+			return err
+		}
+		c.mu.Lock()
+		answered := c.asking[key]
+		c.mu.Unlock()
+		if answered == nil {
+			continue
+		}
+		select {
+		case <-answered:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			return err
+		}
 	}
 }
 
@@ -336,7 +361,7 @@ func (g *deviceGuest) memory(ctx context.Context, m *reached, d deviceOn) (*comp
 	g.of.mu.Lock()
 	g.of.gave[g.key] = true
 	g.of.mu.Unlock()
-	if err := g.of.askAlone(ctx, g.key, func(ctx context.Context) error {
+	if err := g.of.askInTurn(ctx, g.key, func(ctx context.Context) error {
 		if _, err := m.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: m.id}); err != nil {
 			return err
 		}

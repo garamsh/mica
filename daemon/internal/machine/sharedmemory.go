@@ -109,7 +109,8 @@ func (s *service) AttachSharedMemory(ctx context.Context, id MachineID, sizeByte
 
 // sharedMemoryAnswer is how long a guest may take to find its shared memory or
 // to let go of it. The Machine's lock is held meanwhile and a stop waits for it,
-// so it is far shorter than the bound of a call.
+// so it is far shorter than the bound of a call. A call may ask twice, and a
+// Driver may wait for the guest to eject the device in between.
 const sharedMemoryAnswer = 10 * time.Second
 
 func (s *service) guestFindsSharedMemory(ctx context.Context, id MachineID) error {
@@ -403,7 +404,8 @@ func (s *service) sweepSharedMemory() error {
 }
 
 // settleSharedMemory brings the record of a Running Machine into agreement with
-// its VMM, as settleLayer does for a layer.
+// its VMM, as settleLayer does for a layer. The guest is asked by Watch, so that
+// none holds up micad's start.
 func (s *service) settleSharedMemory(ctx context.Context, rec *Record) error {
 	if rec.Machine.SharedMemoryBytes == 0 {
 		return nil
@@ -413,9 +415,9 @@ func (s *service) settleSharedMemory(ctx context.Context, rec *Record) error {
 		return s.faultRestored(ctx, rec, "the shared memory of the VMM could not be read after micad restarted: %v", err)
 	}
 	if has {
-		if err := s.guestFindsSharedMemory(ctx, rec.ID); err != nil {
-			return s.faultRestored(ctx, rec, "the shared memory is on the VMM and the guest could not find it after micad restarted: %v", err)
-		}
+		s.mu.Lock()
+		s.unfound[rec.ID] = rec.Machine.SharedMemoryID
+		s.mu.Unlock()
 		return nil
 	}
 	next := rec.Machine.clone()
@@ -426,4 +428,43 @@ func (s *service) settleSharedMemory(ctx context.Context, rec *Record) error {
 	}
 	s.dropSharedMemory(rec.ID)
 	return nil
+}
+
+// findRestored has the guest of each Machine that Restore found with shared
+// memory find it again, side by side.
+func (s *service) findRestored(ctx context.Context) {
+	s.mu.Lock()
+	unfound := s.unfound
+	s.unfound = map[MachineID]string{}
+	s.mu.Unlock()
+	for id, memory := range unfound {
+		s.restarts.Go(func() { s.findAgain(ctx, id, memory) })
+	}
+}
+
+// findAgain has the guest find the memory it had before micad restarted. A guest
+// that answers that it cannot is Faulted. One that gives no answer may only be
+// busy: its record stays, and the next attach or detach asks it again.
+func (s *service) findAgain(ctx context.Context, id MachineID, memory string) {
+	defer s.lock(id)()
+	rec, err := s.machine(id)
+	if err != nil {
+		return
+	}
+	if m := rec.Machine; m.State != StateRunning || m.SharedMemoryBytes == 0 || m.SharedMemoryID != memory {
+		return
+	}
+	err = s.guestFindsSharedMemory(ctx, id)
+	switch {
+	case err == nil:
+		return
+	case errors.Is(err, ErrGuestUnreachable), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		slog.Warn("a guest did not say after micad restarted whether it has its shared memory", "machine", id, "error", err)
+		return
+	}
+	ctx, cancel := s.compensating(ctx)
+	defer cancel()
+	if err := s.faultRestored(ctx, rec, "the shared memory is on the VMM and the guest could not find it after micad restarted: %v", err); err != nil {
+		slog.Warn("a Machine whose guest lost its shared memory could not be recorded", "machine", id, "error", err)
+	}
 }

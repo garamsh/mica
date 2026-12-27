@@ -351,10 +351,26 @@ func TestSharedMemory_WhatAnEndedMicadLeftIsSettled(t *testing.T) {
 		require.NoError(t, e.svc.AttachSharedMemory(ctx, "m", sharedBytes))
 		found := e.guest.Calls("find-shared-memory")
 		reopen(t, e, shared)
-		assert.Equal(t, found+1, e.guest.Calls("find-shared-memory"))
-		e.guest.FailAt("find-shared-memory", errBoom)
+		machine.FindRestored(ctx, e.svc)
+		machine.FindRestored(ctx, e.svc)
+		assert.Equal(t, found+1, e.guest.Calls("find-shared-memory"), "once")
+		e.guest.Refuse("find-shared-memory", errBoom)
+		reopen(t, e, shared)
+		machine.FindRestored(ctx, e.svc)
+		assert.Contains(t, e.requireState(t, "m", machine.StateFaulted).FailureReason, "could not find it after micad restarted")
 		reopen(t, e, shared)
 		e.requireState(t, "m", machine.StateFaulted)
+	})
+	t.Run("the memory is another by the time the guest is asked", func(t *testing.T) {
+		e, shared := sharingEnv()
+		e.inState(t, "m", machine.StateRunning)
+		require.NoError(t, e.svc.AttachSharedMemory(ctx, "m", sharedBytes))
+		reopen(t, e, shared)
+		require.NoError(t, e.svc.DetachSharedMemory(ctx, "m"))
+		require.NoError(t, e.svc.AttachSharedMemory(ctx, "m", sharedBytes))
+		found := e.guest.Calls("find-shared-memory")
+		machine.FindRestored(ctx, e.svc)
+		assert.Equal(t, found, e.guest.Calls("find-shared-memory"))
 	})
 	t.Run("a restore was cut short", func(t *testing.T) {
 		e, shared := sharingEnv()
@@ -443,4 +459,51 @@ func TestSharedMemory_IsRefusedInAnOlderVMM(t *testing.T) {
 	require.NoError(t, e.svc.Start(ctx, "running"))
 	require.NoError(t, e.svc.AttachSharedMemory(ctx, "running", sharedBytes), "control: a start runs it in the node's")
 	require.NoError(t, e.svc.Start(ctx, "with"))
+}
+
+// A busy guest is not lost for the memory a device of it uses.
+func TestSharedMemory_AGuestThatDoesNotAnswerAfterMicadRestartsIsKept(t *testing.T) {
+	const find = "find-shared-memory"
+	for name, quiet := range map[string]func(*memory.Guest){
+		"it is late":        func(g *memory.Guest) { g.Silence(find, true) },
+		"it is not reached": func(g *memory.Guest) { g.FailAt(find, errBoom) },
+	} {
+		for next, call := range map[string]func(machine.Service) error{
+			"attach": func(s machine.Service) error { return s.AttachSharedMemory(context.Background(), "m", sharedBytes) },
+			"detach": func(s machine.Service) error { return s.DetachSharedMemory(context.Background(), "m") },
+		} {
+			t.Run(name+", then "+next, func(t *testing.T) {
+				e, shared := sharingEnv()
+				e.inState(t, "m", machine.StateRunning)
+				require.NoError(t, e.svc.AttachSharedMemory(context.Background(), "m", sharedBytes))
+				before := e.opened(t, e.svc, "m")
+				asked := e.guest.Calls(find)
+				quiet(e.guest)
+				e.svc = e.reopenedWith(t, machine.WithSharedMemory(shared), machine.AskingAboutSharedMemoryFor(50*time.Millisecond))
+				assert.Equal(t, asked, e.guest.Calls(find), "micad's start asks no guest")
+
+				ctx, cancel := context.WithCancel(context.Background())
+				watched := make(chan struct{})
+				go func() { defer close(watched); e.svc.Watch(ctx) }()
+				require.Eventually(t, func() bool { return e.guest.Calls(find) == asked+1 }, 10*time.Second, time.Millisecond)
+				// It waits for the lock the guest's answer is awaited under.
+				assert.Equal(t, before, e.opened(t, e.svc, "m"), "the same run and memory")
+				cancel()
+				<-watched
+				assert.EqualValues(t, sharedBytes, e.requireState(t, "m", machine.StateRunning).SharedMemoryBytes)
+				assert.EqualValues(t, sharedBytes, shared.Size("m"))
+
+				e.guest.Silence(find, false)
+				e.guest.Heal(find)
+				require.NoError(t, call(e.svc))
+				if next == "attach" {
+					assert.Equal(t, asked+2, e.guest.Calls(find), "it is asked again")
+					assert.EqualValues(t, sharedBytes, shared.Size("m"))
+				} else {
+					assert.Zero(t, shared.Size("m"))
+				}
+				e.requireState(t, "m", machine.StateRunning)
+			})
+		}
+	}
 }

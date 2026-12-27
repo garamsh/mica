@@ -66,6 +66,14 @@ func ObserveEnds(ctx context.Context, s Service) {
 	svc.restarts.Wait()
 }
 
+// FindRestored has the guests find their shared memory again, as Watch does
+// first, and returns when they are done.
+func FindRestored(ctx context.Context, s Service) {
+	svc := s.(*service)
+	svc.findRestored(ctx)
+	svc.restarts.Wait()
+}
+
 // RestartDue runs one pass of the restarts Watch begins on each tick, and
 // returns when the starts it began have ended.
 func RestartDue(ctx context.Context, s Service) {

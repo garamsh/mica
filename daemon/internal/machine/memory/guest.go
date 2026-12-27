@@ -30,6 +30,7 @@ type Guest struct {
 
 	mu         sync.Mutex
 	silent     map[string]bool
+	denied     map[string]error
 	files      map[machine.MachineID]map[string][]byte
 	owners     map[machine.MachineID]map[string]machine.IDs
 	special    map[machine.MachineID]map[string]bool
@@ -951,7 +952,6 @@ func (g *Guest) ReleaseSharedMemory(ctx context.Context, _ machine.MachineID) er
 	return g.answer(ctx, "release-shared-memory")
 }
 
-// unreachable is the failure of a call whose context has ended.
 // Silence has the guest never answer a step about its shared memory, or answer
 // it again.
 func (g *Guest) Silence(step string, silent bool) {
@@ -963,16 +963,33 @@ func (g *Guest) Silence(step string, silent bool) {
 	g.silent[step] = silent
 }
 
-func (g *Guest) answer(ctx context.Context, step string) error {
+// Refuse has the guest answer a step about its shared memory with err, where
+// FailAt has it not reached.
+func (g *Guest) Refuse(step string, err error) {
 	g.mu.Lock()
-	silent := g.silent[step]
-	g.mu.Unlock()
-	if silent {
-		<-ctx.Done()
+	defer g.mu.Unlock()
+	if g.denied == nil {
+		g.denied = map[string]error{}
 	}
-	return unreachable(ctx)
+	g.denied[step] = err
 }
 
+func (g *Guest) answer(ctx context.Context, step string) error {
+	g.mu.Lock()
+	silent, refused := g.silent[step], g.denied[step]
+	g.mu.Unlock()
+	if silent {
+		// As the channel reports a deadline: not as a guest it did not reach.
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if err := unreachable(ctx); err != nil {
+		return err
+	}
+	return refused
+}
+
+// unreachable is the failure of a call whose context has ended.
 func unreachable(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return errors.Join(machine.ErrGuestUnreachable, err)

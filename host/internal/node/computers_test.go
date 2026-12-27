@@ -548,12 +548,17 @@ func TestDevices_AMonitorThatIsTurnedOffLeavesNoMemory(t *testing.T) {
 		f.want(t, listed("screen", p, wantedDevices{aMonitor: map[string]any{}, aPointer: map[string]any{}}))
 		require.Eventually(t, func() bool { return f.memoryOf(id) == 3*262144 }, 10*time.Second, time.Millisecond)
 	}
+	// A pass that comes while micad still answers the opening leaves the memory to the next.
+	taken := func(when string) {
+		t.Helper()
+		require.Eventually(t, func() bool { f.plugins.pass(t.Context()); return f.memoryOf(id) == 0 }, 10*time.Second, 10*time.Millisecond, when)
+	}
 	on()
 	f.want(t, listed("screen", p, wantedDevices{aPointer: map[string]any{}}))
-	assert.Zero(t, f.memoryOf(id), "another device is on")
+	taken("another device is on")
 	on()
 	f.want(t, listed("screen", p, nil))
-	assert.Zero(t, f.memoryOf(id))
+	taken("none is on")
 
 	// What a node agent before this one gave.
 	f.rt.mu.Lock()
@@ -652,6 +657,65 @@ func TestDevices_ASilentGuestHoldsUpNeitherThePassNorAStop(t *testing.T) {
 	close(letsGo)
 	require.Eventually(t, func() bool { f.plugins.pass(t.Context()); return f.memoryOf(id) == 0 }, 10*time.Second, 10*time.Millisecond)
 	require.Eventually(t, func() bool { f.plugins.pass(t.Context()); return !f.plugins.computers.gaveMemory(id) }, 10*time.Second, 10*time.Millisecond)
+}
+
+// An opening that was given up may still have micad asked when the next one comes.
+func TestDevices_AnOpeningWaitsForWhatMicadWasAskedBefore(t *testing.T) {
+	f := newDevices(t)
+	f.drivers.listen(5003, aMonitor, "monitord")
+	withDrivers(t, f, "screen", "["+monitord+"]", "/bin/monitord")
+	id := f.machine(t, ws1)
+	c := f.plugins.computers
+	declared, _, err := declarations(plugin.Config{Drivers: json.RawMessage("[" + monitord + "]")})
+	require.NoError(t, err)
+	d := deviceOn{Declaration: declared[0]}
+	guest := &deviceGuest{of: c, key: id, on: []deviceOn{d}}
+	m, err := c.reach(id)
+	require.NoError(t, err)
+
+	var asked atomic.Int32
+	answers := make(chan struct{})
+	f.rt.mu.Lock()
+	f.rt.onDetach = func(context.Context) error {
+		asked.Add(1)
+		<-answers
+		return nil
+	}
+	f.rt.mu.Unlock()
+	givenUp, cancel := context.WithCancel(t.Context())
+	first := make(chan error, 1)
+	go func() { _, err := guest.memory(givenUp, m, d); first <- err }()
+	require.Eventually(t, func() bool { return asked.Load() == 1 }, 10*time.Second, time.Millisecond)
+	cancel()
+	require.ErrorIs(t, <-first, context.Canceled)
+
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err = guest.memory(short, m, d)
+	require.ErrorIs(t, err, errAsking, "it waits no longer than its own time")
+
+	second := make(chan error, 1)
+	go func() {
+		memory, err := guest.memory(t.Context(), m, d)
+		if err == nil {
+			err = memory.File.Close()
+		}
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		require.Fail(t, "the opening did not wait", "%v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	assert.Equal(t, int32(1), asked.Load(), "one call at a time")
+	close(answers)
+	select {
+	case err := <-second:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "the opening still waits")
+	}
+	assert.Equal(t, int32(2), asked.Load())
 }
 
 // The memory came after the pass looked at the VM.
