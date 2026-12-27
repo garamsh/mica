@@ -31,9 +31,9 @@ const (
 	// sendTime is how long a message may wait until the driver has read it, from when the host has it
 	// to send.
 	sendTime = 5 * time.Second
-	// maxQueued bounds the bytes that wait to be sent, above which the link ends. A client asks as fast
-	// as it likes, so its actions and its sound are refused before that.
-	maxQueued        = 8 << 20
+	// maxQueuedActions and maxQueuedSound bound the bytes that wait to be sent, above which a client's
+	// actions and watches, and its sound, are refused. What is never refused adds little to them: the
+	// return of each slot, a Cancel for each action that runs, one SendWhole and one KeepAlive.
 	maxQueuedActions = 6 << 20
 	maxQueuedSound   = 4 << 20
 	// messageCost is what a message that waits is counted as besides its bytes: more than the memory a
@@ -105,6 +105,8 @@ type Link struct {
 	queued int
 	// alive says that a KeepAlive waits.
 	alive bool
+	// whole is the SendWhole that waits, if one does and no Watch waits behind it.
+	whole *driverv1alpha1.SendWhole
 	wake  chan struct{}
 	// answered is closed when the driver answered the stop that waits, and idle when no action is left
 	// that it waits for. Each is nil from then on.
@@ -269,11 +271,12 @@ func (l *Link) room(m *driverv1alpha1.HostMessage, most int) error {
 
 func cost(m *driverv1alpha1.HostMessage) int { return messageCost + proto.Size(m) }
 
-// Cancel asks that an action stop.
+// Cancel asks that an action stop. Asking again does nothing.
 func (l *Link) Cancel(id uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, running := l.check.running[id]; running && l.err == nil {
+	if cancelled, running := l.check.running[id]; running && !cancelled && l.err == nil {
+		l.check.running[id] = true
 		l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Cancel{Cancel: &driverv1alpha1.Cancel{Id: id}}})
 	}
 }
@@ -311,10 +314,13 @@ func (l *Link) Watch(w *driverv1alpha1.Watch) error {
 		return err
 	}
 	l.enqueue(m)
+	// A SendWhole that comes before the watch may be answered before it, by nothing.
+	l.whole = nil
 	return nil
 }
 
-// SendWhole asks for a whole frame or tree.
+// SendWhole asks for a whole frame or tree. One that waits asks for this one too, since an answer
+// stands for every SendWhole up to the one it names (DC-15).
 func (l *Link) SendWhole() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -322,7 +328,12 @@ func (l *Link) SendWhole() error {
 		return ErrEnded
 	}
 	l.check.asked++
-	l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: &driverv1alpha1.SendWhole{Id: l.check.asked}}})
+	if l.whole != nil {
+		l.whole.Id = l.check.asked
+		return nil
+	}
+	l.whole = &driverv1alpha1.SendWhole{Id: l.check.asked}
+	l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: l.whole}})
 	return nil
 }
 
@@ -509,13 +520,9 @@ func (l *Link) take(m *driverv1alpha1.DriverMessage) error {
 	return nil
 }
 
-// enqueue leaves a message to be sent, and ends the link when too much waits. l.mu is held.
+// enqueue leaves a message to be sent. l.mu is held.
 func (l *Link) enqueue(m *driverv1alpha1.HostMessage) {
 	w := waiting{m: m, cost: cost(m), due: time.Now().Add(sendTime)}
-	if l.queued+w.cost > maxQueued {
-		l.end(errors.New("the driver does not read what it is sent"))
-		return
-	}
 	l.queue = append(l.queue, w)
 	l.queued += w.cost
 	select {
@@ -537,6 +544,9 @@ func (l *Link) next() (waiting, bool) {
 	if r := w.m.GetReleaseSlot(); r != nil {
 		// Before it is sent, since the driver may write the slot as soon as it was.
 		delete(l.check.slots, r.GetSlot())
+	}
+	if s := w.m.GetSendWhole(); s != nil && s == l.whole {
+		l.whole = nil
 	}
 	return w, true
 }

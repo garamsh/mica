@@ -49,8 +49,8 @@ type checker struct {
 	nodes uint32
 	// epoch is the device's, as the latest stop set it.
 	epoch uint64
-	// running are the actions whose end nobody was told of yet.
-	running map[uint64]struct{}
+	// running are the actions whose end nobody was told of yet, and whether each was cancelled.
+	running map[uint64]bool
 	last    uint64
 	// done are the actions no event has named yet, the oldest first.
 	done []uint64
@@ -68,7 +68,7 @@ type checker struct {
 }
 
 func newChecker(kind string, memory *Memory) checker {
-	return checker{kind: kind, memory: memory, epoch: 1, running: map[uint64]struct{}{}, slots: map[uint32]bool{}}
+	return checker{kind: kind, memory: memory, epoch: 1, running: map[uint64]bool{}, slots: map[uint32]bool{}}
 }
 
 func broken(format string, args ...any) error {
@@ -141,7 +141,7 @@ func (c *checker) perform(p *driverv1alpha1.Perform) error {
 		return fmt.Errorf("an action of %q is given to %s", of, c.kind)
 	}
 	c.last = p.GetId()
-	c.running[p.GetId()] = struct{}{}
+	c.running[p.GetId()] = false
 	c.done = append(c.done, p.GetId())
 	if len(c.done) > maxDone {
 		c.done = slices.Delete(c.done, 0, len(c.done)-maxDone)
