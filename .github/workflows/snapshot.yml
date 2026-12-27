@@ -83,9 +83,6 @@ jobs:
       # The Go and Rust toolchains, set up as .github/actions/setup describes.
       - uses: ./.github/actions/setup
         if: steps.gate.outputs.push == 'true'
-        with:
-          cache-dependency-path: |
-            **/go.sum
 
       - uses: ./.github/actions/package-downloads
         if: steps.gate.outputs.push == 'true'
