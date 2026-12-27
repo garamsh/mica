@@ -8987,7 +8987,7 @@ type ExecRequest struct {
 	// does not serve it the command runs as without the field. Part of the
 	// request's repeat key.
 	HoldOutput bool `protobuf:"varint,12,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
-	// Optional (release 19, runtime-api.md, RA-203). Run the command in a process
+	// Optional (release 20, runtime-api.md, RA-204). Run the command in a process
 	// group of its own, which SignalExec then signals as a whole, also after the
 	// command has ended while a process of the group lives. A command on a
 	// terminal leads its group already. Such commands are counted apart: at most

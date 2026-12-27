@@ -16,7 +16,7 @@ use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, fcntl};
 use nix::sys::signal::{Signal, kill, killpg};
 use nix::sys::wait::{WaitPidFlag, waitpid};
-use nix::unistd::{Pid, getpgid};
+use nix::unistd::Pid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::ChildStdin;
 use tokio::process::Command;
@@ -24,6 +24,8 @@ use tokio::sync::watch;
 
 use crate::boot::ENTRYPOINT;
 use crate::error::Error;
+use crate::group::{self, Group};
+use crate::limits;
 use crate::plugins::SERVICE_PREFIX;
 use crate::reap::zombie_children;
 use crate::system::Sandbox;
@@ -157,7 +159,7 @@ struct State {
     /// The agent ended the command at its time limit.
     timed_out: bool,
     /// The process group of a command started with one of its own, while a process may be in it.
-    group: Option<Pid>,
+    group: Option<Group>,
     /// Where the command comes in the order of the ends, once its record is final.
     ended_at: u64,
 }
@@ -166,10 +168,18 @@ impl State {
     /// Forget the group once no process is in it: its ID may then be another's.
     fn check_group(&mut self) {
         if self.pid.is_none()
-            && let Some(group) = self.group
-            && killpg(group, None) == Err(Errno::ESRCH)
+            && let Some(group) = &self.group
+            && group.signal(None) == Err(Errno::ESRCH)
         {
             self.group = None;
+        }
+    }
+
+    /// End every process of the group, if one may be left.
+    fn kill_group(&self) {
+        if let Some(group) = &self.group {
+            // It may be empty already.
+            let _ = group.signal(Some(Signal::SIGKILL));
         }
     }
 }
@@ -212,11 +222,19 @@ fn as_pid(pid: u32) -> Result<Pid, Error> {
 }
 
 /// Signal a command's process group, and the command itself where it runs and left the group.
-fn signal_group(group: Pid, command: Option<Pid>, signal: Signal) -> Result<(), Errno> {
-    let sent = killpg(group, signal);
+fn signal_group(group: &Group, command: Option<Pid>, signal: Signal) -> Result<(), Errno> {
+    let sent = group.signal(Some(signal));
     match command {
-        Some(command) if getpgid(Some(command)) != Ok(group) => kill(command, signal),
+        Some(command) if !group.holds(command) => kill(command, signal),
         _ => sent,
+    }
+}
+
+/// Let go of the groups that have emptied since their commands ended, and of the descriptor each
+/// holds.
+fn close_empty_groups(table: &HashMap<String, Arc<Exec>>) {
+    for exec in table.values().filter(|exec| exec.grouped) {
+        lock(&exec.state).check_group();
     }
 }
 
@@ -322,6 +340,7 @@ impl Execs {
     ) -> Command {
         let mut command = Command::new(program);
         command.args(args).env_clear().envs(env);
+        limits::give_back(command.as_std_mut());
         // The container's working directory is entered within its root, after the namespace.
         match &self.sandbox {
             Some(sandbox) => sandbox.enter(command.as_std_mut(), working_dir, process),
@@ -359,6 +378,12 @@ impl Execs {
             .map(terminal::window)
             .transpose()?;
 
+        if request.process_group && !group::supported() {
+            return Err(Error::PreconditionFailed(
+                "the guest's kernel cannot signal a process group by handle".into(),
+            ));
+        }
+
         // The table stays locked across the spawn, so two starts of one ID cannot both run.
         let mut table = lock(&self.table);
         if !table.contains_key(&request.exec_id) {
@@ -371,6 +396,7 @@ impl Execs {
                 })
                 .count();
             let most = if request.process_group {
+                close_empty_groups(&table);
                 drop_ended_output(&table);
                 MAX_RUNNING_GROUPS
             } else {
@@ -471,8 +497,25 @@ impl Execs {
                     let mut state = lock(&exec.state);
                     state.record.status = ExecStatus::Started.into();
                     state.pid = child.id();
-                    if exec.grouped {
-                        state.group = state.pid.and_then(|pid| as_pid(pid).ok());
+                    if let (true, Some(pid)) = (exec.grouped, state.pid) {
+                        match as_pid(pid).and_then(|pid| {
+                            Group::of(pid).map_err(|errno| Error::Io {
+                                context: "hold the command's process group".into(),
+                                source: errno.into(),
+                            })
+                        }) {
+                            Ok(group) => state.group = Some(group),
+                            // A group that cannot be held could not be ended later, so the
+                            // command ends now, while its ID is still its own.
+                            Err(error) => {
+                                if let Ok(pid) = as_pid(pid) {
+                                    let _ = killpg(pid, Signal::SIGKILL);
+                                    let _ = kill(pid, Signal::SIGKILL);
+                                }
+                                state.record.status = ExecStatus::CutShort.into();
+                                state.record.reason = error.to_string();
+                            }
+                        }
                     }
                     state.record.clone()
                 };
@@ -559,7 +602,7 @@ impl Execs {
         // process ID is only signalled while the record still says it is running.
         let mut state = lock(&exec.state);
         let pid = state.pid.map(as_pid).transpose()?;
-        let sent = match (state.group, pid) {
+        let sent = match (&state.group, pid) {
             (Some(group), pid) => signal_group(group, pid, signal),
             (None, Some(pid)) => kill(pid, signal),
             (None, None) => Err(Errno::ESRCH),
@@ -686,12 +729,12 @@ impl Execs {
             let mut state = lock(&exec.state);
             let group = state.group.take();
             let pid = state.pid.take();
-            if let Some(group) = group {
+            if let Some(group) = &group {
                 // The group may be empty already.
                 let _ = signal_group(group, pid.and_then(|pid| as_pid(pid).ok()), Signal::SIGKILL);
             }
             if let Some(pid) = pid {
-                if let (None, Ok(pid)) = (group, as_pid(pid)) {
+                if let (None, Ok(pid)) = (&group, as_pid(pid)) {
                     // The command may have ended already; the record decides what is reported.
                     let _ = kill(pid, Signal::SIGKILL);
                 }
@@ -1023,8 +1066,9 @@ async fn supervise(
         ));
     }
     // The process ID is out of reach of a signal from here on, whatever the pipes still hold.
-    let waited = match timeout {
-        Some(limit) => match tokio::time::timeout(limit, child.wait()).await {
+    let deadline = timeout.map(|limit| tokio::time::Instant::now() + limit);
+    let waited = match deadline {
+        Some(deadline) => match tokio::time::timeout_at(deadline, child.wait()).await {
             Ok(waited) => waited,
             Err(_) => {
                 // The limit passed with the command still running: end it, and say so in the
@@ -1032,10 +1076,7 @@ async fn supervise(
                 {
                     let mut state = lock(&exec.state);
                     state.timed_out = true;
-                    if let Some(group) = state.group {
-                        // The command may have ended already, and so may its group.
-                        let _ = killpg(group, Signal::SIGKILL);
-                    }
+                    state.kill_group();
                 }
                 // The command may have ended already; the record decides what is reported.
                 let _ = child.start_kill();
@@ -1061,6 +1102,13 @@ async fn supervise(
     // record that is final; its input then answers as closed.
     if lock(&exec.terminal).take().is_some() {
         exec.input.lock().await.pipe = None;
+    }
+    // The time limit holds for what the command left in its group too.
+    if let Some(deadline) = deadline
+        && lock(&exec.state).group.is_some()
+    {
+        tokio::time::sleep_until(deadline).await;
+        lock(&exec.state).kill_group();
     }
 }
 

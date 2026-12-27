@@ -3240,7 +3240,8 @@ type ExecRequest struct {
 	// group lives. A command on a terminal leads its group already. Such a
 	// command does not count towards the 16 that run at once: at most 192 of
 	// them run at once, the agent keeps at least 256 KiB of the output of each,
-	// and the output of the oldest ended beyond 128 is dropped. Feature
+	// and the output of the oldest ended beyond 128 is dropped. The time limit
+	// ends what is left in the group after the command ended too. Feature
 	// "process-group/v1".
 	ProcessGroup  bool `protobuf:"varint,11,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
 	unknownFields protoimpl.UnknownFields

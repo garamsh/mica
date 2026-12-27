@@ -14,18 +14,21 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Decision
 
-The rules are in [guest.md](../guest.md) and [runtime-api.md](../runtime-api.md), RA-203; this records what was chosen.
+The rules are in [guest.md](../guest.md) and [runtime-api.md](../runtime-api.md), RA-204; this records what was chosen.
 
-1. **A caller asks for the group** with `process_group`, release 19 of the runtime API and the Guest Agent's feature `process-group/v1`. A command without it behaves as before.
+1. **A caller asks for the group** with `process_group`, release 20 of the runtime API and the Guest Agent's feature `process-group/v1`. A command without it behaves as before.
 2. **The runtime refuses the field where the agent does not serve it**, rather than run the command without a group.
-3. **A signal to such a command goes to its group**, also after the command ended while a process of the group lives. Its time limit ends the group too.
+3. **A signal to such a command goes to its group**, also after the command ended while a process of the group lives. Its time limit ends the group too, also after the command ended.
 4. **Such commands are counted apart**: at most 192 at once, and none of them takes one of the 16 places.
 5. **They keep less output**: 256 KiB each, and the output of the oldest ended beyond 128 is dropped.
 
 ## Consequences
 
 - Sessions that fill their places leave a probe its own.
-- A guest may run 208 commands at once in place of 16, and keep up to 80 MiB of output for those with a group.
+- Each root of a guest, the guest's own or a container's, may run 208 commands at once in place of 16. It keeps up to 80 MiB of output for those with a group, and read buffers of up to 128 KiB for each that runs.
+- The agent raises its limit of descriptors, and gives the commands it starts the one it had.
+- The agent signals a group through a pidfd of its leader, which needs Linux 6.9; on an older kernel it does not serve the feature.
+- The places are one pool: a caller that owes a person places counts them.
 - A guest booted by an older release runs no session process until it is stopped and started.
 - A program that left the group is not reached.
 

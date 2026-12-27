@@ -18,6 +18,7 @@ use crate::description::{CatchUp, Description, NetworkConfig, boot_time};
 use crate::error::{BootStep, Error, Expected, Unbooted};
 use crate::exec::{self, Execs};
 use crate::files::{self, Locks, Owner, Reader, Upload};
+use crate::group;
 use crate::plugins::{self, SERVICE_PREFIX};
 use crate::system::{DiskError, DiskMount};
 use crate::user::UserSpec;
@@ -61,6 +62,8 @@ fn common_features(client: &[String]) -> Vec<String> {
     FEATURES
         .iter()
         .filter(|feature| client.iter().any(|named| named == *feature))
+        // A kernel that cannot signal a group by handle runs no command in one.
+        .filter(|feature| **feature != "process-group/v1" || group::supported())
         .map(|feature| (*feature).to_owned())
         .collect()
 }

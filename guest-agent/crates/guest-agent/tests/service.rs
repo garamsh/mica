@@ -46,6 +46,8 @@ impl Harness {
     }
 
     async fn start_with(config: guest_agent::Config) -> Result<Self> {
+        // Read before the first agent of this process raises its own.
+        descriptor_limit_at_start();
         let socket_dir = tempfile::tempdir()?;
         let socket = socket_dir.path().join("agent.sock");
         let incoming = UnixListenerStream::new(UnixListener::bind(&socket)?);
@@ -819,6 +821,22 @@ async fn ends(pid: i32) -> Result {
 const SIGKILL: i32 = 9;
 const SIGTERM: i32 = 15;
 
+/// The soft limit of descriptors this process was started with.
+fn descriptor_limit_at_start() -> &'static str {
+    static LIMIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LIMIT.get_or_init(descriptor_limit)
+}
+
+fn descriptor_limit() -> String {
+    std::fs::read_to_string("/proc/self/limits")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| line.strip_prefix("Max open files"))
+        .and_then(|limits| limits.split_whitespace().next())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// The test's descriptors that serve these processes: the other ends of their standard streams and
 /// their pidfds. Tests running beside this one hold none of them.
 fn descriptors_of(pids: &[i32]) -> Result<usize> {
@@ -911,10 +929,10 @@ async fn commands_with_a_group_leave_the_others_their_places() -> Result {
         start_shell(&mut h, &id, "echo $$; exec sleep 30", true).await?;
         pids.push(first_line_id(&mut h, &id).await?);
     }
-    // Four each at most, so the 208 commands a guest may run stay within the 1024 descriptors a
-    // process may open by default.
+    // Five each at most, its pipes and two pidfds, which more than one root's worth of commands
+    // takes past the kernel's default, so the agent raises its own limit.
     let held = descriptors_of(&pids)?;
-    assert!(held <= 4 * 192, "192 commands hold {held} descriptors");
+    assert!(held <= 5 * 192, "192 commands hold {held} descriptors");
     let refused = start_shell(&mut h, "g192", "exec sleep 30", true)
         .await
         .err()
@@ -929,6 +947,82 @@ async fn commands_with_a_group_leave_the_others_their_places() -> Result {
     for n in 0..16 {
         send(&mut h, &format!("p{n}"), SIGKILL).await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_agent_raises_its_descriptor_limit_and_a_command_keeps_the_one_it_had() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "l1", "ulimit -n", false).await?;
+    let (chunks, _) = h.output("l1", 0).await?;
+    let stdout: Vec<u8> = chunks.into_iter().flat_map(|chunk| chunk.data).collect();
+    assert_eq!(
+        String::from_utf8_lossy(&stdout).trim(),
+        descriptor_limit_at_start()
+    );
+    let raised: u64 = descriptor_limit().parse()?;
+    assert!(raised >= descriptor_limit_at_start().parse()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_time_limit_ends_the_whole_group_of_a_command() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell_limited(&mut h, "t1", "sleep 30 & echo $!; wait", 1).await?;
+    let child = first_line_id(&mut h, "t1").await?;
+    let (_, record) = h.output("t1", 0).await?;
+    assert!(record.timed_out);
+    ends(child).await
+}
+
+#[tokio::test]
+async fn a_time_limit_ends_what_a_command_left_in_its_group() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell_limited(&mut h, "t1", "sleep 30 >/dev/null 2>&1 & echo $!", 2).await?;
+    let child = first_line_id(&mut h, "t1").await?;
+    let (_, record) = h.output("t1", 0).await?;
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert!(!record.timed_out);
+    assert!(runs(child), "the limit has not passed");
+    ends(child).await
+}
+
+#[tokio::test]
+async fn a_signal_reaches_the_group_of_a_command_on_a_terminal() -> Result {
+    let mut h = Harness::start().await?;
+    h.client
+        .exec(ExecRequest {
+            exec_id: "t1".into(),
+            argv: vec![
+                SH.into(),
+                "-c".into(),
+                "trap '' HUP; sleep 30 & echo $!; wait".into(),
+            ],
+            terminal: Some(TerminalSize {
+                rows: 24,
+                columns: 80,
+            }),
+            process_group: true,
+            ..ExecRequest::default()
+        })
+        .await?;
+    let child = first_line_id(&mut h, "t1").await?;
+    send(&mut h, "t1", SIGKILL).await?;
+    ends(child).await
+}
+
+/// `start_shell` with a process group of its own and a time limit.
+async fn start_shell_limited(h: &mut Harness, id: &str, script: &str, seconds: u32) -> Result {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            stdin: true,
+            process_group: true,
+            timeout_seconds: seconds,
+            ..ExecRequest::default()
+        })
+        .await?;
     Ok(())
 }
 
@@ -956,6 +1050,17 @@ async fn what_is_kept_of_commands_with_a_group_is_bounded() -> Result {
     }
     let (_, record) = collect_output(&mut h.tail("g0", 1).await?).await?;
     assert_eq!(record.earliest_offset, 1_048_576);
+    // A reader that had not taken it is told the bytes are gone, and from where output is held.
+    let gone = h
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "g0".into(),
+            ..ReadExecOutputRequest::default()
+        })
+        .await
+        .err()
+        .ok_or("dropped output was read")?;
+    assert_eq!(gone.code(), Code::OutOfRange);
     Ok(())
 }
 

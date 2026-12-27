@@ -185,7 +185,7 @@ func Exec(t *testing.T, cfg Config) {
 	})
 
 	t.Run("process group", func(t *testing.T) {
-		require.GreaterOrEqual(t, r.info().GetRelease(), uint32(19), "process_group is release 19")
+		require.GreaterOrEqual(t, r.info().GetRelease(), uint32(20), "process_group is release 20")
 		req := r.execRequest(id, r.name("group"), r.program("wait"))
 		req.ProcessGroup = true
 		_, err := r.c.Exec(r.ctx(), req)
