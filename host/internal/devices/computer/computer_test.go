@@ -1176,9 +1176,11 @@ func TestComputer_ClosesADescriptorItDoesNotTake(t *testing.T) {
 		"with Hello":                   nil,
 	} {
 		t.Run(name, func(t *testing.T) {
+			var x *fixture
 			var k *taken
-			if m == nil {
-				_, k = broken(t, keyboard)
+			first := m == nil
+			if first {
+				x, k = broken(t, keyboard)
 				m = &readerapi.Hello{}
 			} else {
 				_, k = started(t, keyboard)
@@ -1192,6 +1194,9 @@ func TestComputer_ClosesADescriptorItDoesNotTake(t *testing.T) {
 			require.NoError(t, r.SetReadDeadline(time.Now().Add(5*time.Second)))
 			_, err = r.Read(make([]byte, 1))
 			assert.ErrorIs(t, err, io.EOF, "it is open still")
+			if first {
+				assert.Zero(t, x.guest.opened(), "the guest was reached for it")
+			}
 		})
 	}
 }
