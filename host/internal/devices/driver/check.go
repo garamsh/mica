@@ -20,8 +20,6 @@ const (
 	maxDetail = 1024
 	// maxDone bounds the actions an event may still name as done before it.
 	maxDone = 4096
-	// maxSide is the longest side of a picture.
-	maxSide = 16384
 	// pixel is the bytes of a pixel in FORMAT_XRGB8888.
 	pixel = 4
 )
@@ -104,7 +102,7 @@ func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
 // fits says whether a picture of the size with rows stride bytes apart is one, and is in a slot.
 func (c *checker) fits(s *monitorv1alpha1.Size, stride uint64) bool {
 	w, h := uint64(s.GetWidth()), uint64(s.GetHeight())
-	return c.memory != nil && w > 0 && h > 0 && w <= maxSide && h <= maxSide &&
+	return c.memory != nil && w > 0 && h > 0 &&
 		stride >= w*pixel && stride <= c.memory.SlotBytes && stride*(h-1)+w*pixel <= c.memory.SlotBytes
 }
 

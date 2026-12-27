@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -195,6 +196,8 @@ func ready(kind string) *driverv1alpha1.Ready {
 		r.Description = &driverv1alpha1.Ready_Keyboard{Keyboard: &keyboardv1alpha1.Description{}}
 	case monitor:
 		r.Description = &driverv1alpha1.Ready_Monitor{Monitor: &monitorv1alpha1.Description{Size: &monitorv1alpha1.Size{Width: 64, Height: 32}}}
+	case computerapi.CapabilitySpeaker:
+		r.Description = &driverv1alpha1.Ready_Speaker{Speaker: &speakerv1alpha1.Description{}}
 	case computerapi.CapabilityMicrophone:
 		r.Description = &driverv1alpha1.Ready_Microphone{Microphone: &microphonev1alpha1.Description{}}
 	}
@@ -335,6 +338,8 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		{"pixels in the message", monitor, "not XRGB8888", of(func(f *monitorv1alpha1.Frame) { f.Pixels = &monitorv1alpha1.Frame_Data{Data: []byte("x")} })},
 		{"video", monitor, "not XRGB8888", of(func(f *monitorv1alpha1.Frame) { f.Format = monitorv1alpha1.Format_FORMAT_H264 })},
 		{"no size", monitor, "0x0", of(func(f *monitorv1alpha1.Frame) { f.Size = nil })},
+		{"no width", monitor, "0x1", size(0, 1, 0, 1<<20)},
+		{"no height", monitor, "64x0", size(64, 0, 256, 1<<20)},
 		{"rows shorter than the picture", monitor, "does not fit", size(64, 32, 255, 1<<20)},
 		{"a picture past the slot", monitor, "does not fit", size(1024, 257, 4096, 1<<20)},
 		{"a size whose bytes overflow", monitor, "does not fit", size(1<<30, 1, 0, 1<<20)},
@@ -397,6 +402,17 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		g.say(says(second))
 		require.ErrorContains(t, ended(t, link), "slot 2, which the host has")
 	})
+	t.Run("a speaker that went neutral", func(t *testing.T) {
+		link, _, g := opened(t, computerapi.CapabilitySpeaker)
+		g.say(says(&driverv1alpha1.WentNeutral{}))
+		require.ErrorContains(t, ended(t, link), "takes no action")
+	})
+	t.Run("the answer to another stop", func(t *testing.T) {
+		link, _, g := opened(t, keyboard)
+		require.NoError(t, g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 1}))
+		require.ErrorIs(t, link.Stop(), driver.ErrEnded)
+		require.ErrorContains(t, ended(t, link), "with 1")
+	})
 	t.Run("a stop nobody asked for", func(t *testing.T) {
 		link, _, g := opened(t, keyboard)
 		for range 2 {
@@ -404,6 +420,40 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		}
 		require.ErrorContains(t, ended(t, link), "a stop nobody asked for")
 	})
+}
+
+func TestLink_CutsWhatIsOnlyLong(t *testing.T) {
+	link, l, g := opened(t, keyboard)
+	require.NoError(t, link.Perform(numbered(1, action(keyboard)), time.Minute))
+	g.say(says(nil)) // A message the host does not know yet.
+	g.say(says(&driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_FAILED, Detail: "x" + strings.Repeat("é", 1000)}))
+	assert.Equal(t, "x"+strings.Repeat("é", 511), next[*driverv1alpha1.ActionEnd](t, l).GetDetail())
+
+	screen, shown, m := opened(t, monitor)
+	require.NoError(t, screen.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+	m.say(says(frame(func(f *monitorv1alpha1.Frame) {
+		for range 256 {
+			f.Damage = append(f.Damage, f.Damage[0])
+		}
+	})))
+	assert.Empty(t, next[*driverv1alpha1.DriverEvent](t, shown).GetFrame().GetDamage(), "all of it may have changed")
+}
+
+// These are defects of the host's own, and the driver hears of none.
+func TestLink_RefusesWhatTheHostMayNotAsk(t *testing.T) {
+	link, _, g := opened(t, keyboard)
+	g.listen()
+	require.NoError(t, link.Perform(numbered(5, action(keyboard)), time.Minute))
+	require.ErrorContains(t, link.Perform(numbered(5, action(keyboard)), time.Minute), "comes after")
+	require.ErrorContains(t, link.Perform(numbered(6, action(monitor)), time.Minute), "is given to")
+	require.ErrorContains(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}), "is given to")
+	require.NoError(t, link.Sound(9, &microphonev1alpha1.Sound{}), "of no action")
+	link.Release(1)
+	link.Cancel(9)
+	link.Cancel(5)
+	require.NotNil(t, (<-g.heard).GetOpen())
+	require.NotNil(t, (<-g.heard).GetPerform())
+	require.Equal(t, uint64(5), (<-g.heard).GetCancel().GetId())
 }
 
 func TestOpen_RefusesADriverThatIsNotReady(t *testing.T) {
