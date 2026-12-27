@@ -305,6 +305,7 @@ func (c *Computer) write(p *process) {
 		cancel()
 
 		c.mu.Lock()
+		p.stopWrite = nil
 		// The writer is told after each write, also one that only ended the input.
 		if err == nil || taken > p.taken {
 			p.consume(max(taken, p.taken) - p.taken)

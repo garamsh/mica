@@ -140,7 +140,7 @@ type process struct {
 	endTaken, writing bool
 	// writer is the session that sent the latest input.
 	writer *Session
-	// stopWrite ends the write that is under way.
+	// stopWrite ends the write that the command has not answered, and is nil when there is none.
 	stopWrite context.CancelFunc
 	// reached are the sessions that may signal, read and write the process, each with the lease it
 	// does so under.
@@ -153,7 +153,8 @@ func (p *process) inputEnded() bool {
 }
 
 // dropInput forgets the input that still waits and that match chooses, its end included. Where a
-// write is under way it is stopped, and the pieces leave once it said what the command took.
+// write is unanswered it is stopped, and the pieces leave once it said what the command took;
+// otherwise, also between a failed write and the next, they leave at once.
 func (p *process) dropInput(match func(*inputPiece) bool) {
 	found := false
 	for _, i := range p.input {
@@ -163,10 +164,10 @@ func (p *process) dropInput(match func(*inputPiece) bool) {
 	}
 	switch {
 	case !found:
-	case !p.writing:
-		p.settle()
 	case p.stopWrite != nil:
 		p.stopWrite()
+	default:
+		p.settle()
 	}
 }
 
