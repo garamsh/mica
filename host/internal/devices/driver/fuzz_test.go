@@ -104,7 +104,7 @@ func FuzzChecker(f *testing.F) {
 				if PictureBytes(fr.GetSize()) > slotBytes {
 					t.Fatalf("a picture of %d bytes", PictureBytes(fr.GetSize()))
 				}
-				if err := memory.Copy(dst, fr); err != nil {
+				if err := memory.Copy(dst, fr, 0, int(fr.GetSize().GetHeight())); err != nil {
 					t.Fatal(err)
 				}
 			}

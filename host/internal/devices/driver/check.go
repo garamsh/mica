@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/garamsh/mica/lib/computerapi"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 )
 
 const (
@@ -27,6 +29,10 @@ const (
 	// the host remembers that no event named.
 	maxNamed = 4096
 	maxDone  = 4096
+	// maxCode is the highest evdev code of a key or a button, KEY_MAX.
+	maxCode = 0x2ff
+	// maxPosition is more samples than a stream has, so that a position added to is no lower one.
+	maxPosition = 1 << 62
 	// pixel is the bytes of a pixel in FORMAT_XRGB8888.
 	pixel = 4
 )
@@ -230,13 +236,19 @@ func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
 		return broken("it says how action %d went, which does not run", id)
 	}
 	of := ""
-	switch a.GetApplied().(type) {
+	switch a := a.GetApplied().(type) {
 	case nil:
 		return nil
 	case *driverv1alpha1.Applied_Monitor:
 		of = computerapi.CapabilityMonitor
+		if s := a.Monitor.GetSize(); s != nil && c.kind == of && (s.GetWidth() == 0 || s.GetHeight() == 0 || c.aboveLargest(s)) {
+			return broken("the monitor was given a size of %dx%d", s.GetWidth(), s.GetHeight())
+		}
 	case *driverv1alpha1.Applied_Pointer:
 		of = computerapi.CapabilityPointer
+		if err := position(a.Pointer.GetPosition()); err != nil {
+			return err
+		}
 	case *driverv1alpha1.Applied_Keyboard:
 		of = computerapi.CapabilityKeyboard
 	case *driverv1alpha1.Applied_Microphone:
@@ -246,6 +258,30 @@ func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
 	}
 	if of != c.kind {
 		return broken("action %d of %s did what one of %s does", id, c.kind, of)
+	}
+	return nil
+}
+
+// aboveLargest says whether a size is above the monitor's largest in a direction.
+func (c *checker) aboveLargest(s *monitorv1alpha1.Size) bool {
+	return s.GetWidth() > c.largest.GetWidth() || s.GetHeight() > c.largest.GetHeight()
+}
+
+func position(p *pointerv1alpha1.Position) error {
+	if p.GetX() >= maxSide || p.GetY() >= maxSide {
+		return broken("the pointer is at %d, %d", p.GetX(), p.GetY())
+	}
+	return nil
+}
+
+// held checks the keys or buttons a device holds: each is one, and is named once.
+func held(codes []uint32) error {
+	var there [maxCode + 1]bool
+	for _, code := range codes {
+		if code > maxCode || there[code] {
+			return broken("it holds the code %d, which is none or is held already", code)
+		}
+		there[code] = true
 	}
 	return nil
 }
@@ -270,18 +306,26 @@ func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
 		of, whole = computerapi.CapabilityMonitor, o.Frame.GetWhole()
 	case *driverv1alpha1.DriverEvent_Sound:
 		of = computerapi.CapabilitySpeaker
+		if o.Sound.GetPosition() > maxPosition || len(o.Sound.GetSamples())%2 != 0 {
+			err = broken("a sound of %d bytes is at %d", len(o.Sound.GetSamples()), o.Sound.GetPosition())
+		}
 	case *driverv1alpha1.DriverEvent_Tree:
 		of = computerapi.CapabilityElements
 		if n := len(o.Tree.GetNodes()); uint64(n) > uint64(c.nodes) {
-			return false, broken("a tree has %d nodes, above its max_nodes, %d", n, c.nodes)
+			err = broken("a tree has %d nodes, above its max_nodes, %d", n, c.nodes)
 		}
 	case *driverv1alpha1.DriverEvent_Pointer:
 		of, watched = computerapi.CapabilityPointer, false
+		err = errors.Join(position(o.Pointer.GetPosition()), held(o.Pointer.GetHeld()))
 	case *driverv1alpha1.DriverEvent_Keyboard:
 		of, watched = computerapi.CapabilityKeyboard, false
+		err = held(o.Keyboard.GetHeld())
 	}
 	if of != c.kind {
 		return false, broken("%s observed what %s does", c.kind, of)
+	}
+	if err != nil {
+		return false, err
 	}
 	if e.GetAnswers() != 0 && !whole {
 		return false, broken("a frame that is not whole answers for a whole one")
@@ -337,7 +381,7 @@ func (c *checker) frame(f *monitorv1alpha1.Frame) error {
 	}
 	w, h := uint64(f.GetSize().GetWidth()), uint64(f.GetSize().GetHeight())
 	// A pool is made for the largest.
-	if w > uint64(c.largest.GetWidth()) || h > uint64(c.largest.GetHeight()) {
+	if c.aboveLargest(f.GetSize()) {
 		return broken("a frame of %dx%d is above the monitor's largest, %dx%d", w, h, c.largest.GetWidth(), c.largest.GetHeight())
 	}
 	if need := uint64(f.GetStride())*(h-1) + w*pixel; slot.GetLength() < need || slot.GetLength() > c.memory.SlotBytes {

@@ -1,0 +1,203 @@
+// What mica-node and the process that reads one computer's guest say to each other, over the
+// connection the process starts with. Both are of one build, so it has no versions to agree on.
+// Neither side trusts what a guest may have written: docs/architecture/device-driver.md §Who reads
+// the guest's messages. A field of bytes is a message of the contract that its comment names,
+// encoded, so that the side that reads it decodes and checks it by itself.
+syntax = "proto3";
+
+package mica.devicereader.v1alpha1;
+
+option go_package = "github.com/garamsh/mica/host/internal/devices/readerapi;readerapi";
+
+// ToReader is mica-node's message.
+message ToReader {
+  oneof message {
+    Attach attach = 1;
+    Observe observe = 2;
+    SendWhole send_whole = 3;
+    Perform perform = 4;
+    Cancel cancel = 5;
+    MicrophoneSound microphone_sound = 6;
+    Neutral neutral = 7;
+    Hold hold = 8;
+    OpenPool open_pool = 9;
+    ClosePool close_pool = 10;
+    ReleaseSlots release_slots = 11;
+    SendPicture send_picture = 12;
+  }
+}
+
+// FromReader is the process's message.
+message FromReader {
+  oneof message {
+    Up up = 1;
+    Down down = 2;
+    Progress progress = 3;
+    End end = 4;
+    WentNeutral went_neutral = 5;
+    IsNeutral is_neutral = 6;
+    Event event = 7;
+    PoolOpened pool_opened = 8;
+    PoolFrame pool_frame = 9;
+    Hello hello = 10;
+  }
+}
+
+// Attach opens a device that is not up. It comes with the descriptors of the actions connection, of
+// the stop connection and, for a monitor, of the shared memory. Up or Down answers it.
+message Attach {
+  string device = 1;
+  // A JSON object.
+  string settings = 2;
+  // A monitor's.
+  Memory memory = 3;
+}
+
+// Memory is the shared memory of a monitor.
+message Memory {
+  uint64 pool = 1;
+  // The device to map in the guest.
+  string path = 2;
+  uint32 slots = 3;
+  uint64 slot_bytes = 4;
+  // Where the first slot begins in the file that came with Attach.
+  uint64 offset = 5;
+}
+
+// Observe turns what a device observes on or off.
+message Observe {
+  string device = 1;
+  // mica.driver.v1alpha1.Watch.
+  bytes watch = 2;
+}
+
+// SendWhole asks the driver for a whole tree or frame.
+message SendWhole {
+  string device = 1;
+}
+
+// Perform gives a device an action.
+message Perform {
+  string device = 1;
+  // mica.driver.v1alpha1.Perform; its epoch is the process's to set.
+  bytes perform = 2;
+}
+
+// Cancel asks that an action stop.
+message Cancel {
+  string device = 1;
+  uint64 id = 2;
+}
+
+// MicrophoneSound gives samples to a Speak.
+message MicrophoneSound {
+  string device = 1;
+  uint64 id = 2;
+  // mica.microphone.v1alpha1.Sound.
+  bytes sound = 3;
+}
+
+// Neutral has a device let everything go. IsNeutral answers it with the same number.
+message Neutral {
+  string device = 1;
+  uint64 number = 2;
+}
+
+// Hold says whether a client controls the device now.
+message Hold {
+  string device = 1;
+  bool held = 2;
+}
+
+// OpenPool makes a pool, which is given every picture from now on that it has a free slot for, the
+// one there is first. PoolOpened answers it.
+message OpenPool {
+  // Higher than every one before it.
+  uint64 pool = 1;
+  uint32 slots = 2;
+  uint64 slot_bytes = 3;
+}
+
+// ClosePool lets a pool go.
+message ClosePool {
+  uint64 pool = 1;
+}
+
+// ReleaseSlots gives slots of a pool back.
+message ReleaseSlots {
+  uint64 pool = 1;
+  repeated uint32 slots = 2;
+}
+
+// SendPicture has a pool be given the picture there is once more.
+message SendPicture {
+  uint64 pool = 1;
+}
+
+// Hello is the first message. The process sends it once it gave up every right it does not need, and
+// mica-node sends nothing before it, so no descriptor reaches a process that could not.
+message Hello {}
+
+// Up is a device whose driver is ready.
+message Up {
+  string device = 1;
+  // mica.driver.v1alpha1.Ready.
+  bytes ready = 2;
+}
+
+// Down is a device whose driver ended or could not be opened. Each action it had was ended before.
+message Down {
+  string device = 1;
+  // For the log of the node.
+  string detail = 2;
+}
+
+// Progress is how far an action got.
+message Progress {
+  string device = 1;
+  // mica.driver.v1alpha1.ActionProgress.
+  bytes progress = 2;
+}
+
+// End is the one end of an action.
+message End {
+  string device = 1;
+  // mica.driver.v1alpha1.ActionEnd; its outcome is unspecified when no driver answered.
+  bytes end = 2;
+}
+
+// WentNeutral is a device that let everything go by itself.
+message WentNeutral {
+  string device = 1;
+}
+
+// IsNeutral answers Neutral, after the end of every action that was given before it.
+message IsNeutral {
+  string device = 1;
+  uint64 number = 2;
+  // Whether the driver answered. When it did not, its Down comes too.
+  bool confirmed = 3;
+}
+
+// Event is what a device observed. One with a frame comes once for each picture of the guest,
+// whether or not a pool had a slot for it.
+message Event {
+  string device = 1;
+  // mica.driver.v1alpha1.DriverEvent. A frame's slot is of the guest's memory and says nothing. Its
+  // damage is what the process found to differ from the picture before.
+  bytes event = 2;
+  // True of a frame no pixel of which differs from the picture before.
+  bool same = 3;
+}
+
+// PoolOpened comes with the descriptor of the pool.
+message PoolOpened {
+  uint64 pool = 1;
+}
+
+// PoolFrame says that a slot of a pool holds the picture of the latest Event with a frame, in rows
+// with nothing between them.
+message PoolFrame {
+  uint64 pool = 1;
+  uint32 slot = 2;
+}

@@ -50,6 +50,10 @@ func NewConn(raw net.Conn, limit int) *Conn {
 	return &Conn{raw: raw, max: limit, early: bytes.NewReader(nil)}
 }
 
+// TakeFiles has c take the descriptors its peer sends, as a connection made by Dial does. It comes
+// before the first Receive.
+func (c *Conn) TakeFiles() { c.takesFiles = true }
+
 // Binding is the protocol a connection's messages go over.
 type Binding int
 
@@ -104,7 +108,7 @@ func (c *Conn) SendBytes(data []byte, files ...*os.File) error {
 }
 
 // Receive reads the next message into m and answers the descriptors that came with it, which are
-// the caller's to close. Only a connection that was made by Dial takes any; on another they are a
+// the caller's to close. Only a connection that was made by Dial or told to by TakeFiles takes any; on another they are a
 // break of the protocol, so that a peer cannot fill the table of this process. It closes the connection when the peer broke the protocol.
 func (c *Conn) Receive(m proto.Message) ([]*os.File, error) {
 	data, files, err := c.receive()
