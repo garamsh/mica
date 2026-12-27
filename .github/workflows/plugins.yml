@@ -1,31 +1,20 @@
 name: plugins
 
-# Builds the default plugins as the release workflow's plugins job does, on a pull request that
-# changes them or how they are built, and pushes nothing: micad comes from this tree's packages (make
-# packages), not a release's, and nothing is signed. A plugin that builds here builds at the next
-# tag, on the same runner label, so a change to plugins/ is proved before a tag is pushed.
+# Builds the default plugins as the release workflow's plugins job does and pushes nothing: micad
+# comes from this tree's packages (make packages), not a release's, and nothing is signed. A plugin
+# that builds here builds at the next tag, on the same runner label, so a change to plugins/ is proved
+# before a tag is pushed. Then the display plugin it built is started in a VM, and its drivers have to
+# answer. It boots VMs, so ci.yml calls it: on every full run, dev's after a merge
+# among them, and on a pull request that changes how the plugins are built in CI.
 on:
-  pull_request:
-    # A draft, a closed and a merged pull request run no job; closed and converted_to_draft cancel
-    # the run one left.
-    types: [opened, synchronize, reopened, closed, converted_to_draft, ready_for_review]
-    paths:
-      - "plugins/**"
-      - ".github/actions/build-plugins/**"
-      - ".github/actions/package-downloads/**"
-      - ".github/workflows/plugins.yml"
-      - "mica/internal/plugin/**"
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   plugins:
-    if: ${{ github.event.action != 'closed' && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -46,3 +35,15 @@ jobs:
       - uses: ./.github/actions/build-plugins
         with:
           packages: build/packages
+      # A micad of its own, on a state of its own: the action stopped the one that built.
+      - name: Start micad for the display plugin
+        run: sudo GRPCURL="$RUNNER_TEMP/grpcurl" plugins/release.sh node-start "$RUNNER_TEMP/display"
+      - name: Start the display plugin in a VM
+        run: |
+          sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-display-plugin \
+            MICAD_SOCKET="$RUNNER_TEMP/display/micad.sock" MICAD_LAYERS="$RUNNER_TEMP/display/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display"
+      - name: Stop micad
+        if: always()
+        run: |
+          sudo plugins/release.sh node-stop "$RUNNER_TEMP/display"
+          sudo tail -n 50 "$RUNNER_TEMP/display/micad.log" || true

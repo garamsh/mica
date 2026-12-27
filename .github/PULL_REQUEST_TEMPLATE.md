@@ -8,7 +8,7 @@
 
 ## Verification
 
-<!-- Commands run locally and their results. Run the project's single entry point for the whole check set: state its result, and any other command you ran. For a test written or changed, which tests were seen to fail with the behaviour removed. -->
+<!-- The checks this change owes before merging (docs/convention/ci.md), run through the project's entry points: each command, where it ran, and its result. For a test written or changed, which tests were seen to fail with the behaviour removed. -->
 
 ## Conventions consulted
 
