@@ -120,6 +120,14 @@ type Computer struct {
 	haltedBy computerv1alpha1.Role
 	last     uint64
 	procs    map[string]*process
+	// unnamed counts each caller's media connections that have named no session yet.
+	unnamed map[caller]int
+	// lingering are the sessions that are over whose control connection is not closed yet, the
+	// longest over first.
+	lingering []*Session
+	// The bounds of the connections, which are constants but in a test.
+	uncountedPerCaller, allUncounted int
+	openTimeout, flushTimeout        time.Duration
 	// arrivals numbers the halts of the computer as they arrive, and lastHalt is the highest number
 	// of one that was done, so that no Resume undoes a halt that came after it.
 	arrivals uint64
@@ -132,6 +140,8 @@ func NewComputer(authority Authority, processes Processes) *Computer {
 	return &Computer{
 		authority: authority, processes: processes, id: rand.Text()[:8], ctx: ctx, cancel: cancel,
 		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{},
+		unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
+		openTimeout: openTimeout, flushTimeout: flushTimeout,
 	}
 }
 
@@ -164,6 +174,9 @@ func (c *Computer) Close() {
 // Open opens a session for p, which ctx bounds the asking for. role is the one the upgrade names,
 // or unspecified when it names none.
 func (c *Computer) Open(ctx context.Context, p Principal, role computerv1alpha1.Role) (*Session, error) {
+	if p.Name == "" {
+		return nil, ErrForbidden
+	}
 	asks := []Ask{{Action: computerapi.ActionDescribe}}
 	if role != computerv1alpha1.Role_ROLE_UNSPECIFIED {
 		if !validRole(role) {
@@ -237,6 +250,25 @@ func (c *Computer) decide(ctx context.Context, p Principal, asks ...Ask) Decisio
 		}
 	}
 	return worst
+}
+
+// Description is what describe answers of the sessions: the computer's id, its state, and
+// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls (CC-7). It
+// wakes no computer and keeps none awake (CC-8).
+func (c *Computer) Description(id string, base []string) *computerv1alpha1.Description {
+	c.mu.Lock()
+	d := &computerv1alpha1.Description{Id: id, State: c.state()}
+	c.mu.Unlock()
+	for _, name := range append(slices.Clone(base), computerapi.CapabilitySession) {
+		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
+	}
+	d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{
+		Name: computerapi.CapabilityProcess,
+		Detail: &computerv1alpha1.Capability_Process{
+			Process: &computerv1alpha1.ProcessDescription{KeptOutputBytes: c.processes.KeptBytes()},
+		},
+	})
+	return d
 }
 
 func (c *Computer) nowNS() uint64 { return uint64(time.Since(c.made)) }

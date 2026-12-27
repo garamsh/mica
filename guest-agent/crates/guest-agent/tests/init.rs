@@ -4665,7 +4665,10 @@ async fn a_service_that_ends_is_started_again_after_a_wait_that_doubles_and_leav
     let mut both = restarted(
         "node",
         1,
-        &[("again", &format!("date +%s%N >> {}", again.display()))],
+        &[(
+            "again",
+            &format!("date +%s%N >> {}; exit 7", again.display()),
+        )],
     );
     both.services.extend(
         plugin(
@@ -4692,6 +4695,14 @@ async fn a_service_that_ends_is_started_again_after_a_wait_that_doubles_and_leav
     // A repeat says what it runs as now, and the first run's record is gone.
     let now = agent.client.apply_plugins(request).await?.into_inner();
     assert_ne!(now.services[0].exec_id, "service/node/again/1");
+    assert!(now.services[0].restarts >= 3, "{:?}", now.services[0]);
+    let last = now.services[0].last_end.as_ref().ok_or("no last end")?;
+    assert_eq!((last.status(), last.exit_code), (ExecStatus::Exited, 7));
+    assert_ne!(last.exec_id, now.services[0].exec_id);
+    assert_eq!(
+        (now.services[1].restarts, now.services[1].last_end.as_ref()),
+        (0, None)
+    );
     let first = agent
         .client
         .read_exec_output(ReadExecOutputRequest {

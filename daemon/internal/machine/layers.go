@@ -108,6 +108,10 @@ type GuestPlugin struct {
 type PluginServiceExec struct {
 	Plugin, Service string
 	Exec            ExecID
+	// Restarts is how many times the guest started it again, and LastEnd how the
+	// run before this one ended, nil when it was not.
+	Restarts uint32
+	LastEnd  *ExecRecord
 }
 
 // PluginRefusedError is a plugin the guest refused for its base, with the

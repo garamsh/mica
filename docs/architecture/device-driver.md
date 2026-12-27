@@ -22,7 +22,7 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - `settings` is a schema of JSON Schema 2020-12, at most 64 KiB, and refers to nothing outside itself: every `$ref` and `$dynamicRef` begins with `#`, and every `$schema` in it, at any depth, is that of 2020-12. The host checks settings with a validator that opens no file and no connection.
 - A declaration of a `contract` the host does not know is left out, and the plugin's other devices work.
 - **A Feature declares its devices as `customizations.mica.drivers` in its `devcontainer-feature.json`**, the list as the config blob holds it. `mica plugin build` copies it, and refuses one a host would refuse, one for a version of this contract it does not know, and a driver whose program is not among the services the build was given. What a Feature it depends on declares is left out.
-- The service of a driver runs only while its device is on. It is started again when it ends, with a growing delay.
+- The service of a driver runs only while its device is on. The Guest Agent starts it again when it ends, with a growing delay, unless the plugin's `restart` says otherwise ([ADR 0249](./adr/0249-a-plugin-says-by-a-services-name-whether-it-is-started-again-no-on-failure-or-always-a-drivers-always-unless-it-says-amending-adr-0122-item-4.md)).
 
 ## Connections
 
@@ -68,13 +68,23 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - **It ends when its connection to `mica-node` does.** It sends `KeepAlive` for a client only `mica-node` knows, so it must not outlive it: the drivers then hear nothing and go neutral (DC-8).
 - **The kernel holds it, not its own code**, since a guest may have broken into it ([ADR 0246](./adr/0246-the-program-that-reads-a-computers-guest-is-a-process-of-mica-nodes-that-the-kernel-holds-in-an-empty-root-empty-namespaces-a-memory-limit-and-a-list-of-system-calls.md)). `host/internal/devices/confine/` starts it.
   - Its root directory holds the program alone. It has a network, a PID, an IPC and a UTS namespace of its own, a user that is not root and that no other of these processes runs as, since the kernel counts some of what a process holds for its user, and of `mica-node`'s descriptors only its connection.
-  - A cgroup limits its memory, with no swap, and its threads. The shared memory it made counts there too. Without the cgroup it does not start.
+  - A cgroup limits its memory, with no swap, and its threads. The shared memory it made counts there too. All these processes together have a small share of a busy node's processors, and each as much as another. Without the cgroup it does not start.
   - It is killed when `mica-node` ends, whatever it does about its connection, and a new `mica-node` ends what an earlier one left.
   - Before it reads anything it gives up every system call but those of the Go runtime and those that read, write and map what it was handed. Any other ends it: one that opens a file, makes a socket, starts a program, reaches another process, maps memory as code, or takes back one of these.
 - **`mica-node` does not trust it either**, since a guest may have broken into it. It checks each message before it uses it: its length, at most 1 MiB, or 16 MiB with a picture or sound; that a number in it names an action, a watch, a pool or a slot that is there; that a frame's rows fit its slot; and that a size, a position, a code or a sample's number that comes back is one there can be. It checks a pool's descriptor before a client gets it: that it is a memfd as large as its slots, sealed so that nobody can resize it, change the seals or map it for writing from then on. What fails ends the process. When a device was told to become neutral, the process answers for a silent driver after 1 second, by taking it as ended. `mica-node` measures too, and ends the process when it has no answer after 1.5 seconds. It cannot check the H.264, which only a client decodes.
 - What the sessions of a computer ask of this side, and what it tells them, is the Go interface `host/internal/devices/`. This side keeps the connections, the memory, the pools, the record of what changed on the screen, which it tells by the pixels it copied and not by what the driver says, and the epoch of each device. The sessions keep the leases, the roles, the order and expiry of actions, the generation and the session's epoch, and turn a position into a pixel. [#1372](https://github.com/garamsh/mica/issues/1372) and [#1373](https://github.com/garamsh/mica/issues/1373) build the two. Nothing calls it yet.
 - The host's end of one driver, with its epoch, its silence and every check of what it says, is `host/internal/devices/driver/`. The process of the computer runs it: `host/internal/devices/reader/`, built as `host/cmd/mica-device-reader/`. It says what it was told in the messages of `host/proto/mica/devicereader/`, which are no public contract: a node ships both ends together.
-- Nothing in `mica-node` starts it yet.
+- `mica-node`'s side of one computer is `host/internal/devices/computer/`: it has the process started, opens the devices, and checks each message. Nothing in `mica-node` makes one yet.
+
+## Restart
+
+A driver ends when either of its connections does, when it is silent at a stop, or when it breaks the contract. `mica-node` opens the device again by itself ([ADR 0247](./adr/0247-a-driver-that-ends-again-and-again-is-started-after-at-most-30-seconds-and-given-up-after-ten-ends-in-a-row-until-the-computer-wakes.md)):
+
+- **The wait before the next start is 250 milliseconds and doubles with each end in a row, up to 30 seconds.** An attempt that never came up counts as an end. The end of one that was up for a minute is the first again.
+- **After the tenth end in a row the device is given up** until the computer wakes or its devices are made anew. It stays among the capabilities, and whatever is asked of it is answered as of a device that is down. The other devices go on.
+- The process that reads the guest is started again by the same rule, with a count of its own. Every device of the computer is down while it is not there.
+- Each start gives a monitor new and empty memory, and the pictures of the watches that were open go on in new pools. An action that had no end ends as uncertain first.
+- While the computer sleeps nothing is started, and a wake begins the count anew.
 
 ## What the host does not trust
 

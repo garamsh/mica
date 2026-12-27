@@ -262,6 +262,7 @@ var scenariosThatFail = map[string]string{
 	"media goes on with an expired credential":                "CredentialExpiredOnMedia",
 	"a signal needs no lease":                                 "ProcessSignal",
 	"a message has no bound":                                  "Bounds",
+	"a media connection opens with any length":                "Bounds",
 	"one caller's processes fill the computer":                "ProcessLimit",
 	"agents' processes take a person's room":                  "ProcessLimit",
 	"a renewal forgets the role the upgrade named":            "NamedRoleRevoked",

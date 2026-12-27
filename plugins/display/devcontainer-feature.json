@@ -1,6 +1,6 @@
 {
   "id": "display",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "name": "Display",
   "description": "A virtual screen with a light window manager, a VNC server on the guest's loopback and websockify on port 6080, and the drivers of the screen, its pointer and its keyboard, for a workspace that shows a screen.",
   "options": {
@@ -31,7 +31,12 @@
         },
         { "kind": "pointer/v1alpha1", "contract": "v1alpha1", "service": "mica-display-pointer", "port": 1102 },
         { "kind": "keyboard/v1alpha1", "contract": "v1alpha1", "service": "mica-display-keyboard", "port": 1103 }
-      ]
+      ],
+      "restart": {
+        "mica-display-screen": "always",
+        "mica-display-wm": "always",
+        "mica-display-vnc": "always"
+      }
     }
   }
 }

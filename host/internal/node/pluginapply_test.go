@@ -58,6 +58,36 @@ func (f *pluginsFixture) cached(t *testing.T, digest string) bool {
 	return err == nil
 }
 
+// Each service is given the policy its plugin says, a driver's always where it says none, and a policy
+// of a later release is no, which the plugin's status tells.
+func TestPlugins_GivesTheGuestEachServicesRestartPolicy(t *testing.T) {
+	f := newPlugins(t, nil, nil)
+	screen := addPluginConfig(t, f.reg, plugin.Config{
+		Name: "screen", Version: "1.0.0", Base: plugin.Base{OSID: "ubuntu", OSVersionID: "24.04", Architecture: "amd64"},
+		Services: []string{"/usr/bin/Xvfb :1", "/usr/bin/pointerd", "/usr/bin/plain", "/usr/bin/newer"},
+		Drivers:  json.RawMessage(`[{"kind": "pointer/v1alpha1", "contract": "v1alpha1", "service": "pointerd", "port": 5001}]`),
+		Restart:  map[string]plugin.RestartPolicy{"Xvfb": plugin.RestartOnFailure, "newer": "unless-stopped"},
+	})
+	m := f.machine(t, ws1)
+	f.sandboxes.objects[ws1].Annotations = listOf(entry("screen", "registry.test/plugins/screen@"+screen.manifest, true))
+	f.settle(t)
+	state := f.state(t, "screen")
+	assert.Equal(t, PluginApplied, state.State)
+	assert.Contains(t, state.Message, `service newer is not started again when it ends: the restart policy "unless-stopped" is not known`)
+	f.rt.mu.Lock()
+	defer f.rt.mu.Unlock()
+	got := map[string]v1alpha2.RestartPolicy{}
+	for _, s := range f.rt.merged[m][0].GetServices() {
+		got[s.GetName()] = s.GetRestart()
+	}
+	assert.Equal(t, map[string]v1alpha2.RestartPolicy{
+		"Xvfb":     v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+		"pointerd": v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
+		"plain":    v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+		"newer":    v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+	}, got)
+}
+
 // A plugin turned on is attached and merged, with its service named by its program; turned off
 // it is unmerged and its layer detached; one the guest refuses for its base is Failed while the
 // rest of the list is merged; and taking the list off unmerges and detaches everything, after
@@ -223,7 +253,7 @@ func TestShim_TheWatchSkipsAVMTheNodeAgentRestarts(t *testing.T) {
 // recorded, and the plugin Failed rather than asking for another restart.
 func TestPlugins_ReportsHardwareTheRuntimeRefusesAtTheRestart(t *testing.T) {
 	f := newPlugins(t, nil, nil)
-	f.rt.noNested = true
+	f.rt.set(func() { f.rt.noNested = true })
 	kvm := addPluginOf(t, f.reg, "kvm", "ubuntu", plugin.Requirements{NestedVirtualization: true})
 	m := f.machine(t, ws1)
 	f.sandboxes.objects[ws1].Annotations = listOf(entry("kvm", "registry.test/plugins/kvm@"+kvm.manifest, true))

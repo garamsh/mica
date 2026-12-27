@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+// cpuWeight is the share of a busy node's processors that all readers have together, where a group has
+// 100 by default. Within it each reader has as much as another, so what one guest has its reader do
+// takes the time of no other computer's.
+const cpuWeight = 20
+
 // prepareCgroup makes the parent of the processes' cgroups and ends what an earlier mica-node left
 // there.
 func prepareCgroup(parent string) error {
@@ -39,9 +44,12 @@ func prepareCgroup(parent string) error {
 			return err
 		}
 	}
-	const controllers = "+memory +pids"
+	const controllers = "+cpu +memory +pids"
 	if err := set(parent, "cgroup.subtree_control", controllers); err != nil {
 		return fmt.Errorf("enable %q in %s: %w", controllers, parent, err)
+	}
+	if err := set(parent, "cpu.weight", strconv.Itoa(cpuWeight)); err != nil {
+		return fmt.Errorf("set the processor time of the device readers: %w", err)
 	}
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/garamsh/mica/host/internal/devices/outbox"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
@@ -35,12 +36,11 @@ const (
 	// actions and watches, and its sound, are refused. What is never refused adds little to them: the
 	// return of each slot, a Cancel for each action that runs, one SendWhole and one KeepAlive.
 	// A watch has more room than the actions, so that a burst of them ends no driver that reads.
+	// maxQueued, which the outbox ends the link at, is above that.
+	maxQueued        = 8 << 20
 	maxQueuedActions = 6 << 20
 	maxQueuedWatches = 7 << 20
 	maxQueuedSound   = 4 << 20
-	// messageCost is what a message that waits is counted as besides its bytes: more than the memory a
-	// small one takes.
-	messageCost = 256
 	// maxRunning bounds the actions that have not ended.
 	maxRunning = 1024
 )
@@ -89,7 +89,7 @@ type Config struct {
 type Link struct {
 	cfg           Config
 	actions, stop *wire.Conn
-	raw           net.Conn
+	out           *outbox.Outbox
 	ready         *driverv1alpha1.Ready
 	silence       time.Duration
 
@@ -104,14 +104,10 @@ type Link struct {
 	err      error
 	stopping bool
 	held     bool
-	queue    []waiting
-	// queued is what the messages that wait cost, with the one that is being sent.
-	queued int
 	// alive says that a KeepAlive waits.
 	alive bool
 	// whole is the SendWhole that waits, if one does and no Watch waits behind it.
 	whole *driverv1alpha1.SendWhole
-	wake  chan struct{}
 	pace  pace
 	lost  lost
 	// hurry tells the wait for the pace that a stop came.
@@ -126,25 +122,19 @@ type Link struct {
 	answered, idle chan struct{}
 }
 
-// waiting is a message to be sent, and when it has to have been read.
-type waiting struct {
-	m    *driverv1alpha1.HostMessage
-	cost int
-	due  time.Time
-}
-
 // Open opens the device over two new connections to its driver, which are the Link's from now on, and
 // answers once the driver is ready or cannot be. After an error neither connection is open.
 func Open(ctx context.Context, actions, stop net.Conn, cfg Config) (_ *Link, err error) {
 	l := &Link{
-		cfg: cfg, actions: wire.NewConn(actions, wire.MaxDriver), stop: wire.NewConn(stop, wire.MaxDriver), raw: actions,
-		over: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1), hurry: make(chan struct{}, 1), pace: newPace(), check: newChecker(cfg.Kind, cfg.Memory),
+		cfg: cfg, actions: wire.NewConn(actions, wire.MaxDriver), stop: wire.NewConn(stop, wire.MaxDriver),
+		over: make(chan struct{}), done: make(chan struct{}), hurry: make(chan struct{}, 1), pace: newPace(), check: newChecker(cfg.Kind, cfg.Memory),
 	}
 	if _, set := ctx.Deadline(); !set {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, openTime)
 		defer cancel()
 	}
+	l.out = outbox.New(l.actions, actions, sendTime, maxQueued, l.goesOut)
 	ended := context.AfterFunc(ctx, l.hangUp)
 	defer func() {
 		if !ended() && err == nil {
@@ -187,7 +177,11 @@ func Open(ctx context.Context, actions, stop net.Conn, cfg Config) (_ *Link, err
 	}
 	go l.receive()
 	go l.receiveStops()
-	go l.send()
+	go func() {
+		if err := l.out.Run(l.over); err != nil {
+			l.fail(fmt.Errorf("send to the driver: %w", err))
+		}
+	}()
 	if l.silence > 0 {
 		go l.keepAlive()
 	}
@@ -278,13 +272,11 @@ func (l *Link) room(m *driverv1alpha1.HostMessage, most int) error {
 	if n := proto.Size(m); n > wire.MaxDriver {
 		return fmt.Errorf("%w: %d bytes", wire.ErrTooLong, n)
 	}
-	if l.queued+cost(m) > most {
+	if l.out.Queued()+outbox.Cost(m) > most {
 		return ErrBusy
 	}
 	return nil
 }
-
-func cost(m *driverv1alpha1.HostMessage) int { return messageCost + proto.Size(m) }
 
 // Cancel asks that an action stop. Asking again does nothing.
 func (l *Link) Cancel(id uint64) {
@@ -593,57 +585,24 @@ func (l *Link) take(m *driverv1alpha1.DriverMessage, size int) error {
 
 // enqueue leaves a message to be sent. l.mu is held.
 func (l *Link) enqueue(m *driverv1alpha1.HostMessage) {
-	w := waiting{m: m, cost: cost(m), due: time.Now().Add(sendTime)}
-	l.queue = append(l.queue, w)
-	l.queued += w.cost
-	select {
-	case l.wake <- struct{}{}:
-	default:
+	if err := l.out.Put(m); err != nil {
+		l.end(fmt.Errorf("send to the driver: %w", err))
 	}
 }
 
-// next takes the message to send now, if there is one.
-func (l *Link) next() (waiting, bool) {
+// goesOut notes that a message that waited is sent now, or was.
+func (l *Link) goesOut(m proto.Message, sent bool) {
+	h := m.(*driverv1alpha1.HostMessage)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.queue) == 0 {
-		return waiting{}, false
-	}
-	w := l.queue[0]
-	l.queue[0] = waiting{}
-	l.queue = l.queue[1:]
-	if r := w.m.GetReleaseSlot(); r != nil {
+	if r := h.GetReleaseSlot(); r != nil && !sent {
 		// Before it is sent, since the driver may write the slot as soon as it was.
 		delete(l.check.slots, r.GetSlot())
 	}
-	if s := w.m.GetSendWhole(); s != nil && s == l.whole {
+	if s := h.GetSendWhole(); s != nil && s == l.whole {
 		l.whole = nil
 	}
-	return w, true
-}
-
-func (l *Link) send() {
-	for {
-		w, some := l.next()
-		if !some {
-			select {
-			case <-l.wake:
-				continue
-			case <-l.over:
-				return
-			}
-		}
-		// An error is that of a connection that ended, which the send says too.
-		_ = l.raw.SetWriteDeadline(w.due)
-		if err := l.actions.Send(w.m); err != nil {
-			l.fail(fmt.Errorf("send to the driver: %w", err))
-			return
-		}
-		l.mu.Lock()
-		l.queued -= w.cost
-		if w.m.GetKeepAlive() != nil {
-			l.alive = false
-		}
-		l.mu.Unlock()
+	if h.GetKeepAlive() != nil && sent {
+		l.alive = false
 	}
 }

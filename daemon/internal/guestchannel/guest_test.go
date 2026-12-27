@@ -66,6 +66,7 @@ type state struct {
 	sharedMemory []string                         // the shared memory calls, in order
 	finds        []*guestv1alpha1.FindDiskRequest // each FindDisk request as it arrived
 	plugins      []*guestv1alpha1.ApplyPluginsRequest
+	running      []*guestv1alpha1.RunningService
 	onlined      []uint32 // the vCPU counts OnlineVcpus asked for, in order
 	exec         *guestv1alpha1.ExecRequest
 	execStatus   guestv1alpha1.ExecStatus
@@ -245,7 +246,7 @@ func (a *agent) ApplyPlugins(_ context.Context, r *guestv1alpha1.ApplyPluginsReq
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.plugins = append(a.plugins, r)
-	return &guestv1alpha1.ApplyPluginsResponse{}, nil
+	return &guestv1alpha1.ApplyPluginsResponse{Services: a.running}, nil
 }
 
 func (a *agent) GrowDisk(_ context.Context, r *guestv1alpha1.GrowDiskRequest) (*guestv1alpha1.GrowDiskResponse, error) {
@@ -986,6 +987,22 @@ func TestApplyPlugins_SendsWhenEachServiceIsStartedAgain(t *testing.T) {
 	}
 	assert.Equal(t, []guestv1alpha1.RestartPolicy{
 		guestv1alpha1.RestartPolicy_RESTART_POLICY_NO, guestv1alpha1.RestartPolicy_RESTART_POLICY_ON_FAILURE, guestv1alpha1.RestartPolicy_RESTART_POLICY_ALWAYS,
+	}, got)
+}
+
+func TestApplyPlugins_ReadsHowOftenEachServiceWasStartedAgainAndHowItEnded(t *testing.T) {
+	h := newHarness(t)
+	h.agentOf(t, "m").running = []*guestv1alpha1.RunningService{
+		{Plugin: "p", Service: "steady", ExecId: "service/p/steady/1"},
+		{Plugin: "p", Service: "screen", ExecId: "service/p/screen/5", Restarts: 3, LastEnd: &guestv1alpha1.ExecRecord{
+			ExecId: "service/p/screen/4", Status: guestv1alpha1.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 7,
+		}},
+	}
+	got, err := h.guest.ApplyPlugins(context.Background(), "m", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []machine.PluginServiceExec{
+		{Plugin: "p", Service: "steady", Exec: "service/p/steady/1"},
+		{Plugin: "p", Service: "screen", Exec: "service/p/screen/5", Restarts: 3, LastEnd: &machine.ExecRecord{ID: "service/p/screen/4", Status: machine.ExecExited, ExitCode: 7}},
 	}, got)
 }
 

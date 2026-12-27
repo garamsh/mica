@@ -267,7 +267,7 @@ func TestAVMRestartRunsItsRunningContainersAgain(t *testing.T) {
 // would end the Pod's containers at a VM's restart for good, so it makes no Pod's VM.
 func TestAPodNeedsTheReleaseThatRestartsAContainerOnItsKeptLayer(t *testing.T) {
 	rt, _, api := podMachineFixture(t, fourContainerPod())
-	rt.release = podFormRelease - 1
+	rt.set(func() { rt.release = podFormRelease - 1 })
 	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
 	require.Error(t, err)
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))

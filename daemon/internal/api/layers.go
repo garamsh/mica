@@ -62,7 +62,11 @@ func (s *Server) ApplyPlugins(ctx context.Context, req *v1alpha2.ApplyPluginsReq
 	}
 	resp := &v1alpha2.ApplyPluginsResponse{}
 	for _, e := range execs {
-		resp.Services = append(resp.Services, &v1alpha2.PluginServiceExec{Plugin: e.Plugin, Service: e.Service, ExecId: string(e.Exec)})
+		svc := &v1alpha2.PluginServiceExec{Plugin: e.Plugin, Service: e.Service, ExecId: string(e.Exec), Restarts: e.Restarts}
+		if e.LastEnd != nil {
+			svc.LastEnd = execRecordToWire(*e.LastEnd)
+		}
+		resp.Services = append(resp.Services, svc)
 	}
 	return resp, nil
 }

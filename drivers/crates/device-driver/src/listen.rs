@@ -57,9 +57,13 @@ impl Listener {
         VsockListener::bind_with_cid_port(VMADDR_CID_ANY, port).map(Self::Vsock)
     }
 
-    /// Listens on a Unix socket.
+    /// Listens on a Unix socket, whose file is at `path` once it takes connections. Binding makes the
+    /// file before the socket listens, and who connects in between is refused.
     pub fn unix(path: &str) -> io::Result<Self> {
-        UnixListener::bind(path).map(Self::Unix)
+        let early = format!("{path}.new");
+        let listener = UnixListener::bind(&early)?;
+        std::fs::rename(early, path)?;
+        Ok(Self::Unix(listener))
     }
 
     /// Takes the next connection, or none when another program than the host connected.
@@ -135,5 +139,40 @@ fn serve(
             Input::Host(id, Box::new(HostMessage::decode(data.as_slice())?), unknown)
         };
         inputs.send(input).map_err(over)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+    use std::sync::Barrier;
+    use std::{io, thread};
+
+    use super::Listener;
+
+    #[test]
+    fn a_unix_socket_whose_file_is_there_takes_connections() {
+        let dir = std::env::temp_dir().join(format!("listen-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for round in 0..2000 {
+            let path = dir.join(round.to_string());
+            let begin = Barrier::new(2);
+            thread::scope(|scope| {
+                let client = scope.spawn(|| {
+                    begin.wait();
+                    loop {
+                        match UnixStream::connect(&path) {
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                            result => return result.map(drop),
+                        }
+                    }
+                });
+                begin.wait();
+                let listener = Listener::unix(path.to_str().unwrap()).unwrap();
+                client.join().unwrap().unwrap();
+                drop(listener);
+            });
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

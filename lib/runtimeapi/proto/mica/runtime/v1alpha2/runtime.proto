@@ -1357,6 +1357,12 @@ message PluginServiceExec {
   string plugin = 1;
   string service = 2;
   string exec_id = 3;
+  // How many times the guest started it again since the list started it
+  // (release 24); 0 also from a Guest Agent of an earlier release.
+  uint32 restarts = 4;
+  // How the run before this one ended, whose own record the guest let go
+  // (release 24); unset for a service that was not started again.
+  ExecRecord last_end = 5;
 }
 
 message SetResourcesRequest {
