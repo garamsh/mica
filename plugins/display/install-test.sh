@@ -39,6 +39,12 @@ echo list >"$MICA_DISPLAY_ROOT/var/lib/apt/lists/repo"
 STUB
 chmod +x "$work/bin/apt-get"
 
+# The Feature with a stand-in of the driver, which make display-driver builds.
+cp -r "$here" "$work/feature"
+mkdir -p "$work/feature/bin"
+printf '#!/bin/sh\nexit 2\n' >"$work/feature/bin/mica-device-driver"
+chmod +x "$work/feature/bin/mica-device-driver"
+
 # run installs into a new root with the extra variables given and PATH $path (the stand-in apt-get
 # by default); it prints the root.
 run() {
@@ -49,7 +55,7 @@ run() {
   touch -d '2020-01-01 00:00:00' "$root/var/lib/pam/seen"
   : >"$work/log"
   (
-    cd "$here"
+    cd "$work/feature"
     env -i PATH="$path" LOG="$work/log" TMPDIR="$work" MICA_DISPLAY_ROOT="$root" PREFIX="$root/usr/local" \
       "$@" bash ./install.sh >"$work/out" 2>&1
   ) || { cat "$work/out" >&2; return 1; }
@@ -64,9 +70,10 @@ must_fail() {
 r=$(run)
 [ "$(grep -v '^#' "$r/etc/mica-display.conf")" = $'RESOLUTION=1280x800\nDEPTH=24' ] || fail "the default settings are $(cat "$r/etc/mica-display.conf")"
 [ "$(cat "$work/log")" = $'update\ninstall -y --no-install-recommends xvfb openbox x11vnc websockify' ] || fail "apt-get was run as $(cat "$work/log")"
-for program in screen wm vnc web wait; do
+for program in screen wm vnc web wait monitor pointer keyboard; do
   [ -x "$r/usr/local/bin/mica-display-$program" ] || fail "no $r/usr/local/bin/mica-display-$program"
 done
+[ -x "$r/usr/local/bin/mica-device-driver" ] || fail "no $r/usr/local/bin/mica-device-driver"
 [ ! -e "$r/var/lib/systemd" ] || fail "the new /var/lib/systemd was left: $(find "$r/var/lib/systemd")"
 [ "$(cat "$r/var/lib/pam/seen")" = seen ] || fail "the changed /var/lib/pam/seen was not put back"
 [ "$(date -r "$r/var/lib/pam/seen" +%Y)" = 2020 ] || fail "/var/lib/pam/seen was put back with another time"
@@ -79,10 +86,15 @@ must_fail "a resolution that is not <width>x<height>" RESOLUTION='1280x800;rm'
 must_fail "a resolution of no height" RESOLUTION=1280x
 must_fail "a depth of 32" DEPTH=32
 path=$work/tools must_fail "a base without apt-get"
+printf '#!/bin/sh\nexit 126\n' >"$work/feature/bin/mica-device-driver"
+must_fail "a driver that does not run on the base"
+rm "$work/feature/bin/mica-device-driver"
+must_fail "a Feature without the driver"
 
 # The service programs, against stand-ins that print how they were started.
 mkdir -p "$work/svc"
-for program in Xvfb openbox x11vnc websockify; do
+rm "$r/usr/local/bin/mica-device-driver"
+for program in Xvfb openbox x11vnc websockify mica-device-driver; do
   # shellcheck disable=SC2016 # the stand-in expands them when it runs
   printf '#!/bin/sh\necho "%s DISPLAY=${DISPLAY:-} $*" >>"$SVCLOG"\n' "$program" >"$work/svc/$program"
   chmod +x "$work/svc/$program"
@@ -95,6 +107,11 @@ service mica-display-screen
 service mica-display-web
 [ "$(cat "$work/svclog")" = $'Xvfb DISPLAY= :1 -screen 0 1920x1080x16 -nolisten tcp\nwebsockify DISPLAY= 6080 127.0.0.1:5900' ] \
   || fail "the screen and websockify were started as $(cat "$work/svclog")"
+
+: >"$work/svclog"
+for device in monitor pointer keyboard; do service "mica-display-$device"; done
+[ "$(cat "$work/svclog")" = $'mica-device-driver DISPLAY=:1 monitor --port 1101\nmica-device-driver DISPLAY=:1 pointer --port 1102\nmica-device-driver DISPLAY=:1 keyboard --port 1103' ] \
+  || fail "the drivers were started as $(cat "$work/svclog")"
 
 : >"$work/svclog"
 service mica-display-wm &
@@ -122,6 +139,10 @@ if set(m.get("options", {})) != {"resolution", "depth"}:
     problems.append("its options are not resolution and depth, which install.sh reads")
 if m.get("containerEnv") != {"DISPLAY": ":1"}:
     problems.append("its containerEnv is not DISPLAY=:1, the screen the services start")
+for d in m["customizations"]["mica"]["drivers"]:
+    program = os.path.join(os.path.dirname(path), "services", d["service"])
+    if f"{d['kind'].split('/')[0]} --port {d['port']}\n" not in open(program).read():
+        problems.append(f"{d['service']} does not serve {d['kind']} on port {d['port']}")
 refused = ["entrypoint", "mounts", "privileged", "capAdd", "securityOpt", "init", "onCreateCommand",
            "updateContentCommand", "postCreateCommand", "postStartCommand", "postAttachCommand"]
 problems += ["it sets " + k for k in refused if m.get(k) not in (None, False)]
@@ -129,4 +150,4 @@ if problems:
     sys.exit(path + ": " + "; ".join(problems))
 PY
 
-echo "install-test: the display Feature installed with its default and pinned settings, put /var back, refused a bad resolution, a bad depth and a base without apt-get, and its services started as the screen needs"
+echo "install-test: the display Feature installed with its default and pinned settings, put /var back, refused a bad resolution, a bad depth, a base without apt-get and a driver that is missing or does not run, and its services started as the screen needs"
