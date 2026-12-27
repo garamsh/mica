@@ -389,10 +389,6 @@ jobs:
           rust=$(jq -c --argjson all "$all" --argjson m "$matched" \
             '[.[] | select($all or (("rust-" + .name) as $k | $m | index($k) != null))]' <<<"$rust_groups")
           initrd=$(jq -c '[.[] | select(.initrd != "")]' <<<"$rust")
-          # The e2e shards boot the initrds the initrd job builds, so a run of them needs both.
-          if [ "$all" = true ] || jq -e 'index("e2e") != null' <<<"$matched" >/dev/null; then
-            initrd=$(jq -c '[.[] | select(.initrd != "")]' <<<"$rust_groups")
-          fi
 
           on() { # the filter's name: whether its job is selected
             if [ "$all" = true ] || jq -e --arg n "$1" 'index($n) != null' <<<"$matched" >/dev/null; then echo true; else echo false; fi
@@ -415,6 +411,10 @@ jobs:
           vm e2e vm-isolation vm-data vm-auth vm-ci
           vm kubernetes vm-cluster vm-ci vm-ci-kubernetes
           vm plugins vm-plugins
+          # The e2e shards boot the initrds the initrd job builds, so a run of them needs both.
+          if [[ " ${deferred[*]} " != *" e2e "* ]]; then
+            initrd=$(jq -c '[.[] | select(.initrd != "")]' <<<"$rust_groups")
+          fi
           repo=false
           if [ "$all" = true ] || [ "$go" != '[]' ] || [ "$rust" != '[]' ] || [ "$(on repo-paths)" = true ]; then repo=true; fi
 
