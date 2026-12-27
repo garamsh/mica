@@ -266,5 +266,6 @@ Decisions:
 - [ADR 0244](./adr/0244-a-command-may-run-in-a-process-group-of-its-own-which-signals-reach-and-such-commands-are-counted-apart-amending-adr-0109.md) — a command may run in a process group of its own, which signals reach, and such commands are counted apart (amends ADR 0109)
 - [ADR 0245](./adr/0245-the-kubelets-grace-is-kept-by-the-kubelet-a-containers-signal-is-only-delivered-and-a-kill-waits-behind-no-graceful-stop-amending-adr-0193-item-4.md) — a container's signal other than SIGKILL is only delivered, the kubelet keeping the grace, and a kill waits behind no graceful stop (amends ADR 0193 item 4)
 - [ADR 0246](./adr/0246-the-program-that-reads-a-computers-guest-is-a-process-of-mica-nodes-that-the-kernel-holds-in-an-empty-root-empty-namespaces-a-memory-limit-and-a-list-of-system-calls.md) — the program that reads a computer's guest is a process of mica-node's that the kernel holds in an empty root, empty namespaces, a memory limit and a list of system calls
+- [ADR 0251](./adr/0251-the-cloud-hypervisor-licence-texts-are-kept-in-the-tree-and-checked-against-their-pins-amending-adr-0090-item-2.md) — the Cloud Hypervisor licence texts are kept in the tree and checked against their pins, amending ADR 0090 item 2
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

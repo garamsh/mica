@@ -393,22 +393,20 @@ test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX)
 	(cd mica && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica ./cmd/mica); \
 	export MICA_E2E_MICA=$(CURDIR)/e2e/target/mica; \
 	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
-	rm -rf e2e/target/sluice-source; git clone -q https://github.com/garamsh/sluice e2e/target/sluice-source; \
-	git -C e2e/target/sluice-source checkout -q "$$v"; \
-	(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/sluice ./cmd/sluice); \
-	export MICA_E2E_SLUICE=$(CURDIR)/e2e/target/sluice; \
+	sluice=$(CURDIR)/e2e/target/sluice-$$v; \
+	if [ ! -x "$$sluice" ]; then \
+		rm -rf e2e/target/sluice-source; git clone -q --depth 1 --branch "$$v" https://github.com/garamsh/sluice e2e/target/sluice-source; \
+		(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o "$$sluice" ./cmd/sluice); \
+	fi; \
+	export MICA_E2E_SLUICE=$$sluice; \
 	tooling/containerd/fetch.sh tooling/containerd/target; \
 	set -a; . tooling/containerd/target/inputs.env; set +a; \
 	export MICA_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mica-v2; \
 	export MICA_E2E_MICA_NODE=$(CURDIR)/e2e/target/mica-node; \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
-	tooling/firecracker/fetch.sh tooling/firecracker/target; \
-	set -a; . tooling/firecracker/target/inputs.env; set +a; \
+	tooling/$(E2E_DRIVER)/fetch.sh tooling/$(E2E_DRIVER)/target; \
+	set -a; . tooling/$(E2E_DRIVER)/target/inputs.env; set +a; \
 	$(guest_kernel_env); \
-	if [ "$(E2E_DRIVER)" = cloud-hypervisor ]; then \
-		tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
-		set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
-	fi; \
 	export MICA_E2E_DRIVER=$(E2E_DRIVER); \
 	if [ "$(E2E_DRIVER)" = firecracker ]; then \
 		previous=$(E2E_PREVIOUS_FIRECRACKER); tooling=firecracker; name=MICA_FIRECRACKER; \
