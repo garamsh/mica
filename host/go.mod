@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/garamsh/mica/lib/atomicfile v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/computerapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/nodeapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/release v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/runtimeapi v0.0.0
@@ -157,6 +158,8 @@ require (
 )
 
 replace github.com/garamsh/mica/lib/atomicfile => ../lib/atomicfile
+
+replace github.com/garamsh/mica/lib/computerapi => ../lib/computerapi
 
 replace github.com/garamsh/mica/lib/runtimeapi => ../lib/runtimeapi
 
