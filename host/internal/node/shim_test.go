@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"net"
@@ -125,6 +126,23 @@ func TestCreateMakesTheVMFromTheSpec(t *testing.T) {
 
 	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "ctr-2", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
 	assert.Equal(t, codes.AlreadyExists, status.Code(err), "a Pod's container of a name is made once: %v", err)
+}
+
+// A micad before the additional groups drops them, and the container is made
+// without: the log says so, and says nothing to one that takes them.
+func TestCreateSaysWhenAContainerRunsWithoutItsAdditionalGroups(t *testing.T) {
+	for release, warned := range map[uint32]bool{additionalGroupsRelease - 1: true, additionalGroupsRelease: false} {
+		rt := newFakeRuntime()
+		rt.release = release
+		path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+		var logged bytes.Buffer
+		shim.log = slog.New(slog.NewTextHandler(&logged, nil))
+
+		startPod(t, shimClient(t, path), "pod-1", "ctr-1")
+
+		require.NotNil(t, rt.ctrRequest("pod-1", "ctr-1"), "the container is made either way")
+		assert.Equal(t, warned, strings.Contains(logged.String(), "without its additional groups"), "release %d", release)
+	}
 }
 
 func TestCreateRefusals(t *testing.T) {

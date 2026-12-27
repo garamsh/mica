@@ -311,6 +311,12 @@ mod tests {
     }
 
     #[test]
+    fn additional_groups_are_added_beside_those_a_name_brings_each_once() {
+        let identity = with_groups(resolve("app").ok(), &[10, 5]).unwrap();
+        assert_eq!(identity.groups, [2000, 10, 5]);
+    }
+
+    #[test]
     fn a_uid_and_gid_resolve_to_themselves_with_no_supplementary_groups() {
         let identity = resolve("1000:3000").unwrap();
         assert_eq!((identity.uid, identity.gid), (1000, 3000));

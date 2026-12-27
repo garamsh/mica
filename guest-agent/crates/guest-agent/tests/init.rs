@@ -3899,6 +3899,27 @@ mod probe_tests {
         )
     }
 
+    #[tokio::test]
+    async fn a_containers_exec_probe_runs_with_the_containers_additional_groups() -> Result {
+        let mut agent = Agent::start().await?;
+        agent.boot_pod().await?;
+        let mut request = container_request("app", IMAGE_A, "sleep 30");
+        request.user = "1000:3000".into();
+        request.additional_gids = vec![2000];
+        request.probes = vec![sh_probe("up", "true")];
+        agent.client.create_container(request).await?;
+
+        agent
+            .client
+            .start_container(StartContainerRequest { name: "app".into() })
+            .await?;
+
+        eventually("the probe to run", || lock(&agent.users.ran_as).len() > 1).await?;
+        let expected = identity(1000, 3000, &[2000], None);
+        assert_eq!(lock(&agent.users.ran_as)[..2], [expected.clone(), expected]);
+        Ok(())
+    }
+
     fn tcp_probe(name: &str, port: u16) -> Probe {
         probe(
             name,
