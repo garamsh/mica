@@ -211,6 +211,7 @@ jobs:
               - packaging/**
               - tooling/nfpm/**
             scripts:
+              - .github/scripts/**
               - packaging/**
               - plugins/**
               - *check-host

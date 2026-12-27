@@ -210,6 +210,7 @@ test-rust:
 	$(call each_rust, $(count_members); $(CARGO) test --workspace --locked)
 
 test-scripts:
+	python3 -I .github/scripts/release-ci-run-test.py
 	packaging/release-index-test.sh
 	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
