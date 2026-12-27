@@ -32,15 +32,60 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- end -}}
 
 {{/*
+mica.limitedNameArgs is the gateway's --limited-name arguments, one of gateway.limitedNames each, and
+fails the render for a value that is not a list of {name, ports}. gateway.yaml and checks.yaml both
+include it, since Helm renders gateway.yaml first.
+*/}}
+{{- define "mica.limitedNameArgs" -}}
+{{- if not (or (kindIs "invalid" .Values.gateway.limitedNames) (kindIs "slice" .Values.gateway.limitedNames)) -}}
+{{- fail "gateway.limitedNames must be a list" -}}
+{{- end -}}
+{{- $limited := dict -}}
+{{- $label := "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" -}}
+{{- range $entry := .Values.gateway.limitedNames -}}
+{{- if not (kindIs "map" $entry) -}}
+{{- fail (printf "gateway.limitedNames holds %q, which is not {name, ports}; leave the list empty to limit none" (toString $entry)) -}}
+{{- end -}}
+{{- $name := toString $entry.name -}}
+{{- if or (not (kindIs "string" $entry.name)) (not (regexMatch (printf "^%s(\\.%s)*$" $label $label) $name)) (regexMatch "(^|\\.)[0-9]+$" $name) (gt (len $name) 253) -}}
+{{- fail (printf "gateway.limitedNames holds the name %q, which is not a lowercase DNS name" $name) -}}
+{{- end -}}
+{{- if hasKey $limited $name -}}
+{{- fail (printf "gateway.limitedNames names %s twice" $name) -}}
+{{- end -}}
+{{- $_ := set $limited $name true -}}
+{{- if not (and (kindIs "slice" $entry.ports) $entry.ports) -}}
+{{- fail (printf "gateway.limitedNames: ports of %s must be a list of one port or more" $name) -}}
+{{- end -}}
+{{- range $p := $entry.ports -}}
+{{- if or (not (or (kindIs "int64" $p) (kindIs "int" $p) (kindIs "float64" $p))) (lt (float64 $p) 1.0) (gt (float64 $p) 65535.0) (ne (float64 $p) (floor $p)) -}}
+{{- fail (printf "gateway.limitedNames: ports of %s hold %q, which is not a port from 1 to 65535" $name (toString $p)) -}}
+{{- end -}}
+{{- end -}}
+{{- printf "- --limited-name=%s=%s\n" $name (join "," $entry.ports) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+mica.gatewayVersion is the version gateway.image.tag names, a digest after it read past, and empty
+for a tag that is no version, such as a digest alone. A tag whose dev number is followed by a
+letter or a hyphen, such as v0.1.0-dev.9-amd64, is read as none: semver orders that identifier as
+text, after every number.
+*/}}
+{{- define "mica.gatewayVersion" -}}
+{{- $tag := regexReplaceAll "@sha256:[0-9a-f]{64}$" (toString .Values.gateway.image.tag) "" -}}
+{{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" $tag) (not (regexMatch "-dev\\.[0-9]+[A-Za-z-]" $tag)) -}}{{- $tag -}}{{- end -}}
+{{- end -}}
+
+{{/*
 mica.gatewayTCP is "true" where a workspace's TCP to other ports than 80, 443 and 53 goes to the
 gateway (ADR 0231): egress control, gateway.transparent.tcpPort set, and a gateway release that
-serves it. A digest after the tag's version is read past; a tag that is then no version, such as a
-digest alone, counts as a release that does not serve it.
+serves it. A tag mica.gatewayVersion reads no version from counts as a release that does not.
 */}}
 {{- define "mica.gatewayTCP" -}}
-{{- $tag := regexReplaceAll "@sha256:[0-9a-f]{64}$" (toString .Values.gateway.image.tag) "" -}}
-{{- if and (include "mica.egressControl" .) .Values.gateway.transparent.tcpPort (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" $tag) -}}
-{{- if semverCompare ">=0.1.0-dev.8" $tag -}}true{{- end -}}
+{{- $version := include "mica.gatewayVersion" . -}}
+{{- if and (include "mica.egressControl" .) .Values.gateway.transparent.tcpPort $version -}}
+{{- if semverCompare ">=0.1.0-dev.8" $version -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
 
