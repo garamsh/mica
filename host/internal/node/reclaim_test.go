@@ -352,9 +352,9 @@ func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
 			f.shim.mu.Unlock()
 			hook, held, release := holdCall(tc.held)
 			if tc.snapshot {
-				f.rt.onDeleteSnapshot = hook
+				f.rt.set(func() { f.rt.onDeleteSnapshot = hook })
 			} else {
-				f.rt.onDelete = hook
+				f.rt.set(func() { f.rt.onDelete = hook })
 			}
 			f.passAt(t, 0)
 

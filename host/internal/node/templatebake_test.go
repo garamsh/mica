@@ -62,7 +62,7 @@ func newBakeFixture(t *testing.T, extra map[string]string, listens ...string) *b
 	var err error
 	f.plugins, err = NewPlugins(shim, f.sandboxes, f.tmpl, PluginOptions{Registry: reg, Policies: &fakePolicy{}, Dir: f.dir, Endpoint: "https://10.0.0.5:7443", Interval: time.Hour}, testLog())
 	require.NoError(t, err)
-	rt.layerDir = filepath.Join(f.dir, "sha256")
+	rt.set(func() { rt.layerDir = filepath.Join(f.dir, "sha256") })
 	f.templates = NewTemplates(shim, f.sandboxes, f.tmpl, TemplateOptions{Plugins: f.plugins}, testLog())
 	return f
 }
@@ -294,7 +294,7 @@ func TestTemplateSnapshot_KeepsWithinTheDiskBudget(t *testing.T) {
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	templates.now = func() time.Time { return now }
 	held := func(key string, used time.Duration) *templateSnapshot {
-		rt.snapshots[templateID(key)] = "m"
+		rt.set(func() { rt.snapshots[templateID(key)] = "m" })
 		return &templateSnapshot{Template: "team-a/base", Handler: testHandler, Snapshot: snapshotRef{ID: templateID(key), Digest: fakeDigest(templateID(key))}, SizeBytes: 100, LastUsed: now.Add(-used)}
 	}
 	a, b, c, d := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)

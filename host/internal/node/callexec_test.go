@@ -147,11 +147,13 @@ func execInBackground(t *testing.T, srv *httptest.Server) <-chan []byte {
 func TestTheOutputOfATerminalsCommandThatOutlivesItsHangupIsTaken(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
 	reads := make(chan struct{}, 16)
-	rt.onExecRead = func(string) error {
-		reads <- struct{}{}
-		return nil
-	}
-	rt.outlives = true
+	rt.set(func() {
+		rt.onExecRead = func(string) error {
+			reads <- struct{}{}
+			return nil
+		}
+	})
+	rt.set(func() { rt.outlives = true })
 	id, resp := terminalOf(t, srv, rt)
 	<-reads
 
@@ -173,7 +175,7 @@ func TestTheOutputOfATerminalsCommandThatOutlivesItsHangupIsTaken(t *testing.T) 
 // A command micad refused to start is forgotten and not signalled.
 func TestACommandThatWasRefusedIsForgotten(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
-	rt.onExec = func(id string) { rt.setState(id, v1alpha2.MachineState_MACHINE_STATE_PAUSED) }
+	rt.set(func() { rt.onExec = func(id string) { rt.setState(id, v1alpha2.MachineState_MACHINE_STATE_PAUSED) } })
 	resp := call(t, srv, "alice", sandboxPath+"/exec", sleepCall)
 	require.NotEqual(t, http.StatusOK, resp.StatusCode)
 	assert.Zero(t, callExecsOf(shim))

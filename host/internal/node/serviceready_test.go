@@ -39,14 +39,14 @@ func TestListening_ReadsTheGuestsSocketTables(t *testing.T) {
 	rt := newFakeRuntime()
 	client := rt.serve(t)
 	rt.setState("m", v1alpha2.MachineState_MACHINE_STATE_RUNNING)
-	rt.files[guestTCP] = []byte(procTCP)
-	rt.files[guestUnix] = []byte(procUnix)
+	rt.set(func() { rt.files[guestTCP] = []byte(procTCP) })
+	rt.set(func() { rt.files[guestUnix] = []byte(procUnix) })
 
 	open, err := listening(t.Context(), client, "m")
 	require.NoError(t, err, "a guest without IPv6 has no tcp6 table")
 	assert.Equal(t, map[string]bool{"tcp:6080": true, "unix:/var/run/docker.sock": true}, open)
 
-	rt.files[guestTCP6] = []byte(procTCP6)
+	rt.set(func() { rt.files[guestTCP6] = []byte(procTCP6) })
 	open, err = listening(t.Context(), client, "m")
 	require.NoError(t, err)
 	assert.True(t, open["tcp:8080"])
@@ -97,22 +97,26 @@ func TestTemplateSnapshot_WaitsForTheBakedServicesToListen(t *testing.T) {
 			if tt.warns {
 				f.templates.servicesTimeout = 50 * time.Millisecond
 			}
-			f.rt.files[guestTCP] = []byte("sl local_address\n")
+			f.rt.set(func() { f.rt.files[guestTCP] = []byte("sl local_address\n") })
 			reads := 0
-			f.rt.onReadFile = func(path string) {
-				if path != guestTCP {
-					return
+			f.rt.set(func() {
+				f.rt.onReadFile = func(path string) {
+					if path != guestTCP {
+						return
+					}
+					f.rt.mu.Lock()
+					defer f.rt.mu.Unlock()
+					if reads++; reads == tt.opens {
+						f.rt.files[guestTCP] = []byte(procTCP)
+					}
 				}
-				f.rt.mu.Lock()
-				defer f.rt.mu.Unlock()
-				if reads++; reads == tt.opens {
-					f.rt.files[guestTCP] = []byte(procTCP)
-				}
-			}
+			})
 			listened := map[string]bool{}
-			f.rt.onSnapshot = func(id string) {
-				listened[id] = string(f.rt.files[guestTCP]) == procTCP
-			}
+			f.rt.set(func() {
+				f.rt.onSnapshot = func(id string) {
+					listened[id] = string(f.rt.files[guestTCP]) == procTCP
+				}
+			})
 
 			f.start(t)
 			f.settle(t)
@@ -144,7 +148,7 @@ func TestTemplateSnapshot_SaysWhenTheGuestsTablesCannotBeRead(t *testing.T) {
 	f.templates.servicesTimeout = 50 * time.Millisecond
 	stuck := make(chan struct{})
 	t.Cleanup(func() { close(stuck) })
-	f.rt.onReadFile = func(string) { <-stuck }
+	f.rt.set(func() { f.rt.onReadFile = func(string) { <-stuck } })
 
 	f.start(t)
 	f.settle(t)
@@ -165,20 +169,22 @@ func TestTemplateSnapshot_StopsWaitingForAMachineThatEnded(t *testing.T) {
 	f.templates.log = slog.New(slog.NewJSONHandler(&logged, nil))
 	f.templates.interval = 2 * time.Millisecond
 	f.templates.servicesTimeout = 5 * time.Second
-	f.rt.files[guestTCP] = []byte("sl local_address\n")
-	f.rt.onReadFile = func(string) {
-		f.rt.mu.Lock()
-		var ids []string
-		for id := range f.rt.machines {
-			if strings.HasPrefix(id, "template-") {
-				ids = append(ids, id)
+	f.rt.set(func() { f.rt.files[guestTCP] = []byte("sl local_address\n") })
+	f.rt.set(func() {
+		f.rt.onReadFile = func(string) {
+			f.rt.mu.Lock()
+			var ids []string
+			for id := range f.rt.machines {
+				if strings.HasPrefix(id, "template-") {
+					ids = append(ids, id)
+				}
+			}
+			f.rt.mu.Unlock()
+			for _, id := range ids {
+				f.rt.setState(id, v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 			}
 		}
-		f.rt.mu.Unlock()
-		for _, id := range ids {
-			f.rt.setState(id, v1alpha2.MachineState_MACHINE_STATE_STOPPED)
-		}
-	}
+	})
 
 	f.start(t)
 	f.settle(t)
@@ -194,7 +200,7 @@ func TestReadGuestFile_RefusesAFileOverItsLimit(t *testing.T) {
 	rt := newFakeRuntime()
 	client := rt.serve(t)
 	rt.setState("m", v1alpha2.MachineState_MACHINE_STATE_RUNNING)
-	rt.files[guestTCP] = []byte("0123456789")
+	rt.set(func() { rt.files[guestTCP] = []byte("0123456789") })
 
 	got, err := readGuestFile(t.Context(), client, "m", guestTCP, 10)
 	require.NoError(t, err)
@@ -226,12 +232,14 @@ func TestTemplatesRun_WakesAClaimedSandboxWhileASnapshotWaits(t *testing.T) {
 	sandboxes := &claimedSandboxes{fakeSandboxes: f.sandboxes}
 	f.templates.sandboxes = sandboxes
 	waiting := make(chan struct{}, 1)
-	f.rt.onReadFile = func(string) {
-		select {
-		case waiting <- struct{}{}:
-		default:
+	f.rt.set(func() {
+		f.rt.onReadFile = func(string) {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
 		}
-	}
+	})
 	f.start(t)
 	f.pass(t, 1)
 	f.record(t, "")

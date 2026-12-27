@@ -228,11 +228,13 @@ func TestAnExecStartedAsItsContainerEndsIsRefused(t *testing.T) {
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
-	rt.onExec = func(string) {
-		_, err := api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 9})
-		assert.NoError(t, err)
-		waitFor(t, api, "ctr-1", "")
-	}
+	rt.set(func() {
+		rt.onExec = func(string) {
+			_, err := api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 9})
+			assert.NoError(t, err)
+			waitFor(t, api, "ctr-1", "")
+		}
+	})
 	_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess)})
 	require.NoError(t, err)
 
@@ -317,10 +319,12 @@ func TestExpiredOutputKeepsTheFIFOOpen(t *testing.T) {
 	rt.mu.Unlock()
 	rt.exitExec(id, "gone\n")
 	// The second read comes after the reader could see an end of the first.
-	rt.onExecRead = func(string) error {
-		time.Sleep(200 * time.Millisecond)
-		return nil
-	}
+	rt.set(func() {
+		rt.onExecRead = func(string) error {
+			time.Sleep(200 * time.Millisecond)
+			return nil
+		}
+	})
 	read := readFIFO(t, fifo)
 
 	serveShim(t, statePath, rt, client)
@@ -339,14 +343,16 @@ func TestAFailedReadOfAnExecsOutputIsRetried(t *testing.T) {
 		status.Error(codes.Internal, "a failure of the runtime"),
 		v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running"),
 	}
-	rt.onExecRead = func(string) error {
-		if len(failures) == 0 {
-			return nil
+	rt.set(func() {
+		rt.onExecRead = func(string) error {
+			if len(failures) == 0 {
+				return nil
+			}
+			err := failures[0]
+			failures = failures[1:]
+			return err
 		}
-		err := failures[0]
-		failures = failures[1:]
-		return err
-	}
+	})
 	fifo := newFIFO(t)
 	read := readFIFO(t, fifo)
 	rt.exitExec(startExec(t, api, shim, fifo), "paused\n")
@@ -363,17 +369,19 @@ func TestAnExecIsReadOnTheMachineItsVMMovedTo(t *testing.T) {
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
 	var machines []string
-	rt.onExecRead = func(machineID string) error {
-		machines = append(machines, machineID)
-		if len(machines) > 1 {
-			return nil
+	rt.set(func() {
+		rt.onExecRead = func(machineID string) error {
+			machines = append(machines, machineID)
+			if len(machines) > 1 {
+				return nil
+			}
+			rt.setState("pod-1-restored", v1alpha2.MachineState_MACHINE_STATE_RUNNING)
+			shim.mu.Lock()
+			defer shim.mu.Unlock()
+			shim.recs.Containers["pod-1"].MachineID = "pod-1-restored"
+			return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine pod-1")
 		}
-		rt.setState("pod-1-restored", v1alpha2.MachineState_MACHINE_STATE_RUNNING)
-		shim.mu.Lock()
-		defer shim.mu.Unlock()
-		shim.recs.Containers["pod-1"].MachineID = "pod-1-restored"
-		return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine pod-1")
-	}
+	})
 	rt.exitExec(startExec(t, api, shim, ""), "")
 
 	assert.Equal(t, uint32(3), waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
@@ -392,7 +400,7 @@ func kill(t *testing.T, api v1alpha1.ShimServiceClient) {
 func TestASlowReaderOfAnEndedContainersExecIsWaitedFor(t *testing.T) {
 	const piece = 64 << 10
 	rt := newFakeRuntime()
-	rt.chunkBytes = piece
+	rt.set(func() { rt.chunkBytes = piece })
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -551,13 +559,15 @@ func TestLostOutputFailsTheExec(t *testing.T) {
 			require.NoError(t, os.WriteFile(stdout, nil, 0o600))
 			require.NoError(t, os.WriteFile(stderr, nil, 0o600))
 			first := true
-			rt.onExecRead = func(string) error {
-				if tt.earliest == 0 || !first {
-					return nil
+			rt.set(func() {
+				rt.onExecRead = func(string) error {
+					if tt.earliest == 0 || !first {
+						return nil
+					}
+					first = false
+					return v1alpha2.NewOutputGone("the output before it was dropped", tt.earliest)
 				}
-				first = false
-				return v1alpha2.NewOutputGone("the output before it was dropped", tt.earliest)
-			}
+			})
 			_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess), Stdio: &v1alpha1.Stdio{Stdout: stdout, Stderr: stderr, Terminal: tt.terminal}})
 			require.NoError(t, err)
 			_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
@@ -622,7 +632,7 @@ func TestARestartInTheMiddleOfAnOutputNeitherLosesNorRepeats(t *testing.T) {
 func TestAnExecHoldsItsOutputWhereTheRuntimeCan(t *testing.T) {
 	for release, want := range map[uint32]bool{holdOutputRelease: true, holdOutputRelease - 1: false} {
 		rt := newFakeRuntime()
-		rt.release = release
+		rt.set(func() { rt.release = release })
 		path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 		api := shimClient(t, path)
 		startPod(t, api, "pod-1", "ctr-1")
@@ -659,20 +669,22 @@ func startExecWithInput(t *testing.T, api v1alpha1.ShimServiceClient, shim *Shim
 func TestInputTheCommandDoesNotTakeAtOnceReachesItWhole(t *testing.T) {
 	rt := newFakeRuntime()
 	calls := 0
-	rt.takeInput = func(data []byte) (int, error) {
-		calls++
-		switch calls % 5 {
-		case 1:
-			return len(data) / 3, nil
-		case 2:
-			return 0, nil
-		case 3:
-			return 0, status.Error(codes.Unavailable, "micad restarts")
-		case 4:
-			return 0, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "the guest was not reached")
+	rt.set(func() {
+		rt.takeInput = func(data []byte) (int, error) {
+			calls++
+			switch calls % 5 {
+			case 1:
+				return len(data) / 3, nil
+			case 2:
+				return 0, nil
+			case 3:
+				return 0, status.Error(codes.Unavailable, "micad restarts")
+			case 4:
+				return 0, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "the guest was not reached")
+			}
+			return len(data), nil
 		}
-		return len(data), nil
-	}
+	})
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -698,10 +710,12 @@ func TestInputTheCommandDoesNotTakeAtOnceReachesItWhole(t *testing.T) {
 func TestInputARunningCommandRefusesIsDropped(t *testing.T) {
 	rt := newFakeRuntime()
 	var calls atomic.Int32
-	rt.takeInput = func([]byte) (int, error) {
-		calls.Add(1)
-		return 0, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the exec reads no more input")
-	}
+	rt.set(func() {
+		rt.takeInput = func([]byte) (int, error) {
+			calls.Add(1)
+			return 0, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the exec reads no more input")
+		}
+	})
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -805,13 +819,15 @@ func TestInputGoesOnAcrossARestart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rt := newFakeRuntime()
 			took := false
-			rt.takeInput = func(data []byte) (int, error) {
-				if took {
-					return 0, nil
+			rt.set(func() {
+				rt.takeInput = func(data []byte) (int, error) {
+					if took {
+						return 0, nil
+					}
+					took = true
+					return min(4, len(data)), nil
 				}
-				took = true
-				return min(4, len(data)), nil
-			}
+			})
 			client := rt.serve(t)
 			statePath := filepath.Join(t.TempDir(), "state.json")
 			first, firstShim := serveShim(t, statePath, rt, client)
@@ -924,13 +940,15 @@ func TestAnInputsEndGoesOnAcrossARestart(t *testing.T) {
 	var refuse atomic.Bool
 	refuse.Store(true)
 	var ends atomic.Int32
-	rt.takeInput = func(data []byte) (int, error) {
-		if len(data) == 0 && refuse.Load() {
-			ends.Add(1)
-			return 0, status.Error(codes.Unavailable, "the guest is away")
+	rt.set(func() {
+		rt.takeInput = func(data []byte) (int, error) {
+			if len(data) == 0 && refuse.Load() {
+				ends.Add(1)
+				return 0, status.Error(codes.Unavailable, "the guest is away")
+			}
+			return len(data), nil
 		}
-		return len(data), nil
-	}
+	})
 	client := rt.serve(t)
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	first, firstShim := serveShim(t, statePath, rt, client)
