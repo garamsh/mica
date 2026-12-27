@@ -93,7 +93,9 @@ func pair(t *testing.T) (ours, theirs net.Conn) {
 
 // guest runs a fake driver for each device, a new one each time it is opened.
 type guest struct {
-	t     *testing.T
+	t *testing.T
+	// dir is made before the computer, so it is removed after the computer opens no device any more.
+	dir   string
 	mu    sync.Mutex
 	fakes map[string]*driverfake.Driver
 	n     int
@@ -120,7 +122,7 @@ func (g *guest) Open(_ context.Context, device string) (*computer.Connections, e
 		*f = file
 	}
 	if device == monitor {
-		path := filepath.Join(g.t.TempDir(), fmt.Sprint("memory", g.n))
+		path := filepath.Join(g.dir, fmt.Sprint("memory", g.n))
 		file, err := os.Create(path)
 		if err == nil {
 			err = file.Truncate(3 * slotBytes)
@@ -210,7 +212,7 @@ func (l *log) String() string {
 // awake makes a computer and waits until each device is up.
 func awake(t *testing.T, start func() (net.Conn, computer.Process, error), on ...string) *fixture {
 	t.Helper()
-	x := &fixture{told: &told{t: t, ch: make(chan any, 1<<16)}, guest: &guest{t: t, fakes: map[string]*driverfake.Driver{}}, log: &log{}}
+	x := &fixture{told: &told{t: t, ch: make(chan any, 1<<16)}, guest: &guest{t: t, dir: t.TempDir(), fakes: map[string]*driverfake.Driver{}}, log: &log{}}
 	cfg := computer.Config{Guest: x.guest, Start: start, Listener: x.told, Log: slog.New(slog.NewTextHandler(io.MultiWriter(x.log, t.Output()), nil))}
 	for _, d := range on {
 		cfg.Devices = append(cfg.Devices, computer.Device{Capability: d, Settings: "{}"})
