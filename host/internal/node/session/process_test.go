@@ -678,6 +678,24 @@ func TestAComputerHaltLeavesAPersonsProcess(t *testing.T) {
 	})
 }
 
+// A halt of a session that only attached drops its own input and leaves the person's (CC-26).
+func TestASessionHaltLeavesThePersonsInput(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		person, script, id := sharedTerminal(t, c)
+		f := commandsOf(c)
+		pm, sm := person.media(), script.media()
+		f.set(func() { f.order[0].takes = 0 })
+		pm.write(person.l, id, 0, "per", false)
+		sm.write(script.l, id, 3, "agent", true)
+		synctest.Wait()
+		script.must(halt(sessionScope, 0))
+		f.set(func() { f.order[0].takes = 1 << 20 })
+		synctest.Wait()
+		assert.Equal(t, "per", string(f.order[0].input))
+		assert.False(t, f.order[0].closed)
+	})
+}
+
 // A halt of a session that only attached to another's process stops what that session does with it,
 // and leaves the process (CC-26).
 func TestASessionHaltLeavesAnotherSessionsProcess(t *testing.T) {
