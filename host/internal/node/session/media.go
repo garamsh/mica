@@ -268,6 +268,7 @@ func (m *Media) input(r *computerv1alpha1.ProcessInput) *computerv1alpha1.Refusa
 		p.pending = append(p.pending, r.GetData()[p.sent-r.GetOffset():]...)
 		p.sent = end
 		p.agentInput = p.agentInput || l.role == roleAgent
+		p.wrote[s] = true
 	}
 	p.closed, p.writer = p.closed || r.GetEnd(), s
 	if !p.writing {
@@ -309,6 +310,9 @@ func (c *Computer) write(p *process) {
 		c.mu.Lock()
 		p.pending = p.pending[min(taken-p.taken, uint64(len(p.pending))):]
 		p.taken, p.sent = taken, max(p.sent, taken)
+		if len(p.pending) == 0 {
+			clear(p.wrote)
+		}
 		if m := p.writer.media; m != nil {
 			m.taken[p.ref.ID] = taken
 			m.tellTaken()

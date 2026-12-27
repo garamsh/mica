@@ -110,11 +110,24 @@ func (s *Session) refuseFor(id uint64, role computerv1alpha1.Role, d Decision) b
 }
 
 // stop ends what the session has under way, and raises its epoch so that nothing sent before is done.
+// Of the processes it reaches, it ends those it started and those it took over (CC-26). One that
+// another open session started goes on, without the input this session gave it.
 func (s *Session) stop() {
 	s.epoch++
 	for _, p := range s.procs {
-		s.c.stopProcess(p)
+		switch {
+		case s.owns(p):
+			s.c.stopProcess(p)
+		case p.wrote[s]:
+			p.dropInput()
+		}
 	}
+}
+
+// owns answers whether p is the session's own: it started p, or the session that did is over and it
+// holds a lease on processes.
+func (s *Session) owns(p *process) bool {
+	return p.starter == s || (p.starter.ended && len(s.leases) > 0)
 }
 
 func (s *Session) resume(r *computerv1alpha1.Resume, q queued) {

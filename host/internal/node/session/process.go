@@ -65,8 +65,8 @@ type Processes interface {
 	KeptBytes() uint64
 }
 
-// Commands are counted by caller, and over all the callers of a role on their own, so that agents
-// do not take the room a person runs in (CC-42).
+// Commands are counted by the pair of a caller and the role they were started in, and over all the
+// callers of a role, so that what runs as an agent takes no room a person runs in (CC-42).
 const (
 	runningPerCaller = 64
 	runningPerRole   = 2 * runningPerCaller
@@ -100,8 +100,9 @@ type process struct {
 	digest [sha256.Size]byte
 	// role is the one it was started in, which outlives the session (CC-27).
 	role computerv1alpha1.Role
-	// lease is the one it was started under.
-	lease *lease
+	// lease is the one it was started under, and starter the session that started it.
+	lease   *lease
+	starter *Session
 
 	// What follows is guarded by c.mu.
 
@@ -123,8 +124,9 @@ type process struct {
 	// closed says the input ends at sent, writing that a goroutine gives it to the command, and
 	// agentInput that some of it came from an agent's session.
 	closed, writing, agentInput bool
-	// writer is the session that sent the latest input.
+	// writer is the session that sent the latest input, and wrote those that sent what still waits.
 	writer *Session
+	wrote  map[*Session]bool
 	// stopWrite ends the write that is under way.
 	stopWrite context.CancelFunc
 	// reached are the sessions that may signal, read and write the process, each with the lease it
@@ -136,6 +138,7 @@ type process struct {
 // way holds.
 func (p *process) dropInput() {
 	p.pending, p.sent = nil, p.taken
+	clear(p.wrote)
 	if p.stopWrite != nil {
 		p.stopWrite()
 	}
@@ -289,11 +292,12 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		if p.end != nil {
 			continue
 		}
+		if p.role != l.role {
+			continue
+		}
+		role++
 		if p.owner == s.principal.caller() {
 			own++
-		}
-		if p.role == l.role {
-			role++
 		}
 	}
 	if own >= runningPerCaller || role >= runningPerRole {
@@ -304,7 +308,8 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 	p := &process{
 		ref:   ProcessRef{ID: "process-" + s.c.id + "-" + strconv.FormatUint(s.c.last, 10), Container: r.GetContainer()},
 		owner: s.principal.caller(), key: r.GetKey(), endOfLife: r.GetEndOfLife(), takesInput: r.GetTakesInput(), digest: sum,
-		role: l.role, lease: l, closed: !r.GetTakesInput(), reached: map[*Session]*lease{},
+		role: l.role, lease: l, starter: s, closed: !r.GetTakesInput(),
+		reached: map[*Session]*lease{}, wrote: map[*Session]bool{},
 	}
 	s.c.procs[p.ref.ID] = p
 	// Reached before it starts, so that a halt of the session meanwhile ends it.

@@ -340,6 +340,19 @@ func TestAgentsCannotKeepAPersonFromRunning(t *testing.T) {
 	})
 }
 
+// What a person's script runs as an agent takes no room from what the same person runs (CC-42).
+func TestTheSameCallerIsCountedInEachRoleApart(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		script := runner{client: openAs(t, c, aPerson, roleAgent)}
+		script.l = script.lease(time.Minute)
+		for n := range runningPerCaller {
+			script.start(strconv.Itoa(n))
+		}
+		script.refused(reasonLimit, start(script.l, "more"))
+		runs(t, c, aPerson).start("terminal")
+	})
+}
+
 func TestSessionHaltEndsItsProcesses(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		s, other := runs(t, c, anAgent), runs(t, c, Principal{Name: "other"})
@@ -656,6 +669,53 @@ func TestAComputerHaltLeavesAPersonsProcess(t *testing.T) {
 		m.write(script.l, p, 1, "c", false)
 		assert.Equal(t, reasonHalted, m.refusal().GetReason())
 		person.must(signal(person.l, p, 1))
+	})
+}
+
+// A halt of a session that only attached to another's process stops what that session does with it,
+// and leaves the process (CC-26).
+func TestASessionHaltLeavesAnotherSessionsProcess(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		starter := runs(t, c, anAgent)
+		p := starter.start("shared").GetProcess()
+		other := runs(t, c, anAgent)
+		other.must(attach(other.l, "shared"))
+		f, m := commandsOf(c), other.media()
+		f.set(func() { f.order[0].takes = 1 })
+		m.write(other.l, p, 0, "ab", false)
+		assert.Equal(t, uint64(1), m.taken())
+
+		other.must(halt(sessionScope, 0))
+		f.set(func() { f.order[0].takes = 1 << 20 })
+		synctest.Wait()
+		assert.Empty(t, f.signals(0))
+		assert.Equal(t, "a", string(f.order[0].input), "what waited is dropped")
+		other.refused(reasonHalted, signal(other.l, p, sigTerm))
+		starter.must(signal(starter.l, p, 1))
+	})
+}
+
+// A process whose session is over is ended by the halt of a session that took it over, which is
+// one that holds a lease on processes (CC-26).
+func TestASessionHaltEndsAProcessItTookOver(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		starter := runs(t, c, anAgent)
+		starter.start("left")
+		starter.s.Close()
+
+		gaveUp, heir := runs(t, c, anAgent), runs(t, c, anAgent)
+		gaveUp.must(attach(gaveUp.l, "left"))
+		gaveUp.must(release(gaveUp.l))
+		heir.must(attach(heir.l, "left"))
+		f := commandsOf(c)
+
+		gaveUp.must(halt(sessionScope, 0))
+		synctest.Wait()
+		assert.Empty(t, f.signals(0))
+
+		heir.must(halt(sessionScope, 0))
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm}, f.signals(0))
 	})
 }
 
