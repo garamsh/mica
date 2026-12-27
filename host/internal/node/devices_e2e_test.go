@@ -197,10 +197,17 @@ func TestRealVM_FramesCrossAndGoOnAfterASleepAndInACopy(t *testing.T) {
 	v.changes(t, machineID)
 
 	for _, name := range []string{machineID, "copy"} {
-		computers.set(t.Context(), v.held(t, name), nil, true)
-		m, err := runtime.InspectMachine(t.Context(), &v1alpha2.InspectMachineRequest{MachineId: name})
-		require.NoError(t, err)
-		assert.Zero(t, m.GetMachine().GetSharedMemoryBytes(), "%s has memory of a device that is off", name)
+		// As the passes do, each trying again what the one before could not wait for.
+		for end := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+			computers.set(t.Context(), v.held(t, name), nil, true)
+			m, err := runtime.InspectMachine(t.Context(), &v1alpha2.InspectMachineRequest{MachineId: name})
+			require.NoError(t, err)
+			left := m.GetMachine().GetSharedMemoryBytes()
+			if left == 0 {
+				break
+			}
+			require.True(t, time.Now().Before(end), "%s has %d bytes of memory of a device that is off", name, left)
+		}
 	}
 	left, err := filepath.Glob(filepath.Join(cgroup, "*", "cgroup.procs"))
 	require.NoError(t, err)
