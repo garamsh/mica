@@ -4,7 +4,7 @@
 # image's guest.json and vmm.json files at the Pod's start. It holds what the release's packages install, extracted without
 # their maintainer scripts, at the paths the packages use, so the handlers' configuration names one
 # set of paths on a desktop and in a cluster. packaging/bundle/images.sh builds it from a context
-# that holds mica-node and the release's .deb files.
+# that holds mica-node, mica-device-reader and the release's .deb files.
 #
 # Moved by: the PM, as image/builder/Dockerfile, when an advisory is published for a package below.
 
@@ -29,3 +29,6 @@ RUN set -e; for p in micad mica mica-guest mica-vmm-firecracker mica-vmm-cloud-h
       set -- /tmp/debs/"$p"_*.deb; [ "$#" -eq 1 ] && [ -f "$1" ]; dpkg-deb -x "$1" /; \
     done; rm -rf /tmp/debs
 COPY mica-node /usr/bin/mica-node
+# Its directory is the root of the confined process that runs it, so nothing else goes there
+# (host/internal/devices/confine).
+COPY mica-device-reader /usr/libexec/mica/device-reader/mica-device-reader

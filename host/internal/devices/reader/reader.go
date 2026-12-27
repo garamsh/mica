@@ -55,7 +55,7 @@ type reader struct {
 // Serve serves one computer, once the process gave up its rights, until its connection to mica-node ends, and closes it.
 func Serve(conn net.Conn) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &reader{node: wire.NewConn(conn, wire.MaxMedia), ctx: ctx, devices: map[string]*driver.Link{}, pools: map[uint64]*pool{}}
+	r := &reader{node: wire.NewConn(conn, driver.MaxRelayed), ctx: ctx, devices: map[string]*driver.Link{}, pools: map[uint64]*pool{}}
 	r.node.TakeFiles()
 	err := r.serve()
 	cancel()
@@ -223,6 +223,7 @@ func (r *reader) attach(a *readerapi.Attach, files []*os.File) error {
 	}
 	l := &listener{r: r, device: device}
 	cfg := driver.Config{Kind: device, Settings: a.GetSettings(), Listener: l}
+	schema := a.GetSettingsSchema()
 	if m := a.GetMemory(); m != nil {
 		l.memory = &driver.Memory{
 			Pool: m.GetPool(), Path: m.GetPath(), Slots: m.GetSlots(), SlotBytes: m.GetSlotBytes(),
@@ -231,14 +232,19 @@ func (r *reader) attach(a *readerapi.Attach, files []*os.File) error {
 		cfg.Memory = l.memory
 	}
 	r.all.Go(func() {
-		err := r.run(l, conns, cfg)
+		err := checkSettings(schema, cfg.Settings)
+		if err == nil {
+			err = r.run(l, conns, cfg)
+		} else {
+			_ = errors.Join(conns[0].Close(), conns[1].Close())
+		}
 		if want == 3 {
 			_ = files[2].Close()
 		}
 		r.mu.Lock()
 		delete(r.devices, device)
 		r.mu.Unlock()
-		r.send(&readerapi.FromReader{Message: &readerapi.FromReader_Down{Down: &readerapi.Down{Device: device, Detail: err.Error()}}})
+		r.send(&readerapi.FromReader{Message: &readerapi.FromReader_Down{Down: &readerapi.Down{Device: device, Detail: driver.Short(err.Error())}}})
 	})
 	return nil
 }

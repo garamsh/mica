@@ -91,8 +91,10 @@ type Process interface {
 // Device is a device that is turned on.
 type Device struct {
 	Capability string
-	// Settings is a JSON object the declaration's schema accepts.
-	Settings string
+	// Settings is a JSON object, and SettingsSchema the declaration's schema that the process checks it
+	// against, empty for one that declares no settings.
+	Settings       string
+	SettingsSchema []byte
 }
 
 // Config is what a computer is made with.
@@ -123,6 +125,8 @@ type Computer struct {
 	// changing counts the Down, Up and Resized that wait or are being told.
 	changing      int
 	awake, closed bool
+	// woken is closed by the next Wake.
+	woken chan struct{}
 
 	proc *process
 	devs map[string]*device
@@ -155,11 +159,15 @@ type device struct {
 	trees, lastTree uint64
 	neutrals        map[uint64]chan bool
 	retry           retry
+	// over is one that was given up, and detail why the last attempt ended, which may be the guest's
+	// word.
+	over   bool
+	detail string
 }
 
 // New makes the devices of a computer that is awake. The caller closes it.
 func New(cfg Config) *Computer {
-	c := &Computer{cfg: cfg, awake: true, devs: map[string]*device{}, acts: map[uint64]*device{}, pools: map[uint64]*pool{}}
+	c := &Computer{cfg: cfg, awake: true, woken: make(chan struct{}), devs: map[string]*device{}, acts: map[uint64]*device{}, pools: map[uint64]*pool{}}
 	c.ctx, c.stop = context.WithCancel(context.Background())
 	c.changed = sync.NewCond(&c.mu)
 	for _, d := range cfg.Devices {
@@ -200,8 +208,10 @@ func (c *Computer) Wake() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.awake = true
+	close(c.woken)
+	c.woken = make(chan struct{})
 	for _, d := range c.devs {
-		d.retry = retry{}
+		d.retry, d.over, d.detail = retry{}, false, ""
 	}
 	c.changed.Broadcast()
 }
@@ -276,6 +286,27 @@ func (c *Computer) Capabilities() []*computerv1alpha1.Capability {
 	return all
 }
 
+// State is how a device is.
+type State struct {
+	Up bool
+	// GivenUp is one that is not opened again until a wake.
+	GivenUp bool
+	// Detail is why the latest attempt to open it ended, and empty where none did. A guest may have
+	// written it.
+	Detail string
+}
+
+// States answers how each device is, by its capability.
+func (c *Computer) States() map[string]State {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	all := map[string]State{}
+	for name, d := range c.devs {
+		all[name] = State{Up: d.up, GivenUp: d.over, Detail: d.detail}
+	}
+	return all
+}
+
 // upDevice answers a device that takes something now. c.mu is held.
 func (c *Computer) upDevice(capability string) (*device, error) {
 	d := c.devs[capability]
@@ -325,6 +356,9 @@ func (c *Computer) Perform(a devices.Action) error {
 	}
 	p.ValidFor = durationpb.New(validFor)
 	m := &readerapi.Perform{Device: d.Capability, Perform: encoded(p)}
+	if proto.Size(m) > wire.MaxDriver {
+		return devices.ErrTooLong
+	}
 	if c.proc.out.Queued()+outbox.Cost(m) > maxActions {
 		return devices.ErrBusy
 	}

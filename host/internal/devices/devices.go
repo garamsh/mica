@@ -36,9 +36,9 @@ var (
 	// ErrFormat is a watch that names no format the device has.
 	ErrFormat = errors.New("the device has none of the formats")
 	// ErrBusy is an action or a piece of sound that came while too much waits for the driver, and
-	// ErrTooLong a piece that is too long for one message to it; nothing was done with either.
+	// ErrTooLong one that is too long for one message to it; nothing was done with either.
 	ErrBusy    = errors.New("the device has too much to do")
-	ErrTooLong = errors.New("a piece of sound is too long")
+	ErrTooLong = errors.New("it is too long for one message to the device")
 )
 
 // Computer is the devices of one computer. An implementation is made with its Listener. Every method,

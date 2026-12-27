@@ -28,7 +28,8 @@ const (
 	// What is read of a process in a second at most, so that one a guest broke into cannot keep
 	// mica-node busy; it waits above either.
 	maxMessages = 20_000
-	maxBytes    = 256 << 20
+	// A Link lets a driver say driver.maxBytes, 4 MiB, in a second, and a computer has six.
+	maxBytes = 32 << 20
 )
 
 var (
@@ -67,11 +68,11 @@ func (p *process) fail(err error) {
 // run has the process run while the computer is awake.
 func (c *Computer) run() {
 	var again retry
+	var last chan struct{}
 	for {
 		c.mu.Lock()
 		for !c.awake && !c.closed {
 			c.changed.Wait()
-			again = retry{}
 		}
 		if c.closed {
 			c.devs = nil
@@ -79,7 +80,11 @@ func (c *Computer) run() {
 			c.mu.Unlock()
 			return
 		}
+		woken := c.woken
 		c.mu.Unlock()
+		if woken != last {
+			again, last = retry{}, woken
+		}
 		started := time.Now()
 		err := c.serve()
 		if errors.Is(err, errAsleep) || errors.Is(err, net.ErrClosed) {
@@ -89,18 +94,26 @@ func (c *Computer) run() {
 		c.cfg.Log.Warn("the process that reads the computer's devices ended", "error", err, "again", ok, "wait", wait)
 		if !ok {
 			c.mu.Lock()
+			if c.woken != woken {
+				c.mu.Unlock()
+				continue
+			}
 			c.awake = false // Until Wake.
+			for _, d := range c.devs {
+				d.over, d.detail = true, "the process that reads the computer's devices ended again and again"
+			}
 			c.mu.Unlock()
 			continue
 		}
-		c.sleep(c.ctx, wait)
+		sleep(c.ctx, woken, wait)
 	}
 }
 
-// sleep waits, or less when ctx ends or the computer goes to sleep.
-func (c *Computer) sleep(ctx context.Context, wait time.Duration) {
+// sleep waits, or less when ctx ends or the computer wakes.
+func sleep(ctx context.Context, woken <-chan struct{}, wait time.Duration) {
 	select {
 	case <-time.After(wait):
+	case <-woken:
 	case <-ctx.Done():
 	}
 }
@@ -111,8 +124,9 @@ func (c *Computer) serve() error {
 	if err != nil {
 		return fmt.Errorf("start the process: %w", err)
 	}
-	p := &process{conn: conn, wire: wire.NewConn(conn, wire.MaxMedia), is: is, over: make(chan struct{})}
+	p := &process{conn: conn, wire: wire.NewConn(conn, driver.MaxRelayed), is: is, over: make(chan struct{})}
 	p.wire.TakeFiles()
+	p.wire.Check(func(raw []byte) error { return driver.FewInside(raw, &readerapi.FromReader{}) })
 	p.out = outbox.New(p.wire, conn, sendTime, maxQueued, nil)
 	if err := p.hello(); err != nil {
 		p.fail(err)
@@ -178,22 +192,29 @@ func (c *Computer) keep(ctx context.Context, p *process, d *device) {
 		}
 		c.mu.Lock()
 		wait, ok := d.retry.after(up)
+		d.over = !ok
+		if d.detail == "" {
+			d.detail = err.Error()
+		}
 		c.mu.Unlock()
 		c.cfg.Log.Warn("the driver of a device ended", "device", d.Capability, "error", err, "again", ok, "wait", wait)
 		if !ok {
 			return
 		}
-		c.sleep(ctx, wait)
+		sleep(ctx, nil, wait) // ctx ends before a wake.
 	}
 }
 
 // attach opens a device and returns once its driver ended, with how long it was up.
 func (c *Computer) attach(ctx context.Context, p *process, d *device) (up time.Duration, err error) {
+	c.mu.Lock()
+	d.detail = ""
+	c.mu.Unlock()
 	conns, err := c.cfg.Guest.Open(ctx, d.Capability)
 	if err != nil {
 		return 0, fmt.Errorf("reach the driver: %w", err)
 	}
-	a, files := &readerapi.Attach{Device: d.Capability, Settings: d.Settings}, []*os.File{conns.Actions, conns.Stop}
+	a, files := &readerapi.Attach{Device: d.Capability, Settings: d.Settings, SettingsSchema: d.SettingsSchema}, []*os.File{conns.Actions, conns.Stop}
 	var memory *driver.Memory
 	if m := conns.Memory; m != nil {
 		c.mu.Lock()
@@ -297,7 +318,8 @@ func (c *Computer) take(p *process, m *readerapi.FromReader, files []*os.File) e
 		return nil
 	}
 	if down := m.GetDown(); down != nil {
-		c.cfg.Log.Info("a device went down", "device", name, "detail", cut(down.GetDetail()))
+		d.detail = driver.Short(down.GetDetail())
+		c.cfg.Log.Info("a device went down", "device", name, "detail", d.detail)
 		c.wentDown(d)
 		return nil
 	}
@@ -356,8 +378,6 @@ func deviceOf(m *readerapi.FromReader) (string, bool) {
 	}
 	return "", false
 }
-
-func cut(s string) string { return s[:min(len(s), 1024)] }
 
 var outcomes = map[driverv1alpha1.Outcome]computerv1alpha1.Outcome{
 	driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED: computerv1alpha1.Outcome_OUTCOME_UNCERTAIN,

@@ -27,6 +27,9 @@ holds the digest of.
     "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
     "layers" (dict "directory" (printf "%s/mica-node/plugins/sha256" $state))
   }}
+  {{- with $.Values.node.devices.sharedMemoryBytes }}
+  {{- $_ := set $set "shared_memory" (dict "directory" (printf "%s/%s" (include "mica.sharedMemoryDir" $) $h) "max_bytes" (int64 .)) }}
+  {{- end }}
   {{- $registry := dict }}
   {{- with $.Values.node.registryMirrors }}
   {{- $_ := set $registry "mirrors" (deepCopy .) }}
@@ -392,6 +395,15 @@ spec:
             - --default-root-disk={{ . }}
             {{- end }}
             {{- end }}
+            {{- with .Values.node.devices }}
+            {{- if .enabled }}
+            - --device-reader=/usr/libexec/mica/device-reader/mica-device-reader
+            - --device-reader-cgroup=/sys/fs/cgroup/mica-device-readers
+            - --device-reader-users={{ int64 .users.first }}:{{ int64 .users.count }}
+            - --device-memory-limit={{ .memoryLimit }}
+            - --device-readers-memory-limit={{ .readersMemoryLimit }}
+            {{- end }}
+            {{- end }}
             {{- if $egress }}
             - --egress-control={{ include "mica.gatewayRunDir" . }}/control.sock
             - --egress-listen={{ .Values.gateway.listenAddress }}
@@ -437,6 +449,10 @@ spec:
               mountPath: /host
               readOnly: true
               mountPropagation: HostToContainer
+            {{- if .Values.node.devices.enabled }}
+            - name: cgroup
+              mountPath: /sys/fs/cgroup
+            {{- end }}
             {{- with .Values.node.kubelet }}
             {{- if .kubeconfig }}
             - name: kubelet-kubeconfig
@@ -483,6 +499,13 @@ spec:
             - name: kubelet-pods
               mountPath: {{ clean $.Values.node.kubelet.rootDir }}/pods
               mountPropagation: HostToContainer
+            {{- /* micad mounts each VM's memory below it. On the node too, the mounts outlive the
+            container, as the VMs do, and the next one finds them. */}}
+            {{- if $.Values.node.devices.sharedMemoryBytes }}
+            - name: shared-memory
+              mountPath: {{ include "mica.sharedMemoryDir" $ }}
+              mountPropagation: Bidirectional
+            {{- end }}
             - name: micad-rendered-config
               mountPath: {{ include "mica.renderedConfigDir" $ }}
               readOnly: true
@@ -517,6 +540,12 @@ spec:
           hostPath:
             path: /sys/fs/cgroup
             type: Directory
+        {{- if .Values.node.devices.sharedMemoryBytes }}
+        - name: shared-memory
+          hostPath:
+            path: {{ include "mica.sharedMemoryDir" . }}
+            type: DirectoryOrCreate
+        {{- end }}
         - name: lib-modules
           hostPath:
             path: /lib/modules

@@ -29,6 +29,8 @@ type Guest struct {
 	Failures
 
 	mu         sync.Mutex
+	silent     map[string]bool
+	denied     map[string]error
 	files      map[machine.MachineID]map[string][]byte
 	owners     map[machine.MachineID]map[string]machine.IDs
 	special    map[machine.MachineID]map[string]bool
@@ -939,7 +941,7 @@ func (g *Guest) FindSharedMemory(ctx context.Context, _ machine.MachineID) error
 	if err := g.enter("find-shared-memory"); err != nil {
 		return err
 	}
-	return unreachable(ctx)
+	return g.answer(ctx, "find-shared-memory")
 }
 
 // ReleaseSharedMemory implements machine.Guest.
@@ -947,7 +949,44 @@ func (g *Guest) ReleaseSharedMemory(ctx context.Context, _ machine.MachineID) er
 	if err := g.enter("release-shared-memory"); err != nil {
 		return err
 	}
-	return unreachable(ctx)
+	return g.answer(ctx, "release-shared-memory")
+}
+
+// Silence has the guest never answer a step about its shared memory, or answer
+// it again.
+func (g *Guest) Silence(step string, silent bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.silent == nil {
+		g.silent = map[string]bool{}
+	}
+	g.silent[step] = silent
+}
+
+// Refuse has the guest answer a step about its shared memory with err, where
+// FailAt has it not reached.
+func (g *Guest) Refuse(step string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.denied == nil {
+		g.denied = map[string]error{}
+	}
+	g.denied[step] = err
+}
+
+func (g *Guest) answer(ctx context.Context, step string) error {
+	g.mu.Lock()
+	silent, refused := g.silent[step], g.denied[step]
+	g.mu.Unlock()
+	if silent {
+		// As the channel reports a deadline: not as a guest it did not reach.
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if err := unreachable(ctx); err != nil {
+		return err
+	}
+	return refused
 }
 
 // unreachable is the failure of a call whose context has ended.

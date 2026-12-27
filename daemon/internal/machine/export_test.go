@@ -33,6 +33,12 @@ func TellingTimeBy(now func() time.Time) Option {
 	return func(s *service) { s.monotonic = now }
 }
 
+// AskingAboutSharedMemoryFor bounds each wait for the guest about its shared
+// memory by d.
+func AskingAboutSharedMemoryFor(d time.Duration) Option {
+	return func(s *service) { s.sharedMemoryAnswer = d }
+}
+
 // LockCount returns how many per-Machine locks the service holds.
 func LockCount(s Service) int {
 	svc := s.(*service)
@@ -57,6 +63,14 @@ func DiskLockUsers(s Service, disk DiskID) int {
 func ObserveEnds(ctx context.Context, s Service) {
 	svc := s.(*service)
 	svc.observeEnds(ctx)
+	svc.restarts.Wait()
+}
+
+// FindRestored has the guests find their shared memory again, as Watch does
+// first, and returns when they are done.
+func FindRestored(ctx context.Context, s Service) {
+	svc := s.(*service)
+	svc.findRestored(ctx)
 	svc.restarts.Wait()
 }
 

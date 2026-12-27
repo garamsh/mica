@@ -493,9 +493,12 @@ type Attach struct {
 	// A JSON object.
 	Settings string `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	// A monitor's.
-	Memory        *Memory `protobuf:"bytes,3,opt,name=memory,proto3" json:"memory,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Memory *Memory `protobuf:"bytes,3,opt,name=memory,proto3" json:"memory,omitempty"`
+	// The JSON schema of the declaration that the settings have to fit; empty when it has none, and
+	// then there are no settings. A plugin wrote it, so it is read here and not in mica-node.
+	SettingsSchema []byte `protobuf:"bytes,4,opt,name=settings_schema,json=settingsSchema,proto3" json:"settings_schema,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Attach) Reset() {
@@ -545,6 +548,13 @@ func (x *Attach) GetSettings() string {
 func (x *Attach) GetMemory() *Memory {
 	if x != nil {
 		return x.Memory
+	}
+	return nil
+}
+
+func (x *Attach) GetSettingsSchema() []byte {
+	if x != nil {
+		return x.SettingsSchema
 	}
 	return nil
 }
@@ -1774,11 +1784,12 @@ const file_mica_devicereader_v1alpha1_reader_proto_rawDesc = "" +
 	"pool_frame\x18\t \x01(\v2%.mica.devicereader.v1alpha1.PoolFrameH\x00R\tpoolFrame\x129\n" +
 	"\x05hello\x18\n" +
 	" \x01(\v2!.mica.devicereader.v1alpha1.HelloH\x00R\x05helloB\t\n" +
-	"\amessage\"x\n" +
+	"\amessage\"\xa1\x01\n" +
 	"\x06Attach\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x1a\n" +
 	"\bsettings\x18\x02 \x01(\tR\bsettings\x12:\n" +
-	"\x06memory\x18\x03 \x01(\v2\".mica.devicereader.v1alpha1.MemoryR\x06memory\"}\n" +
+	"\x06memory\x18\x03 \x01(\v2\".mica.devicereader.v1alpha1.MemoryR\x06memory\x12'\n" +
+	"\x0fsettings_schema\x18\x04 \x01(\fR\x0esettingsSchema\"}\n" +
 	"\x06Memory\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x14\n" +

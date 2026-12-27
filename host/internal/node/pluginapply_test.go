@@ -61,16 +61,15 @@ func (f *pluginsFixture) cached(t *testing.T, digest string) bool {
 // Each service is given the policy its plugin says, a driver's always where it says none, and a policy
 // of a later release is no, which the plugin's status tells.
 func TestPlugins_GivesTheGuestEachServicesRestartPolicy(t *testing.T) {
-	f := newPlugins(t, nil, nil)
+	f := newDevices(t)
 	screen := addPluginConfig(t, f.reg, plugin.Config{
 		Name: "screen", Version: "1.0.0", Base: plugin.Base{OSID: "ubuntu", OSVersionID: "24.04", Architecture: "amd64"},
-		Services: []string{"/usr/bin/Xvfb :1", "/usr/bin/pointerd", "/usr/bin/plain", "/usr/bin/newer"},
-		Drivers:  json.RawMessage(`[{"kind": "pointer/v1alpha1", "contract": "v1alpha1", "service": "pointerd", "port": 5001}]`),
-		Restart:  map[string]plugin.RestartPolicy{"Xvfb": plugin.RestartOnFailure, "newer": "unless-stopped"},
+		Services: []string{"/usr/bin/Xvfb :1", "/usr/bin/pointerd", "/usr/bin/keyboardd", "/usr/bin/plain", "/usr/bin/newer"},
+		Drivers:  json.RawMessage("[" + pointerd + "," + keyboardd + "]"),
+		Restart:  map[string]plugin.RestartPolicy{"Xvfb": plugin.RestartOnFailure, "keyboardd": plugin.RestartNo, "newer": "unless-stopped"},
 	})
 	m := f.machine(t, ws1)
-	f.sandboxes.objects[ws1].Annotations = listOf(entry("screen", "registry.test/plugins/screen@"+screen.manifest, true))
-	f.settle(t)
+	f.want(t, listed("screen", screen, wantedDevices{aPointer: map[string]any{}, aKeyboard: map[string]any{}}))
 	state := f.state(t, "screen")
 	assert.Equal(t, PluginApplied, state.State)
 	assert.Contains(t, state.Message, `service newer is not started again when it ends: the restart policy "unless-stopped" is not known`)
@@ -81,10 +80,11 @@ func TestPlugins_GivesTheGuestEachServicesRestartPolicy(t *testing.T) {
 		got[s.GetName()] = s.GetRestart()
 	}
 	assert.Equal(t, map[string]v1alpha2.RestartPolicy{
-		"Xvfb":     v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE,
-		"pointerd": v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
-		"plain":    v1alpha2.RestartPolicy_RESTART_POLICY_NO,
-		"newer":    v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+		"Xvfb":      v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+		"pointerd":  v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
+		"keyboardd": v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+		"plain":     v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+		"newer":     v1alpha2.RestartPolicy_RESTART_POLICY_NO,
 	}, got)
 }
 

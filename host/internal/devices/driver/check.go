@@ -36,6 +36,9 @@ const (
 	maxPosition = 1 << 62
 	// pixel is the bytes of a pixel in FORMAT_XRGB8888.
 	pixel = 4
+	// maxNodes is the highest max_nodes a driver may offer, and maxOffered the most formats or buttons.
+	maxNodes   = 16384
+	maxOffered = 64
 )
 
 // running is an action that has not ended.
@@ -87,12 +90,12 @@ func broken(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrProtocol, fmt.Sprintf(format, args...))
 }
 
-// short cuts a text the guest wrote.
-func short(s string) string {
-	if len(s) <= maxDetail {
-		return s
+// Short cuts a text the guest may have written, and keeps nothing of the rest.
+func Short(s string) string {
+	if len(s) > maxDetail {
+		s = strings.Clone(s[:maxDetail])
 	}
-	return strings.ToValidUTF8(s[:maxDetail], "")
+	return strings.ToValidUTF8(s, "")
 }
 
 // ready checks what the device offers, and answers how long it goes on without its host; 0 for one that
@@ -122,7 +125,17 @@ func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
 			c.largest = m.GetSize()
 		}
 	}
-	c.nodes = r.GetElements().GetMaxNodes()
+	for what, n := range map[string]int{
+		"formats": max(len(r.GetMonitor().GetFormats()), len(r.GetSpeaker().GetFormats()), len(r.GetMicrophone().GetFormats())),
+		"buttons": len(r.GetPointer().GetButtons()),
+	} {
+		if n > maxOffered {
+			return 0, broken("it offers %d %s, above %d", n, what, maxOffered)
+		}
+	}
+	if c.nodes = r.GetElements().GetMaxNodes(); c.nodes > maxNodes {
+		return 0, broken("its max_nodes is %d, above %d", c.nodes, maxNodes)
+	}
 	if c.kind == computerapi.CapabilitySpeaker {
 		return 0, nil
 	}
@@ -233,7 +246,7 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 		case o < 0 || o > driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH:
 			e.Outcome = driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED // One the host does not know (DC-16).
 		}
-		e.Detail = short(e.GetDetail())
+		e.Detail = Short(e.GetDetail())
 		return true, nil
 	case *driverv1alpha1.DriverMessage_WentNeutral:
 		if c.kind == computerapi.CapabilitySpeaker {

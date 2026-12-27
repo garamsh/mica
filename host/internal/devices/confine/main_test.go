@@ -30,7 +30,7 @@ func hold(program string) {
 			os.Exit(1)
 		}
 	}
-	s, err := confine.New(confine.Config{Program: program, Cgroup: confinetest.Cgroup(), Users: confinetest.Users})
+	s, err := confine.New(confine.Config{Program: program, Cgroup: confinetest.Cgroup(), MemoryBytes: confinetest.MemoryBytes, Users: confinetest.Users})
 	fail(err)
 	p, err := s.Start("held", 64<<20)
 	fail(err)

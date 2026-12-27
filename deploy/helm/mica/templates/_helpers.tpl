@@ -23,6 +23,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{/* The directory of the handlers' rendered micad configurations in the node agent's Pod. */}}
 {{- define "mica.renderedConfigDir" -}}/run/micad-config{{- end -}}
 
+{{/* Where the memory VMs share with the node is mounted, on the node and in each micad, a directory for each handler. */}}
+{{- define "mica.sharedMemoryDir" -}}/run/mica-memory{{- end -}}
+
 {{/* The directory of the gateway's control socket on the node, shared by the gateway and the node agent. */}}
 {{- define "mica.gatewayRunDir" -}}/run/sluice{{- end -}}
 

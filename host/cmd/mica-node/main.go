@@ -109,6 +109,7 @@ func run() error {
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	criSocket := flag.String("cri-socket", "", "the CRI socket of the node's containerd, such as /run/containerd/containerd.sock, through which prepare fetches an image for the kubelet; empty refuses prepare")
+	deviceOpts := addDeviceFlags(flag.CommandLine)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the micad that runs the VMs of a containerd runtime handler, such as mica-light=/run/mica/light/micad.sock; repeated, one per handler")
 	flag.Parse()
 	if len(runtimes) == 0 {
@@ -133,6 +134,10 @@ func run() error {
 		return fmt.Errorf("--reclaim-after %s is not above zero: nothing is deleted without a grace", *reclaimAt)
 	}
 	budget, err := templateDiskBudget(*bakeBudget)
+	if err != nil {
+		return err
+	}
+	deviceCfg, devicesOn, err := deviceOpts.config()
 	if err != nil {
 		return err
 	}
@@ -262,11 +267,22 @@ func run() error {
 	var reclaimer *node.Reclaimer
 	var plugins *node.Plugins
 	if api != nil {
+		var computers *node.Computers
+		if devicesOn {
+			// Made before the shim API is served, so every sleep and wake is told to it.
+			var end func()
+			if computers, end, err = newComputers(shim, deviceCfg, runtimes, log); err != nil {
+				return err
+			}
+			defer end()
+		}
 		if plugins, err = node.NewPlugins(shim, api, api, node.PluginOptions{
 			Registry: oci.New(&http.Client{}),
 			Policies: api,
 			Dir:      filepath.Join(filepath.Dir(*statePath), "plugins"),
 			Endpoint: apiEndpoint,
+
+			Computers: computers,
 		}, log); err != nil {
 			return err
 		}

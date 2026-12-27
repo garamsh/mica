@@ -45,6 +45,7 @@ type Conn struct {
 	early io.Reader
 	// takesFiles says that the peer may send descriptors.
 	takesFiles bool
+	check      func([]byte) error
 }
 
 // NewConn answers a connection of messages of at most limit bytes over raw, each its length in four
@@ -65,6 +66,10 @@ func (c *Conn) SetLimit(limit int) {
 // TakeFiles has c take the descriptors its peer sends, as a connection made by Dial does. It comes
 // before the first Receive.
 func (c *Conn) TakeFiles() { c.takesFiles = true }
+
+// Check has c give each message it receives to check before it decodes it. What check refuses is a break
+// of the protocol. It comes before the first Receive.
+func (c *Conn) Check(check func(message []byte) error) { c.check = check }
 
 // Binding is the protocol a connection's messages go over.
 type Binding int
@@ -135,6 +140,11 @@ func (c *Conn) ReceiveKnown(m proto.Message) (int, []*os.File, error) {
 
 func (c *Conn) receiveInto(m proto.Message, how proto.UnmarshalOptions) (int, []*os.File, error) {
 	data, files, err := c.receive()
+	if err == nil && c.check != nil {
+		if cerr := c.check(data); cerr != nil {
+			err = fmt.Errorf("%w: %v", ErrProtocol, cerr)
+		}
+	}
 	if err == nil {
 		if uerr := how.Unmarshal(data, m); uerr != nil {
 			err = fmt.Errorf("%w: %v", ErrProtocol, uerr)
