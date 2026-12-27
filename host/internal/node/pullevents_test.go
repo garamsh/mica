@@ -90,8 +90,63 @@ func TestAnAttemptThatGivesUpSaysThePullGoesOn(t *testing.T) {
 
 	err := shim.pullImage(ctx, runtime, pullingPod, pulledRef)
 
-	want := "this attempt gave up on the pull of image registry.example/ws/base@" + testDigest + ", which goes on on the node; a later attempt joins it"
+	want := "this attempt gave up before image registry.example/ws/base@" + testDigest + " was pulled; a pull that runs on the node goes on, and a later attempt joins it or follows it"
 	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
 	assert.Equal(t, want, status.Convert(err).Message())
 	assert.Equal(t, []pullRecord{{"team-a/ws-1/uid-1", "PullingImage", want, true}}, events.events())
+}
+
+func TestARunningPullIsReportedAgainWithHowFarItIsUntilItEnds(t *testing.T) {
+	rt, shim, runtime, events, held := pullFixture(t, pullProgressRelease)
+	done := make(chan error, 1)
+	go func() { done <- shim.pullImage(t.Context(), runtime, pullingPod, pulledRef) }()
+	require.Eventually(t, func() bool { return len(events.events()) > 0 }, 10*time.Second, time.Millisecond)
+
+	rt.mu.Lock()
+	rt.imagePull = &v1alpha2.ImagePull{LayerBytesRead: 90 << 20, LayerBytesTotal: 176 << 20}
+	rt.mu.Unlock()
+
+	assert.Eventually(t, func() bool {
+		seen := events.events()
+		return seen[len(seen)-1].message == pulling+": 90 of 176 MiB of its layers read"
+	}, 10*time.Second, time.Millisecond)
+	close(held)
+	require.NoError(t, <-done)
+	reported := len(events.events())
+	assert.Never(t, func() bool { return len(events.events()) > reported }, 200*time.Millisecond, 10*time.Millisecond)
+}
+
+// Each report is an event, so they are spaced out as a pull goes on.
+func TestTheReportsOfAPullGrowApart(t *testing.T) {
+	_, shim, runtime, events, held := pullFixture(t, pullProgressRelease)
+	shim.pullReportEvery = 20 * time.Millisecond
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- shim.pullImage(t.Context(), runtime, pullingPod, pulledRef) }()
+
+	require.Eventually(t, func() bool { return len(events.events()) >= 4 }, 10*time.Second, time.Millisecond)
+	// The waits after the first report double: 20, 40 and 80 milliseconds.
+	assert.GreaterOrEqual(t, time.Since(start), 140*time.Millisecond)
+	close(held)
+	require.NoError(t, <-done)
+}
+
+func TestAPullGivenUpBecauseItsPodIsGoneWarnsNobody(t *testing.T) {
+	_, shim, runtime, events, _ := pullFixture(t, pullProgressRelease)
+	shim.pullReportAfter = time.Hour
+	shim.pods = &fakePods{}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	require.Error(t, shim.pullImage(ctx, runtime, pullingPod, pulledRef))
+
+	assert.Empty(t, events.events())
+}
+
+func TestAPullIsFirstReportedAfterFiveSecondsAndThenAfterThirty(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+
+	assert.Equal(t, 5*time.Second, shim.pullReportAfter)
+	assert.Equal(t, 30*time.Second, shim.pullReportEvery)
 }

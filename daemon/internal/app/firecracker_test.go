@@ -216,6 +216,8 @@ func TestFirecracker_ConfigRefuses(t *testing.T) {
 		{"a mirror with no scheme", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"mirrors":{"r.example":["mirror.example"]}}`), "a mirror is http://"},
 		{"a mirrored registry with no mirror", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"mirrors":{"r.example":[]}}`), "needs a registry host and at least one mirror"},
 		{"a layer directory that is not absolute", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"layer_directory":"content"}`), "registry.layer_directory \"content\" is not an absolute path"},
+		{"layer directory registries with no directory", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"ca_file":"/etc/ca.pem","layer_directory_registries":["registry.example"]}`), "without registry.layer_directory"},
+		{"a layer directory registry that is not a host", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"layer_directory":"/content","layer_directory_registries":["registry.example/ws"]}`), "is not a registry host"},
 		{"a relative CA file", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"ca_file":"ca.pem"}`), "registry.ca_file"},
 		{"a helper name with a slash", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"credential_helpers":{"r.example":"../x"}}`), "registry.credential_helpers"},
 		{"a pull timeout that is not a duration", pullTimeoutRaw("soon"), "pull_timeout"},

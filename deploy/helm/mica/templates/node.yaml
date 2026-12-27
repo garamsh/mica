@@ -33,6 +33,9 @@ holds the digest of.
   {{- end }}
   {{- with $.Values.node.containerdContentDir }}
   {{- $_ := set $registry "layer_directory" (clean .) }}
+  {{- with $.Values.node.containerdContentRegistries }}
+  {{- $_ := set $registry "layer_directory_registries" . }}
+  {{- end }}
   {{- end }}
   {{- with $registry }}
   {{- $_ := set $set "registry" . }}

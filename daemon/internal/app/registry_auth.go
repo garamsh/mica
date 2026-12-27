@@ -27,6 +27,14 @@ func (r RegistryConfig) validate() error {
 	if r.LayerDirectory != "" && !filepath.IsAbs(r.LayerDirectory) {
 		return fmt.Errorf("registry.layer_directory %q is not an absolute path", r.LayerDirectory)
 	}
+	if len(r.LayerDirectoryRegistries) > 0 && r.LayerDirectory == "" {
+		return errors.New("registry.layer_directory_registries is set without registry.layer_directory")
+	}
+	for _, registry := range r.LayerDirectoryRegistries {
+		if registry == "" || strings.Contains(registry, "/") {
+			return fmt.Errorf("registry.layer_directory_registries: %q is not a registry host", registry)
+		}
+	}
 	if r.CredentialsFile != "" && !filepath.IsAbs(r.CredentialsFile) {
 		return fmt.Errorf("registry.credentials_file %q is not an absolute path", r.CredentialsFile)
 	}
@@ -44,5 +52,5 @@ func (r RegistryConfig) validate() error {
 // sources is what the Registry adapter resolves the credentials and the CA
 // from.
 func (r RegistryConfig) sources() ociregistry.Sources {
-	return ociregistry.Sources{CredentialsFile: r.CredentialsFile, CredentialHelpers: r.CredentialHelpers, CAFile: r.CAFile, Mirrors: r.Mirrors, LayerDirectory: r.LayerDirectory}
+	return ociregistry.Sources{CredentialsFile: r.CredentialsFile, CredentialHelpers: r.CredentialHelpers, CAFile: r.CAFile, Mirrors: r.Mirrors, LayerDirectory: r.LayerDirectory, LayerDirectoryRegistries: r.LayerDirectoryRegistries}
 }

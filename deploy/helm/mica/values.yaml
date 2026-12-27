@@ -82,6 +82,10 @@ node:
   # node's containerd already holds from it in place of the registry, after the registry says the
   # pull may read it. Empty reads none (docs/operations/cluster-install.md).
   containerdContentDir: ""
+  # The registry hosts, such as ["registry.example.com"], whose images' layers are read from
+  # containerdContentDir; with none it is not read. Each is trusted to say which layers a
+  # repository holds, so name only registries no Pod's creator controls.
+  containerdContentRegistries: []
   # Each RuntimeClass handler's micad: its Driver and the rest of its configuration, merged over the
   # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
   # and network.gateway), which a value here does not override. The defaults are the image's files:

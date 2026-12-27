@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,10 +26,13 @@ func (s *Shim) SetPullEvents(events PullEvents) { s.pullEvents = events }
 const reasonPullingImage = "PullingImage"
 
 // A pull is reported once it has run defaultPullReportAfter, so one that ends
-// at once says nothing, and then every defaultPullReportEvery.
+// at once says nothing, again defaultPullReportEvery later, and then after
+// twice the wait each time up to maxPullReportEvery: each report is an event,
+// and a pull can run for half an hour.
 const (
 	defaultPullReportAfter = 5 * time.Second
 	defaultPullReportEvery = 30 * time.Second
+	maxPullReportEvery     = 5 * time.Minute
 )
 
 // pullProgressRelease is the release of the runtime API that added Get image
@@ -51,6 +55,7 @@ func (s *Shim) reportPull(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 		defer close(done)
 		timer := time.NewTimer(s.pullReportAfter)
 		defer timer.Stop()
+		every := s.pullReportEvery
 		for {
 			select {
 			case <-ctx.Done():
@@ -58,7 +63,8 @@ func (s *Shim) reportPull(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 			case <-timer.C:
 			}
 			s.pullEvent(ctx, p, pullMessage(ctx, runtime, ref), false)
-			timer.Reset(s.pullReportEvery)
+			timer.Reset(every)
+			every = min(2*every, maxPullReportEvery)
 		}
 	}()
 	return func() {
@@ -89,18 +95,31 @@ func pullMessage(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, ref
 	return fmt.Sprintf("%s: %d of %d MiB of its layers read", message, read>>20, total>>20)
 }
 
-// gaveUp is the error of an attempt that ended while its pull of ref ran,
-// which it also records on the Pod: the runtime runs a pull to its end whether
-// or not its caller waits, and a later attempt joins it.
+// gaveUp is the error of an attempt that ended before its pull of ref did,
+// which it also records on the Pod while the Pod is held: the runtime runs a
+// pull to its end whether or not its caller waits. The attempt's pull may have
+// waited for one of another credential, so it is not said to be running.
 func (s *Shim) gaveUp(ctx context.Context, p pod, ref *v1alpha2.ImageRef) error {
-	message := "this attempt gave up on the pull of image " + ref.GetRepository() + "@" + ref.GetDigest() +
-		", which goes on on the node; a later attempt joins it"
+	message := "this attempt gave up before image " + ref.GetRepository() + "@" + ref.GetDigest() +
+		" was pulled; a pull that runs on the node goes on, and a later attempt joins it or follows it"
 	if s.pullEvents != nil && p.Namespace != "" && p.Name != "" {
 		recording, cancel := context.WithTimeout(context.WithoutCancel(ctx), pullEventTimeout)
 		defer cancel()
-		s.pullEvent(recording, p, message, true)
+		if !s.podGone(recording, p) {
+			s.pullEvent(recording, p, message, true)
+		}
 	}
 	return status.Error(status.FromContextError(ctx.Err()).Code(), message)
+}
+
+// podGone answers whether the API server says it holds p no longer, as when
+// the attempt ended because the Pod was deleted.
+func (s *Shim) podGone(ctx context.Context, p pod) bool {
+	if s.pods == nil {
+		return false
+	}
+	held, err := s.pods.Pod(ctx, p.Namespace, p.Name)
+	return errors.Is(err, ErrPodNotFound) || (err == nil && p.UID != "" && held.UID != p.UID)
 }
 
 func (s *Shim) pullEvent(ctx context.Context, p pod, message string, warning bool) {

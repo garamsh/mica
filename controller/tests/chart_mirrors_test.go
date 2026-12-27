@@ -40,11 +40,13 @@ func TestChart_RegistryMirrorsReachEveryHandlersMicad(t *testing.T) {
 // read-only into its container.
 func TestChart_TheContainerdContentStoreReachesEveryHandlersMicad(t *testing.T) {
 	const dir = "/var/lib/containerd/io.containerd.content.v1.content"
-	objects := render(t, "--set", "node.containerdContentDir="+dir)
+	objects := render(t, "--set", "node.containerdContentDir="+dir, "--set", "node.containerdContentRegistries={registry.example.test}")
 	data, _, err := unstructured.NestedStringMap(find(t, objects, "ConfigMap", "micad-config").Object, "data")
 	require.NoError(t, err)
 	for name, doc := range data {
 		assert.Contains(t, doc, `"layer_directory": "`+dir+`"`, name)
+		assert.Contains(t, doc, `"layer_directory_registries": [`, name)
+		assert.Contains(t, doc, `"registry.example.test"`, name)
 	}
 
 	var node appsv1.DaemonSet

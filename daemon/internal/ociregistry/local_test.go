@@ -2,13 +2,19 @@ package ociregistry_test
 
 import (
 	"context"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,7 +54,7 @@ func blobPath(dir string, layer image.Descriptor) string {
 }
 
 func withDirectory(f *fakeRegistry, dir string) *ociregistry.Registry {
-	return ociregistry.New(ociregistry.Options{HTTPClient: f.srv.Client(), LayerDirectory: dir})
+	return ociregistry.New(ociregistry.Options{HTTPClient: f.srv.Client(), LayerDirectory: dir, LayerDirectoryRegistries: []string{f.host()}})
 }
 
 func TestLayerDirectory_ALayerItHoldsIsNotFetched(t *testing.T) {
@@ -108,4 +114,63 @@ func TestLayerDirectory_ALayerTheRegistryWillNotServeIsNotRead(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Nil(t, body)
+}
+
+// Whether a repository holds a blob is its registry's word, so only a listed
+// registry's images are given the node's layers.
+func TestLayerDirectory_IsNotReadForARegistryThatIsNotListed(t *testing.T) {
+	for name, listed := range map[string][]string{"no list": nil, "another registry": {"registry.example"}} {
+		t.Run(name, func(t *testing.T) {
+			origin, layer, dir, methods := localFixture(t)
+			require.NoError(t, os.WriteFile(blobPath(dir, layer), layerContent, 0o400))
+			r := ociregistry.New(ociregistry.Options{HTTPClient: origin.srv.Client(), LayerDirectory: dir, LayerDirectoryRegistries: listed})
+
+			got, err := readThrough(context.Background(), r, origin.reference(layer.Digest), layer)
+
+			require.NoError(t, err)
+			assert.Equal(t, layerContent, got)
+			assert.Equal(t, []string{http.MethodGet}, methods())
+		})
+	}
+}
+
+// A FIFO in a blob's place is not waited on.
+func TestLayerDirectory_AFIFOIsNotRead(t *testing.T) {
+	origin, layer, dir, methods := localFixture(t)
+	require.NoError(t, syscall.Mkfifo(blobPath(dir, layer), 0o600))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	got, err := readThrough(ctx, withDirectory(origin, dir), origin.reference(layer.Digest), layer)
+
+	require.NoError(t, err)
+	assert.Equal(t, layerContent, got)
+	assert.Equal(t, []string{http.MethodGet}, methods())
+}
+
+func TestLayerDirectory_AReadThatFailsIsMarkedForAFetch(t *testing.T) {
+	bad := errors.New("input/output error")
+
+	_, err := ociregistry.FromNode(io.NopCloser(iotest.ErrReader(bad))).Read(make([]byte, 1))
+
+	assert.ErrorIs(t, err, image.ErrNotFromRegistry)
+	assert.ErrorIs(t, err, bad)
+	_, err = ociregistry.FromNode(io.NopCloser(strings.NewReader(""))).Read(make([]byte, 1))
+	assert.Equal(t, io.EOF, err)
+}
+
+// The directory and the registries the configuration names are the ones used.
+func TestNewFromSources_ReadsTheConfiguredLayerDirectory(t *testing.T) {
+	origin, layer, dir, methods := localFixture(t)
+	require.NoError(t, os.WriteFile(blobPath(dir, layer), layerContent, 0o400))
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: origin.srv.Certificate().Raw}), 0o600))
+	r, err := ociregistry.NewFromSources(ociregistry.Sources{CAFile: ca, LayerDirectory: dir, LayerDirectoryRegistries: []string{origin.host()}})
+	require.NoError(t, err)
+
+	got, err := readThrough(context.Background(), r, origin.reference(layer.Digest), layer)
+
+	require.NoError(t, err)
+	assert.Equal(t, layerContent, got)
+	assert.Equal(t, []string{http.MethodHead}, methods())
 }

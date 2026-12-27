@@ -2,13 +2,17 @@ package ociregistry
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -44,6 +48,10 @@ func ParseMirror(raw string) (Mirror, error) {
 	return Mirror{plain: u.Scheme == "http", host: u.Host}, nil
 }
 
+// defaultMirrorIdle is how long a mirror may send nothing before its request
+// ends and the next source is asked.
+const defaultMirrorIdle = 30 * time.Second
+
 // mirrorClient is one mirror of one registry with the client its requests use.
 type mirrorClient struct {
 	mirror Mirror
@@ -59,7 +67,7 @@ func (r *Registry) newMirrorClient(registry string, m Mirror) mirrorClient {
 		base = r.httpClient.Transport
 	}
 	client := &auth.Client{
-		Client: &http.Client{Transport: &mirrorTransport{mirror: m, registry: registry, base: base}},
+		Client: &http.Client{Transport: &mirrorTransport{mirror: m, registry: namespaceOf(registry), base: base, registryClient: r}},
 		Header: http.Header{"User-Agent": {"micad"}},
 		Cache:  auth.NewCache(),
 	}
@@ -76,12 +84,23 @@ func (r *Registry) newMirrorClient(registry string, m Mirror) mirrorClient {
 	return mirrorClient{mirror: m, client: client}
 }
 
+// namespaceOf is the name a mirror knows the registry by: Docker Hub's names
+// are one, docker.io, as containerd sends it.
+func namespaceOf(registry string) string {
+	if image.HostMatches(registry, "docker.io") {
+		return "docker.io"
+	}
+	return registry
+}
+
 // mirrorTransport names the registry a request to the mirror stands for, in
 // the ns query containerd sends, so one mirror can serve several registries.
 type mirrorTransport struct {
 	mirror   Mirror
 	registry string
 	base     http.RoundTripper
+	// registryClient holds how long the mirror may send nothing.
+	registryClient *Registry
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -97,7 +116,62 @@ func (t *mirrorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.mirror.plain && req.URL.Scheme == "http" {
 		req.Header.Del("Authorization")
 	}
-	return t.base.RoundTrip(req)
+	return roundTripWithin(t.base, req, t.registryClient.mirrorIdle)
+}
+
+// roundTripWithin is base's round trip, ended when the server sends nothing
+// for idle: before it answers, or between two reads of its body. The time a
+// reader takes between its reads does not count.
+func roundTripWithin(base http.RoundTripper, req *http.Request, idle time.Duration) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(req.Context())
+	body := &idleBody{idle: idle, cancel: cancel}
+	body.timer = time.AfterFunc(idle, func() {
+		body.expired.Store(true)
+		cancel()
+	})
+	resp, err := base.RoundTrip(req.WithContext(ctx))
+	body.timer.Stop()
+	if err != nil {
+		cancel()
+		return nil, body.failure(err)
+	}
+	body.ReadCloser = resp.Body
+	resp.Body = body
+	return resp, nil
+}
+
+// idleBody is a response body whose every read is under the idle limit.
+type idleBody struct {
+	io.ReadCloser
+	idle    time.Duration
+	timer   *time.Timer
+	cancel  context.CancelFunc
+	expired atomic.Bool
+}
+
+// failure is err, or that the server went silent when that is what ended it.
+func (b *idleBody) failure(err error) error {
+	if b.expired.Load() {
+		return fmt.Errorf("the mirror sent nothing for %s", b.idle)
+	}
+	return err
+}
+
+// Read implements io.Reader.
+func (b *idleBody) Read(p []byte) (int, error) {
+	b.timer.Reset(b.idle)
+	n, err := b.ReadCloser.Read(p)
+	b.timer.Stop()
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = b.failure(err)
+	}
+	return n, err
+}
+
+// Close implements io.Closer.
+func (b *idleBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }
 
 // source is one server a blob can be read from.
@@ -157,5 +231,5 @@ func fromFirst[T any](ctx context.Context, sources []source, fetch func(*remote.
 }
 
 func mirrorFailed(ctx context.Context, mirror string, err error) {
-	slog.WarnContext(ctx, "a registry mirror failed; asking the next source", "mirror", mirror, "error", err)
+	slog.WarnContext(ctx, "a registry mirror failed; asking the next source", "mirror", mirror, "error", redacted(err))
 }

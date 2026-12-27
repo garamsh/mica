@@ -292,8 +292,12 @@ type RegistryConfig struct {
 	// LayerDirectory is the absolute path of a directory holding blobs as an
 	// OCI image layout does, blobs/sha256/<hex>, such as containerd's content
 	// store: a layer found there, which the registry says the pull may read, is
-	// not fetched (ADR 0237).
+	// not fetched (ADR 0241).
 	LayerDirectory string `json:"layer_directory,omitempty"`
+	// LayerDirectoryRegistries are the registry hosts whose images' layers are
+	// read from LayerDirectory, which each is trusted to answer for; with none
+	// it is not read.
+	LayerDirectoryRegistries []string `json:"layer_directory_registries,omitempty"`
 }
 
 // callTimeout returns the configured bound, or the default when none is set.
