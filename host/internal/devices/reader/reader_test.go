@@ -535,7 +535,7 @@ func TestReader_ADriverThatReadsNothingEndsAlone(t *testing.T) {
 		require.Equal(t, driverv1alpha1.Outcome_OUTCOME_FAILED, n.end().GetOutcome(), "there is no room for the last")
 		// What is small still fits, until it does not either.
 		start := time.Now()
-		for range 5000 {
+		for range 10_000 {
 			n.watchElements()
 		}
 		down, _ := next[*readerapi.FromReader_Down](n)

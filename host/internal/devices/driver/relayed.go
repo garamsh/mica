@@ -82,8 +82,9 @@ func (r *Relayed) Event(raw []byte) (*driverv1alpha1.DriverEvent, error) {
 // Left answers the actions that have no end, the oldest first, and forgets them.
 func (r *Relayed) Left() []uint64 { return r.check.left() }
 
+// decode leaves out what the host does not know, as a Link does.
 func decode(raw []byte, m proto.Message) error {
-	if err := proto.Unmarshal(raw, m); err != nil {
+	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, m); err != nil {
 		return fmt.Errorf("%w: %w", ErrProtocol, err)
 	}
 	return nil
