@@ -312,6 +312,29 @@ func checkAttachedHalt(s *suite) {
 	c.halt(ofSession, 0)
 	assert.Equal(s, int32(15), c.exit(id).GetSignal(), "what a session took over is its own")
 	c.resume(ofSession, 0)
+
+	checkReleasedHalt(s)
+}
+
+// checkReleasedHalt halts a session that released the lease it attached with: it holds nothing of
+// the process, whose starter is over.
+func checkReleasedHalt(s *suite) {
+	starter, first := s.runs(s.Agent, agent)
+	id := starter.start(first, script.Copy(), itself).GetProcess()
+	leased := starter.start(first, script.Wait(), withLease).GetProcess()
+	observer, watching := s.runs(s.Agent, agent)
+	observer.must(attaching(watching, leased, ""))
+	observer.must(attaching(watching, id, ""))
+	c, lease := s.runs(s.Agent, agent)
+	c.must(attaching(lease, id, ""))
+	c.release(lease)
+
+	require.NoError(s, starter.conn.Close())
+	observer.exit(leased)
+	c.halt(ofSession, 0)
+	observer.input(87, watching, id, 0, []byte("goes on"), false)
+	observer.printed(watching, id, 0, "goes on")
+	c.resume(ofSession, 0)
 }
 
 func checkHaltFirst(s *suite) {
