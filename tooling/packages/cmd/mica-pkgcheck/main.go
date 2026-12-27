@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/garamsh/mica/lib/release"
 	"github.com/garamsh/mica/tooling/packages/internal/check"
 	"github.com/garamsh/mica/tooling/packages/internal/signature"
 )
@@ -49,7 +50,7 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	lines, err := check.Dir(flag.Arg(0), flag.Arg(1))
+	lines, err := check.Dir(flag.Arg(0), flag.Arg(1), release.Restored())
 	for _, l := range lines {
 		fmt.Println("packages:", l)
 	}

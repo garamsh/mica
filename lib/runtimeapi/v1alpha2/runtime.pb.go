@@ -1307,9 +1307,13 @@ func (x *DiskAttachment) GetMountPath() string {
 }
 
 type Driver struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Version string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	// The other VMM versions whose snapshots the node restores, each with the
+	// VMM of that version (release 18, runtime-api.md, RA-202). Empty for none,
+	// and on the Driver of a snapshot.
+	Restores      []string `protobuf:"bytes,3,rep,name=restores,proto3" json:"restores,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1356,6 +1360,13 @@ func (x *Driver) GetVersion() string {
 		return x.Version
 	}
 	return ""
+}
+
+func (x *Driver) GetRestores() []string {
+	if x != nil {
+		return x.Restores
+	}
+	return nil
 }
 
 type Machine struct {
@@ -11916,10 +11927,11 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\adisk_id\x18\x01 \x01(\tR\x06diskId\x12\x1b\n" +
 	"\tread_only\x18\x02 \x01(\bR\breadOnly\x12\x1d\n" +
 	"\n" +
-	"mount_path\x18\x03 \x01(\tR\tmountPath\"6\n" +
+	"mount_path\x18\x03 \x01(\tR\tmountPath\"R\n" +
 	"\x06Driver\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\"\x9a\x0e\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x1a\n" +
+	"\brestores\x18\x03 \x03(\tR\brestores\"\x9a\x0e\n" +
 	"\aMachine\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x129\n" +
 	"\x05state\x18\x02 \x01(\x0e2#.mica.runtime.v1alpha2.MachineStateR\x05state\x12.\n" +
