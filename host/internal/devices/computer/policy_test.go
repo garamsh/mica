@@ -1,0 +1,163 @@
+package computer
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mica/host/internal/devices"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+)
+
+func TestRetry_WaitsLongerEachTimeAndGivesUp(t *testing.T) {
+	var r retry
+	var waits []time.Duration
+	for {
+		wait, ok := r.after(0)
+		if !ok {
+			break
+		}
+		waits = append(waits, wait)
+	}
+	require.Len(t, waits, mostEnds-1)
+	assert.Equal(t, []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second}, waits[:3])
+	assert.Equal(t, mostWait, waits[mostEnds-2])
+
+	wait, ok := r.after(steady)
+	assert.True(t, ok, "one that was up for long is not one that ends again and again")
+	assert.Equal(t, firstWait, wait)
+}
+
+func TestAccounts(t *testing.T) {
+	start := time.Now()
+	agent := devices.MonitorOptions{Caller: "agent", Session: "1", Readers: 1}
+	person := devices.MonitorOptions{Caller: "person", Session: "p", Readers: 1, ForPerson: true}
+	other := devices.MonitorOptions{Caller: "other", Session: "2", Readers: 4}
+
+	t.Run("a caller has two pools for one reader or one for more", func(t *testing.T) {
+		var a accounts
+		for range 2 {
+			_, err := a.open(agent, start)
+			require.NoError(t, err)
+		}
+		_, err := a.open(agent, start)
+		require.ErrorIs(t, err, devices.ErrLimit)
+		_, err = a.open(other, start)
+		require.NoError(t, err, "another caller has a share of its own")
+		_, err = a.open(devices.MonitorOptions{Caller: "third", Readers: 1}, start)
+		require.ErrorIs(t, err, devices.ErrLimit, "all together")
+
+		_, err = a.open(person, start)
+		require.NoError(t, err, "the room for a person")
+		_, err = a.open(person, start)
+		require.ErrorIs(t, err, devices.ErrLimit, "is one pool")
+		wide := person
+		wide.Caller, wide.Readers = "another person", 2
+		_, err = a.open(wide, start)
+		require.ErrorIs(t, err, devices.ErrLimit, "for one reader")
+
+		a.sessionEnded("1")
+		_, err = a.open(agent, start)
+		require.NoError(t, err)
+	})
+
+	t.Run("new ones are bounded by the minute", func(t *testing.T) {
+		var a accounts
+		for i := range newPools {
+			_, err := a.open(agent, start.Add(time.Duration(i)*time.Second))
+			require.NoError(t, err)
+			a.sessionEnded("1")
+		}
+		forPerson := agent
+		forPerson.ForPerson = true
+		_, err := a.open(forPerson, start.Add(59*time.Second))
+		require.ErrorIs(t, err, devices.ErrLimit, "for a person too: what ended sessions hold is not counted")
+		_, err = a.open(agent, start.Add(time.Minute))
+		require.NoError(t, err)
+		_, err = a.open(other, start.Add(3*time.Minute))
+		require.NoError(t, err)
+		assert.Len(t, a.opened, 1, "what is older is forgotten")
+	})
+}
+
+func TestDone_LeavesOutTheFirst(t *testing.T) {
+	var d done
+	for id := range uint64(maxAfter) {
+		d.add(id + 1)
+	}
+	assert.Zero(t, d.before)
+	d.add(maxAfter + 1)
+	assert.Len(t, d.ids, maxAfter)
+	assert.Equal(t, uint64(2), d.before)
+	assert.Equal(t, uint64(2), d.ids[0])
+}
+
+func TestRecord(t *testing.T) {
+	rect := func(x, y, w, h uint32) *monitorv1alpha1.Rect {
+		return &monitorv1alpha1.Rect{X: x, Y: y, Width: w, Height: h}
+	}
+	size := &monitorv1alpha1.Size{Width: 100, Height: 100}
+	show := func(r *record, size *monitorv1alpha1.Size, skipped uint64, damage ...*monitorv1alpha1.Rect) uint64 {
+		r.add(&monitorv1alpha1.Frame{Size: size, Damage: damage, Skipped: skipped}, false, 1)
+		return r.last
+	}
+	is := func(r *record, number uint64, area *monitorv1alpha1.Rect, same, known bool) {
+		t.Helper()
+		gotSame, gotKnown := r.unchanged(number, area)
+		assert.Equal(t, []bool{same, known}, []bool{gotSame, gotKnown})
+	}
+	var r record
+	is(&r, 0, rect(0, 0, 1, 1), false, false)
+	first := show(&r, size, 0)
+	is(&r, first, rect(0, 0, 100, 100), true, true)
+	is(&r, first+1, rect(0, 0, 1, 1), false, false)
+	show(&r, size, 2, rect(10, 10, 5, 5))
+	second := show(&r, size, 0, rect(50, 50, 1, 1))
+	is(&r, first, rect(12, 12, 1, 1), false, true)
+	is(&r, first, rect(15, 10, 5, 5), true, true)
+	is(&r, first, rect(0, 0, 10, 100), true, true)
+	is(&r, first, rect(1<<32-1, 0, 1<<32-1, 1<<32-1), true, true)
+	is(&r, second, rect(50, 50, 1, 1), true, true)
+	damage, skipped := r.between(first)
+	assert.Len(t, damage, 2)
+	assert.Equal(t, uint64(3), skipped, "two the driver left out and one between")
+	damage, _ = r.between(0)
+	assert.Empty(t, damage, "all of it may have changed")
+
+	show(&r, &monitorv1alpha1.Size{Width: 50, Height: 100}, 0, rect(0, 0, 1, 1))
+	is(&r, second, rect(40, 40, 1, 1), false, true)
+
+	last := r.last
+	for range maxPictures {
+		show(&r, r.size, 0, rect(0, 0, 1, 1))
+	}
+	is(&r, last, rect(5, 5, 1, 1), false, false)
+	is(&r, last+1, rect(5, 5, 1, 1), true, true)
+
+	before := show(&r, size, 1<<63)
+	r.add(&monitorv1alpha1.Frame{Size: size, Skipped: 1 << 63}, true, 1)
+	is(&r, before, rect(0, 0, 100, 100), true, true)
+	r.add(&monitorv1alpha1.Frame{Size: size, Damage: []*monitorv1alpha1.Rect{rect(1, 1, 1, 1)}, Skipped: 1 << 63}, true, 1)
+	is(&r, before, rect(1, 1, 1, 1), false, true)
+	is(&r, before, rect(2, 2, 1, 1), true, true)
+	damage, skipped = r.between(before)
+	assert.Len(t, damage, 1, "one of the same pixels adds nothing")
+	assert.Equal(t, uint64(2<<32+1), skipped, "what the driver says it left out does not run over")
+	r.add(&monitorv1alpha1.Frame{Size: &monitorv1alpha1.Size{Width: 1, Height: 1}}, true, 1)
+	is(&r, before, rect(2, 2, 1, 1), false, true)
+
+	many := show(&r, size, 0)
+	for range maxDamage + 1 {
+		show(&r, size, 0, rect(0, 0, 1, 1))
+	}
+	damage, _ = r.between(many + 1)
+	assert.Len(t, damage, maxDamage)
+	damage, _ = r.between(many)
+	assert.Empty(t, damage, "more parts than are told apart")
+
+	r.forget()
+	is(&r, r.last, rect(5, 5, 1, 1), false, false)
+	assert.Greater(t, show(&r, size, 0), last)
+}
