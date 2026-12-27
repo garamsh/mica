@@ -3,6 +3,9 @@
 // Neither side trusts what a guest may have written: docs/architecture/device-driver.md §Who reads
 // the guest's messages. A field of bytes is a message of the contract that its comment names,
 // encoded, so that the side that reads it decodes and checks it by itself.
+//
+// The process has no queue for mica-node: it reads nothing more while a message of its own waits to be
+// read, so mica-node reads whatever it is sending.
 syntax = "proto3";
 
 package mica.devicereader.v1alpha1;
@@ -44,7 +47,8 @@ message FromReader {
 }
 
 // Attach opens a device that is not up. It comes with the descriptors of the actions connection, of
-// the stop connection and, for a monitor, of the shared memory. Up or Down answers it.
+// the stop connection and, for a monitor, of the shared memory, which the process only reads and which
+// is opened for that alone. Up or Down answers it.
 message Attach {
   string device = 1;
   // A JSON object.
@@ -97,7 +101,8 @@ message MicrophoneSound {
   bytes sound = 3;
 }
 
-// Neutral has a device let everything go. IsNeutral answers it with the same number.
+// Neutral has a device let everything go. IsNeutral answers it with the same number. A Perform sent
+// before that answer may be done and then stopped, so mica-node sends none.
 message Neutral {
   string device = 1;
   uint64 number = 2;
@@ -175,7 +180,8 @@ message WentNeutral {
 message IsNeutral {
   string device = 1;
   uint64 number = 2;
-  // Whether the driver answered. When it did not, its Down comes too.
+  // Whether the driver answered. When it did not, its Down comes too, unless the device was not up
+  // yet: it holds nothing then, and its Up may come.
   bool confirmed = 3;
 }
 

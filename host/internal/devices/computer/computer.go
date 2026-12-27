@@ -361,6 +361,7 @@ func (c *Computer) Sound(id uint64, sound *microphonev1alpha1.Sound) error {
 	if c.proc.out.Queued()+outbox.Cost(m) > maxSound {
 		return devices.ErrBusy
 	}
+	d.check.Sound(id, sound)
 	c.proc.send(m)
 	return nil
 }

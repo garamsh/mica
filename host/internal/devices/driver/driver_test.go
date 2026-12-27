@@ -900,13 +900,45 @@ func TestLink_ADriverThatReadsNothingTakesABoundedAmount(t *testing.T) {
 	}
 }
 
-func TestLink_EndsWhenTooMuchWaits(t *testing.T) {
-	link, _, _ := opened(t, keyboard)
-	n := 0
-	for ; link.SendWhole() == nil && n < 50_000; n++ {
+func TestLink_AskingAgainPilesNothingUp(t *testing.T) {
+	link, _, g := opened(t, computerapi.CapabilityElements)
+	// More than the connection takes before the driver reads, so all that follows waits.
+	long := &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: strings.Repeat("a", 1<<20-100)}}}
+	require.NoError(t, link.Perform(numbered(1, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: 1, Action: long}}}), time.Minute))
+	const asked = 100_000
+	for i := range asked {
+		require.NoError(t, link.SendWhole())
+		link.Cancel(1)
+		if i == asked/2 {
+			require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+		}
 	}
-	require.ErrorContains(t, ended(t, link), "does not read")
-	assert.Less(t, n, 8<<20/256+2000, "a small message costs more than its bytes")
+	require.NoError(t, link.Err())
+	g.listen()
+	wholes, cancels, watched := 0, 0, false
+	for last := uint64(0); last != asked; {
+		m, open := <-g.heard
+		require.True(t, open, "the connection ended")
+		switch {
+		case m.GetSendWhole() != nil:
+			wholes, last = wholes+1, m.GetSendWhole().GetId()
+		case m.GetCancel() != nil:
+			cancels++
+		case m.GetWatch() != nil:
+			watched = true
+		}
+	}
+	assert.True(t, watched, "what is asked for after a watch comes after it")
+	assert.Equal(t, 2, wholes, "one on each side of the watch")
+	require.NoError(t, link.SendWhole())
+	for m := range g.heard {
+		if m.GetSendWhole() != nil {
+			assert.EqualValues(t, asked+1, m.GetSendWhole().GetId(), "one that was sent takes no other in")
+			return
+		}
+	}
+	require.Fail(t, "the connection ended")
+	assert.Equal(t, 1, cancels)
 }
 
 func TestLink_RefusesWhatAClientAsksTooMuchOf(t *testing.T) {

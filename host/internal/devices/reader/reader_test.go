@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -58,6 +59,8 @@ type node struct {
 	ended func() error
 	// memory is the file a monitor's pictures are in.
 	memory string
+	// reads is held to have mica-node read nothing.
+	reads sync.Mutex
 }
 
 type got struct {
@@ -108,6 +111,8 @@ func newNode(t *testing.T, conn net.Conn, ended func() error) *node {
 			if err != nil {
 				return
 			}
+			n.reads.Lock()
+			n.reads.Unlock() //nolint:staticcheck // It waits for the test.
 			n.got <- got{m, files}
 		}
 	}()
@@ -480,6 +485,158 @@ func TestReader_ADriverThatBreaksTheContractEndsAloneAndCanComeAgain(t *testing.
 			}
 		}
 		n.up(monitor)
+	})
+}
+
+// raw is a driver the test speaks for.
+type raw struct{ actions, stop *wire.Conn }
+
+// raw attaches a device whose driver said that it is ready and nothing since.
+func (n *node) raw(ready *driverv1alpha1.Ready, device string) raw {
+	n.t.Helper()
+	guest := n.attach(device, 0)
+	d := raw{wire.NewConn(guest[0], wire.MaxDriver), wire.NewConn(guest[1], wire.MaxDriver)}
+	for _, c := range []*wire.Conn{d.actions, d.stop} {
+		_, err := c.Receive(&driverv1alpha1.Preamble{})
+		require.NoError(n.t, err)
+	}
+	_, err := d.actions.Receive(&driverv1alpha1.HostMessage{})
+	require.NoError(n.t, err)
+	ready.MaxSilence = durationpb.New(time.Second)
+	require.NoError(n.t, d.actions.Send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Ready{Ready: ready}}))
+	up, _ := next[*readerapi.FromReader_Up](n)
+	require.Equal(n.t, device, up.Up.GetDevice())
+	return d
+}
+
+func readyElements() *driverv1alpha1.Ready {
+	return &driverv1alpha1.Ready{Description: &driverv1alpha1.Ready_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 2}}}
+}
+
+func (n *node) watchElements() {
+	n.t.Helper()
+	n.say(&readerapi.Observe{Device: elements, Watch: bytesOf(n.t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}}})})
+}
+
+func (d raw) tree(sequence uint64, bytes int) error {
+	t := &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Name: string(make([]byte, bytes))}}}
+	return d.actions.Send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Tree{Tree: t}}}})
+}
+
+func TestReader_ADriverThatReadsNothingEndsAlone(t *testing.T) {
+	each(t, func(t *testing.T, n *node) {
+		n.up(keyboard)
+		n.raw(readyElements(), elements)
+		long := &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: string(make([]byte, 1<<20-200))}}}
+		// Each fills the most that waits by a sixth.
+		for id := uint64(1); id <= 8; id++ {
+			n.say(&readerapi.Perform{Device: elements, Perform: perform(t, id, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: 1, Action: long}}})})
+		}
+		require.Equal(t, driverv1alpha1.Outcome_OUTCOME_FAILED, n.end().GetOutcome(), "there is no room for the last")
+		// What is small still fits, until it does not either.
+		start := time.Now()
+		for range 5000 {
+			n.watchElements()
+		}
+		down, _ := next[*readerapi.FromReader_Down](n)
+		assert.Equal(t, elements, down.Down.GetDevice())
+		assert.Less(t, time.Since(start), 4*time.Second, "before the driver is ended for what it did not read")
+		n.say(&readerapi.Perform{Device: keyboard, Perform: perform(t, 9, press())})
+		e := n.end()
+		for e.GetId() != 9 {
+			e = n.end()
+		}
+		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE, e.GetOutcome(), "the keyboard was not hit")
+	})
+}
+
+func TestReader_OneDevicesFloodDoesNotDelayAnothersStop(t *testing.T) {
+	each(t, func(t *testing.T, n *node) {
+		n.up(keyboard)
+		d := n.raw(readyElements(), elements)
+		n.watchElements()
+		go func() {
+			for sequence := uint64(1); d.tree(sequence, 1) == nil; sequence++ {
+			}
+		}()
+		next[*readerapi.FromReader_Event](n)
+		var longest time.Duration
+		// Through what the elements may say at once, and through what is read late.
+		for number, start := uint64(0), time.Now(); time.Since(start) < 1500*time.Millisecond; number++ {
+			at := time.Now()
+			n.say(&readerapi.Neutral{Device: keyboard, Number: number})
+			is, _ := next[*readerapi.FromReader_IsNeutral](n)
+			require.True(t, is.IsNeutral.GetConfirmed())
+			longest = max(longest, time.Since(at))
+		}
+		t.Logf("the longest stop took %v", longest)
+		assert.Less(t, longest, 200*time.Millisecond)
+	})
+}
+
+// The process keeps nothing for a mica-node that does not read: the guest waits.
+func TestReader_KeepsNothingForMicaNodeThatDoesNotRead(t *testing.T) {
+	each(t, func(t *testing.T, n *node) {
+		d := n.raw(readyElements(), elements)
+		n.watchElements()
+		full := make(chan int, 1)
+		go func() {
+			for sent := 1; ; sent++ {
+				wrote := make(chan error, 1)
+				go func() { wrote <- d.tree(uint64(sent), 900_000) }()
+				select {
+				case err := <-wrote:
+					if err != nil {
+						full <- -1
+						return
+					}
+				case <-time.After(2 * time.Second): // The pace alone takes a quarter of one.
+					full <- sent
+					return
+				}
+			}
+		}()
+		n.reads.Lock()
+		sent := <-full
+		n.reads.Unlock()
+		assert.Positive(t, sent, "the connection ended")
+		assert.LessOrEqual(t, sent, 8, "what the connections and one message on its way hold")
+	})
+}
+
+// A pool that is opened once the watch is off gets no picture of it.
+func TestReader_NoPictureIsLeftOfAWatchThatIsOff(t *testing.T) {
+	each(t, func(t *testing.T, n *node) {
+		fake := n.up(monitor)
+		over := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-over:
+					return
+				default:
+					fake.Change()
+				}
+			}
+		}()
+		defer close(over)
+		for id := range uint64(100) {
+			n.watchMonitor()
+			next[*readerapi.FromReader_Event](n)
+			n.say(&readerapi.Observe{Device: monitor, Watch: bytesOf(t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}})})
+			n.say(&readerapi.OpenPool{Pool: id + 1, Slots: 1, SlotBytes: slotBytes})
+			n.say(&readerapi.Neutral{Device: monitor, Number: id})
+			for told := false; !told; {
+				g, open := <-n.got
+				require.True(t, open)
+				require.Nil(t, g.m.GetPoolFrame())
+				for _, f := range g.files {
+					require.NoError(t, f.Close())
+				}
+				told = g.m.GetIsNeutral() != nil
+			}
+			n.say(&readerapi.ClosePool{Pool: id + 1})
+		}
 	})
 }
 

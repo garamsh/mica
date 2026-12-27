@@ -603,6 +603,7 @@ impl Containers {
                 terminal: spec.terminal,
                 container: String::new(),
                 hold_output: false,
+                process_group: false,
             },
             identity.as_ref(),
         )?;

@@ -5043,6 +5043,58 @@ async fn exec_output_in(agent: &mut Agent, request: ExecRequest) -> Result<Strin
 }
 
 #[tokio::test]
+async fn a_signal_in_a_container_reaches_the_whole_group_of_a_command_started_with_one() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent.run_container("app", IMAGE_A, "sleep 30").await?;
+    let note = agent.container_root("app").join("child");
+    let request = ExecRequest {
+        exec_id: "g1".into(),
+        argv: vec![
+            SH.into(),
+            "-c".into(),
+            "sleep 30 & echo $! >child; wait".into(),
+        ],
+        container: "app".into(),
+        process_group: true,
+        ..ExecRequest::default()
+    };
+    agent.client.exec(request).await?;
+    let child = within(async {
+        loop {
+            if let Ok(text) = fs::read_to_string(&note)
+                && let Ok(pid) = text.trim().parse::<u32>()
+            {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+
+    agent
+        .client
+        .signal(SignalRequest {
+            container: "app".into(),
+            exec_id: "g1".into(),
+            signal: 9,
+        })
+        .await?;
+
+    within(async {
+        // A zombie nobody reaped yet has ended.
+        while fs::read_to_string(format!("/proc/{child}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(") ")
+                .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_container_s_user_is_resolved_in_its_own_root() -> Result {
     let mut agent = Agent::start().await?;
     agent.boot_pod().await?;
