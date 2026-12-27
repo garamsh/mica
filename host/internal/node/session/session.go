@@ -44,7 +44,8 @@ type Session struct {
 	role   computerv1alpha1.Role
 	epoch  uint64
 	halted bool
-	// halts counts the halts this session asked, so that a Resume sent before one does not undo it.
+	// halts counts the halts of the session it asked, so that a Resume of the session sent before one
+	// does not undo it. A halt of the computer has its own count, in arrivals.
 	halts uint64
 	// haltsDone is closed once every halt of the computer the session has sent so far is done.
 	haltsDone <-chan struct{}
@@ -267,7 +268,9 @@ func (s *Session) Handle(req *computerv1alpha1.ControlRequest) bool {
 		return true
 	}
 	if halt := req.GetHalt(); halt != nil {
-		s.halts++
+		if halt.GetScope() == computerv1alpha1.Scope_SCOPE_SESSION {
+			s.halts++
+		}
 		s.waiting[id] = true
 		s.halt(id, halt)
 		return true

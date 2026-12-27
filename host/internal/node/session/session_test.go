@@ -319,6 +319,21 @@ func TestARoomIsKeptForAPersonWhoNamesTheRole(t *testing.T) {
 	})
 }
 
+// The place that is kept is each caller's own: one person does not replace another.
+func TestAPersonDoesNotReplaceAnothersKeptSession(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		p.set(func(context.Context, Principal, Ask) (Decision, bool) { return Allow, true })
+		for n := range allSessions {
+			open(t, c, Principal{Name: strconv.Itoa(n)})
+		}
+		first := openAs(t, c, aPerson, rolePerson)
+		openAs(t, c, Principal{Name: "another person"}, rolePerson)
+		synctest.Wait()
+		assert.False(t, first.s.ended)
+		first.must(halt(ofComputer, rolePerson))
+	})
+}
+
 // Every place of every caller is taken, and a person still comes in; one the policy does not make a
 // person gets no place.
 func TestTheRoomThatIsKeptIsBeyondEveryBound(t *testing.T) {
@@ -683,6 +698,26 @@ func TestAWaitingResumeDoesNotUndoALaterHalt(t *testing.T) {
 		s.send(halt(sessionScope, 0))
 		close(gate)
 		assert.Equal(t, reasonHalted, s.answer(waiting).GetRefusal().GetReason())
+	})
+}
+
+// Each scope counts its own halts (CC-26).
+func TestAResumeOfTheSessionIsNotUndoneByAHaltOfTheComputer(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := open(t, c, aPerson)
+		gate := make(chan struct{})
+		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) {
+			if a.Action == computerapi.ActionProcess {
+				<-gate
+			}
+			return Allow, true
+		})
+		s.send(acquire(rolePerson))
+		s.must(halt(ofSession, 0))
+		waiting := s.send(resume(ofSession, 0))
+		s.send(halt(ofComputer, rolePerson))
+		close(gate)
+		assert.NotNil(t, s.answer(waiting).GetResumed())
 	})
 }
 
