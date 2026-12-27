@@ -1,0 +1,253 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+)
+
+const (
+	// outputPiece is the most bytes of output one message carries.
+	outputPiece = 64 << 10
+	// mediaQueue is how many messages wait for the media connection. A read waits while it is full,
+	// and the command does not.
+	mediaQueue = 16
+)
+
+// Media is a session's media connection. Its binding opens it with the session's MediaToken, calls
+// Handle from one goroutine and Receive from another, and Close when the connection ends.
+type Media struct {
+	s      *Session
+	ctx    context.Context
+	cancel context.CancelFunc
+	out    chan *computerv1alpha1.MediaMessage
+	// reads is guarded by s.c.mu: the read of each process, which a later one replaces.
+	reads map[string]context.CancelFunc
+}
+
+// OpenMedia makes the session's media connection, in place of one it had (CC-6).
+func (s *Session) OpenMedia() (*Media, error) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	if s.ended {
+		return nil, ErrEnded
+	}
+	if s.media != nil {
+		s.media.cancel()
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	m := &Media{s: s, ctx: ctx, cancel: cancel, out: make(chan *computerv1alpha1.MediaMessage, mediaQueue), reads: map[string]context.CancelFunc{}}
+	s.media = m
+	m.out <- &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaOpened{MediaOpened: &computerv1alpha1.MediaOpened{}}}
+	return m, nil
+}
+
+// Close ends the connection. It ends no lease and no process.
+func (m *Media) Close() { m.cancel() }
+
+// Receive waits for the next message of the media connection.
+func (m *Media) Receive(ctx context.Context) (*computerv1alpha1.MediaMessage, error) {
+	if m.ctx.Err() != nil {
+		return nil, ErrEnded
+	}
+	select {
+	case msg := <-m.out:
+		return msg, nil
+	case <-m.ctx.Done():
+		return nil, ErrEnded
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (m *Media) send(msg *computerv1alpha1.MediaMessage) error {
+	select {
+	case m.out <- msg:
+		return nil
+	case <-m.ctx.Done():
+		return ErrEnded
+	}
+}
+
+func (m *Media) refuse(id uint64, r *computerv1alpha1.Refusal) {
+	// A connection that is over takes no answer.
+	_ = m.send(&computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaRefused{
+		MediaRefused: &computerv1alpha1.MediaRefused{Id: id, Refusal: r},
+	}})
+}
+
+// Handle takes one request. It waits while the client does not read.
+func (m *Media) Handle(req *computerv1alpha1.MediaRequest) {
+	m.s.c.mu.Lock()
+	var refused *computerv1alpha1.Refusal
+	switch r := req.GetRequest().(type) {
+	case *computerv1alpha1.MediaRequest_ReadProcess:
+		refused = m.read(r.ReadProcess)
+	case *computerv1alpha1.MediaRequest_ProcessInput:
+		if m.s.lapsed(nil) {
+			refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+			break
+		}
+		refused = m.input(r.ProcessInput)
+	default:
+		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "")
+	}
+	m.s.c.mu.Unlock()
+	if refused != nil {
+		m.refuse(req.GetId(), refused)
+	}
+}
+
+func (m *Media) read(r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal {
+	s := m.s
+	if s.lapsed(nil) {
+		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+	}
+	l, refused := s.processLease(r.GetLease())
+	if refused != nil {
+		return refused
+	}
+	p := s.procs[r.GetProcess()]
+	switch {
+	case p == nil:
+		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process")
+	case r.GetOffset() < s.c.earliest(p):
+		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_EXPIRED, "the output is no longer kept")
+		refused.EarliestOffset = s.c.earliest(p)
+		return refused
+	case r.GetOffset() > p.next:
+		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the output is not that long")
+	}
+	if cancel := m.reads[p.ref.ID]; cancel != nil {
+		cancel()
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.reads[p.ref.ID] = cancel
+	go m.output(ctx, l, p, r.GetOffset())
+	return nil
+}
+
+var errLeaseOver = errors.New("the lease of the read is over")
+
+// output sends the process's output from offset until its end, for as long as l lasts.
+func (m *Media) output(ctx context.Context, l *lease, p *process, from uint64) {
+	c := m.s.c
+	send := func(offset uint64, output computerv1alpha1.Output, data []byte) error {
+		for len(data) > 0 {
+			piece := data[:min(len(data), outputPiece)]
+			c.mu.Lock()
+			held := m.s.leases[l.id] == l
+			p.next = max(p.next, offset+uint64(len(piece)))
+			c.mu.Unlock()
+			if !held {
+				return errLeaseOver
+			}
+			msg := &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_Event{Event: &computerv1alpha1.MediaEvent{
+				Event: &computerv1alpha1.MediaEvent_ProcessOutput{ProcessOutput: &computerv1alpha1.ProcessOutput{
+					Process: p.ref.ID, Offset: offset, Output: output, Data: piece,
+				}},
+			}}}
+			select {
+			case m.out <- msg:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			offset += uint64(len(piece))
+			data = data[len(piece):]
+			from = offset
+		}
+		return nil
+	}
+	for ctx.Err() == nil {
+		_, err := c.processes.Output(ctx, p.ref, from, send)
+		if lost, ok := errors.AsType[*NotKeptError](err); ok {
+			// The client was slow: the offset of the next piece shows the gap (CC-37).
+			from = lost.Earliest
+			continue
+		}
+		if err == nil || errors.Is(err, errLeaseOver) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(retry):
+		}
+	}
+}
+
+// input takes a piece of a process's input (CC-38).
+func (m *Media) input(r *computerv1alpha1.ProcessInput) *computerv1alpha1.Refusal {
+	const invalid = computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID
+	s := m.s
+	l, refused := s.processLease(r.GetLease())
+	if refused != nil {
+		return refused
+	}
+	p := s.procs[r.GetProcess()]
+	if p == nil || p.end != nil {
+		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process, or it ended")
+	}
+	if s.stops(l, r.GetEpoch()) {
+		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+	}
+	end := r.GetOffset() + uint64(len(r.GetData()))
+	switch {
+	case !p.start.GetTakesInput():
+		return refusal(invalid, "the process takes no input")
+	case r.GetOffset() > p.sent:
+		return refusal(invalid, "the piece leaves a gap")
+	case p.closed && end > p.sent:
+		return refusal(invalid, "the input ended")
+	case end > p.taken+inputWindow:
+		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the piece goes beyond the window")
+	}
+	if end > p.sent {
+		p.pending = append(p.pending, r.GetData()[p.sent-r.GetOffset():]...)
+		p.sent = end
+	}
+	p.closed, p.writer = p.closed || r.GetEnd(), s
+	if !p.writing {
+		p.writing = true
+		go s.c.write(p)
+	}
+	return nil
+}
+
+// write gives the command what waits of its input, and tells its writer how far it was taken.
+func (c *Computer) write(p *process) {
+	ended := false
+	for {
+		c.mu.Lock()
+		data, offset, closing := p.pending, p.taken, p.closed
+		if p.end != nil || (len(data) == 0 && (!closing || ended)) {
+			p.writing = false
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
+		taken, err := c.processes.WriteInput(c.ctx, p.ref, offset, data, closing)
+		if err != nil {
+			select {
+			case <-c.ctx.Done():
+				return
+			case <-time.After(retry):
+			}
+			continue
+		}
+		ended = closing && taken == offset+uint64(len(data))
+		c.mu.Lock()
+		p.pending = p.pending[min(taken-p.taken, uint64(len(p.pending))):]
+		p.taken, p.sent = taken, max(p.sent, taken)
+		m := p.writer.media
+		c.mu.Unlock()
+		if m == nil {
+			continue
+		}
+		// A connection that is over is told at its next ProcessStatus.
+		_ = m.send(&computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_ProcessInputTaken{
+			ProcessInputTaken: &computerv1alpha1.ProcessInputTaken{Process: p.ref.ID, Offset: taken},
+		}})
+	}
+}

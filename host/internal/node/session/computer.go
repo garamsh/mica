@@ -101,7 +101,13 @@ var (
 // Computer is the sessions of one computer and what they share.
 type Computer struct {
 	authority Authority
-	made      time.Time
+	processes Processes
+	// id tells this run's process ids from an earlier one's.
+	id string
+	// ctx ends with the computer, and bounds what is asked of processes for no one session.
+	ctx    context.Context
+	cancel context.CancelFunc
+	made   time.Time
 
 	// mu guards what follows and the sessions. No call that can wait is made while it is held, so no
 	// caller's work delays another's halt.
@@ -110,14 +116,19 @@ type Computer struct {
 	sessions map[*Session]struct{}
 	haltedBy computerv1alpha1.Role
 	last     uint64
+	procs    map[string]*process
 }
 
 // NewComputer makes the sessions' side of a computer. The caller closes it.
-func NewComputer(authority Authority) *Computer {
-	return &Computer{authority: authority, made: time.Now(), sessions: map[*Session]struct{}{}}
+func NewComputer(authority Authority, processes Processes) *Computer {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Computer{
+		authority: authority, processes: processes, id: rand.Text()[:8], ctx: ctx, cancel: cancel,
+		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{},
+	}
 }
 
-// Close ends every session.
+// Close ends every session, and with it what its leases held.
 func (c *Computer) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -125,6 +136,7 @@ func (c *Computer) Close() {
 	for _, s := range slices.Collect(maps.Keys(c.sessions)) {
 		c.end(s)
 	}
+	c.cancel()
 }
 
 // Open opens a session for p, which ctx bounds the asking for.
@@ -179,7 +191,7 @@ func (c *Computer) admit(p Principal, asPerson bool) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
 		c: c, id: rand.Text(), mediaToken: rand.Text(), asPerson: asPerson, principal: p, nonce: rand.Text(),
-		epoch: 1, until: time.Now().Add(sessionTTL), leases: map[string]*lease{}, sequences: map[string]uint64{},
+		epoch: 1, until: time.Now().Add(sessionTTL), leases: map[string]*lease{}, procs: map[string]*process{}, sequences: map[string]uint64{},
 		requests: make(chan queued, waitingRequests), ready: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}
 	s.timer = time.AfterFunc(sessionTTL, s.expire)
@@ -197,6 +209,6 @@ func (c *Computer) state() *computerv1alpha1.State {
 
 func (c *Computer) tellState() {
 	for s := range c.sessions {
-		s.event(&computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_State{State: c.state()}}, "state")
+		s.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_State{State: c.state()}}, "state")
 	}
 }

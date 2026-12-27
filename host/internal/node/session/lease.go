@@ -119,7 +119,7 @@ func (s *Session) expireLease(l *lease) {
 
 func (s *Session) loseLease(l *lease, reason computerv1alpha1.LeaseLostReason) {
 	s.endLease(l)
-	s.event(&computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_LeaseLost{
+	s.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_LeaseLost{
 		LeaseLost: &computerv1alpha1.LeaseLost{Lease: l.id, Reason: reason},
 	}}, "")
 }
@@ -128,6 +128,11 @@ func (s *Session) loseLease(l *lease, reason computerv1alpha1.LeaseLostReason) {
 func (s *Session) endLease(l *lease) {
 	l.timer.Stop()
 	delete(s.leases, l.id)
+	for _, p := range s.c.procs {
+		if p.lease == l && p.start.GetEndOfLife() == computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE {
+			s.c.stopProcess(p)
+		}
+	}
 }
 
 func (s *Session) release(id uint64, name string) {

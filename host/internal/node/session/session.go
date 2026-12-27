@@ -40,8 +40,11 @@ type Session struct {
 	epoch  uint64
 	halted bool
 	// halts counts the halts this session asked, so that a Resume sent before one does not undo it.
-	halts     uint64
-	leases    map[string]*lease
+	halts  uint64
+	leases map[string]*lease
+	// procs are the processes the session started or attached to.
+	procs     map[string]*process
+	media     *Media
 	outbox    []outgoing
 	unread    int
 	sequences map[string]uint64
@@ -86,6 +89,9 @@ func (c *Computer) end(s *Session) {
 	s.timer.Stop()
 	for _, l := range s.leases {
 		s.endLease(l)
+	}
+	for _, p := range s.procs {
+		delete(p.reached, s)
 	}
 	s.outbox = nil
 	delete(c.sessions, s)
@@ -162,14 +168,19 @@ func (s *Session) welcome() *computerv1alpha1.Welcome {
 	}
 }
 
-// event sends an event the host itself tells.
-func (s *Session) event(e *computerv1alpha1.ControlEvent, latest string) {
-	const stream = "computer"
+// ofComputer is the stream and the source of what is about no lease.
+const ofComputer = "computer"
+
+// event sends an event on stream; guest says the guest's word is all there is for it (CC-14).
+func (s *Session) event(stream string, guest bool, e *computerv1alpha1.ControlEvent, latest string) {
 	s.sequences[stream]++
 	now := s.c.nowNS()
 	e.Header = &computerv1alpha1.EventHeader{
 		Stream: stream, Sequence: s.sequences[stream], HappenedNs: now, HappenedClock: computerv1alpha1.Clock_CLOCK_COMPUTER,
-		ArrivedNs: now, Generation: s.c.state().GetGeneration(), Source: "computer", Trust: computerv1alpha1.Trust_TRUST_HOST,
+		ArrivedNs: now, Generation: s.c.state().GetGeneration(), Source: ofComputer, Trust: computerv1alpha1.Trust_TRUST_HOST,
+	}
+	if guest {
+		e.Header.HappenedClock, e.Header.Trust = computerv1alpha1.Clock_CLOCK_GUEST, computerv1alpha1.Trust_TRUST_GUEST
 	}
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Event{Event: e}}, latest)
 }
@@ -200,6 +211,7 @@ func needsCredential(req *computerv1alpha1.ControlRequest) bool {
 	return true
 }
 
+// lapsed answers whether req may no longer be asked; nil is a request of the media connection.
 func (s *Session) lapsed(req *computerv1alpha1.ControlRequest) bool {
 	return needsCredential(req) && !s.principal.Expires.IsZero() && !time.Now().Before(s.principal.Expires)
 }
@@ -264,6 +276,14 @@ func (s *Session) do(q queued) {
 		s.release(id, r.ReleaseLease.GetLease())
 	case *computerv1alpha1.ControlRequest_Resume:
 		s.resume(id, r.Resume, q.halts)
+	case *computerv1alpha1.ControlRequest_StartProcess:
+		s.startProcess(id, r.StartProcess)
+	case *computerv1alpha1.ControlRequest_AttachProcess:
+		s.attachProcess(id, r.AttachProcess)
+	case *computerv1alpha1.ControlRequest_SignalProcess:
+		s.signalProcess(id, r.SignalProcess)
+	case *computerv1alpha1.ControlRequest_ListProcesses:
+		s.listProcesses(id, r.ListProcesses)
 	default:
 		s.c.mu.Lock()
 		defer s.c.mu.Unlock()

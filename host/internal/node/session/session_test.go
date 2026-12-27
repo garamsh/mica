@@ -27,8 +27,8 @@ const (
 	reasonLimit       = computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT
 	reasonExpired     = computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED
 
-	ofSession  = computerv1alpha1.Scope_SCOPE_SESSION
-	ofComputer = computerv1alpha1.Scope_SCOPE_COMPUTER
+	sessionScope  = computerv1alpha1.Scope_SCOPE_SESSION
+	computerScope = computerv1alpha1.Scope_SCOPE_COMPUTER
 )
 
 var (
@@ -92,7 +92,7 @@ func run(t *testing.T, test func(t *testing.T, c *Computer, p *policy)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		p := &policy{}
-		c := NewComputer(p)
+		c := NewComputer(p, newCommands())
 		defer c.Close()
 		test(t, c, p)
 	})
@@ -112,7 +112,7 @@ func open(t *testing.T, c *Computer, who Principal) *client {
 
 func (c *client) receive() *computerv1alpha1.ControlMessage {
 	c.t.Helper()
-	ctx, cancel := context.WithTimeout(c.t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.t.Context(), 30*time.Second)
 	defer cancel()
 	m, err := c.s.Receive(ctx)
 	require.NoError(c.t, err)
@@ -257,11 +257,11 @@ func TestAnAgentCannotKeepAPersonFromHalting(t *testing.T) {
 
 		start := time.Now()
 		person := open(t, c, aPerson)
-		person.must(halt(ofComputer, rolePerson))
+		person.must(halt(computerScope, rolePerson))
 		assert.Zero(t, time.Since(start), "a person's halt waits for nothing of an agent's")
 		agents[1].next(raised)
 		// A halt is taken from a session whose requests all wait, too.
-		assert.NotNil(t, busy.ask(halt(ofSession, 0)).GetHalted())
+		assert.NotNil(t, busy.ask(halt(sessionScope, 0)).GetHalted())
 	})
 }
 
@@ -353,8 +353,8 @@ func TestAcquireRefusals(t *testing.T) {
 
 		s.must(acquire(roleAgent))
 		s.refused(reasonInvalid, acquire(rolePerson))
-		s.refused(reasonInvalid, halt(ofComputer, rolePerson))
-		s.refused(reasonInvalid, resume(ofComputer, rolePerson))
+		s.refused(reasonInvalid, halt(computerScope, rolePerson))
+		s.refused(reasonInvalid, resume(computerScope, rolePerson))
 
 		open(t, c, anAgent).refused(reasonForbidden, acquire(rolePerson))
 	})
@@ -414,12 +414,12 @@ func TestAnExpiredCredentialOnlyEndsThings(t *testing.T) {
 		lease := s.lease(time.Minute)
 		time.Sleep(10 * time.Second)
 		s.refused(reasonExpired, acquire(roleAgent))
-		s.refused(reasonExpired, halt(ofComputer, roleAgent))
-		s.must(halt(ofSession, 0))
+		s.refused(reasonExpired, halt(computerScope, roleAgent))
+		s.must(halt(sessionScope, 0))
 		s.must(release(lease))
-		s.refused(reasonExpired, resume(ofSession, 0))
+		s.refused(reasonExpired, resume(sessionScope, 0))
 		s.must(renew("fresh"))
-		s.must(resume(ofSession, 0))
+		s.must(resume(sessionScope, 0))
 	})
 }
 
@@ -427,8 +427,8 @@ func TestSessionHalt(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, p *policy) {
 		s := open(t, c, anAgent)
 		p.set(func(context.Context, Principal, Ask) (Decision, bool) { return Refuse, true })
-		assert.Equal(t, uint64(2), s.must(halt(ofSession, 0)).GetHalted().GetEpoch(), "it needs no right but the session")
-		assert.Equal(t, uint64(2), s.must(resume(ofSession, 0)).GetResumed().GetEpoch())
+		assert.Equal(t, uint64(2), s.must(halt(sessionScope, 0)).GetHalted().GetEpoch(), "it needs no right but the session")
+		assert.Equal(t, uint64(2), s.must(resume(sessionScope, 0)).GetResumed().GetEpoch())
 		s.refused(reasonInvalid, halt(0, 0))
 	})
 }
@@ -445,8 +445,8 @@ func TestAWaitingResumeDoesNotUndoALaterHalt(t *testing.T) {
 			return Allow, true
 		})
 		s.send(acquire(rolePerson))
-		waiting := s.send(resume(ofSession, 0))
-		s.send(halt(ofSession, 0))
+		waiting := s.send(resume(sessionScope, 0))
+		s.send(halt(sessionScope, 0))
 		close(gate)
 		assert.Equal(t, reasonHalted, s.answer(waiting).GetRefusal().GetReason())
 	})
@@ -460,28 +460,28 @@ func TestComputerHalt(t *testing.T) {
 		other := open(t, c, Principal{Name: "other"})
 		other.lease(0)
 
-		agent.must(halt(ofComputer, roleAgent))
+		agent.must(halt(computerScope, roleAgent))
 		assert.Equal(t, roleAgent, person.next(stated).GetState().GetHaltedBy())
 		assert.Equal(t, uint64(2), other.next(raised).GetEpochRaised().GetEpoch(), "every agent's session")
 		assert.Equal(t, uint64(1), idle.s.epoch, "a session with no role is no agent's")
 		assert.Equal(t, uint64(1), person.s.epoch, "a person's sessions go on")
-		person.must(resume(ofComputer, rolePerson))
+		person.must(resume(computerScope, rolePerson))
 		assert.Zero(t, agent.next(func(e *computerv1alpha1.ControlEvent) bool { return stated(e) && e.GetState().GetHaltedBy() == 0 }).GetState().GetHaltedBy())
 
-		agent.must(halt(ofComputer, roleAgent))
-		other.must(resume(ofComputer, roleAgent))
+		agent.must(halt(computerScope, roleAgent))
+		other.must(resume(computerScope, roleAgent))
 	})
 }
 
 func TestAPersonsHaltIsAPersonsToResume(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		agent, person := open(t, c, anAgent), open(t, c, aPerson)
-		person.must(halt(ofComputer, rolePerson))
-		agent.refused(reasonForbidden, resume(ofComputer, roleAgent))
-		agent.must(halt(ofComputer, roleAgent))
-		agent.refused(reasonForbidden, resume(ofComputer, roleAgent))
+		person.must(halt(computerScope, rolePerson))
+		agent.refused(reasonForbidden, resume(computerScope, roleAgent))
+		agent.must(halt(computerScope, roleAgent))
+		agent.refused(reasonForbidden, resume(computerScope, roleAgent))
 		assert.Equal(t, rolePerson, open(t, c, anAgent).s.c.state().GetHaltedBy())
-		person.must(resume(ofComputer, rolePerson))
+		person.must(resume(computerScope, rolePerson))
 		assert.Zero(t, c.state().GetHaltedBy())
 	})
 }

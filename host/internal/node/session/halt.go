@@ -29,9 +29,15 @@ func (s *Session) halt(id uint64, r *computerv1alpha1.Halt) {
 			}
 			other.stop()
 			if other != s {
-				other.event(&computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_EpochRaised{
+				other.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_EpochRaised{
 					EpochRaised: &computerv1alpha1.EpochRaised{Epoch: other.epoch},
 				}}, "epoch")
+			}
+		}
+		// Also what an agent started in a session that is over (CC-27).
+		for _, p := range s.c.procs {
+			if p.role == roleAgent {
+				s.c.stopProcess(p)
 			}
 		}
 		s.c.tellState()
@@ -67,7 +73,12 @@ func (s *Session) mayFor(id uint64, role computerv1alpha1.Role, action computera
 }
 
 // stop ends what the session has under way, and raises its epoch so that nothing sent before is done.
-func (s *Session) stop() { s.epoch++ }
+func (s *Session) stop() {
+	s.epoch++
+	for _, p := range s.procs {
+		s.c.stopProcess(p)
+	}
+}
 
 func (s *Session) resume(id uint64, r *computerv1alpha1.Resume, halts uint64) {
 	switch r.GetScope() {
