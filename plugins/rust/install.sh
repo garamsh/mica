@@ -61,8 +61,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 url=https://static.rust-lang.org/rustup/dist/$target/rustup-init
-curl -fsSL "$url" -o "$work/rustup-init"
-curl -fsSL "$url.sha256" -o "$work/rustup-init.sha256"
+curl -fsSL --retry 7 "$url" -o "$work/rustup-init"
+curl -fsSL --retry 7 "$url.sha256" -o "$work/rustup-init.sha256"
 sum=$(awk '{print $1}' "$work/rustup-init.sha256")
 [[ $sum =~ ^[0-9a-f]{64}$ ]] || fail "static.rust-lang.org's SHA-256 of rustup-init is not a digest"
 echo "$sum  $work/rustup-init" | sha256sum -c --quiet - || fail "rustup-init does not match its SHA-256"

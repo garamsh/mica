@@ -2,7 +2,7 @@
 
 What the host of a computer may ask of the program that drives one device in the guest, and how a workspace plugin declares that device: version `v1alpha1` ([ADR 0233](./adr/0233-the-driver-contracts-v1alpha1-is-one-program-for-each-device-on-a-vsock-port-with-a-stop-connection-of-its-own-declared-under-drivers-in-the-plugins-config.md), after [ADR 0214](./adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)). The encoding is `lib/computerapi/proto/mica/driver/`, and a device's own messages are those of the [Computer contract](./computer.md). A `[DC-<n>]` tag names a requirement, and each scenario of the conformance suite, `lib/computerapi/driver/v1alpha1/drivertest/`, names those it covers. The VMM Driver port is another thing: [driver.md](./driver.md).
 
-**The contract is defined; no driver and no host side of it exist yet.** A fake driver of any of the devices, `lib/computerapi/driver/v1alpha1/driverfake/`, stands in for one in a host's tests. [#1372](https://github.com/garamsh/mica/issues/1372) builds the host side; until it does, a node reads no declaration and runs a driver's service as any other of the plugin. [#1374](https://github.com/garamsh/mica/issues/1374) and [#1375](https://github.com/garamsh/mica/issues/1375) build the drivers.
+**The contract is defined, and nothing runs a driver yet.** `drivers/` has those of an X screen: the monitor, the pointer and the keyboard. The host's end of a driver is `host/internal/devices/driver/`. A fake driver of any of the devices, `lib/computerapi/driver/v1alpha1/driverfake/`, stands in for one in a host's tests. [#1372](https://github.com/garamsh/mica/issues/1372) builds the rest of the host side; until it does, a node reads no declaration and runs a driver's service as any other of the plugin. [#1374](https://github.com/garamsh/mica/issues/1374) and [#1375](https://github.com/garamsh/mica/issues/1375) build the drivers and their plugins.
 
 ## The declaration
 
@@ -32,27 +32,27 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - **[DC-4] One pair at a time.** The host draws a random number for its two connections and gives it in both. The first connection with a new number ends both connections of the pair before it, whose end the driver may not have seen, as after a wake, and makes the device neutral. What still comes from an old pair, its end too, does nothing to the new one: the driver keeps the numbers of the last 8 pairs that ended, and closes a connection that comes with one of them.
 - **[DC-5] The end of either connection ends the pair**: the driver closes the other one, and the device goes neutral. So no action is done without a stop connection. A connection whose partner does not come within 5 seconds is closed.
 - **Neutral** is keys and buttons up and sound to the computer stopped, with every action that has not ended ended as cancelled. It ends no watch.
-- **[DC-16] Unknown fields.** A `Perform` with a field the driver does not know, at any depth, ends as failed and does nothing. In every other message an unknown field is ignored, by both sides.
+- **[DC-16] Unknown fields.** A `Perform` with a field the driver does not know, at any depth, ends as failed and does nothing. In every other message an unknown field is ignored, by both sides. An action whose `Outcome` the host does not know ends as uncertain, and the connection goes on.
 
 ## Stop
 
 - **[DC-6] Stop has a connection of its own.** A `StopRequest` makes the device neutral, ends every action as cancelled that has not ended, and sets a new epoch. `StopAnswer` comes once that is so. Actions that wait on the other connection do not delay it. The host sends a `Perform` of the new epoch only after the `StopAnswer`, since the two connections have no order between them. A driver that has not answered within 1 second is treated as one that ended, so its actions end as uncertain.
 - The epoch here is the device's, between its host and its driver. A session's epoch is another number, and the host keeps the two apart.
 - **[DC-7]** A `Perform` whose epoch is not the device's ends as `OLD_EPOCH` and does nothing.
-- **[DC-8] A silent host makes the device neutral.** A driver that takes actions declares `max_silence`, at most 5 seconds. When it holds or does anything and no message came for that long, it goes neutral by itself, says `WentNeutral` after the ends of the actions that cancelled, and ends every `Perform` as `OLD_EPOCH` until a stop gives it a new epoch. The host sends `KeepAlive` at least three times in that span while a client holds the device.
+- **[DC-8] A silent host makes the device neutral.** A driver that takes actions declares `max_silence`, from 500 milliseconds to 5 seconds, and the host ends the connection to one that declares another. When it holds or does anything and no message came for that long, it goes neutral by itself, says `WentNeutral` with its epoch after the ends of the actions that cancelled, and ends every `Perform` as `OLD_EPOCH` until a stop gives it a new epoch. The host ignores a `WentNeutral` of an epoch before that of its latest stop, which it may read after the `StopAnswer`. The host sends `KeepAlive` at least three times in that span while a client holds the device.
 
 ## Actions and observations
 
 - **[DC-9] Every `Perform` has one end**, and actions are done in the order they came. An action that cannot begin within `valid_for` ends as expired.
 - **[DC-10]** An end says what was really applied. After an action that changed it, a pointer or keyboard sends its state.
 - **[DC-11] Nothing is observed until `Watch` asks**, and nothing after `Off`.
-- **[DC-12]** An event names the actions done since the one before it, so the frame that shows a click can be told.
+- **[DC-12]** An event names the actions done since the one before it, so the frame that shows a click can be told. It names the latest 4096 when there were more. Those it leaves out were done before the ones it names, and their ends came before this event, so the host takes an event that names 4096 as showing every action that ended before them too.
 - **[DC-17] A tree fits its message.** It is cut after as many nodes as `max_nodes` allows and as fit in 1,000,000 bytes, and `cut` says so. The nodes of a tree can be named for 120 seconds after it was sent. A client may name them for 60 (CC-18), so an action that was taken in time and waited still finds them.
 - A position is in pixels of the monitor; the host has converted it.
 
 ## Pixels
 
-- **[DC-13]** A monitor writes the whole picture into a free slot of the shared memory, then sends the `Frame` that names it. It does not write that slot again until `ReleaseSlot`. With no slot free it waits, then sends the newest picture and counts the ones it left out.
+- **[DC-13]** A monitor writes the whole picture into a free slot of the shared memory, then sends the `Frame` that names it. It does not write that slot again until `ReleaseSlot`. With no slot free it waits, then sends the newest picture and counts the ones it left out. A picture is at most 16384 pixels wide and 16384 high.
 - **[DC-14]** The parts of one redraw are gathered into one frame, and a frame lists what changed.
 - **[DC-15]** `SendWhole` is answered by a frame or tree marked whole, changed or not, that names it in `answers`. One answer may stand for several: it names the latest.
 - After a wake the host gives new, empty memory with a new `pool` in a new `Open`.
@@ -80,7 +80,7 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 The guest may be hostile, since the user of a computer may be root in it. These bind the host side of #1372, and a suite for a driver cannot show them:
 
 - It checks that a frame's slot exists, its stride holds its width, and its rows fit the slot, copies it, and only then hands out a reference. A frame that fails ends the connection.
-- It bounds what it reads and what waits to be sent, and a driver that breaks the contract, or reads nothing for 5 seconds, is treated as one that ended.
+- It bounds what it reads and what waits to be sent, and a driver that breaks the contract, or has not read within 5 seconds what was sent to it, is treated as one that ended.
 - It reads the shared memory by `pread` and maps none of it, since a map ends the process where the file was cut short. The guest may write a slot while it is copied, so a picture may be torn and is never more than its bytes.
 - It decodes nothing from a guest outside a confined process.
 - It keeps the action's expiry, the holder of a device and the person's precedence itself.

@@ -495,7 +495,9 @@ impl Driver {
         if self.busy() && now >= self.heard + MAX_SILENCE {
             self.neutral()?;
             self.deaf = true;
-            self.say(driver_message::Message::WentNeutral(WentNeutral {}))?;
+            self.say(driver_message::Message::WentNeutral(WentNeutral {
+                epoch: self.epoch,
+            }))?;
         }
         Ok(())
     }

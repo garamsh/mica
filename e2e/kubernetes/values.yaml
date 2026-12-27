@@ -5,5 +5,14 @@ node:
     kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
     pkiDir: /var/lib/rancher/k3s/agent
   containerdRunDir: /run/k3s/containerd
+  # Each handler's micad trusts the certificate of the tests' registry, which node.sh puts in the
+  # state directory (registry.sh).
+  handlers:
+    mica-light:
+      config:
+        registry: {ca_file: /var/lib/mica/registry-ca.crt}
+    mica-computer:
+      config:
+        registry: {ca_file: /var/lib/mica/registry-ca.crt}
 gateway:
   enabled: false

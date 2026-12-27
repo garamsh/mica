@@ -32,7 +32,9 @@ const (
 	maxWidth     = 640
 	maxHeight    = 400
 	minSide      = 64
-	tickEvery    = 5 * time.Millisecond
+	// maxAfter is the most actions an event names.
+	maxAfter  = 4096
+	tickEvery = 5 * time.Millisecond
 	// preambleWait bounds how long a connection may take to say what it is for.
 	preambleWait = 5 * time.Second
 	// partnerWait bounds how long the first connection of a pair waits for the second.
@@ -54,7 +56,7 @@ var Kinds = []string{
 type Options struct {
 	// Kind is the device and its version, one of Kinds.
 	Kind string
-	// MaxSilence is what the driver declares; one second when it is 0.
+	// MaxSilence is what the driver declares, from 500 milliseconds to 5 seconds; one second when it is 0.
 	MaxSilence time.Duration
 }
 
@@ -204,7 +206,10 @@ func (d *Driver) tick(now time.Time) {
 		return
 	}
 	if d.takesActions() && !d.deaf && d.busy() && now.Sub(d.heard) > d.silence && !d.faults[faultIgnoresSilence] {
-		went := &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_WentNeutral{WentNeutral: &driverv1alpha1.WentNeutral{}}}
+		went := &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_WentNeutral{WentNeutral: &driverv1alpha1.WentNeutral{Epoch: d.epoch}}}
+		if d.faults[faultNamesNoEpoch] {
+			went.GetWentNeutral().Epoch = 0
+		}
 		if d.faults[faultSaysNeutralFirst] {
 			d.send(went)
 		}
@@ -259,6 +264,9 @@ func (d *Driver) event(e *driverv1alpha1.DriverEvent) {
 	e.Sequence, e.HappenedNs = d.sequence, uint64(time.Since(d.made))
 	if !d.faults[faultNamesNoAction] {
 		e.After = d.after
+		if !d.faults[faultNamesTooMany] {
+			e.After = d.after[max(0, len(d.after)-maxAfter):]
+		}
 	}
 	d.after = nil
 	d.send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: e}})
@@ -298,12 +306,18 @@ func (d *Driver) description() *driverv1alpha1.Ready {
 	r := &driverv1alpha1.Ready{}
 	if d.takesActions() {
 		r.MaxSilence = durationpb.New(d.silence)
+		if d.faults[faultDeclaresAShortSilence] {
+			r.MaxSilence = durationpb.New(time.Millisecond)
+		}
 	}
 	switch d.kind {
 	case computerapi.CapabilityMonitor:
 		r.Description = &driverv1alpha1.Ready_Monitor{Monitor: &monitorv1alpha1.Description{
 			Size: d.screen.size(), MaxSize: &monitorv1alpha1.Size{Width: maxWidth, Height: maxHeight}, Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888},
 		}}
+		if d.faults[faultDeclaresALongSide] {
+			r.GetMonitor().MaxSize.Width = 1 << 15
+		}
 	case computerapi.CapabilityPointer:
 		r.Description = &driverv1alpha1.Ready_Pointer{Pointer: &pointerv1alpha1.Description{Buttons: slices.Clone(buttons)}}
 	case computerapi.CapabilityKeyboard:

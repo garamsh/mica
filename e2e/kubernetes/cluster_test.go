@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	// Two images whose files a busybox lists alike. A MICA image is named by its digest.
-	busybox = "public.ecr.aws/docker/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
-	alpine  = "public.ecr.aws/docker/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+	// Two images whose files a busybox lists alike. A MICA image is named by its digest. registry.sh
+	// serves them from the machine itself, copied from Docker Hub's library.
+	busybox = "registry.test:5443/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+	alpine  = "registry.test:5443/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 
 	suspendAnnotation  = "sandbox.garam.sh/suspend-snapshot"
 	releasedAnnotation = "sandbox.garam.sh/suspend-released"
