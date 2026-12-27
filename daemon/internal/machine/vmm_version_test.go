@@ -13,12 +13,13 @@ import (
 	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
-// upgradeVMM replaces the daemon by one whose Driver is of version, over the
-// same records and snapshots, as an upgrade of the node does.
-func (e *env) upgradeVMM(t *testing.T, version string) {
+// upgradeVMM replaces the daemon by one whose Driver is of version and holds
+// the VMMs of restores, over the same records and snapshots, as an upgrade of
+// the node does.
+func (e *env) upgradeVMM(t *testing.T, version string, restores ...string) {
 	t.Helper()
 	info := e.driver.Info()
-	info.Version = version
+	info.Version, info.Restores = version, restores
 	e.driver = memory.NewDriver(info)
 	e.svc = e.reopenedWith(t)
 }
@@ -78,6 +79,33 @@ func TestSnapshot_RecordsTheVMMTheMachineRunsIn(t *testing.T) {
 			require.NoError(t, e.svc.RestoreSnapshot(ctx, "new", "r-new2", "booted", narrowPolicy), "control: a VM of the new VMM is restored")
 		})
 	}
+}
+
+// An upgraded node that holds the VMM a snapshot was made by restores it in
+// that VMM, which the Machine then records and its next snapshot with it
+// (ADR 0234). One made by a version it does not hold is refused.
+func TestRestore_RunsTheVMMThatMadeTheSnapshotWhereTheNodeHoldsIt(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(snapshotCaps...)
+	e.snapshotted(t, "m", machine.StateRunning)
+
+	e.upgradeVMM(t, "3", "2")
+	err := e.svc.RestoreSnapshot(ctx, "refused", "r-refused", "snap", narrowPolicy)
+	requireKind(t, err, machine.ErrPreconditionFailed)
+	assert.ErrorContains(t, err, "was made by inmem 1")
+	assert.ErrorContains(t, err, "this node has inmem 3 or 2")
+
+	e.upgradeVMM(t, "2", "1")
+	require.NoError(t, e.svc.RestoreSnapshot(ctx, "r", "r-r", "snap", narrowPolicy))
+	assert.Equal(t, "1", e.requireState(t, "r", machine.StateRunning).VMMVersion)
+	require.NoError(t, e.svc.Snapshot(ctx, "r", "again", "r-again"))
+	taken, err := e.compatOf("again")
+	require.NoError(t, err)
+	assert.Equal(t, "1", taken.Version)
+
+	require.NoError(t, e.svc.Stop(ctx, "r", time.Second))
+	require.NoError(t, e.svc.Start(ctx, "r"))
+	assert.Equal(t, "2", e.requireState(t, "r", machine.StateRunning).VMMVersion, "a start runs the Driver's VMM")
 }
 
 // A record written before the version was kept is of the version every release

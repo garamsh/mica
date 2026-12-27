@@ -39,7 +39,7 @@ var snapshotResource = schema.GroupVersionResource{Group: workspaceapi.GroupVers
 // are not known, and Problem says why.
 type Shipped struct {
 	Release string
-	VMMs    map[string]string
+	VMMs    map[string][]string
 	Problem string
 }
 
@@ -177,7 +177,8 @@ func listAll(ctx context.Context, dyn dynamic.Interface, r schema.GroupVersionRe
 
 // vmmWarnings are the reasons a VM saved on node n is not restored once n is
 // upgraded to a release, or that this cannot be told, each naming the VMs. It
-// is empty where every handler's VMM stays at its version.
+// is empty where the release restores every version a handler's VMM saves or
+// restores.
 func vmmWarnings(n Node, to Shipped) []string {
 	if n.VMMs.Handlers == nil {
 		return []string{cannotTell(n, to, n.VMMs.Problem, n.Saved)}
@@ -195,12 +196,18 @@ func vmmWarnings(n Node, to Shipped) []string {
 		now := n.VMMs.Handlers[h]
 		next, ships := to.VMMs[now.Name]
 		switch {
-		case now == release.VMM{}:
+		case now.Name == "":
 			out = append(out, cannotTell(n, to, "its node agent has no answer of handler "+h+" that names its VMM", saved))
 		case !ships:
 			out = append(out, cannotTell(n, to, fmt.Sprintf("handler %s runs %s %s, which that release does not name", h, now.Name, now.Version), saved))
-		case next != now.Version:
-			out = append(out, fmt.Sprintf("node %s: handler %s runs %s %s and %s ships %s: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; %s", n.Name, h, now.Name, now.Version, to.Release, next, named(saved, n.SavedProblem)))
+		case !slices.Contains(next, now.Version):
+			out = append(out, fmt.Sprintf("node %s: handler %s runs %s %s and %s ships %s: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; %s", n.Name, h, now.Name, now.Version, to.Release, strings.Join(next, " and "), named(saved, n.SavedProblem)))
+		default:
+			// The node may hold VMs an earlier version saved, which the target
+			// has to restore too. Which of the VMs named it saved is not known.
+			if lost := slices.DeleteFunc(slices.Clone(now.Restores), func(v string) bool { return slices.Contains(next, v) }); len(lost) > 0 {
+				out = append(out, fmt.Sprintf("node %s: handler %s restores VMs %s %s saved and %s does not: one of them saved by that version is not restored after the upgrade; %s", n.Name, h, now.Name, strings.Join(lost, " or "), to.Release, named(saved, n.SavedProblem)))
+			}
 		}
 	}
 	return out

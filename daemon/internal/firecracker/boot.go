@@ -21,7 +21,7 @@ import (
 // Boot implements machine.Driver: it configures the started VMM from the boot
 // description it is given, and starts the guest.
 func (d *Driver) Boot(ctx context.Context, id machine.MachineID, spec machine.BootSpec) error {
-	c, err := d.started(ctx, id)
+	c, err := d.started(ctx, id, Version)
 	if err != nil {
 		return err
 	}
@@ -65,8 +65,8 @@ func (d *Driver) Boot(ctx context.Context, id machine.MachineID, spec machine.Bo
 }
 
 // started waits for the VMM's API socket to accept a connection and refuses a
-// VMM that is not the release this Driver is written against.
-func (d *Driver) started(ctx context.Context, id machine.MachineID) (*client, error) {
+// VMM that is not of version.
+func (d *Driver) started(ctx context.Context, id machine.MachineID, version string) (*client, error) {
 	sock, err := vmmconfig.RunPath(d.cfg.Dirs, id, vmmconfig.APISocket)
 	if err != nil {
 		return nil, err
@@ -81,8 +81,8 @@ func (d *Driver) started(ctx context.Context, id machine.MachineID) (*client, er
 	if err := c.do(ctx, "GET", "/version", nil, &v); err != nil {
 		return nil, err
 	}
-	if v.Version != Version {
-		return nil, fmt.Errorf("the VMM is Firecracker %s, not %s", v.Version, Version)
+	if v.Version != version {
+		return nil, fmt.Errorf("the VMM is Firecracker %s, not %s", v.Version, version)
 	}
 	return c, nil
 }

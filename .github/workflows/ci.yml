@@ -186,6 +186,7 @@ jobs:
               - tooling/bench/**
               - tooling/importcheck/**
               - tooling/packages/**
+              - lib/release/**
               - *lib-nodeapi
               - *lib-runtimeapi
               - *check-host
@@ -244,6 +245,7 @@ jobs:
               - *converter
               - e2e/**
               - '!e2e/kubernetes/**'
+              - mica/**
               - tooling/firecracker/**
               - tooling/cloud-hypervisor/**
               # The containerd path's test runs the built shim and mica-node under the handlers'
