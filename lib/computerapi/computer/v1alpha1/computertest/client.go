@@ -559,6 +559,18 @@ func (c *session) refusal(id uint64) *computerv1alpha1.Refusal {
 	return c.message("a refused media request", 0, func(m *computerv1alpha1.MediaMessage) bool { return m.GetMediaRefused().GetId() == id }).GetMediaRefused().GetRefusal()
 }
 
+// refusedSoFar answers the refusal of the media request id when it has come, or nil.
+func (c *session) refusedSoFar(id uint64) *computerv1alpha1.Refusal {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, m := range c.media.messages {
+		if m.GetMediaRefused().GetId() == id {
+			return m.GetMediaRefused().GetRefusal()
+		}
+	}
+	return nil
+}
+
 func typing(text string) *keyboardv1alpha1.Action {
 	return &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: text}}}
 }

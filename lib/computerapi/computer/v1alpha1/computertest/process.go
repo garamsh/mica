@@ -251,12 +251,19 @@ func checkInputWindow(s *suite) {
 	for id := uint64(61); ; id++ {
 		require.Less(s, sent, 8*got.GetInputWindow()+1<<20, "the computer takes input without an end")
 		c.input(id, lease, got.GetProcess(), sent, make([]byte, got.GetInputWindow()), false)
-		status := c.must(attaching(lease, got.GetProcess(), "")).GetProcess()
-		if status.GetInputOffset() == sent {
-			assert.Equal(s, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY.String(), c.refusal(id).GetReason().String())
+		// The piece and the question go over two connections, so the status may be of before the piece.
+		var refused *computerv1alpha1.Refusal
+		next := sent
+		c.eventually("the input to be taken or refused", func() bool {
+			refused = c.refusedSoFar(id)
+			next = c.must(attaching(lease, got.GetProcess(), "")).GetProcess().GetInputOffset()
+			return refused != nil || next > sent
+		})
+		if refused != nil {
+			assert.Equal(s, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY.String(), refused.GetReason().String())
 			return
 		}
-		sent = status.GetInputOffset()
+		sent = next
 	}
 }
 
