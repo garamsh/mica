@@ -1,6 +1,7 @@
 package ociregistry
 
 import (
+	"io"
 	"net/http"
 	"time"
 )
@@ -25,3 +26,6 @@ func (r *Registry) SetPatience(mirrorIdle, resumePause time.Duration) {
 func MirrorTransport(m Mirror, base http.RoundTripper) http.RoundTripper {
 	return &mirrorTransport{mirror: m, base: base, registryClient: New(Options{})}
 }
+
+// FromNode is what a layer read from the layer directory is read through.
+func FromNode(r io.ReadCloser) io.ReadCloser { return fromNode{r} }

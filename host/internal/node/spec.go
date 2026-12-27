@@ -170,6 +170,12 @@ func (s *ociSpec) imageRef() (repository, digest string, err error) {
 	if name == "" {
 		return "", "", fmt.Errorf("the spec has no %s annotation", annotationImageName)
 	}
+	return splitImage(name)
+}
+
+// splitImage answers the repository and digest of an image reference pinned by
+// digest.
+func splitImage(name string) (repository, digest string, err error) {
 	m := digestRef.FindStringSubmatch(name)
 	if m == nil {
 		return "", "", fmt.Errorf("image %q is not pinned by a sha256 digest", name)

@@ -188,7 +188,7 @@ func (r *Registry) sources(ctx context.Context, ref image.Reference) ([]source, 
 	if err != nil {
 		return nil, err
 	}
-	if !image.MirrorsAllowed(ctx) {
+	if !image.OtherSourcesAllowed(ctx) {
 		return []source{{repo: origin}}, nil
 	}
 	registry, path, _ := strings.Cut(ref.Repository, "/")

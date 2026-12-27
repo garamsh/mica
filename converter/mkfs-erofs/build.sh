@@ -90,9 +90,9 @@ export ZIG_GLOBAL_CACHE_DIR="$cache/zig-cache" ZIG_LOCAL_CACHE_DIR="$cache/zig-c
 # whose subshell would swallow its exit and let the build carry on with an empty path.
 #
 # A download that fails is reported with its URL, curl's own error on the line above, and the
-# build stops once every URL has failed. Each URL is tried with at most 4 retries after the first
-# attempt, curl waiting 1, 2, 4 and 8 seconds between them (its default doubling), so at most 5
-# attempts and 15 seconds of waiting per URL; --retry-all-errors includes an HTTP 5xx under
+# build stops once every URL has failed. Each URL is tried with at most 7 retries after the first
+# attempt, curl waiting 1 second and then twice as long each time (its default doubling), so at most
+# 8 attempts and 127 seconds of waiting per URL; --retry-all-errors includes an HTTP 5xx under
 # --fail.
 fetched=
 fetch() {
@@ -112,7 +112,7 @@ fetch() {
   for url in "$@"; do
     status=0
     curl --fail --silent --show-error --location --connect-timeout 30 \
-      --retry 4 --retry-all-errors --output "$file.part" "$url" || status=$?
+      --retry 7 --retry-all-errors --output "$file.part" "$url" || status=$?
     if [ "$status" -ne 0 ]; then
       rm -f "$file.part"
       echo "build.sh: downloading $url failed (curl exit status $status)" >&2
