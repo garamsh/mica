@@ -429,6 +429,8 @@ func TestReader_SaysHelloFirst(t *testing.T) {
 func TestReader_SaysWhyAnActionIsNotDone(t *testing.T) {
 	each(t, func(t *testing.T, n *node) {
 		n.up(microphone)
+		// Held, or the driver would cancel the Speak by itself.
+		n.say(&readerapi.Hold{Device: microphone, Held: true})
 		n.say(&readerapi.Perform{Device: microphone, Perform: perform(t, 1, speak())})
 		n.say(&readerapi.MicrophoneSound{Device: microphone, Id: 1, Sound: bytesOf(t, &microphonev1alpha1.Sound{Samples: make([]byte, 2<<20)})})
 		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_CANCELLED, n.end().GetOutcome(), "a Speak ends whose sound the driver cannot be given")

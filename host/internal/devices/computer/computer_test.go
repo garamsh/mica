@@ -225,6 +225,7 @@ func awake(t *testing.T, start func() (net.Conn, computer.Process, error), on ..
 	return x
 }
 
+// wait returns once each device is up and takes actions, which it does after the Listener was told.
 func (x *fixture) wait(on ...string) {
 	x.t.Helper()
 	left := map[string]bool{}
@@ -233,6 +234,9 @@ func (x *fixture) wait(on ...string) {
 	}
 	for len(left) > 0 {
 		delete(left, string(next[up](x.told)))
+	}
+	for _, d := range on {
+		settled(x.t, func() error { return x.Perform(devices.Action{Capability: d}) })
 	}
 }
 
@@ -705,6 +709,10 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 		}},
 		{"progress of no action", "does not run", func(a at) {
 			a.k.say(&readerapi.Progress{Device: keyboard, Progress: raw(t, &driverv1alpha1.ActionProgress{Id: 7})})
+		}},
+		{"a device that went down again", "is not attached", func(a at) {
+			a.k.say(&readerapi.Down{Device: monitor})
+			a.k.say(&readerapi.Down{Device: monitor})
 		}},
 		{"a device that is not on", "is not attached", func(a at) { a.k.say(&readerapi.Up{Device: speaker}) }},
 		{"a device that came up", "came up twice", func(a at) { a.k.say(&readerapi.Up{Device: keyboard, Ready: raw(t, ready(keyboard))}) }},
