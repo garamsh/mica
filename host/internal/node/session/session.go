@@ -11,6 +11,7 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
 // ErrEnded is Receive's answer once the session is over: its connections are to be closed.
@@ -261,6 +262,11 @@ func (s *Session) Handle(req *computerv1alpha1.ControlRequest) bool {
 				Reason: computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, Detail: "a request that waits has this id",
 			}},
 		}}}, "")
+		return true
+	}
+	// A client that says what this computer does not know is not taken to have meant less (CC-2).
+	if wire.UnknownField(req) {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 		return true
 	}
 	if s.lapsed(req) {

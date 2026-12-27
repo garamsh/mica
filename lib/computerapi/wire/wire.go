@@ -50,6 +50,15 @@ func NewConn(raw net.Conn, limit int) *Conn {
 	return &Conn{raw: raw, max: limit, early: bytes.NewReader(nil)}
 }
 
+// SetLimit changes the most bytes a message may hold, from the next one on. No Send or Receive may
+// be under way.
+func (c *Conn) SetLimit(limit int) {
+	c.max = limit
+	if c.ws != nil {
+		c.ws.SetReadLimit(int64(limit))
+	}
+}
+
 // Binding is the protocol a connection's messages go over.
 type Binding int
 

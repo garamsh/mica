@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +45,47 @@ func Accept(w http.ResponseWriter, r *http.Request, limit int, origins ...string
 	}
 	ws.SetReadLimit(int64(limit))
 	return &Conn{ws: ws, max: limit}, nil
+}
+
+// Upgradable answers whether r asks for an upgrade Accept takes, its origin aside, so that a server
+// does what an upgrade costs only for one.
+func Upgradable(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	if strings.EqualFold(r.Header.Get("Upgrade"), computerapi.SessionProtocol) {
+		local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+		return local != nil && local.Network() == "unix" && r.ProtoMajor == 1
+	}
+	keys := r.Header.Values("Sec-WebSocket-Key")
+	if !r.ProtoAtLeast(1, 1) || !hasToken(r.Header, "Connection", "upgrade") || !hasToken(r.Header, "Upgrade", "websocket") ||
+		r.Header.Get("Sec-WebSocket-Version") != "13" || len(keys) != 1 {
+		return false
+	}
+	if key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(keys[0])); err != nil || len(key) != 16 {
+		return false
+	}
+	// The first protocol offered that is this one in any case is what the answer names.
+	for _, offered := range tokens(r.Header, "Sec-WebSocket-Protocol") {
+		if strings.EqualFold(offered, computerapi.SessionProtocol) {
+			return offered == computerapi.SessionProtocol
+		}
+	}
+	return false
+}
+
+func tokens(h http.Header, name string) []string {
+	var all []string
+	for _, value := range h.Values(name) {
+		for _, t := range strings.Split(value, ",") {
+			all = append(all, strings.TrimSpace(t))
+		}
+	}
+	return all
+}
+
+func hasToken(h http.Header, name, token string) bool {
+	return slices.ContainsFunc(tokens(h, name), func(t string) bool { return strings.EqualFold(t, token) })
 }
 
 // OriginAllowed answers whether r may be upgraded: it names no origin, as no program but a browser
