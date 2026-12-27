@@ -3,9 +3,11 @@ package image_test
 import (
 	"context"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -292,4 +294,25 @@ func TestPull_RefusesALengthTheConverterCannotHaveWritten(t *testing.T) {
 			require.NoError(t, r.pull(ref))
 		})
 	}
+}
+
+// mirrored serves every layer as a mirror with other bytes does, unless the
+// context allows none.
+type mirrored struct{ *memory.Registry }
+
+func (m mirrored) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
+	if image.MirrorsAllowed(ctx) {
+		return io.NopCloser(iotest.ErrReader(image.ErrMirrored)), nil
+	}
+	return m.Registry.Layer(ctx, ref, layer)
+}
+
+func TestPull_ALayerAMirrorSpoiledIsFetchedAgainWithoutMirrors(t *testing.T) {
+	r := newRig(t)
+	ref := r.add("a")
+	r.svc = image.NewService(mirrored{r.registry}, r.conv, r.store, r.uids, r.driver, r.sup, r.settings)
+
+	require.NoError(t, r.pull(ref))
+
+	r.requireListed(t, ref)
 }

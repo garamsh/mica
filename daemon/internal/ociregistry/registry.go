@@ -13,7 +13,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -80,6 +82,9 @@ type Options struct {
 	// HTTPClient carries every request; nil is a client with the default
 	// transport. Registries are reached over HTTPS only.
 	HTTPClient *http.Client
+	// Mirrors maps a registry, named as a reference names it, to the servers
+	// asked for its manifests and blobs before it, in order.
+	Mirrors map[string][]Mirror
 }
 
 // Registry is an image.Registry over OCI distribution registries.
@@ -89,7 +94,12 @@ type Registry struct {
 	// client serves every call that brings no credential for its registry,
 	// with the node's own credentials and one token cache. A call that does
 	// is served by a client of its own (clientFor).
-	client *auth.Client
+	client  *auth.Client
+	mirrors map[string][]mirrorClient
+	// mirrorIdle is how long a mirror may send nothing before its request
+	// ends, and resumePause the wait before a broken stream's source is asked
+	// again, doubled at each try that added nothing.
+	mirrorIdle, resumePause time.Duration
 }
 
 // New returns a Registry.
@@ -98,8 +108,14 @@ func New(opts Options) *Registry {
 	if opts.RootCAs != nil {
 		httpClient = &http.Client{Transport: &rootsTransport{roots: opts.RootCAs}}
 	}
-	r := &Registry{httpClient: httpClient, node: opts.Credentials}
+	r := &Registry{httpClient: httpClient, node: opts.Credentials, mirrorIdle: defaultMirrorIdle, resumePause: defaultResumePause}
 	r.client = r.newClient(false)
+	r.mirrors = make(map[string][]mirrorClient, len(opts.Mirrors))
+	for registry, mirrors := range opts.Mirrors {
+		for _, m := range mirrors {
+			r.mirrors[registry] = append(r.mirrors[registry], r.newMirrorClient(registry, m))
+		}
+	}
 	return r
 }
 
@@ -145,45 +161,97 @@ func (r *Registry) clientFor(ctx context.Context, ref image.Reference) *auth.Cli
 	return own.(*auth.Client)
 }
 
-// Manifest implements image.Registry.
+// Manifest implements image.Registry. Before a mirror is asked, the registry
+// says whether the pull may read the manifest, as it would without one.
 func (r *Registry) Manifest(ctx context.Context, ref image.Reference, platform image.Platform) (image.Manifest, error) {
-	repo, err := r.repository(ctx, ref)
+	sources, err := r.sources(ctx, ref)
 	if err != nil {
 		return image.Manifest{}, err
 	}
-	desc, body, err := repo.Manifests().FetchReference(ctx, string(ref.Digest))
-	if err != nil {
-		return image.Manifest{}, fail(ctx, "fetch the manifest", err)
+	if len(sources) > 1 {
+		if err := r.Check(ctx, ref); err != nil {
+			return image.Manifest{}, err
+		}
 	}
-	top, err := readVerified(ctx, body, desc, "manifest")
+	top, err := fromFirst(ctx, sources, func(repo *remote.Repository) (fetched, error) {
+		desc, body, err := repo.Manifests().FetchReference(ctx, string(ref.Digest))
+		if err != nil {
+			return fetched{}, fail(ctx, "fetch the manifest", err)
+		}
+		content, err := readVerified(ctx, body, desc, "manifest")
+		return fetched{desc, content}, err
+	})
 	if err != nil {
 		return image.Manifest{}, err
 	}
-	switch ociType(desc.MediaType) {
+	switch ociType(top.desc.MediaType) {
 	case ocispec.MediaTypeImageManifest:
-		return parseManifest(top)
+		return parseManifest(top.content)
 	case ocispec.MediaTypeImageIndex:
-		chosen, err := selectPlatform(top, platform)
+		chosen, err := selectPlatform(top.content, platform)
 		if err != nil {
 			return image.Manifest{}, err
 		}
-		body, err := repo.Manifests().Fetch(ctx, chosen)
-		if err != nil {
-			return image.Manifest{}, fail(ctx, "fetch the platform manifest", err)
-		}
-		content, err := readVerified(ctx, body, chosen, "platform manifest")
+		content, err := fromFirst(ctx, held(ctx, sources, chosen, isManifest), func(repo *remote.Repository) ([]byte, error) {
+			body, err := repo.Manifests().Fetch(ctx, chosen)
+			if err != nil {
+				return nil, fail(ctx, "fetch the platform manifest", err)
+			}
+			return readVerified(ctx, body, chosen, "platform manifest")
+		})
 		if err != nil {
 			return image.Manifest{}, err
 		}
 		return parseManifest(content)
 	default:
-		return image.Manifest{}, fmt.Errorf("manifest %s has media type %q, which is not an OCI or Docker v2 image manifest or index", ref.Digest, desc.MediaType)
+		return image.Manifest{}, fmt.Errorf("manifest %s has media type %q, which is not an OCI or Docker v2 image manifest or index", ref.Digest, top.desc.MediaType)
 	}
+}
+
+// fetched is a manifest or an index with what names it.
+type fetched struct {
+	desc    ocispec.Descriptor
+	content []byte
+}
+
+// kind is which of a repository's two stores a digest is asked in.
+type kind bool
+
+const (
+	isBlob     kind = false
+	isManifest kind = true
+)
+
+// originHolds answers whether the registry, asked with the pull's credentials,
+// says the repository holds what desc names. What an image's manifest or index
+// names is not proof of that: a repository can hold one that names another
+// repository's content.
+func originHolds(ctx context.Context, origin *remote.Repository, desc ocispec.Descriptor, k kind) bool {
+	exists := origin.Blobs().Exists
+	if k == isManifest {
+		exists = origin.Manifests().Exists
+	}
+	ok, err := exists(ctx, desc)
+	if err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "the registry did not say whether it holds a digest; asking it alone", "digest", desc.Digest, "error", redacted(err))
+	}
+	return ok && err == nil
+}
+
+// held is sources when the registry, the last of them, holds what desc names,
+// and the registry alone otherwise, so that a source in front of it serves
+// nothing it would not.
+func held(ctx context.Context, sources []source, desc ocispec.Descriptor, k kind) []source {
+	origin := sources[len(sources)-1:]
+	if len(sources) == 1 || originHolds(ctx, origin[0].repo, desc, k) {
+		return sources
+	}
+	return origin
 }
 
 // Config implements image.Registry.
 func (r *Registry) Config(ctx context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
-	repo, err := r.repository(ctx, ref)
+	sources, err := r.sources(ctx, ref)
 	if err != nil {
 		return image.Config{}, err
 	}
@@ -191,6 +259,12 @@ func (r *Registry) Config(ctx context.Context, ref image.Reference, config image
 	if err != nil {
 		return image.Config{}, err
 	}
+	return fromFirst(ctx, held(ctx, sources, desc, isBlob), func(repo *remote.Repository) (image.Config, error) {
+		return configOf(ctx, repo, desc)
+	})
+}
+
+func configOf(ctx context.Context, repo *remote.Repository, desc ocispec.Descriptor) (image.Config, error) {
 	body, err := repo.Blobs().Fetch(ctx, desc)
 	if err != nil {
 		return image.Config{}, fail(ctx, "fetch the config", err)
@@ -209,15 +283,16 @@ func (r *Registry) Config(ctx context.Context, ref image.Reference, config image
 		}
 	}
 	if err := json.Unmarshal(content, &decoded); err != nil {
-		return image.Config{}, fmt.Errorf("decode the config %s: %v", config.Digest, err)
+		return image.Config{}, fmt.Errorf("decode the config %s: %v", desc.Digest, err)
 	}
 	c := decoded.Config
 	return image.Config{Entrypoint: c.Entrypoint, Cmd: c.Cmd, Env: c.Env, WorkingDir: c.WorkingDir, User: c.User}, nil
 }
 
-// Layer implements image.Registry.
+// Layer implements image.Registry. A stream that breaks is resumed, so the
+// reader fails only when no source serves the rest.
 func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
-	repo, err := r.repository(ctx, ref)
+	sources, err := r.sources(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -225,11 +300,26 @@ func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.D
 	if err != nil {
 		return nil, err
 	}
-	body, err := repo.Blobs().Fetch(ctx, desc)
-	if err != nil {
+	body := &resuming{ctx: ctx, desc: desc, sources: held(ctx, sources, desc, isBlob), pause: r.resumePause}
+	if err := body.open(); err != nil {
 		return nil, fail(ctx, "fetch the layer", err)
 	}
-	return newVerifying(body, layer), nil
+	return &blamed{verifying: newVerifying(body, layer), from: body}, nil
+}
+
+// blamed marks a layer that does not verify with image.ErrMirrored when a
+// mirror served bytes of it.
+type blamed struct {
+	*verifying
+	from *resuming
+}
+
+func (b *blamed) Read(p []byte) (int, error) {
+	n, err := b.verifying.Read(p)
+	if b.from.mirrored && (errors.Is(err, errSize) || errors.Is(err, errDigest)) {
+		err = fmt.Errorf("%w: %w", err, image.ErrMirrored)
+	}
+	return n, err
 }
 
 // repository is the client of the reference's repository, refusing a
@@ -342,7 +432,16 @@ func fail(ctx context.Context, op string, err error) error {
 	if errors.Is(err, errSize) || errors.Is(err, errDigest) {
 		return fmt.Errorf("%s: %w", op, err)
 	}
-	return fmt.Errorf("%s: %s", op, strings.TrimSpace(err.Error()))
+	return fmt.Errorf("%s: %s", op, redacted(err))
+}
+
+// query is the query of a URL in an error's text.
+var query = regexp.MustCompile(`(https?://[^\s"?]*)\?[^\s"]*`)
+
+// redacted is the error's text with the query of every URL in it removed: a
+// signed address to a registry's storage carries its signature there.
+func redacted(err error) string {
+	return query.ReplaceAllString(strings.TrimSpace(err.Error()), "$1")
 }
 
 // Check implements image.Registry: a HEAD of the manifest the reference's

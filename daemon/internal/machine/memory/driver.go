@@ -15,8 +15,9 @@ import (
 
 // Driver is an in-memory machine.Driver. Its steps are "describe", "boot",
 // "guest-conn", "console", "console-log",
-// "shutdown", "pause", "resume", "attach", "detach", "drive", "resize", "snapshot",
-// "describe-restore" and "restore".
+// "shutdown", "pause", "resume", "attach", "detach", "drive", "resize",
+// "attach-shared-memory", "detach-shared-memory", "has-shared-memory",
+// "snapshot", "describe-restore" and "restore".
 type Driver struct {
 	Failures
 	info machine.DriverInfo
@@ -35,6 +36,8 @@ type Driver struct {
 	// running tracks Machines booted or restored until Shutdown clears them.
 	running map[machine.MachineID]bool
 	paused  map[machine.MachineID]bool
+	// shared are the Machines whose VMM holds shared memory.
+	shared map[machine.MachineID]bool
 	// pausedAtSnapshot is what paused was when the Machine was last snapshotted.
 	pausedAtSnapshot map[machine.MachineID]bool
 	hold             chan struct{}
@@ -91,6 +94,7 @@ func NewDriver(info machine.DriverInfo) *Driver {
 		paused:           make(map[machine.MachineID]bool),
 		pausedAtSnapshot: make(map[machine.MachineID]bool),
 		running:          make(map[machine.MachineID]bool),
+		shared:           make(map[machine.MachineID]bool),
 	}
 }
 
@@ -456,6 +460,38 @@ func BootSets() machine.BootSets {
 		Kernel: machine.KernelFile{Path: "/memory/kernel", SHA256: KernelDigest},
 		Initrd: machine.KernelFile{Path: "/memory/os-initrd", SHA256: "sha256:memory-os-initrd"},
 	}}
+}
+
+// AttachSharedMemory implements machine.Driver.
+func (d *Driver) AttachSharedMemory(_ context.Context, id machine.MachineID) error {
+	if err := d.Enter("attach-shared-memory"); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.shared[id] = true
+	return nil
+}
+
+// DetachSharedMemory implements machine.Driver.
+func (d *Driver) DetachSharedMemory(_ context.Context, id machine.MachineID) error {
+	if err := d.Enter("detach-shared-memory"); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.shared, id)
+	return nil
+}
+
+// HasSharedMemory implements machine.Driver.
+func (d *Driver) HasSharedMemory(_ context.Context, id machine.MachineID) (bool, error) {
+	if err := d.Enter("has-shared-memory"); err != nil {
+		return false, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.shared[id], nil
 }
 
 // Snapshot implements machine.Driver: two files in the Machine's run directory.

@@ -15,7 +15,7 @@ use crate::error::{BootStep, Error, Unbooted};
 use crate::exec::Execs;
 use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, Probes};
-use crate::system::{Disks, Pod, Resources, System};
+use crate::system::{Disks, Pod, Resources, SharedMemory, System};
 use crate::uuid::Filesystem;
 use crate::v1alpha1::{ExecRequest, ExecStatus, RunningService};
 
@@ -188,6 +188,19 @@ impl Boot {
             .ok_or_else(|| {
                 Error::PreconditionFailed(
                     "this agent is not the guest's init and has no disks".into(),
+                )
+            })
+    }
+
+    /// The memory this guest shares with the host, or why there is none, for the reason `disks`
+    /// gives.
+    pub(crate) fn shared_memory(&self) -> Result<Arc<dyn SharedMemory>, Error> {
+        self.system
+            .as_ref()
+            .map(|system| system.shared_memory.clone())
+            .ok_or_else(|| {
+                Error::PreconditionFailed(
+                    "this agent is not the guest's init and has no shared memory".into(),
                 )
             })
     }

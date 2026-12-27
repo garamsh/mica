@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use guest_agent::{
     Accounts, BootFile, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount, Disks,
     EndMethod, Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers,
-    MachineIdentity, Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, System, Users,
-    Uuid, VolumeSpec,
+    MachineIdentity, Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, SharedMemory,
+    SharedMemoryDevice, System, Users, Uuid, VolumeSpec,
 };
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -148,6 +148,16 @@ impl Disks for Unused {
     }
 }
 
+impl SharedMemory for Unused {
+    fn find(&self) -> io::Result<SharedMemoryDevice> {
+        Err(io::Error::other("unused"))
+    }
+
+    fn release(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Never read: the panic test sets the method itself.
 impl KernelCommandLine for Unused {
     fn read(&self) -> io::Result<String> {
@@ -197,6 +207,7 @@ fn system(log: &Log) -> System {
         clock: Arc::new(Unused),
         identity: Arc::new(Unused),
         disks: Arc::new(Unused),
+        shared_memory: Arc::new(Unused),
         resources: Arc::new(Unused),
         layers: Arc::new(Unused),
         command_line: Arc::new(Unused),
