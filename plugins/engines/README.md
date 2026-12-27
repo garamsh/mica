@@ -18,7 +18,7 @@ mica plugin build ./plugins/engines/codex --option version=0.46.0 --base <image>
 
 ## Run settings
 
-An engine's API key never enters the VM ([ADR 0119](../../docs/architecture/adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) items 1 and 4). The cluster's administrator registers the key as a model route ([ADR 0175](../../docs/architecture/adr/0175-a-clusters-administrator-registers-a-model-or-api-route-as-a-cluster-scoped-egressroute-whose-key-is-a-secret-of-the-gateways-namespace-which-the-node-agent-seals-to-its-gateways-key-and-the-caller-sees-only-its-name.md)); the workspace's run configuration holds the route's placeholder, `{sandbox-route:<route>}`, as the engine's key, and the gateway's LLM listener, `http://<gateway.listenAddress>:<gateway.llmPort>/llm/<route>/`, as the engine's API base. The listener takes the placeholder in `x-api-key` or as a bearer token, puts the key in for a model the route allows, and sends the request to the route's host, below the route's `llm.basePath` and with the key in its `llm.keyHeader` where it names them ([cluster-keys.md](../../docs/operations/cluster-keys.md) §A gateway of many models). A route with `llm.remoteTools: deny` refuses a request that asks the model API to run a tool itself, an engine's web search among them (§Tools the model API runs itself there).
+An engine's API key never enters the VM ([ADR 0119](../../docs/architecture/adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) items 1 and 4). The cluster's administrator registers the key in a `ModelProvider` ([ADR 0229](../../docs/architecture/adr/0229-a-model-api-is-a-cluster-scoped-modelprovider-which-takes-egressroutes-place-and-adds-no-host-to-the-workspaces-that-name-it.md)); the workspace's run configuration holds the placeholder `{sandbox-route:<provider>}` as the engine's key, and the gateway's LLM listener, `http://<gateway.listenAddress>:<gateway.llmPort>/llm/<provider>/`, as the engine's API base. The listener takes the placeholder in `x-api-key` or as a bearer token, puts the key in for a model the provider allows, and sends the request to the provider's `host`, below its `basePath` and with the key in its `keyHeader` where it names them ([cluster-keys.md](../../docs/operations/cluster-keys.md) §A gateway of many models). A provider with `remoteTools: deny` refuses a request that asks the model API to run a tool itself, an engine's web search among them (§Tools the model API runs itself there).
 
 The administrator's part, once per cluster:
 
@@ -29,11 +29,12 @@ metadata: {name: anthropic-key, namespace: mica-gateway}
 stringData: {key: <the organization's Anthropic API key>}
 ---
 apiVersion: sandbox.garam.sh/v1alpha1
-kind: EgressRoute
+kind: ModelProvider
 metadata: {name: anthropic}
 spec:
-  hosts: [api.anthropic.com]
-  llm: {provider: anthropic, allowedModels: [claude-sonnet-4-5, claude-haiku-4-5]}
+  provider: anthropic
+  host: api.anthropic.com
+  allowedModels: [claude-sonnet-4-5, claude-haiku-4-5]
   secretRef: {name: anthropic-key, key: key}
 ---
 apiVersion: v1
@@ -42,11 +43,12 @@ metadata: {name: openai-key, namespace: mica-gateway}
 stringData: {key: <the organization's OpenAI API key>}
 ---
 apiVersion: sandbox.garam.sh/v1alpha1
-kind: EgressRoute
+kind: ModelProvider
 metadata: {name: openai}
 spec:
-  hosts: [api.openai.com]
-  llm: {provider: openai, allowedModels: [gpt-5-codex]}
+  provider: openai
+  host: api.openai.com
+  allowedModels: [gpt-5-codex]
   secretRef: {name: openai-key, key: key}
 ```
 
@@ -86,6 +88,6 @@ spec:
             - {name: NO_PROXY, value: "10.77.255.1"}
 ```
 
-- Every model the engine names must be in the route's `allowedModels`, its small model included (Claude Code's `ANTHROPIC_DEFAULT_HAIKU_MODEL`): the listener refuses any other, and a request without a `model`, such as a `GET` of the model list, with 403.
+- Every model the engine names must be in the provider's `allowedModels`, its small model included (Claude Code's `ANTHROPIC_DEFAULT_HAIKU_MODEL`): the listener refuses any other, and a request without a `model`, such as a `GET` of the model list, with 403.
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` keeps Claude Code from hosts the policy does not name; the engine's configuration files and the MCP servers it is given are garam's adapter's.
 - `NO_PROXY` matters only where the workspace also has a proxy variable; the LLM listener is reached directly.

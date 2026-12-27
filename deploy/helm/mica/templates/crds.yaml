@@ -1,14 +1,15 @@
 {{- /*
 MICA's own CRDs, copies of lib/workspaceapi's, which the chart test holds equal. They are templates
-and not crds/, so an upgrade applies them first, as ADR 0120 item 6's order asks, and keeps them on
-uninstall. agent-sandbox's CRDs are its chart's crds/.
+and not crds/, so an upgrade applies them first, as ADR 0120 item 6's order asks. No CRD of MICA's
+is deleted by an uninstall, or by an upgrade or an Argo CD prune of a chart that holds it no more (ADR 0229).
+agent-sandbox's CRDs are its chart's crds/.
 */ -}}
 {{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
 ---
 {{ $crd := $.Files.Get $path | fromYaml -}}
-{{- $_ := set $crd.metadata "annotations" (merge ($crd.metadata.annotations | default dict) (dict "helm.sh/resource-policy" "keep")) -}}
+{{- $_ := set $crd.metadata "annotations" (merge ($crd.metadata.annotations | default dict) (dict "helm.sh/resource-policy" "keep" "argocd.argoproj.io/sync-options" "Prune=false")) -}}
 {{- $_ := set $crd.metadata "labels" (merge ($crd.metadata.labels | default dict) (include "mica.labels" $ | fromYaml)) -}}
 {{ toYaml $crd }}
 {{- end }}
 ---
-{{ $.Files.Get "files/egressroutes-reader.yaml" }}
+{{ $.Files.Get "files/modelproviders-reader.yaml" }}

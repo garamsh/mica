@@ -18,10 +18,10 @@ import (
 var chartDir = filepath.Join("..", "..", "deploy", "helm", "mica")
 
 // TestChart_CRDsAreCopiesOfLibWorkspaceapi holds the chart's copies of MICA's CRDs and of the
-// EgressRoute reader ClusterRole to lib/workspaceapi's, which a chart cannot read outside itself.
+// ModelProvider reader ClusterRole to lib/workspaceapi's, which a chart cannot read outside itself.
 func TestChart_CRDsAreCopiesOfLibWorkspaceapi(t *testing.T) {
 	lib := filepath.Join("..", "..", "lib", "workspaceapi")
-	pairs := map[string]string{filepath.Join(chartDir, "files", "egressroutes-reader.yaml"): filepath.Join(lib, "egressroutes-reader.yaml")}
+	pairs := map[string]string{filepath.Join(chartDir, "files", "modelproviders-reader.yaml"): filepath.Join(lib, "modelproviders-reader.yaml")}
 	crds, err := filepath.Glob(filepath.Join(lib, "*.yaml"))
 	require.NoError(t, err)
 	for _, src := range crds {

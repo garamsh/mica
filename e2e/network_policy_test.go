@@ -169,11 +169,18 @@ func TestE2E_AnEgressRuleAllowsItsAddressAndPortAndAnEmptyPolicyReachesNothing(t
 // guest says each is bound; the command stays running.
 func (n *node) startListening(t *testing.T, ctx context.Context, machine string, ports ...int) {
 	t.Helper()
-	command := []string{"/bin/entry", "listen"}
+	n.startServing(t, ctx, machine, "listen", "listening", ports...)
+}
+
+// startServing is startListening with the listener of the entry program it runs and the word that
+// program says of each port it has bound.
+func (n *node) startServing(t *testing.T, ctx context.Context, machine, serve, said string, ports ...int) {
+	t.Helper()
+	command := []string{"/bin/entry", serve}
 	var want []string
 	for _, port := range ports {
 		command = append(command, fmt.Sprint(port))
-		want = append(want, fmt.Sprintf("listening %d\n", port))
+		want = append(want, fmt.Sprintf("%s %d\n", said, port))
 	}
 	id := "listener-" + machine
 	started, err := n.client.Exec(ctx, &v1alpha2.ExecRequest{ExecId: id, RequestId: "exec-" + id, MachineId: machine, Command: command})

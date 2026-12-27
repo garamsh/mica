@@ -112,6 +112,8 @@ env:
   AWS_REQUEST_CHECKSUM_CALCULATION: when_required
   AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
   AWS_EC2_METADATA_DISABLED: "true"
+  # The release store answers 503 above its limit of concurrent requests; each request gets ten attempts.
+  AWS_MAX_ATTEMPTS: "10"
 
 jobs:
   build:
@@ -368,6 +370,7 @@ jobs:
             || { echo "release: the environment releases lacks the secrets RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY" >&2; exit 1; }
           aws --version
           aws configure set default.s3.addressing_style path
+          aws configure set default.s3.max_concurrent_requests 4
           aws configure set default.s3.multipart_threshold 64MB
           aws configure set default.s3.multipart_chunksize 64MB
           put() {
@@ -752,6 +755,7 @@ jobs:
           test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY" \
             || { echo "repository: the environment releases lacks the secrets RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY" >&2; exit 1; }
           aws configure set default.s3.addressing_style path
+          aws configure set default.s3.max_concurrent_requests 4
           aws configure set default.s3.multipart_threshold 64MB
           aws configure set default.s3.multipart_chunksize 64MB
           # put <file> <cache-control>: the file at <prefix>/apt/<file>.

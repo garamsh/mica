@@ -1,0 +1,119 @@
+# The EgressPolicy CRD, sandbox.garam.sh/v1alpha1. Part of the sandbox capabilities spec (capabilities.md).
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: egresspolicies.sandbox.garam.sh
+  annotations:
+    sandbox.garam.sh/internal: "true"
+spec:
+  group: sandbox.garam.sh
+  scope: Namespaced
+  names:
+    kind: EgressPolicy
+    listKind: EgressPolicyList
+    plural: egresspolicies
+    singular: egresspolicy
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - name: Hosts
+          type: string
+          jsonPath: .spec.hosts
+        - name: Internet
+          type: boolean
+          jsonPath: .spec.internet
+        - name: Routes
+          type: string
+          jsonPath: .spec.routes
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            Internal: a caller writes and deletes it with its workspace, and a person writes none.
+            What a workspace may reach through the egress gateway: the names it allows, whether it
+            reaches the internet, and the model providers and app connections it takes, each by
+            name. It names no address and no Secret. A Pod names one of its own namespace in the
+            annotation sandbox.garam.sh/egress-policy; a Pod without one reaches no host.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              properties:
+                hosts:
+                  description: >-
+                    The destinations the workspace may reach: a lowercase DNS name, led by "*."
+                    for the names one or more labels below it, followed by ":<port>" for a port
+                    other than 443, such as "example.org:80".
+                  type: array
+                  maxItems: 256
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 261
+                    pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
+                internet:
+                  description: >-
+                    Whether the workspace reaches every public address beside its hosts, over TCP
+                    (capability internet-egress). Absent, false: it reaches its hosts and its
+                    connections' hosts alone.
+                  type: boolean
+                connections:
+                  description: >-
+                    The app connections the workspace may use, each with the hosts its token is put
+                    in for. The caller's token broker issues the token and says its hosts as well,
+                    and the token is put in only where both name the host, whatever internet is.
+                    The workspace reaches the hosts named here.
+                  type: array
+                  maxItems: 64
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [name]
+                  items:
+                    type: object
+                    required: [name, hosts]
+                    properties:
+                      name:
+                        description: >-
+                          The connection's name, as the token broker knows it and as the placeholder
+                          "{sandbox-route:<name>}" carries it. A name that is also one of routes has
+                          nothing put in.
+                        type: string
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                      hosts:
+                        description: The hosts the token is put in for, in the grammar of spec.hosts.
+                        type: array
+                        minItems: 1
+                        maxItems: 256
+                        x-kubernetes-list-type: set
+                        items:
+                          type: string
+                          maxLength: 261
+                          pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
+                      pathPrefix:
+                        description: >-
+                          Narrows the token to the requests whose path it holds, such as
+                          "/repos/org/". Absent, every path.
+                        type: string
+                        maxLength: 1024
+                routes:
+                  description: >-
+                    The names of the model providers the workspace may use, each a ModelProvider the
+                    cluster's administrator registered, whose name is a DNS label.
+                  type: array
+                  maxItems: 64
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 63
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
