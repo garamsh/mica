@@ -100,10 +100,11 @@ var faultNames = map[string]Fault{
 	"a caller's processes of both roles are counted together": faultCountsBothRolesTogether,
 	"a session's resume undoes a later halt":                  faultResumeUndoesALaterSessionHalt,
 	"a resume overtakes the halt before it":                   faultResumeOvertakesItsHalt,
+	"a session counts only once it is open":                   faultCountsASessionLate,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultResumeOvertakesItsHalt; f++ {
+	for f := faultLeaseNeverEnds; f <= faultCountsASessionLate; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

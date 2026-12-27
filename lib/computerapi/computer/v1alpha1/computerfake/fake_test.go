@@ -282,6 +282,7 @@ var scenariosThatFail = map[string]string{
 	"a caller's processes of both roles are counted together": "ProcessLimitOfEachRole",
 	"a session's resume undoes a later halt":                  "SessionResumeBeforeAnotherHalt",
 	"a resume overtakes the halt before it":                   "ResumeAfterItsHalt",
+	"a session counts only once it is open":                   "SessionLimit",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
