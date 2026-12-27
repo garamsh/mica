@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -30,6 +31,12 @@ const (
 	flushTimeout = 5 * time.Second
 	// openTimeout bounds the wait for the first message of a media connection.
 	openTimeout = 10 * time.Second
+	// openLimit is the most bytes of a media connection's first message, which names its session.
+	openLimit = 4 << 10
+	// The most media connections that have named no session yet, of one caller and of all: each may
+	// have a session, and one that replaces it.
+	openingPerCaller = 2 * sessionsPerCaller
+	allOpening       = 2 * allSessions
 )
 
 // ServeControl upgrades r to the control connection of a session of p and serves it until either end
@@ -48,6 +55,15 @@ func (c *Computer) ServeControl(w http.ResponseWriter, r *http.Request, p Princi
 	default:
 		return ErrRole
 	}
+	// A request that is no upgrade is answered before it takes a place, which may be another session's.
+	if !wire.Upgradable(r) {
+		conn, err := wire.Accept(w, r, wire.MaxControl, origins...)
+		if err == nil {
+			_ = conn.Close()
+			err = errors.New("the request asks for no upgrade")
+		}
+		return fmt.Errorf("%w: %w", ErrUpgrade, err)
+	}
 	// The session takes its place before the upgrade is answered, so that upgrades that arrive
 	// together stay within the bounds.
 	s, err := c.Open(r.Context(), p, role)
@@ -59,7 +75,7 @@ func (c *Computer) ServeControl(w http.ResponseWriter, r *http.Request, p Princi
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUpgrade, err)
 	}
-	pump(conn, s.ctx,
+	pump(conn, s.ctx, c.flushTimeout,
 		func() (proto.Message, error) { return s.Receive(context.Background()) },
 		func() bool {
 			req := &computerv1alpha1.ControlRequest{}
@@ -78,6 +94,9 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 	if !wire.OriginAllowed(r, origins) {
 		return ErrOrigin
 	}
+	if p.Name == "" {
+		return ErrForbidden
+	}
 	switch c.decide(r.Context(), p, Ask{Action: computerapi.ActionDescribe}) {
 	case Allow:
 	case Unavailable:
@@ -85,18 +104,24 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 	case Refuse:
 		return ErrForbidden
 	}
-	conn, err := wire.Accept(w, r, wire.MaxMedia, origins...)
+	// Until it names a session a connection is no session's, so it has a bound of its own.
+	named, ok := c.opening(p.caller())
+	if !ok {
+		return fmt.Errorf("%w: media connections that have named no session", ErrLimit)
+	}
+	defer named()
+	conn, err := wire.Accept(w, r, openLimit, origins...)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUpgrade, err)
 	}
 	defer conn.Close()
 	first := &computerv1alpha1.MediaRequest{}
-	slow := time.AfterFunc(openTimeout, func() { _ = conn.Close() })
+	slow := time.AfterFunc(c.openTimeout, func() { _ = conn.Close() })
 	_, err = conn.Receive(first)
 	if !slow.Stop() || err != nil {
 		return nil
 	}
-	m, refused := c.openMedia(p, first)
+	m, refused := c.openMedia(p, first, func() { _ = conn.Close() })
 	if refused != nil {
 		// The connection is closed next, whether or not the client takes this.
 		_ = conn.Send(&computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaRefused{
@@ -104,7 +129,9 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 		}})
 		return nil
 	}
-	pump(conn, m.ctx,
+	named()
+	conn.SetLimit(wire.MaxMedia)
+	pump(conn, m.ctx, c.flushTimeout,
 		func() (proto.Message, error) { return m.Receive(context.Background()) },
 		func() bool {
 			req := &computerv1alpha1.MediaRequest{}
@@ -118,8 +145,30 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 	return nil
 }
 
+// opening takes a place for a media connection of who that has named no session, and answers what
+// gives it back, or false when there is none.
+func (c *Computer) opening(who caller) (func(), bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	all := 0
+	for _, n := range c.unnamed {
+		all += n
+	}
+	if c.unnamed[who] >= c.openingPerCaller || all >= c.allOpening {
+		return nil, false
+	}
+	c.unnamed[who]++
+	return sync.OnceFunc(func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.unnamed[who]--; c.unnamed[who] == 0 {
+			delete(c.unnamed, who)
+		}
+	}), true
+}
+
 // openMedia makes the media connection that first asks for, for the caller the session is of (CC-6).
-func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest) (*Media, *computerv1alpha1.Refusal) {
+func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest, drop func()) (*Media, *computerv1alpha1.Refusal) {
 	if wire.UnknownField(first) {
 		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 	}
@@ -134,7 +183,7 @@ func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest) 
 	}
 	c.mu.Unlock()
 	if found != nil {
-		if m, err := found.OpenMedia(); err == nil {
+		if m, err := found.openMedia(drop); err == nil {
 			return m, nil
 		}
 	}
@@ -143,9 +192,9 @@ func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest) 
 
 // pump sends what next answers and takes what the client sends until take answers false. over ends
 // when the connection has no more to say, and end ends what it serves. It closes conn.
-func pump(conn *wire.Conn, over context.Context, next func() (proto.Message, error), take func() bool, end func()) {
+func pump(conn *wire.Conn, over context.Context, flush time.Duration, next func() (proto.Message, error), take func() bool, end func()) {
 	// A client that does not read holds a Send up, and closing the connection ends that.
-	stop := context.AfterFunc(over, func() { time.AfterFunc(flushTimeout, func() { _ = conn.Close() }) })
+	stop := context.AfterFunc(over, func() { time.AfterFunc(flush, func() { _ = conn.Close() }) })
 	defer stop()
 	sent := make(chan struct{})
 	go func() {

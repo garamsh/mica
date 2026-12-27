@@ -11,9 +11,9 @@ const (
 	// Stubborn does not end at SIGTERM.
 	Stubborn = "trap '' TERM; echo ready; while :; do sleep 1; done"
 	// Group has a child that says so when a signal reaches it, and ends after it.
-	// Both drop their errors once the child runs: a shell may report the sleep the signal ended, or
-	// the child it waited for twice.
-	Group = "trap 'wait; exit 0' TERM; (trap 'echo child ended; exit 0' TERM; echo ready; exec 2>/dev/null; while :; do sleep 0.1; done) & exec 2>/dev/null; wait; wait"
+	// Both drop their errors: a shell may report the sleep the signal ended, or the child it waited
+	// for twice.
+	Group = "exec 2>/dev/null; trap 'wait; exit 0' TERM; (trap 'echo child ended; exit 0' TERM; echo ready; while :; do sleep 0.1; done) & wait; wait"
 )
 
 // firstLine is the first line Lines writes.

@@ -388,11 +388,14 @@ func handler(c *session.Computer, p *policy) http.Handler {
 	return mux
 }
 
-func serve(t *testing.T, onSocket bool) computertest.Config {
+func serve(t *testing.T, onSocket bool, set ...func(*session.Computer)) computertest.Config {
 	t.Helper()
 	commands := &hostCommands{run: map[string]*hostCommand{}}
 	p := &policy{}
 	c := session.NewComputer(p, commands)
+	for _, s := range set {
+		s(c)
+	}
 	t.Cleanup(commands.killAll)
 	srv := httptest.NewUnstartedServer(http.StripPrefix("/computer", handler(c, p)))
 	cfg := computertest.Config{

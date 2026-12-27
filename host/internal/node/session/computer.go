@@ -120,6 +120,11 @@ type Computer struct {
 	haltedBy computerv1alpha1.Role
 	last     uint64
 	procs    map[string]*process
+	// unnamed counts each caller's media connections that have named no session yet.
+	unnamed map[caller]int
+	// The bounds of the connections, which are constants but in a test.
+	openingPerCaller, allOpening int
+	openTimeout, flushTimeout    time.Duration
 	// arrivals numbers the halts of the computer as they arrive, and lastHalt is the highest number
 	// of one that was done, so that no Resume undoes a halt that came after it.
 	arrivals uint64
@@ -132,6 +137,8 @@ func NewComputer(authority Authority, processes Processes) *Computer {
 	return &Computer{
 		authority: authority, processes: processes, id: rand.Text()[:8], ctx: ctx, cancel: cancel,
 		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{},
+		unnamed: map[caller]int{}, openingPerCaller: openingPerCaller, allOpening: allOpening,
+		openTimeout: openTimeout, flushTimeout: flushTimeout,
 	}
 }
 
@@ -164,6 +171,9 @@ func (c *Computer) Close() {
 // Open opens a session for p, which ctx bounds the asking for. role is the one the upgrade names,
 // or unspecified when it names none.
 func (c *Computer) Open(ctx context.Context, p Principal, role computerv1alpha1.Role) (*Session, error) {
+	if p.Name == "" {
+		return nil, ErrForbidden
+	}
 	asks := []Ask{{Action: computerapi.ActionDescribe}}
 	if role != computerv1alpha1.Role_ROLE_UNSPECIFIED {
 		if !validRole(role) {

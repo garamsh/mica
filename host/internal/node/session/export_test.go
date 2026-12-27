@@ -12,3 +12,8 @@ func (c *Computer) Expire(name, actor string) {
 		}
 	}
 }
+
+// SetBounds changes the bounds of the connections, before any is served.
+func (c *Computer) SetBounds(openingPerCaller, allOpening int, open, flush time.Duration) {
+	c.openingPerCaller, c.allOpening, c.openTimeout, c.flushTimeout = openingPerCaller, allOpening, open, flush
+}

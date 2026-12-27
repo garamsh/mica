@@ -24,6 +24,7 @@ type Media struct {
 	s      *Session
 	ctx    context.Context
 	cancel context.CancelFunc
+	drop   func()
 	out    chan *computerv1alpha1.MediaMessage
 	// wake has Receive look at taken.
 	wake chan struct{}
@@ -39,7 +40,11 @@ type Media struct {
 }
 
 // OpenMedia makes the session's media connection, in place of one it had (CC-6).
-func (s *Session) OpenMedia() (*Media, error) {
+func (s *Session) OpenMedia() (*Media, error) { return s.openMedia(nil) }
+
+// openMedia is OpenMedia for a binding, whose drop closes the connection. A replaced one is dropped
+// at once, so that a client that does not read keeps no second connection of a session open.
+func (s *Session) openMedia(drop func()) (*Media, error) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	if s.ended {
@@ -47,11 +52,14 @@ func (s *Session) OpenMedia() (*Media, error) {
 	}
 	if s.media != nil {
 		s.media.cancel()
+		if s.media.drop != nil {
+			go s.media.drop()
+		}
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	m := &Media{
 		s: s, ctx: ctx, cancel: cancel, out: make(chan *computerv1alpha1.MediaMessage, mediaQueue), wake: make(chan struct{}, 1),
-		reads: map[string]context.CancelFunc{}, taken: map[string]uint64{}, sequences: map[string]uint64{},
+		drop: drop, reads: map[string]context.CancelFunc{}, taken: map[string]uint64{}, sequences: map[string]uint64{},
 	}
 	s.media = m
 	m.out <- &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaOpened{MediaOpened: &computerv1alpha1.MediaOpened{}}}
