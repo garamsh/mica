@@ -158,6 +158,19 @@ service GuestService {
   // served before Boot has succeeded.
   rpc GrowDisk(GrowDiskRequest) returns (GrowDiskResponse);
 
+  // Find the memory micad has just given the Machine, which the guest and the
+  // host both map: the agent rescans the PCI bus, since a VMM may send no
+  // hotplug notification, and waits for the one device DAX to appear. None
+  // within the agent's bound, or more than one, fails the call. A repeat
+  // returns the same device. It is served before Boot has succeeded. Feature
+  // "shared-memory/v1", as the next.
+  rpc FindSharedMemory(FindSharedMemoryRequest) returns (FindSharedMemoryResponse);
+  // Remove that device from the PCI bus, so that micad can unplug it, and
+  // return when it is gone. The kernel refuses no removal: a program that still
+  // has the memory mapped gets SIGBUS at its next access, so its user is ended
+  // first. With no device there the call does nothing.
+  rpc ReleaseSharedMemory(ReleaseSharedMemoryRequest) returns (ReleaseSharedMemoryResponse);
+
   // Bring vCPUs online up to a target count. The kernel does not bring a
   // hot-added vCPU online, so the agent counts the online CPUs and, while
   // fewer than the target are online, writes 1 to the online file of the
@@ -1002,6 +1015,19 @@ message GrowDiskResponse {
   uint64 size_bytes = 1;
 }
 
+message FindSharedMemoryRequest {}
+
+message FindSharedMemoryResponse {
+  // The device's name, for example dax0.0; its node is /dev/<device>.
+  string device = 1;
+  // How many bytes of it a program can map.
+  uint64 size_bytes = 2;
+}
+
+message ReleaseSharedMemoryRequest {}
+
+message ReleaseSharedMemoryResponse {}
+
 message OnlineVcpusRequest {
   // The number of online vCPUs wanted, at least 1.
   uint32 vcpus = 1;
@@ -1097,8 +1123,9 @@ message HelloResponse {
   // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
   // "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
   // "containers/v1": BootRequest.pod, the container calls and the container
-  // field of the guest access calls; and "hold-output/v1":
-  // ExecRequest.hold_output.
+  // field of the guest access calls; "hold-output/v1":
+  // ExecRequest.hold_output; and "shared-memory/v1": FindSharedMemory and
+  // ReleaseSharedMemory.
   repeated string features = 3;
 }
 

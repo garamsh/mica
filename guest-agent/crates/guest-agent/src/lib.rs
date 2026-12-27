@@ -24,6 +24,7 @@ mod reaper;
 mod resources;
 mod restore;
 mod service;
+mod shared_memory;
 mod system;
 mod terminal;
 mod user;
@@ -55,10 +56,11 @@ pub use pod::LinuxPod;
 pub use reaper::{REAPER, run_reaper, start_reaper};
 pub use resources::LinuxResources;
 pub use restore::{LinuxClock, LinuxEntropy, LinuxIdentity};
+pub use shared_memory::LinuxSharedMemory;
 pub use system::{
     Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy, GuestSize, KernelCommandLine,
     Layers, LinuxConsole, LinuxPower, MERGED_TREES, MachineIdentity, Medium, Mounts, Network, Pod,
-    Power, Resources, Sandbox, System, VolumeSpec,
+    Power, Resources, Sandbox, SharedMemory, SharedMemoryDevice, System, VolumeSpec,
 };
 pub use user::{Accounts, Identity, LinuxUsers, Users};
 pub use uuid::{Filesystem, Uuid};
