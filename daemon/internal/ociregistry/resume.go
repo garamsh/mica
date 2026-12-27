@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
@@ -11,6 +12,10 @@ import (
 // maxBreaks is how many times in a row a source may end a blob's stream with
 // nothing new before the next source is asked.
 const maxBreaks = 3
+
+// defaultResumePause is the first wait before a source is asked again for a
+// stream that broke, long enough over its tries for a registry that restarts.
+const defaultResumePause = time.Second
 
 // resuming reads a blob from its sources in turn. A stream that breaks, or
 // ends before the blob does, is opened again at the offset it stopped at, so
@@ -27,6 +32,17 @@ type resuming struct {
 	advanced bool
 	// mirrored is whether a byte read came from a mirror.
 	mirrored bool
+	// pause is the wait before the same source is asked again.
+	pause time.Duration
+}
+
+// wait waits before the current source is asked again, or until the pull
+// ends.
+func (r *resuming) wait() {
+	select {
+	case <-time.After(r.pause << r.breaks):
+	case <-r.ctx.Done():
+	}
 }
 
 // open opens the current source at the offset read, moving to the next one
@@ -45,6 +61,7 @@ func (r *resuming) open() error {
 			r.next(err)
 		case r.read > 0 && r.breaks+1 < maxBreaks:
 			r.breaks++
+			r.wait()
 		default:
 			return err
 		}
@@ -81,7 +98,7 @@ func (r *resuming) Read(p []byte) (int, error) {
 	for {
 		if r.body == nil {
 			if err := r.open(); err != nil {
-				return 0, err
+				return 0, fail(r.ctx, "fetch the layer", err)
 			}
 		}
 		n, err := r.body.Read(p)
@@ -103,6 +120,8 @@ func (r *resuming) Read(p []byte) (int, error) {
 				return n, err
 			}
 			r.next(err)
+		} else {
+			r.wait()
 		}
 		// The close error of a broken stream says nothing the read did not.
 		_ = r.body.Close()

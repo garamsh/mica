@@ -1,4 +1,4 @@
-# ADR 0236: the node agent reports a running image pull as Pod events, from a Get image pull call of the runtime API
+# ADR 0240: the node agent reports a running image pull as Pod events, from a Get image pull call of the runtime API
 
 > Status: accepted
 > Date: 2026-12-27
@@ -11,12 +11,12 @@ Alternatives: an event of the node agent's own that says only that a pull runs a
 
 ## Decision
 
-The runtime API gets **Get image pull** (release 19): by digest, it answers how many of the image's layer bytes the running pull has read and how many its manifest names, and nothing when the node runs no pull of the digest. While its own Pull image call runs, the node agent records an event of reason `PullingImage` on the Pod after 5 seconds and every 30 seconds after, naming the image and, from a node of release 19, how far it is. An attempt that ends while its pull runs records a warning that says the pull goes on, and returns that as its error.
+The runtime API gets **Get image pull** (release 19): by digest, it answers how many of the image's layer bytes the running pull has read and how many its manifest names, and nothing when the node runs no pull of the digest. While its own Pull image call runs, the node agent records an event of reason `PullingImage` on the Pod after 5 seconds, again 30 seconds later, and then after twice the wait each time up to 5 minutes, naming the image and, from a node of release 19, how far it is. An attempt that ends before its pull does records a warning that a pull running on the node goes on, unless the Pod is gone, and returns that as its error.
 
 ## Consequences
 
 - A reader of the Pod's events sees what a start waits for. The kubelet's own error for an expired request is made on its side and can stay `context canceled`; the event is what says more.
-- The node agent can write Pod events it already holds the RBAC for; a pull adds one call every 30 seconds to `micad` and one event to the API server.
+- The node agent can write Pod events it already holds the RBAC for; each report of a pull adds one call to `micad` and one event to the API server, nine of each for a pull of 30 minutes.
 - A node of an earlier release is reported without how far.
 - Get image pull asks by digest and reports no repository and no credential.
 
