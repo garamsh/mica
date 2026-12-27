@@ -6,18 +6,26 @@ name: ci
 # branch protection requires, and it passes when every job that was selected passed and the others
 # were skipped.
 #
+# A new commit to a pull request cancels its run, and so does closing or merging it, which starts a
+# run whose jobs are all skipped. No other run is cancelled: a push and a workflow_dispatch each have
+# a concurrency group of their own, since GitHub replaces a group's waiting run even where it cancels
+# none, and a release reads such a run.
+#
+# A draft pull request runs no job, and its last job is not named ci-ok, so the check a branch
+# protection requires stays missing until the pull request is ready for review, which starts the run.
+#
 # Adding or removing a label other than full-ci starts a run whose jobs are all skipped. It has a
 # concurrency group of its own, so it cancels no run, and its last job is not named ci-ok, so it
 # puts no passing check over the result of the run that checked the commit.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, closed, converted_to_draft, ready_for_review, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -28,7 +36,7 @@ jobs:
   # (it needs no checkout) and the script after it turns the filters it matched into the matrices
   # and switches below. A path no filter classifies selects every job.
   changes:
-    if: ${{ !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
+    if: ${{ github.event.action != 'closed' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -734,8 +742,8 @@ jobs:
   # and every other job was skipped, and it fails when one failed or was cancelled, and when the
   # changes job did not run. Its log lists what ran and what was skipped.
   gate:
-    name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
-    if: ${{ always() && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
+    name: ${{ github.event.action == 'closed' && 'ci-ok (closed)' || github.event.pull_request.draft && 'ci-ok (draft)' || (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
+    if: ${{ always() && github.event.action != 'closed' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
     needs: [changes, go, repo, rust, initrd, builder, firecracker, cloud-hypervisor, controller, e2e, kubernetes]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
