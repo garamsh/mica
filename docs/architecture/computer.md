@@ -39,7 +39,7 @@ A client needs a URL and a credential. The base calls, `describe` and the sessio
 | `session/v1alpha1/media` | GET, an upgrade | its media connection |
 
 - **[CC-3] Two bindings.** Over a network the upgrade is a WebSocket (RFC 6455) with the subprotocol `mica.session.v1alpha1`, and each binary message is one protobuf message. On a Unix socket the same request carries `Upgrade: mica.session.v1alpha1`, and after `101` each message is its length, four bytes with the highest first, then the protobuf message. Everything else is the same in both. A Unix socket serves HTTP/1.1 and, for the terminal, HTTP/2 without TLS.
-- **[CC-4] Bounds.** A message on the control connection is at most 1 MiB, and one on the media connection at most 16 MiB. A longer one, or one that is not a protobuf message, ends the connection.
+- **[CC-4] Bounds.** A message on the control connection is at most 1 MiB, and one on the media connection at most 16 MiB, except its first, which is at most 4 KiB. A longer one, or one that is not a protobuf message, ends the connection.
 - **[CC-42] Limits.** A computer bounds what clients can make it keep ([ADR 0237](./adr/0237-a-computer-counts-its-limits-by-caller-and-keeps-room-for-a-session-that-names-the-role-person-at-its-upgrade-amending-adr-0232-item-13.md)). It counts by caller, and a caller acting through an actor is another caller. Each may have at least this much:
 
 | What | At least | Past it |

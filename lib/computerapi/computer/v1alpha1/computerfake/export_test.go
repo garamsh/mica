@@ -80,6 +80,7 @@ var faultNames = map[string]Fault{
 	"media goes on with an expired credential":                faultMediaOutlivesTheCredential,
 	"a signal needs no lease":                                 faultSignalNeedsNoLease,
 	"a message has no bound":                                  faultTakesAnyLength,
+	"a media connection opens with any length":                faultTakesAnyOpening,
 	"one caller's processes fill the computer":                faultCountsEverybodysProcesses,
 	"agents' processes take a person's room":                  faultAgentsTakeAPersonsRoom,
 	"a renewal forgets the role the upgrade named":            faultForgetsTheNamedRole,
