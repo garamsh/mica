@@ -31,8 +31,11 @@ func checkOpen(s *suite) {
 	assert.True(s, described[s.Kind], "Ready describes the device")
 	if s.Kind != computerapi.CapabilitySpeaker {
 		silence := h.ready.GetMaxSilence().AsDuration()
-		assert.Positive(s, silence)
+		assert.GreaterOrEqual(s, silence, 500*time.Millisecond)
 		assert.LessOrEqual(s, silence, 5*time.Second)
+	}
+	for _, size := range []*monitorv1alpha1.Size{h.ready.GetMonitor().GetSize(), h.ready.GetMonitor().GetMaxSize()} {
+		assert.LessOrEqual(s, max(size.GetWidth(), size.GetHeight()), uint32(16384), "a picture is at most 16384 pixels wide and high")
 	}
 	other := *s
 	other.Kind = "teleporter/v1alpha1"
@@ -182,6 +185,7 @@ func checkStopAtOnce(s *suite) {
 
 func checkSilence(s *suite) {
 	h := s.open()
+	h.halt()
 	silence := h.ready.GetMaxSilence().AsDuration()
 	h.holdsFirst()
 	for range 6 {
@@ -190,7 +194,7 @@ func checkSilence(s *suite) {
 	}
 	went := func(m *driverv1alpha1.DriverMessage) bool { return m.GetWentNeutral() != nil }
 	assert.Empty(s, h.all(0, went), "a host that is heard keeps the device")
-	h.message("the device to go neutral by itself", 0, went)
+	assert.Equal(s, h.epoch, h.message("the device to go neutral by itself", 0, went).GetWentNeutral().GetEpoch(), "it names the epoch it went neutral in")
 	s.letGo("the device to let go in the silence")
 	action, second := h.pressing(true)
 	h.ended(h.perform(action), driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH)
@@ -213,7 +217,6 @@ func checkTree(s *suite) {
 	h.watch()
 	most := int(h.ready.GetElements().GetMaxNodes())
 	require.Positive(s, most)
-	isTree := func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree() != nil }
 	h.message("a tree", 0, isTree)
 	s.Fill()
 	full := h.message("a tree that was cut", 0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree().GetCut() })
@@ -296,22 +299,64 @@ func checkResize(s *suite) {
 	assert.Equal(s, [2]uint32{got.GetWidth(), got.GetHeight()}, [2]uint32{next.GetSize().GetWidth(), next.GetSize().GetHeight()}, "the end says the size the monitor has")
 }
 
-func checkSetValue(s *suite) {
-	h := s.open()
-	h.watch()
-	tree := h.message("a tree", 0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree() != nil }).GetEvent()
+func isTree(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree() != nil }
+
+// textField answers the first tree, and the action that sets the value of its text field, as one that
+// names the tree with the sequence given.
+func (h *host) textField() (*driverv1alpha1.DriverEvent, func(tree uint64) *driverv1alpha1.ElementsAction) {
+	h.Helper()
+	tree := h.message("a tree", 0, isTree).GetEvent()
 	node := uint32(0)
 	for _, n := range tree.GetTree().GetNodes() {
 		if n.GetRole() == "textbox" {
 			node = n.GetId()
 		}
 	}
-	require.NotZero(s, node, "the tested elements show a text field")
-	set := func(tree uint64) uint64 {
-		return h.perform(&driverv1alpha1.ElementsAction{Tree: tree, Action: &elementsv1alpha1.Action{
+	require.NotZero(h, node, "the tested elements show a text field")
+	return tree, func(tree uint64) *driverv1alpha1.ElementsAction {
+		return &driverv1alpha1.ElementsAction{Tree: tree, Action: &elementsv1alpha1.Action{
 			Node: node, Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: "set"}},
-		}})
+		}}
 	}
+}
+
+// checkManyActions does more actions than one event names while nothing is watched.
+func checkManyActions(s *suite) {
+	const most = 4096
+	h := s.open()
+	h.watch()
+	tree, setting := h.textField()
+	h.send(watchOff())
+	// What was under way may still come.
+	s.sleep(100 * time.Millisecond)
+	from := h.mark()
+	var ids []uint64
+	for len(ids) < most+64 {
+		for range 64 {
+			ids = append(ids, h.perform(setting(tree.GetSequence())))
+		}
+		h.ended(ids[len(ids)-1], driverv1alpha1.Outcome_OUTCOME_DONE)
+	}
+	h.watch()
+	e := h.message("a tree after the actions", from, isTree).GetEvent()
+	assert.Equal(s, ids[len(ids)-most:], slices.Sorted(slices.Values(e.GetAfter())), "an event names the latest of the actions")
+	ended := map[uint64]bool{}
+	for _, m := range h.all(from, func(*driverv1alpha1.DriverMessage) bool { return true }) {
+		if isTree(m) {
+			break
+		}
+		ended[m.GetActionEnd().GetId()] = true
+	}
+	for _, id := range ids[:len(ids)-most] {
+		assert.True(s, ended[id], "action %d is left out and had not ended before the event", id)
+	}
+}
+
+func checkSetValue(s *suite) {
+	h := s.open()
+	h.watch()
+	tree, setting := h.textField()
+	set := func(tree uint64) uint64 { return h.perform(setting(tree)) }
 	h.ended(set(tree.GetSequence()+1000), driverv1alpha1.Outcome_OUTCOME_FAILED)
 	id := set(tree.GetSequence())
 	h.ended(id, driverv1alpha1.Outcome_OUTCOME_DONE)
@@ -324,6 +369,10 @@ func checkSetValue(s *suite) {
 	}
 }
 
+func watchOff() *driverv1alpha1.HostMessage {
+	return &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}}}}
+}
+
 func checkWatch(s *suite) {
 	h := s.open()
 	if s.Kind != computerapi.CapabilitySpeaker {
@@ -334,7 +383,7 @@ func checkWatch(s *suite) {
 	assert.Empty(s, h.all(0, isEvent), "nothing is observed before Watch")
 	h.watch()
 	h.message("an event", 0, isEvent)
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}}}})
+	h.send(watchOff())
 	// What was under way may still come.
 	s.sleep(100 * time.Millisecond)
 	from := h.mark()

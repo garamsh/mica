@@ -12,7 +12,9 @@ package plugin
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,7 +59,12 @@ type Config struct {
 	// Env is the environment the plugin adds, the Features' containerEnv merged in install order;
 	// the etc layer carries it as a file of /etc/profile.d too.
 	Env map[string]string `json:"env,omitempty"`
-	// Services are the services the Guest Agent starts while the plugin is on.
+	// Drivers are the devices the plugin has a driver of, a list of Declaration of the Driver contract
+	// (docs/architecture/device-driver.md §The declaration), whose Go type, schema and checks are
+	// lib/computerapi/driver/v1alpha1's.
+	Drivers json.RawMessage `json:"drivers,omitempty"`
+	// Services are the command lines of the services the Guest Agent starts while the plugin is on. One
+	// that a driver's declaration names runs only while the driver's device is on.
 	Services []string `json:"services,omitempty"`
 	// Listens are the addresses the services listen on once they answer, each tcp:<port>, on any of
 	// the guest's addresses, or unix:<path>, as the service binds it. A template snapshot that bakes
@@ -71,6 +78,35 @@ type Config struct {
 	// Installed is every Feature the build installed, in install order: the dependsOn closure of
 	// Feature, ordered by dependsOn and installsAfter, and Feature last.
 	Installed []Feature `json:"installed"`
+}
+
+// Service is a service of a plugin as the guest is given it.
+type Service struct {
+	Name string
+	Argv []string
+}
+
+var serviceName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
+
+// NameServices names each of Config.Services by its program's base name, or service-<n>, its place in
+// the list from 0, where that is not a name the guest takes or is taken. An empty command line is left
+// out.
+func NameServices(services []string) []Service {
+	out := make([]Service, 0, len(services))
+	taken := map[string]bool{}
+	for i, s := range services {
+		argv := strings.Fields(s)
+		if len(argv) == 0 {
+			continue
+		}
+		name := path.Base(argv[0])
+		if !serviceName.MatchString(name) || taken[name] {
+			name = fmt.Sprintf("service-%d", i)
+		}
+		taken[name] = true
+		out = append(out, Service{Name: name, Argv: argv})
+	}
+	return out
 }
 
 var listenAddress = regexp.MustCompile(`^(?:tcp:([1-9][0-9]{0,4})|unix:/\S+)$`)
