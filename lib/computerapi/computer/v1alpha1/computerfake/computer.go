@@ -154,6 +154,8 @@ type Computer struct {
 	newPools []newPool
 
 	sessions map[string]*session
+	// entering are the callers of the upgrades that have a place and no session yet.
+	entering map[*Caller]struct{}
 	devices  map[string]*device
 	desk     desk
 	procs    map[string]*process
@@ -175,7 +177,7 @@ func New(opts Options) *Computer {
 	c := &Computer{
 		opts: opts, made: time.Now(), id: hex.EncodeToString(id), stop: make(chan struct{}),
 		power: computerv1alpha1.Power_POWER_RUNNING, generation: 1, solid: 1,
-		sessions: map[string]*session{}, devices: map[string]*device{}, procs: map[string]*process{},
+		sessions: map[string]*session{}, entering: map[*Caller]struct{}{}, devices: map[string]*device{}, procs: map[string]*process{},
 		calls: map[*call]struct{}{}, files: map[string]*file{"/": {dir: true}, "/tmp": {dir: true}},
 		ports: map[int]struct{}{}, expired: map[string]bool{}, faults: map[fault]bool{},
 	}

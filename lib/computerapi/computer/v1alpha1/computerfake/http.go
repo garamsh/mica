@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -168,7 +169,36 @@ func (c *Computer) sessionFits(caller Caller) bool {
 			mine++
 		}
 	}
-	return mine < maxSessions && len(c.sessions) < maxAllSessions
+	for other := range c.entering {
+		if other.same(caller) {
+			mine++
+		}
+	}
+	return mine < maxSessions && len(c.sessions)+len(c.entering) < maxAllSessions
+}
+
+// admit gives an upgrade of caller a place, or answers false when there is none for it; leave gives the
+// place back, once the session counts by itself or the upgrade failed. kept says that it is the place
+// that is kept for a person.
+func (c *Computer) admit(caller Caller, named computerv1alpha1.Role) (kept bool, leave func(), ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fits := c.sessionFits(caller)
+	// A person is let in beyond the bounds, in place of the session they had there.
+	room := named == person && !c.faults[faultKeepsNoRoomForAPerson]
+	if c.faults[faultKeptPlaceIsNotGivenAnew] {
+		for _, s := range c.sessions {
+			room = room && !(s.kept && s.caller.same(caller))
+		}
+	}
+	if !fits && !room && !c.faults[faultBoundsNothing] {
+		return false, nil, false
+	}
+	place := &caller
+	if !c.faults[faultCountsASessionLate] {
+		c.entering[place] = struct{}{}
+	}
+	return !fits && named == person, func() { delete(c.entering, place) }, true
 }
 
 func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller Caller) {
@@ -191,17 +221,8 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 	if !ok {
 		return
 	}
-	c.mu.Lock()
-	// A person is let in beyond the bounds, in place of the session they had there.
-	room := named == person && !c.faults[faultKeepsNoRoomForAPerson]
-	if c.faults[faultKeptPlaceIsNotGivenAnew] {
-		for _, s := range c.sessions {
-			room = room && !(s.kept && s.caller.same(caller))
-		}
-	}
-	full := !room && !c.sessionFits(caller) && !c.faults[faultBoundsNothing]
-	c.mu.Unlock()
-	if full {
+	kept, leave, ok := c.admit(caller, named)
+	if !ok {
 		refuseHTTP(w, http.StatusTooManyRequests, computerapi.ProblemLimit, "too many sessions")
 		return
 	}
@@ -210,14 +231,19 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 	if c.faults[faultTakesAnyLength] {
 		limit *= 2
 	}
+	late := c.faults[faultCountsASessionLate]
 	c.mu.Unlock()
 	conn, err := wire.Accept(w, r, limit, r.Header.Get("Origin"))
 	if err != nil {
+		c.locked(leave)
 		return
 	}
 	defer conn.Close()
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	s := c.openSession(conn, caller, requestURL(r), token, named)
+	if late {
+		time.Sleep(50 * time.Millisecond)
+	}
+	s := c.openSession(conn, caller, requestURL(r), token, named, kept, leave)
 	defer func() {
 		c.mu.Lock()
 		c.endSession(s, 0)

@@ -82,20 +82,19 @@ func checkSlots(s *suite) {
 
 	// Every slot is held, and what is in them stays while the picture goes on changing.
 	kept := map[uint32][]byte{}
-	for round := 0; ; round++ {
-		require.Less(s, round, 20*int(pool.GetSlots()), "frames go on although every slot is held")
-		for _, f := range c.frames() {
+	for {
+		came := c.frames()
+		for _, f := range came {
 			if _, known := kept[f.GetSlot().GetSlot()]; !known {
 				kept[f.GetSlot().GetSlot()] = c.pixels(f.GetSlot())
 			}
 		}
-		require.Len(s, c.frames(), len(kept), "a slot that is held came again")
-		n := len(kept)
-		c.done(c.click(first))
-		s.sleep(50 * time.Millisecond)
-		if len(c.frames()) == n && round > n {
+		require.Len(s, came, len(kept), "a slot that is held came again")
+		if len(kept) == int(pool.GetSlots()) {
 			break
 		}
+		c.done(c.click(first))
+		c.eventually("a frame in a slot that is free", func() bool { return len(c.frames()) > len(kept) })
 	}
 	c.done(c.click(first))
 	c.done(c.click(first))

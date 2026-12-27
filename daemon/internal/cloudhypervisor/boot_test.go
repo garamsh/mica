@@ -33,7 +33,7 @@ func TestBoot_WaitsWhileTheVMIsNotCreatedOrNotYetRunning(t *testing.T) {
 	f := &fakeAPI{answer: func(r request) (int, string) {
 		switch r.Path {
 		case "/vmm.ping":
-			return http.StatusOK, `{"version":"v54.0"}`
+			return http.StatusOK, `{"version":"v54.2"}`
 		case "/vm.info":
 			switch polls.Add(1) {
 			case 1:
@@ -59,7 +59,7 @@ func TestBoot_FailsForAVMThatIsNeitherCreatedNorRunning(t *testing.T) {
 				if r.Path == "/vm.info" {
 					return http.StatusOK, `{"state":"` + state + `"}`
 				}
-				return http.StatusOK, `{"version":"v54.0"}`
+				return http.StatusOK, `{"version":"v54.2"}`
 			}}
 			f.listen(t, n.apiSocket())
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -78,7 +78,7 @@ func TestBoot_ReportsAnyOtherRefusalOfVMInfo(t *testing.T) {
 		if r.Path == "/vm.info" {
 			return http.StatusInternalServerError, "the VMM is broken"
 		}
-		return http.StatusOK, `{"version":"v54.0"}`
+		return http.StatusOK, `{"version":"v54.2"}`
 	}}
 	f.listen(t, n.apiSocket())
 	err := n.driver.Boot(context.Background(), "m1", n.spec())
@@ -90,7 +90,7 @@ func TestBoot_AcceptsTheVersionWithOrWithoutItsPrefixAndRefusesAnother(t *testin
 	for _, tt := range []struct {
 		version string
 		ok      bool
-	}{{"v54.0", true}, {"54.0", true}, {"54.0.0", true}, {"v54.0.1", true}, {"54.01", false}, {"v54.10.0", false}, {"v53.0", false}, {"v54.1", false}, {"", false}} {
+	}{{"v54.2", true}, {"54.2", true}, {"54.2.0", true}, {"v54.2.1", true}, {"54.21", false}, {"v54.20.0", false}, {"v53.0", false}, {"v54.0", false}, {"", false}} {
 		t.Run(tt.version, func(t *testing.T) {
 			n := newNode(t)
 			f := &fakeAPI{answer: func(r request) (int, string) {
@@ -106,7 +106,7 @@ func TestBoot_AcceptsTheVersionWithOrWithoutItsPrefixAndRefusesAnother(t *testin
 				return
 			}
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "not 54.0")
+			assert.Contains(t, err.Error(), "not 54.2")
 			require.Len(t, f.seen(), 1, "only the version was asked")
 		})
 	}
@@ -141,7 +141,7 @@ func TestBoot_CanBeRepeatedAfterAFailureAndAfterADaemonRestart(t *testing.T) {
 	f.answer = func(r request) (int, string) {
 		switch {
 		case r.Path == "/vmm.ping":
-			return http.StatusOK, `{"version":"v54.0"}`
+			return http.StatusOK, `{"version":"v54.2"}`
 		case r.Path == "/vm.info" && failing.Load():
 			return http.StatusOK, `{"state":"Shutdown"}`
 		}
@@ -178,7 +178,7 @@ func TestBoot_GivesUpWhenTheContextEndsBeforeTheVMIsCreated(t *testing.T) {
 		if r.Path == "/vm.info" {
 			return http.StatusNotFound, "not created"
 		}
-		return http.StatusOK, `{"version":"v54.0"}`
+		return http.StatusOK, `{"version":"v54.2"}`
 	}}
 	f.listen(t, n.apiSocket())
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -196,7 +196,7 @@ func TestBoot_StopsWaitingOnAnAnswerWhenTheContextEnds(t *testing.T) {
 		if r.Path == "/vmm.ping" {
 			<-release
 		}
-		return http.StatusOK, `{"version":"v54.0"}`
+		return http.StatusOK, `{"version":"v54.2"}`
 	}}
 	f.listen(t, n.apiSocket())
 	t.Cleanup(func() { close(release) })

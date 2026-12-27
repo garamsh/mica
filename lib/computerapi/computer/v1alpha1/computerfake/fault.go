@@ -87,4 +87,5 @@ const (
 	faultCountsBothRolesTogether
 	faultResumeUndoesALaterSessionHalt
 	faultResumeOvertakesItsHalt
+	faultCountsASessionLate
 )
