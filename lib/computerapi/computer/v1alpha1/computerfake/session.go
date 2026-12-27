@@ -101,18 +101,18 @@ func refusal(reason computerv1alpha1.RefusalReason, detail string) *computerv1al
 	return &computerv1alpha1.Refusal{Reason: reason, Detail: detail}
 }
 
-func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer string, named computerv1alpha1.Role) *session {
+func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer string, named computerv1alpha1.Role, kept bool, leave func()) *session {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := &session{
-		c: c, id: rand.Text(), token: rand.Text(), caller: caller, url: url, bearer: bearer, nonce: rand.Text(), conn: conn, epoch: 1, role: named, named: named, until: time.Now().Add(c.opts.SessionTTL),
+		c: c, id: rand.Text(), token: rand.Text(), caller: caller, url: url, bearer: bearer, nonce: rand.Text(), conn: conn, epoch: 1, role: named, named: named, kept: kept, until: time.Now().Add(c.opts.SessionTTL),
 		sequences: map[string]uint64{}, leases: map[string]*lease{}, acts: map[string]*action{},
 		mediaSeq: map[string]uint64{}, readers: map[string]*reader{}, procs: map[string]*process{},
 	}
-	if !c.sessionFits(caller) && named == person {
-		s.kept = true
+	if kept {
 		c.endKept(caller)
 	}
+	leave()
 	c.sessions[s.id] = s
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Welcome{Welcome: &computerv1alpha1.Welcome{
 		Session: s.id, MediaToken: s.token, Epoch: s.epoch, State: c.state(), NowNs: c.nowNS(), Nonce: s.nonce, SessionTtl: durationpb.New(c.opts.SessionTTL),

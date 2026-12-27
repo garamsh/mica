@@ -52,21 +52,47 @@ if [ "$#" -ne 5 ]; then
 fi
 version=$1 packages=$2 chart=$3 images=$4 k3s=$5
 here=$(cd "$(dirname "$0")" && pwd)
+node=$(hostname | tr '[:upper:]' '[:lower:]')
+
+# start_k3s starts or restarts k3s and returns once its API answers and the node is Ready, so that
+# nothing restarts it while it is still coming up. k3s has panicked while starting, before anything of
+# MICA ran, so a k3s that dies is started again, three starts in all, and each death is printed. One
+# that stays up without becoming ready is not started again.
+start_k3s() {
+  local start restarts
+  for start in 1 2 3; do
+    if systemctl restart k3s; then
+      if timeout 180 sh -c "until kubectl get --raw /readyz && kubectl wait --for=condition=Ready node/$node --timeout=10s; do sleep 1; done" >/dev/null 2>&1; then
+        restarts=$(systemctl show --property=NRestarts --value k3s)
+        [ "$restarts" = 0 ] || echo "node.sh: k3s died while starting and systemd restarted it $restarts time(s)"
+        return
+      fi
+      restarts=$(systemctl show --property=NRestarts --value k3s)
+      if [ "$restarts" = 0 ]; then
+        echo "node.sh: k3s runs and the node $node is not Ready" >&2
+        return 1
+      fi
+    fi
+    echo "node.sh: k3s died while starting (start $start of 3)"
+    journalctl -u k3s --no-pager -n 40
+  done
+  echo "node.sh: k3s did not start" >&2
+  return 1
+}
 
 echo "node.sh: k3s"
 install -m 0755 "$k3s/k3s" /usr/local/bin/k3s
 install -D -m 0644 "$k3s/k3s-airgap-images-amd64.tar.zst" /var/lib/rancher/k3s/agent/images/k3s-airgap-images-amd64.tar.zst
-INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SYMLINK=force "$k3s/install.sh" server \
+INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_START=true INSTALL_K3S_SYMLINK=force "$k3s/install.sh" server \
   --write-kubeconfig-mode 0644 --disable traefik,servicelb,metrics-server,local-storage
+start_k3s
 
 echo "node.sh: docs/operations/kubernetes-node.md, Debian 13 with k3s"
 apt-get install -y "$packages"/mica-node_*.deb
 cp /usr/share/mica-node/k3s/config-v3.toml.tmpl /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl
-systemctl restart k3s
+start_k3s
 printf 'tun\nvhost_vsock\nnf_tables\n' >/etc/modules-load.d/mica.conf
 modprobe -a tun vhost_vsock nf_tables
-node=$(hostname | tr '[:upper:]' '[:lower:]')
-timeout 180 sh -c "until kubectl wait --for=condition=Ready node/$node --timeout=60s; do sleep 1; done"
 kubectl label node "$node" mica.garam.sh/node=true
 
 echo "node.sh: the state directory, an ext4 with fs-verity"

@@ -1,4 +1,4 @@
-// Package cloudhypervisor is the VMM Driver for Cloud Hypervisor v54.0
+// Package cloudhypervisor is the VMM Driver for Cloud Hypervisor v54.2
 // (driver.md). It describes the process the supervisor starts, which carries
 // the whole VM configuration on its command line, and drives the started VMM
 // through its API socket in the Machine's run directory.

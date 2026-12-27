@@ -65,15 +65,22 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - They are read, checked and copied on `mica-node`'s side, in a process of each computer's own with the least rights: no network, no files but what it was handed, no credential. What a guest does to that process reaches no other computer. It gets its descriptors from `mica-node`, and none by itself. The H.264 for a network is made there too, once for a computer's screen.
 - **That process has a memory limit.** A pool that was closed stays in memory for as long as a client keeps its descriptor, and the pools count against the limit. What a caller can make it keep is bounded (CC-42 of [computer.md](./computer.md)). Past the limit the process ends, and only that computer's devices go down until it is started again.
 - **It ends when its connection to `mica-node` does.** It sends `KeepAlive` for a client only `mica-node` knows, so it must not outlive it: the drivers then hear nothing and go neutral (DC-8).
+- **The kernel holds it, not its own code**, since a guest may have broken into it ([ADR 0246](./adr/0246-the-program-that-reads-a-computers-guest-is-a-process-of-mica-nodes-that-the-kernel-holds-in-an-empty-root-empty-namespaces-a-memory-limit-and-a-list-of-system-calls.md)). `host/internal/devices/confine/` starts it.
+  - Its root directory holds the program alone. It has a network, a PID, an IPC and a UTS namespace of its own, a user that is not root, and of `mica-node`'s descriptors only its connection.
+  - A cgroup limits its memory, with no swap, and its threads. The shared memory it made counts there too. Without the cgroup it does not start.
+  - It is killed when `mica-node` ends, whatever it does about its connection, and a new `mica-node` ends what an earlier one left.
+  - Before it reads anything it gives up every system call but those of the Go runtime and those that read, write and map what it was handed. Any other ends it: one that opens a file, makes a socket, starts a program, reaches another process, maps memory as code, or takes back one of these.
 - **`mica-node` does not trust it either**, since a guest may have broken into it. It checks each message before it uses it: its length, at most 1 MiB, or 16 MiB with a picture or sound; that a number in it names an action, a watch, a pool or a slot that is there; and that a frame's rows fit its slot. It checks a pool's descriptor before a client gets it: that it is a memfd as large as its slots, sealed so that nobody can resize it, change the seals or map it for writing from then on. What fails ends the process. When a device was told to become neutral, the process answers for a silent driver after 1 second, by taking it as ended. `mica-node` measures too, and ends the process when it has no answer after 1.5 seconds. It cannot check the H.264, which only a client decodes.
 - What the sessions of a computer ask of this side, and what it tells them, is the Go interface `host/internal/devices/`. This side keeps the connections, the memory, the pools, the record of what changed on the screen and the epoch of each device. The sessions keep the leases, the roles, the order and expiry of actions, the generation and the session's epoch, and turn a position into a pixel. [#1372](https://github.com/garamsh/mica/issues/1372) and [#1373](https://github.com/garamsh/mica/issues/1373) build the two; until then nothing implements or calls it.
+- The host's end of one driver, with its epoch, its silence and every check of what it says, is `host/internal/devices/driver/`. The process of the computer is to run it; nothing does yet.
 
 ## What the host does not trust
 
 The guest may be hostile, since the user of a computer may be root in it. These bind the host side of #1372, and a suite for a driver cannot show them:
 
 - It checks that a frame's slot exists, its stride holds its width, and its rows fit the slot, copies it, and only then hands out a reference. A frame that fails ends the connection.
-- It bounds what it reads, and a driver that breaks the contract is treated as one that ended.
+- It bounds what it reads and what waits to be sent, and a driver that breaks the contract, or reads nothing for 5 seconds, is treated as one that ended.
+- It reads the shared memory by `pread` and maps none of it, since a map ends the process where the file was cut short. The guest may write a slot while it is copied, so a picture may be torn and is never more than its bytes.
 - It decodes nothing from a guest outside a confined process.
 - It keeps the action's expiry, the holder of a device and the person's precedence itself.
 

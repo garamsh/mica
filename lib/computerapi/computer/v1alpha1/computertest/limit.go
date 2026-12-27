@@ -80,9 +80,25 @@ func checkRoom(s *suite) {
 func checkSessionLimit(s *suite) {
 	open := s.fill(s.Agent)
 	require.GreaterOrEqual(s, len(open), 8)
-	other, err := s.dial(s.OtherAgent, computerapi.PathControl, wire.MaxControl)
-	require.NoError(s, err, "one caller does not use up another's sessions")
-	require.NoError(s, other.Close())
+	// Upgrades that come at once are counted as those that come one after another.
+	conns := make(chan *wire.Conn)
+	for range 2 * len(open) {
+		go func() {
+			conn, _ := s.dial(s.OtherAgent, computerapi.PathControl, wire.MaxControl)
+			conns <- conn
+		}()
+	}
+	var others []*wire.Conn
+	for range 2 * len(open) {
+		if conn := <-conns; conn != nil {
+			others = append(others, conn)
+		}
+	}
+	assert.GreaterOrEqual(s, len(others), 8, "one caller does not use up another's sessions")
+	assert.LessOrEqual(s, len(others), len(open), "a computer lets in no more at once than one after another")
+	for _, conn := range others {
+		require.NoError(s, conn.Close())
+	}
 	require.NoError(s, open[0].Close())
 	s.eventually("room for a session", func() bool {
 		conn, err := s.dial(s.Agent, computerapi.PathControl, wire.MaxControl)
@@ -187,31 +203,43 @@ func checkPoolLimit(s *suite) {
 	}
 }
 
+// next opens a session once the one it opened before is over, with its pools: one session alone controls
+// the monitor.
+func (s *suite) next(cred Credential, path string, role computerv1alpha1.Role) *session {
+	s.Helper()
+	c := s.openAt(cred, path)
+	s.eventually("the session before to end", func() bool {
+		refused := c.ask(acquire(computerapi.CapabilityMonitor, role, controlling)).GetRefusal()
+		if refused != nil {
+			require.Equal(s, reasonHeld.String(), refused.GetReason().String())
+		}
+		return refused == nil
+	})
+	return c
+}
+
 // checkClosedPools has pools closed that a client may still hold, in one session after another.
 func checkClosedPools(s *suite) {
 	more := func() *computerv1alpha1.ControlRequest {
 		return acquire(computerapi.CapabilityMonitor, agent, watching)
 	}
-	for range 64 {
-		c := s.open(s.Agent)
+	for n := range 64 {
+		c := s.next(s.Agent, computerapi.PathControl, agent)
 		var refused *computerv1alpha1.Refusal
-		for range 64 {
+		for opened := range 64 {
 			got := c.ask(more())
 			if refused = got.GetRefusal(); refused != nil {
+				if opened == 0 {
+					require.Positive(s, n, "a session may have a pool")
+					s.open(s.OtherAgent).must(more())
+					return
+				}
 				break
 			}
 			c.release(got.GetAcquired().GetLease())
 		}
 		require.Equal(s, reasonLimit.String(), refused.GetReason().String(), "a pool that closed counts while its session goes on")
 		require.NoError(s, c.conn.Close())
-		// The pools of the session stop counting once the computer saw it end.
-		s.sleep(200 * time.Millisecond)
-		next := s.open(s.Agent)
-		if next.ask(more()).GetRefusal() != nil {
-			s.open(s.OtherAgent).must(more())
-			return
-		}
-		require.NoError(s, next.conn.Close())
 	}
 	require.Fail(s, "sessions that end let a caller open pools without a bound")
 }
@@ -240,18 +268,11 @@ func checkKeptPools(s *suite) {
 		return acquire(computerapi.CapabilityMonitor, agent, watching)
 	})
 	for n := range 64 {
-		took := false
-		// The session before may be there for a moment, and its pool count.
-		for range 2 {
-			p := s.openAt(s.Person, asPerson)
-			took = p.ask(acquire(computerapi.CapabilityMonitor, person, watching)).GetRefusal() == nil
-			require.NoError(s, p.conn.Close())
-			if took {
-				break
-			}
-			s.sleep(200 * time.Millisecond)
-		}
-		if !took {
+		p := s.next(s.Person, asPerson, person)
+		refused := p.ask(acquire(computerapi.CapabilityMonitor, person, watching)).GetRefusal()
+		require.NoError(s, p.conn.Close())
+		if refused != nil {
+			assert.Equal(s, reasonLimit.String(), refused.GetReason().String())
 			assert.GreaterOrEqual(s, n, 8)
 			return
 		}
