@@ -170,10 +170,32 @@ func closed(t *testing.T, failed <-chan struct{}) {
 	}
 }
 
+// A session whose messages are not read ends, and its control connection stays until the flush.
 func TestAConnectionThatIsOverIsClosedThoughItsClientDoesNotRead(t *testing.T) {
 	for name, onSocket := range bindings {
 		t.Run(name, func(t *testing.T) {
 			cfg := serve(t, onSocket, bounds(16, 48, long, 100*time.Millisecond))
+			control, _ := welcomed(t, cfg, "agent")
+			failed := make(chan struct{})
+			go func() {
+				defer close(failed)
+				for id := uint64(1); control.Send(&computerv1alpha1.ControlRequest{Id: id}) == nil; id++ {
+				}
+			}()
+			select {
+			case <-failed:
+			case <-time.After(time.Minute):
+				t.Fatal("the connection was not closed")
+			}
+		})
+	}
+}
+
+// Sessions that are opened and ended one after another leave no media connection behind.
+func TestTheMediaConnectionOfASessionThatEndsIsClosedAtOnce(t *testing.T) {
+	for name, onSocket := range bindings {
+		t.Run(name, func(t *testing.T) {
+			cfg := serve(t, onSocket, bounds(16, 48, long, long))
 			control, welcome := welcomed(t, cfg, "agent")
 			failed := stall(t, opened(t, cfg, "agent", welcome))
 			require.NoError(t, control.Close())
