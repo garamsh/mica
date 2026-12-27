@@ -11,10 +11,13 @@ use std::time::{Duration, Instant};
 use crate::disks::pci_address;
 use crate::system::{SharedMemory, SharedMemoryDevice};
 
-/// How long a rescan or a removal is given to show in `/sys/bus/dax/devices`.
+/// How long a rescan or a removal is given to show in `/sys`.
 const WAIT: Duration = Duration::from_secs(5);
 /// How often the devices are listed while waiting.
 const POLL: Duration = Duration::from_millis(50);
+
+/// What a virtio device's `device` file reads for a virtio-pmem (`VIRTIO_ID_PMEM`).
+const VIRTIO_PMEM: &str = "0x001b";
 
 /// The shared memory of a Linux kernel, through `/sys`.
 pub struct LinuxSharedMemory {
@@ -71,6 +74,30 @@ impl LinuxSharedMemory {
         }
     }
 
+    /// The PCI addresses of the virtio-pmem devices. One is here whether or not a driver took it
+    /// and offers it as a DAX device.
+    fn pmem_addresses(&self) -> io::Result<Vec<String>> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(self.sys.join("bus/virtio/devices"))? {
+            let device = entry?.path();
+            // A device unplugged since the listing has neither.
+            let (Ok(kind), Ok(real)) = (
+                fs::read_to_string(device.join("device")),
+                fs::canonicalize(&device),
+            ) else {
+                continue;
+            };
+            if kind.trim() != VIRTIO_PMEM {
+                continue;
+            }
+            let address = pci_address(&real).ok_or_else(|| {
+                io::Error::other(format!("{} is on no PCI device", device.display()))
+            })?;
+            found.push(address);
+        }
+        Ok(found)
+    }
+
     fn lock(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
         self.calls
             .lock()
@@ -95,21 +122,22 @@ impl SharedMemory for LinuxSharedMemory {
 
     fn release(&self) -> io::Result<()> {
         let _calls = self.lock()?;
-        let Some(name) = self.device()? else {
+        let mut addresses = self.pmem_addresses()?;
+        let Some(address) = addresses.pop() else {
             return Ok(());
         };
-        let device = self.sys.join("bus/dax/devices").join(&name);
-        let address = pci_address(&fs::canonicalize(&device)?)
-            .ok_or_else(|| io::Error::other(format!("{name} is on no PCI device")))?;
+        if !addresses.is_empty() {
+            return Err(io::Error::other("more than one shared memory device"));
+        }
         fs::write(
             self.sys
                 .join("bus/pci/devices")
-                .join(address)
+                .join(&address)
                 .join("remove"),
             "1",
         )?;
         let start = Instant::now();
-        while self.devices()?.contains(&name) {
+        while !self.pmem_addresses()?.is_empty() {
             if start.elapsed() >= self.wait {
                 return Err(io::Error::other(
                     "the shared memory is still there after the removal",
@@ -136,22 +164,30 @@ mod tests {
         let dir = tempfile::tempdir()?;
         fs::create_dir_all(dir.path().join("bus/dax/devices"))?;
         fs::create_dir_all(dir.path().join("bus/pci/devices"))?;
+        fs::create_dir_all(dir.path().join("bus/virtio/devices"))?;
         fs::write(dir.path().join("bus/pci/rescan"), "")?;
         Ok(dir)
     }
 
-    /// A DAX device over virtio-pmem at a PCI address, as the kernel lays it out.
-    fn device(sys: &Path, name: &str, address: &str) -> io::Result<()> {
-        let real = sys
-            .join("devices/pci0000:00")
-            .join(address)
-            .join("virtio4/ndbus0/region0/dax0.0")
-            .join(name);
+    /// A virtio device of the kind at a PCI address, as the kernel lays it out; gives its path.
+    fn virtio(sys: &Path, name: &str, kind: &str, address: &str) -> io::Result<PathBuf> {
+        let real = sys.join("devices/pci0000:00").join(address).join(name);
         fs::create_dir_all(&real)?;
-        fs::write(real.join("size"), "48234496\n")?;
+        fs::write(real.join("device"), format!("{kind}\n"))?;
         let pci = sys.join("bus/pci/devices").join(address);
         fs::create_dir_all(&pci)?;
         fs::write(pci.join("remove"), "")?;
+        symlink(&real, sys.join("bus/virtio/devices").join(name))?;
+        Ok(real)
+    }
+
+    /// A DAX device over the virtio-pmem `virtio_name` at a PCI address.
+    fn device(sys: &Path, name: &str, virtio_name: &str, address: &str) -> io::Result<()> {
+        let real = virtio(sys, virtio_name, VIRTIO_PMEM, address)?
+            .join("ndbus0/region0/dax0.0")
+            .join(name);
+        fs::create_dir_all(&real)?;
+        fs::write(real.join("size"), "48234496\n")?;
         symlink(&real, sys.join("bus/dax/devices").join(name))
     }
 
@@ -174,7 +210,7 @@ mod tests {
         let dir = tree()?;
         let sys = dir.path().to_owned();
         let kernel = when_asked(sys.join("bus/pci/rescan"), move || {
-            device(&sys, "dax0.0", "0000:00:06.0")
+            device(&sys, "dax0.0", "virtio4", "0000:00:06.0")
         });
         let memory = LinuxSharedMemory::at(dir.path(), SLOW_HOST);
 
@@ -193,8 +229,8 @@ mod tests {
         let memory = LinuxSharedMemory::at(dir.path(), Duration::from_millis(100));
 
         assert!(memory.find().is_err());
-        device(dir.path(), "dax0.0", "0000:00:06.0")?;
-        device(dir.path(), "dax1.0", "0000:00:07.0")?;
+        device(dir.path(), "dax0.0", "virtio4", "0000:00:06.0")?;
+        device(dir.path(), "dax1.0", "virtio5", "0000:00:07.0")?;
         assert!(memory.find().is_err());
         assert!(memory.release().is_err());
 
@@ -206,19 +242,40 @@ mod tests {
     #[test]
     fn release_removes_the_pci_device_and_returns_when_the_memory_is_gone() -> io::Result<()> {
         let dir = tree()?;
-        device(dir.path(), "dax0.0", "0000:00:06.0")?;
-        let link = dir.path().join("bus/dax/devices/dax0.0");
+        device(dir.path(), "dax0.0", "virtio4", "0000:00:06.0")?;
+        virtio(dir.path(), "virtio1", "0x0002", "0000:00:03.0")?;
+        let sys = dir.path().to_owned();
         let kernel = when_asked(
             dir.path().join("bus/pci/devices/0000:00:06.0/remove"),
             move || {
                 sleep(Duration::from_millis(120));
-                fs::remove_file(link)
+                fs::remove_file(sys.join("bus/dax/devices/dax0.0"))?;
+                fs::remove_file(sys.join("bus/virtio/devices/virtio4"))
             },
         );
         let memory = LinuxSharedMemory::at(dir.path(), SLOW_HOST);
 
         memory.release()?;
-        assert!(memory.devices()?.is_empty());
+        assert!(memory.pmem_addresses()?.is_empty());
+        memory.release()?;
+        let disk = dir.path().join("bus/pci/devices/0000:00:03.0/remove");
+        assert_eq!(fs::read_to_string(disk)?, "");
+        kernel.join().unwrap()
+    }
+
+    #[test]
+    fn release_removes_a_device_no_driver_offers_as_dax() -> io::Result<()> {
+        let dir = tree()?;
+        fs::remove_dir_all(dir.path().join("bus/dax"))?;
+        virtio(dir.path(), "virtio4", VIRTIO_PMEM, "0000:00:06.0")?;
+        let link = dir.path().join("bus/virtio/devices/virtio4");
+        let kernel = when_asked(
+            dir.path().join("bus/pci/devices/0000:00:06.0/remove"),
+            move || fs::remove_file(link),
+        );
+        let memory = LinuxSharedMemory::at(dir.path(), SLOW_HOST);
+
+        memory.release()?;
         memory.release()?;
         kernel.join().unwrap()
     }
@@ -226,7 +283,7 @@ mod tests {
     #[test]
     fn release_fails_while_the_kernel_keeps_the_device() -> io::Result<()> {
         let dir = tree()?;
-        device(dir.path(), "dax0.0", "0000:00:06.0")?;
+        device(dir.path(), "dax0.0", "virtio4", "0000:00:06.0")?;
         let memory = LinuxSharedMemory::at(dir.path(), Duration::from_millis(100));
 
         assert!(memory.release().is_err());
