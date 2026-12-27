@@ -39,7 +39,7 @@ func (r *Reader) Read() (nodecapacity.Capacity, error) {
 		return nodecapacity.Capacity{}, fmt.Errorf("read the memory: %w", err)
 	}
 	defer f.Close()
-	mem, err := memTotal(f)
+	mem, err := memory(f, "MemTotal")
 	if err != nil {
 		return nodecapacity.Capacity{}, err
 	}
@@ -64,17 +64,28 @@ func space(fs unix.Statfs_t) (total, available uint64) {
 	return fs.Blocks * unit, fs.Bavail * unit
 }
 
-// memTotal returns MemTotal of a /proc/meminfo in bytes; the file reports kB.
-func memTotal(r io.Reader) (uint64, error) {
+// AvailableMemory returns the memory a program can still take without the host
+// swapping, as the kernel estimates it (MemAvailable), in bytes.
+func AvailableMemory() (uint64, error) {
+	f, err := os.Open(meminfoPath)
+	if err != nil {
+		return 0, fmt.Errorf("read the memory: %w", err)
+	}
+	defer f.Close()
+	return memory(f, "MemAvailable")
+}
+
+// memory returns a figure of a /proc/meminfo in bytes; the file reports kB.
+func memory(r io.Reader, name string) (uint64, error) {
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
-		rest, ok := strings.CutPrefix(sc.Text(), "MemTotal:")
+		rest, ok := strings.CutPrefix(sc.Text(), name+":")
 		if !ok {
 			continue
 		}
 		fields := strings.Fields(rest)
 		if len(fields) != 2 || fields[1] != "kB" {
-			return 0, fmt.Errorf("read the memory: MemTotal line %q is not a size in kB", sc.Text())
+			return 0, fmt.Errorf("read the memory: line %q is not a size in kB", sc.Text())
 		}
 		kb, err := strconv.ParseUint(fields[0], 10, 64)
 		if err != nil {
@@ -85,5 +96,5 @@ func memTotal(r io.Reader) (uint64, error) {
 	if err := sc.Err(); err != nil {
 		return 0, fmt.Errorf("read the memory: %w", err)
 	}
-	return 0, fmt.Errorf("read the memory: %s has no MemTotal", meminfoPath)
+	return 0, fmt.Errorf("read the memory: %s has no %s", meminfoPath, name)
 }

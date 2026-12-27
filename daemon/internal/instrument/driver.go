@@ -143,6 +143,27 @@ func (d *driver) Resize(ctx context.Context, id machine.MachineID, target machin
 	return err
 }
 
+func (d *driver) AttachSharedMemory(ctx context.Context, id machine.MachineID) error {
+	start := time.Now()
+	err := d.next.AttachSharedMemory(ctx, id)
+	d.record(ctx, "attach_shared_memory", start, err)
+	return err
+}
+
+func (d *driver) DetachSharedMemory(ctx context.Context, id machine.MachineID) error {
+	start := time.Now()
+	err := d.next.DetachSharedMemory(ctx, id)
+	d.record(ctx, "detach_shared_memory", start, err)
+	return err
+}
+
+func (d *driver) HasSharedMemory(ctx context.Context, id machine.MachineID) (bool, error) {
+	start := time.Now()
+	has, err := d.next.HasSharedMemory(ctx, id)
+	d.record(ctx, "has_shared_memory", start, err)
+	return has, err
+}
+
 func (d *driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.DriverSnapshot, error) {
 	start := time.Now()
 	s, err := d.next.Snapshot(ctx, id)
