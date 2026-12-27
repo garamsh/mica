@@ -7,7 +7,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -78,7 +80,7 @@ func each(t *testing.T, test func(t *testing.T, n *node)) {
 		test(t, newNode(t, ours, func() error { return <-done }))
 	})
 	t.Run("confined", func(t *testing.T) {
-		s, err := confine.New(confine.Config{Program: confinetest.Program(t, "mica-device-reader", "mica-device-reader"), Cgroup: confinetest.Cgroup(), Users: confinetest.Users})
+		s, err := confine.New(confine.Config{Program: confinetest.Program(t, "mica-device-reader", "mica-device-reader"), Cgroup: confinetest.Cgroup(), MemoryBytes: confinetest.MemoryBytes, Users: confinetest.Users})
 		require.NoError(t, err)
 		t.Cleanup(s.Close)
 		p, err := s.Start("reader", 256<<20)
@@ -442,7 +444,7 @@ func TestReader_SaysWhyAnActionIsNotDone(t *testing.T) {
 		// Held, or the driver would cancel the Speak by itself.
 		n.say(&readerapi.Hold{Device: microphone, Held: true})
 		n.say(&readerapi.Perform{Device: microphone, Perform: perform(t, 1, speak())})
-		n.say(&readerapi.MicrophoneSound{Device: microphone, Id: 1, Sound: bytesOf(t, &microphonev1alpha1.Sound{Samples: make([]byte, 2<<20)})})
+		n.say(&readerapi.MicrophoneSound{Device: microphone, Id: 1, Sound: bytesOf(t, &microphonev1alpha1.Sound{Samples: make([]byte, wire.MaxDriver)})})
 		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_CANCELLED, n.end().GetOutcome(), "a Speak ends whose sound the driver cannot be given")
 
 		n.up(keyboard)
@@ -493,6 +495,25 @@ func TestReader_ADriverThatBreaksTheContractEndsAloneAndCanComeAgain(t *testing.
 	})
 }
 
+// doubling is a schema of levels that each refer to the next twice, below the keyword when one is given, so
+// that it has two to their number of parts and an error for each.
+func doubling(levels int, keyword string) string {
+	next := func(n int) string {
+		ref := fmt.Sprintf(`{"$ref":"#/$defs/%d"}`, n)
+		if keyword == "" {
+			return ref
+		}
+		return "{" + strings.ReplaceAll(keyword, "?", ref) + "}"
+	}
+	b := &strings.Builder{}
+	b.WriteString(`{"$ref":"#/$defs/0","$defs":{`)
+	for n := range levels {
+		fmt.Fprintf(b, `"%d":{"allOf":[%s,%s]},`, n, next(n+1), next(n+1))
+	}
+	fmt.Fprintf(b, `"%d":{"type":"string"}}}`, levels)
+	return b.String()
+}
+
 func TestReader_OpensADeviceWithSettingsItsDeclarationTakes(t *testing.T) {
 	const schema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"dpi":{"$ref":"#/$defs/dpi"}},"additionalProperties":false,"$defs":{"dpi":{"type":"integer","minimum":72,"pattern":"^a"}}}`
 	each(t, func(t *testing.T, n *node) {
@@ -506,12 +527,33 @@ func TestReader_OpensADeviceWithSettingsItsDeclarationTakes(t *testing.T) {
 			{"a schema on the network", `{"$ref":"http://127.0.0.1/a"}`, `{}`, "outside the declaration"},
 			{"a schema in a file", `{"$ref":"file:///etc/passwd"}`, `{}`, "outside the declaration"},
 			{"no schema", `{"type":3}`, `{}`, "are no schema"},
+			{"which does not fit", schema, `{"dpi":"96"}`, "at '/dpi': got string, want integer"},
+			{"a long value", `{"properties":{"dpi":{"pattern":"^b"}}}`, `{"dpi":"` + strings.Repeat("a", 100_000) + `"}`, "at '/dpi': 'aaa"},
+			{"a schema of itself", `{"properties":{"a":{"$ref":"#"}}}`, `{}`, "refer to themselves"},
+			{"a deep schema", strings.Repeat(`{"not":`, 70) + "{}" + strings.Repeat("}", 70), `{}`, "nested more than 64 deep"},
+			{"a dynamic schema", `{"$dynamicAnchor":"a","properties":{"a":{"$dynamicRef":"#a"}}}`, `{}`, "$dynamicRef"},
+			{"a schema that grows as it is followed", doubling(20, ""), `{"a":1}`, "too much to check"},
+			{"nearly 10000 parts", doubling(11, ""), `{}`, "do not fit"}, // 8190 parts.
+			{"above 10000 parts", doubling(12, ""), `{}`, "too much to check"},
+			{"nearly 1 MiB of parts by bytes", doubling(8, ""), `{"a":"` + strings.Repeat("a", 900) + `"}`, "do not fit"}, // 1022 parts.
+			{"above 1 MiB of parts by bytes", doubling(8, ""), `{"a":"` + strings.Repeat("a", 1100) + `"}`, "too much to check"},
 		} {
 			guest := n.attachWith(&readerapi.Attach{Device: keyboard, Settings: c.settings, SettingsSchema: []byte(c.schema)}, 0)
 			down, _ := next[*readerapi.FromReader_Down](n)
 			assert.Contains(t, down.Down.GetDetail(), c.why, c.name)
+			assert.LessOrEqual(t, len(down.Down.GetDetail()), 1024, c.name)
+			assert.LessOrEqual(t, strings.Count(down.Down.GetDetail(), "want "), 1, "%s: it says more than the first", c.name)
 			_, err := guest[0].Read(make([]byte, 1))
 			assert.ErrorIs(t, err, io.EOF, "%s: the driver was told something", c.name)
+		}
+		// Whatever keyword a schema is under, it counts.
+		for _, keyword := range []string{
+			`"not":?`, `"anyOf":[?]`, `"oneOf":[?]`, `"if":?`, `"if":true,"then":?`, `"if":false,"else":?`, `"properties":{"a":?}`, `"patternProperties":{"a":?}`,
+			`"additionalProperties":?`, `"propertyNames":?`, `"unevaluatedProperties":?`, `"dependentSchemas":{"a":?}`, `"prefixItems":[?]`, `"items":?`, `"contains":?`, `"unevaluatedItems":?`,
+		} {
+			n.attachWith(&readerapi.Attach{Device: keyboard, Settings: `{}`, SettingsSchema: []byte(doubling(14, keyword))}, 0)
+			down, _ := next[*readerapi.FromReader_Down](n)
+			assert.Contains(t, down.Down.GetDetail(), "too much to check", keyword)
 		}
 		fake := driverfake.New(driverfake.Options{Kind: keyboard})
 		t.Cleanup(fake.Close)
@@ -644,18 +686,24 @@ func TestReader_NoPictureIsLeftOfAWatchThatIsOff(t *testing.T) {
 	each(t, func(t *testing.T, n *node) {
 		fake := n.up(monitor)
 		over := make(chan struct{})
+		var left atomic.Int64 // The fake keeps each change until a picture of it goes out.
 		go func() {
 			for {
 				select {
 				case <-over:
 					return
 				default:
-					fake.Change()
 				}
+				if left.Add(-1) < 0 {
+					time.Sleep(10 * time.Microsecond)
+					continue
+				}
+				fake.Change()
 			}
 		}()
 		defer close(over)
 		for id := range uint64(100) {
+			left.Store(20_000)
 			n.watchMonitor()
 			next[*readerapi.FromReader_Event](n)
 			n.say(&readerapi.Observe{Device: monitor, Watch: bytesOf(t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}})})

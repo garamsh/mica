@@ -1126,6 +1126,11 @@ message RunningService {
   string plugin = 1;
   string service = 2;
   string exec_id = 3;
+  // How many times it was started again since the list started it.
+  uint32 restarts = 4;
+  // How the run before this one ended, whose own record is let go; unset for a
+  // service that was not started again.
+  ExecRecord last_end = 5;
 }
 
 message HealthRequest {}

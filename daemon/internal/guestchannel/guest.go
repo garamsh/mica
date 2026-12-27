@@ -744,7 +744,15 @@ func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins 
 		}
 		execs = execs[:0]
 		for _, svc := range resp.GetServices() {
-			execs = append(execs, machine.PluginServiceExec{Plugin: svc.GetPlugin(), Service: svc.GetService(), Exec: machine.ExecID(svc.GetExecId())})
+			e := machine.PluginServiceExec{Plugin: svc.GetPlugin(), Service: svc.GetService(), Exec: machine.ExecID(svc.GetExecId()), Restarts: svc.GetRestarts()}
+			if svc.GetLastEnd() != nil {
+				end, err := execRecord(svc.GetLastEnd())
+				if err != nil {
+					return err
+				}
+				e.LastEnd = &end
+			}
+			execs = append(execs, e)
 		}
 		return nil
 	})

@@ -401,6 +401,7 @@ spec:
             - --device-reader-cgroup=/sys/fs/cgroup/mica-device-readers
             - --device-reader-users={{ int64 .users.first }}:{{ int64 .users.count }}
             - --device-memory-limit={{ .memoryLimit }}
+            - --device-readers-memory-limit={{ .readersMemoryLimit }}
             {{- end }}
             {{- end }}
             {{- if $egress }}

@@ -183,14 +183,16 @@ func TestAFailedRecordOfTheRelayedOutputIsLogged(t *testing.T) {
 	for name, fail := range map[string]bool{"records unwritable": true, "records writable": false} {
 		t.Run(name, func(t *testing.T) {
 			rt := newFakeRuntime()
-			rt.outputGone = map[string]uint64{"pod-1": 5}
+			rt.set(func() { rt.outputGone = map[string]uint64{"pod-1": 5} })
 			dir := t.TempDir()
 			var once sync.Once
-			rt.onRead = func(string) {
-				if fail {
-					once.Do(func() { require.NoError(t, os.RemoveAll(dir)) })
+			rt.set(func() {
+				rt.onRead = func(string) {
+					if fail {
+						once.Do(func() { require.NoError(t, os.RemoveAll(dir)) })
+					}
 				}
-			}
+			})
 			path, shim := serveShim(t, filepath.Join(dir, "state.json"), rt, rt.serve(t))
 			var logged syncBuffer
 			shim.log = slog.New(slog.NewTextHandler(&logged, nil))

@@ -50,7 +50,8 @@ type Metadata struct {
 	// Customizations is what the specification leaves to each tool, under the tool's name.
 	Customizations struct {
 		Mica struct {
-			Drivers json.RawMessage `json:"drivers"`
+			Drivers json.RawMessage                    `json:"drivers"`
+			Restart map[string]libplugin.RestartPolicy `json:"restart"`
 		} `json:"mica"`
 	} `json:"customizations"`
 	Raw map[string]any `json:"-"`

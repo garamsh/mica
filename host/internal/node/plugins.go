@@ -25,6 +25,13 @@ const ConditionPlugins = "sandbox.garam.sh/Plugins"
 // merges.
 const maxPlugins = 32
 
+// maxDevices is how many devices a list may turn on, more than a computer has.
+const maxDevices = 16
+
+// maxMessage bounds what is said of a plugin, which holds what others wrote: the
+// statuses of a list fit an annotation.
+const maxMessage = 2048
+
 // PluginState is a plugin's state in AnnotationPluginsStatus.
 type PluginState string
 
@@ -146,7 +153,7 @@ func parsePlugins(value string) ([]wantedPlugin, error) {
 	if len(entries) > maxPlugins {
 		return nil, fmt.Errorf("%d plugins, over %d", len(entries), maxPlugins)
 	}
-	seen := map[string]bool{}
+	seen, devices := map[string]bool{}, 0
 	out := make([]wantedPlugin, 0, len(entries))
 	for i, e := range entries {
 		if !pluginName.MatchString(e.Name) {
@@ -161,6 +168,9 @@ func parsePlugins(value string) ([]wantedPlugin, error) {
 		}
 		p := wantedPlugin{Name: e.Name, Ref: e.Ref, Enabled: e.Enabled == nil || *e.Enabled, Container: e.Container}
 		p.Repository, p.Digest, p.Pinned = splitRef(e.Ref)
+		if devices += len(e.Devices); devices > maxDevices {
+			return nil, fmt.Errorf("the list turns on more than %d devices", maxDevices)
+		}
 		for kind, settings := range e.Devices {
 			var object map[string]json.RawMessage
 			if err := json.Unmarshal(settings, &object); err != nil || object == nil {
@@ -205,6 +215,14 @@ type pluginStatus struct {
 	Reason  string      `json:"reason"`
 	Message string      `json:"message,omitempty"`
 	Since   metav1.Time `json:"since"`
+}
+
+// message cuts what is said of a plugin or a list to maxMessage bytes.
+func message(s string) string {
+	if len(s) <= maxMessage {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxMessage], "") + "..."
 }
 
 // sameAs reports whether s states what o does, whatever their since.

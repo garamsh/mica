@@ -327,7 +327,7 @@ func TestCreatePassesThePodsCgroup(t *testing.T) {
 // it.
 func TestAContainerThatIgnoresSIGTERMDelaysNoOtherAndEndsAtSIGKILL(t *testing.T) {
 	rt := newFakeRuntime()
-	rt.ignoresTerm = map[string]bool{"ctr-1": true}
+	rt.set(func() { rt.ignoresTerm = map[string]bool{"ctr-1": true} })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	ctx := t.Context()

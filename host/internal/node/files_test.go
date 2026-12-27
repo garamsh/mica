@@ -227,7 +227,9 @@ func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemFileNotRemovable.TypeURI(), problemOf(t, resp).Type, "the control: a running VM's refusal is the file's")
 
-	rt.onRemove = func(string) { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	rt.set(func() {
+		rt.onRemove = func(string) { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	})
 	resp = send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/sub/b.txt", "")
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
@@ -240,13 +242,15 @@ func TestNodeAPIFilePatchConflict(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.go", "data").StatusCode)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	body := `{"baseDigest":"` + digest + `","expectedDigest":"` + digest + `","patch":"cGF0Y2g="}`
-	rt.patchErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the file is at neither the base nor the expected digest")
+	rt.set(func() {
+		rt.patchErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the file is at neither the base nor the expected digest")
+	})
 
 	resp := send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemFileConflict.TypeURI(), problemOf(t, resp).Type)
 
-	rt.onPatch = func() { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	rt.set(func() { rt.onPatch = func() { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) } })
 	resp = send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)

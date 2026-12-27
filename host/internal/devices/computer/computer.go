@@ -125,6 +125,8 @@ type Computer struct {
 	// changing counts the Down, Up and Resized that wait or are being told.
 	changing      int
 	awake, closed bool
+	// woken is closed by the next Wake.
+	woken chan struct{}
 
 	proc *process
 	devs map[string]*device
@@ -165,7 +167,7 @@ type device struct {
 
 // New makes the devices of a computer that is awake. The caller closes it.
 func New(cfg Config) *Computer {
-	c := &Computer{cfg: cfg, awake: true, devs: map[string]*device{}, acts: map[uint64]*device{}, pools: map[uint64]*pool{}}
+	c := &Computer{cfg: cfg, awake: true, woken: make(chan struct{}), devs: map[string]*device{}, acts: map[uint64]*device{}, pools: map[uint64]*pool{}}
 	c.ctx, c.stop = context.WithCancel(context.Background())
 	c.changed = sync.NewCond(&c.mu)
 	for _, d := range cfg.Devices {
@@ -206,6 +208,8 @@ func (c *Computer) Wake() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.awake = true
+	close(c.woken)
+	c.woken = make(chan struct{})
 	for _, d := range c.devs {
 		d.retry, d.over, d.detail = retry{}, false, ""
 	}
@@ -352,6 +356,9 @@ func (c *Computer) Perform(a devices.Action) error {
 	}
 	p.ValidFor = durationpb.New(validFor)
 	m := &readerapi.Perform{Device: d.Capability, Perform: encoded(p)}
+	if proto.Size(m) > wire.MaxDriver {
+		return devices.ErrTooLong
+	}
 	if c.proc.out.Queued()+outbox.Cost(m) > maxActions {
 		return devices.ErrBusy
 	}

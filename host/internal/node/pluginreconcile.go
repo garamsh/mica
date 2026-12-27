@@ -278,13 +278,16 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 	var cond metav1.Condition
 	if parseErr != nil {
 		cond = metav1.Condition{
-			Type: ConditionPlugins, Status: metav1.ConditionFalse, Reason: ReasonPluginsInvalid, Message: from + ": " + parseErr.Error(),
+			Type: ConditionPlugins, Status: metav1.ConditionFalse, Reason: ReasonPluginsInvalid, Message: message(from + ": " + parseErr.Error()),
 			LastTransitionTime: metav1.NewTime(p.now()),
 		}
 	} else {
 		var previous []pluginStatus
 		_ = json.Unmarshal([]byte(obj.Annotations[AnnotationPluginsStatus]), &previous)
 		p.applyPlugins(ctx, h, ready, statuses, previous)
+		for i := range statuses {
+			statuses[i].Message = message(statuses[i].Message)
+		}
 		keepSince(statuses, obj.Annotations[AnnotationPluginsStatus])
 		cond = pluginsCondition(statuses, p.now())
 		raw, err := json.Marshal(statuses)

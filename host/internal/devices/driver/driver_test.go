@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -581,6 +582,17 @@ func TestOpen_RefusesADriverThatIsNotReady(t *testing.T) {
 		{"a size too wide", monitor, with(monitor, func(r *driverv1alpha1.Ready) {
 			r.GetMonitor().MaxSize = &monitorv1alpha1.Size{Width: 16385, Height: 1}
 		}), driver.ErrProtocol, "16385x1"},
+		{"many formats of a speaker", computerapi.CapabilitySpeaker, with(computerapi.CapabilitySpeaker, func(r *driverv1alpha1.Ready) {
+			r.GetSpeaker().Formats = slices.Repeat([]*speakerv1alpha1.Format{{}}, 65)
+		}), driver.ErrProtocol, "65 formats, above 64"},
+		{"many formats of a microphone", computerapi.CapabilityMicrophone, with(computerapi.CapabilityMicrophone, func(r *driverv1alpha1.Ready) {
+			r.GetMicrophone().Formats = slices.Repeat([]*microphonev1alpha1.Format{{}}, 65)
+		}), driver.ErrProtocol, "65 formats, above 64"},
+		{"many formats of a monitor", monitor, with(monitor, func(r *driverv1alpha1.Ready) {
+			r.GetMonitor().Formats = make([]monitorv1alpha1.Format, 65)
+		}), driver.ErrProtocol, "65 formats, above 64"},
+		{"many buttons", pointer, with(pointer, func(r *driverv1alpha1.Ready) { r.GetPointer().Buttons = make([]uint32, 65) }), driver.ErrProtocol, "65 buttons, above 64"},
+		{"trees of many nodes", computerapi.CapabilityElements, with(computerapi.CapabilityElements, func(r *driverv1alpha1.Ready) { r.GetElements().MaxNodes = 16385 }), driver.ErrProtocol, "16385, above 16384"},
 		{"a size too high", monitor, with(monitor, func(r *driverv1alpha1.Ready) {
 			r.GetMonitor().MaxSize = &monitorv1alpha1.Size{Width: 1, Height: 16385}
 		}), driver.ErrProtocol, "1x16385"},
@@ -1069,4 +1081,38 @@ func TestCopy_ReadsTheRowsOfTheSlotAlone(t *testing.T) {
 	require.NoError(t, os.Truncate(m.Path, 2<<20+100))
 	require.ErrorIs(t, m.Copy(dst, f, 0, h), io.EOF, "a file that was cut short is an error and ends nothing")
 	assert.Equal(t, uint64(w*h), driver.PictureBytes(f.GetSize()))
+}
+
+// An empty message takes two bytes on the wire and many times that in memory, so the process's are counted
+// before they are decoded.
+func TestRelayed_DecodesNoMoreMessagesThanTheDeviceHas(t *testing.T) {
+	encoded := func(m proto.Message) []byte {
+		b, err := proto.Marshal(m)
+		require.NoError(t, err)
+		return b
+	}
+	nodes := func(n int) []byte {
+		node := &elementsv1alpha1.Node{Bounds: &monitorv1alpha1.Rect{}}
+		return encoded(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: slices.Repeat([]*elementsv1alpha1.Node{node}, n)}}})
+	}
+	r := driver.NewRelayed(computerapi.CapabilityElements, nil)
+	offer := ready(computerapi.CapabilityElements)
+	offer.GetElements().MaxNodes = 1000
+	_, err := r.Ready(encoded(offer))
+	require.NoError(t, err)
+	_, err = r.Event(nodes(1000))
+	require.NoError(t, err, "as many as it offered, each with its bounds")
+	_, err = r.Event(nodes(1200))
+	require.ErrorIs(t, err, driver.ErrProtocol)
+	require.ErrorContains(t, err, "messages inside")
+
+	r = driver.NewRelayed(computerapi.CapabilitySpeaker, nil)
+	offer = ready(computerapi.CapabilitySpeaker)
+	offer.GetSpeaker().Formats = slices.Repeat([]*speakerv1alpha1.Format{{}}, 1000)
+	_, err = r.Ready(encoded(offer))
+	require.ErrorContains(t, err, "messages inside")
+	_, err = r.End(slices.Repeat(encoded(&driverv1alpha1.ActionEnd{Applied: &driverv1alpha1.Applied{}}), 1000))
+	require.ErrorContains(t, err, "messages inside")
+	_, err = r.Progress(slices.Repeat(encoded(&driverv1alpha1.ActionProgress{Applied: &driverv1alpha1.Applied{}}), 1000))
+	require.ErrorContains(t, err, "messages inside")
 }

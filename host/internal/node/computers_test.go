@@ -3,7 +3,9 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -428,13 +430,13 @@ func TestDevices_AreNotTurnedOnInAVMThatSleeps(t *testing.T) {
 	require.NoError(t, err)
 	// As a pass does that read the VM before it was paused.
 	on := []deviceOn{{Declaration: declared[0], settings: "{}"}}
-	f.plugins.computers.set(h, on)
+	f.plugins.computers.set(t.Context(), h, on, false)
 	assert.Empty(t, f.plugins.computers.states(h.key))
 
 	NewDiskSleeper(f.plugins.shim, DiskSleeperOptions{After: time.Nanosecond, Interval: time.Hour}, testLog()).pass(t.Context())
 	// A node agent that was started again knows from its records alone that the VM is on the disk.
 	f.plugins.shim.sleep.woke(h.key)
-	f.plugins.computers.set(h, on)
+	f.plugins.computers.set(t.Context(), h, on, false)
 	assert.Empty(t, f.plugins.computers.states(h.key))
 }
 
@@ -519,4 +521,153 @@ func TestDevices_ADriverOfAnotherRunOfTheVMIsNotTaken(t *testing.T) {
 	f.drivers.mu.Unlock()
 	_, err = m.connect(t.Context(), 5001)
 	assert.ErrorContains(t, err, "started again meanwhile")
+}
+
+func (f *devicesFixture) memoryOf(id string) uint64 {
+	f.rt.mu.Lock()
+	defer f.rt.mu.Unlock()
+	return f.drivers.memory[id]
+}
+
+func TestDevices_AMonitorThatIsTurnedOffLeavesNoMemory(t *testing.T) {
+	f := newDevices(t)
+	f.drivers.listen(5003, aMonitor, "monitord")
+	f.drivers.listen(5001, aPointer, "pointerd")
+	p := withDrivers(t, f, "screen", "["+monitord+","+pointerd+"]", "/bin/monitord", "/bin/pointerd")
+	id := f.machine(t, ws1)
+	on := func() {
+		t.Helper()
+		f.want(t, listed("screen", p, wantedDevices{aMonitor: map[string]any{}, aPointer: map[string]any{}}))
+		require.Eventually(t, func() bool { return f.memoryOf(id) == 3*262144 }, 10*time.Second, time.Millisecond)
+	}
+	on()
+	f.want(t, listed("screen", p, wantedDevices{aPointer: map[string]any{}}))
+	assert.Zero(t, f.memoryOf(id), "another device is on")
+	on()
+	f.want(t, listed("screen", p, nil))
+	assert.Zero(t, f.memoryOf(id))
+
+	// What a node agent before this one gave.
+	f.rt.mu.Lock()
+	f.drivers.memory[id] = 4096
+	f.rt.mu.Unlock()
+	f.plugins.pass(t.Context())
+	assert.Zero(t, f.memoryOf(id))
+}
+
+// blocking is a log that holds up who says that a device went down.
+type blocking struct {
+	slog.Handler
+	said, goes chan struct{}
+}
+
+func (blocking) Enabled(context.Context, slog.Level) bool { return true }
+func (b blocking) WithAttrs([]slog.Attr) slog.Handler     { return b }
+func (b blocking) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "a device went down" {
+		b.said <- struct{}{}
+		<-b.goes
+	}
+	return nil
+}
+
+func TestDevices_OneVMsComputerHoldsUpNoOther(t *testing.T) {
+	f := newDevices(t)
+	log := blocking{slog.DiscardHandler, make(chan struct{}, 64), make(chan struct{})}
+	f.plugins.computers.log = slog.New(log)
+	f.drivers.listen(5001, aPointer, "pointerd")
+	p := withDrivers(t, f, "input", "["+pointerd+"]", "/bin/pointerd")
+	f.want(t, listed("input", p, wantedDevices{aPointer: map[string]any{}}))
+	c, key := f.plugins.computers, f.plugins.shim.heldVMs()[ws1].key
+	require.Eventually(t, func() bool { return c.states(key)[aPointer].Up }, 10*time.Second, time.Millisecond)
+	f.drivers.at[5001].Close()
+	<-log.said
+
+	for name, ask := range map[string]func(key string){"states": func(key string) { c.states(key) }, "sleep": c.sleep, "wake": c.wake} {
+		if name == "wake" {
+			c.mu.Lock()
+			c.held[key].asleep = true
+			c.mu.Unlock()
+		}
+		go ask(key)
+		time.Sleep(20 * time.Millisecond)
+		other := make(chan struct{})
+		go func() { defer close(other); ask("another VM") }()
+		select {
+		case <-other:
+		case <-time.After(5 * time.Second):
+			assert.Fail(t, "it waits for the computer of another VM", name)
+		}
+	}
+	close(log.goes)
+}
+
+func TestDevices_AreTurnedOnWithNoPauseMeanwhile(t *testing.T) {
+	f := newDevices(t)
+	h := f.plugins.shim.heldVMs()[ws1]
+	declared, _, err := declarations(plugin.Config{Drivers: json.RawMessage("[" + pointerd + "]")})
+	require.NoError(t, err)
+	turned := f.plugins.shim.sleep.turning(h.key)
+	set := make(chan struct{})
+	go func() {
+		defer close(set)
+		f.plugins.computers.set(t.Context(), h, []deviceOn{{Declaration: declared[0], settings: "{}"}}, false)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, f.plugins.computers.states(h.key), "the VM is being paused or woken")
+	turned()
+	<-set
+	assert.NotEmpty(t, f.plugins.computers.states(h.key))
+}
+
+func TestDevices_ArePutDownBeforeAPauseAndComeAgainWhenItFails(t *testing.T) {
+	f := newDevices(t)
+	f.drivers.listen(5001, aPointer, "pointerd")
+	p := withDrivers(t, f, "input", "["+pointerd+"]", "/bin/pointerd")
+	f.want(t, listed("input", p, wantedDevices{aPointer: map[string]any{}}))
+	f.eventually(t, "input", "is up")
+	target, _ := f.plugins.shim.vmOf(ws1)
+	asleep := func() bool {
+		f.plugins.computers.mu.Lock()
+		defer f.plugins.computers.mu.Unlock()
+		return f.plugins.computers.held[target.key].asleep
+	}
+	var before []bool
+	f.rt.mu.Lock()
+	f.rt.onPause = func(string) error { before = append(before, asleep()); return failed("it does not pause") }
+	f.rt.mu.Unlock()
+	_, err := pauseVM(t.Context(), target, "a test")
+	require.Error(t, err)
+	assert.False(t, asleep(), "the VM runs on")
+
+	f.plugins.shim.mu.Lock()
+	f.plugins.shim.recs.Containers[target.key].Claims = []heldClaim{{}}
+	f.plugins.shim.mu.Unlock()
+	require.Error(t, f.plugins.shim.pauseForSnapshot(t.Context(), target))
+	assert.Equal(t, []bool{true, true}, before)
+}
+
+func TestDevices_MemoryOfAnotherRunOfTheVMIsNotTaken(t *testing.T) {
+	f := newDevices(t)
+	declared, _, err := declarations(plugin.Config{Drivers: json.RawMessage("[" + monitord + "]")})
+	require.NoError(t, err)
+	m := &reached{runtime: f.plugins.shim.runtimes[testHandler], id: f.machine(t, ws1), socket: handover.Socket(f.drivers.socket), run: "run-0"}
+	_, err = m.memory(t.Context(), deviceOn{Declaration: declared[0]})
+	assert.ErrorContains(t, err, "started again meanwhile")
+}
+
+// What others wrote is in a plugin's status, which has to fit an annotation.
+func TestDevices_WhatIsSaidOfAPluginIsBounded(t *testing.T) {
+	f := newDevices(t)
+	var many []string
+	for n := range 3000 {
+		many = append(many, fmt.Sprintf(`{"kind":"d%d/v1","contract":"v1alpha1","service":"a","port":5001}`, n))
+	}
+	p := withDrivers(t, f, "input", "["+strings.Join(many, ",")+"]", "/bin/a")
+	f.want(t, listed("input", p, nil))
+	s := f.state(t, "input")
+	assert.Contains(t, s.Message, "2984 more devices are left out")
+	assert.LessOrEqual(t, len(s.Message), maxMessage+3)
+	f.want(t, map[string]any{"name": "input", "ref": strings.Repeat("a", 100_000)})
+	assert.LessOrEqual(t, len(f.state(t, "input").Message), maxMessage+3)
 }

@@ -167,7 +167,7 @@ func Open(ctx context.Context, actions, stop net.Conn, cfg Config) (_ *Link, err
 		return nil, fmt.Errorf("open the device: %w", err)
 	}
 	if f := first.GetFault(); f != nil {
-		return nil, fmt.Errorf("%w: %q", ErrFault, short(f.GetDetail()))
+		return nil, fmt.Errorf("%w: %q", ErrFault, Short(f.GetDetail()))
 	}
 	if l.ready = first.GetReady(); l.ready == nil {
 		return nil, fmt.Errorf("%w: its first message is neither Ready nor Fault", ErrProtocol)

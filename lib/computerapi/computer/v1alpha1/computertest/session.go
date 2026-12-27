@@ -1,6 +1,7 @@
 package computertest
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/url"
@@ -326,6 +327,37 @@ func checkBounds(s *suite) {
 	// A message at the bound is only an answer like any other.
 	c := s.open(s.Agent)
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, acquire(strings.Repeat("a", wire.MaxControl-1000), agent, controlling))
+
+	// A message repeated reads as the one message, so only its length tells these from an opening.
+	one, err := proto.Marshal(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
+		OpenMedia: &computerv1alpha1.OpenMedia{Session: c.welcome.GetSession(), MediaToken: c.welcome.GetMediaToken()},
+	}})
+	require.NoError(s, err)
+	within := wire.MaxMediaOpening / len(one)
+	for times, opens := range map[int]bool{within: true, within + 1: false} {
+		conn, err := s.dial(s.Agent, computerapi.PathMedia, wire.MaxMedia)
+		require.NoError(s, err)
+		s.Cleanup(func() { _ = conn.Close() })
+		// The computer may end the connection before it took all of it.
+		_ = conn.SendBytes(bytes.Repeat(one, times))
+		answer := &computerv1alpha1.MediaMessage{}
+		received := make(chan error, 1)
+		go func() {
+			_, err := conn.Receive(answer)
+			received <- err
+		}()
+		select {
+		case err := <-received:
+			if opens {
+				require.NoError(s, err)
+				require.NotNil(s, answer.GetMediaOpened())
+			} else {
+				require.Error(s, err, "a first message above its bound was answered: %v", answer)
+			}
+		case <-time.After(s.wait()):
+			require.FailNow(s, "no answer and no end", "a first message of %d bytes", times*len(one))
+		}
+	}
 }
 
 func checkBoundToken(s *suite) {

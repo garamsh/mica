@@ -18,7 +18,7 @@ const cpuWeight = 20
 
 // prepareCgroup makes the parent of the processes' cgroups and ends what an earlier mica-node left
 // there.
-func prepareCgroup(parent string) error {
+func prepareCgroup(parent string, memoryBytes uint64) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return fmt.Errorf("create the cgroup of the device readers: %w", err)
 	}
@@ -50,6 +50,10 @@ func prepareCgroup(parent string) error {
 	}
 	if err := set(parent, "cpu.weight", strconv.Itoa(cpuWeight)); err != nil {
 		return fmt.Errorf("set the processor time of the device readers: %w", err)
+	}
+	// Above it the kernel ends the largest of them.
+	if err := set(parent, "memory.max", strconv.FormatUint(memoryBytes, 10)); err != nil {
+		return fmt.Errorf("limit the memory of the device readers together: %w", err)
 	}
 	return nil
 }

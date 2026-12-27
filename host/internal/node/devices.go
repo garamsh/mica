@@ -65,6 +65,10 @@ func (p *Plugins) chooseDevices(m *v1alpha2.Machine, apply []readyPlugin) []devi
 		if err != nil {
 			n.left = append(n.left, fmt.Sprintf("none of its devices can be turned on: %s", cut(err.Error())))
 		}
+		if more := len(unknown) - maxDevices; more > 0 {
+			unknown = unknown[:maxDevices]
+			n.left = append(n.left, fmt.Sprintf("%d more devices are left out", more))
+		}
 		for _, u := range unknown {
 			n.left = append(n.left, fmt.Sprintf("%q of the contract %q is left out, which this node does not know", cut(u.Kind), cut(u.Contract)))
 		}
