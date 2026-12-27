@@ -563,10 +563,9 @@ jobs:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
 
-      # Go for the KVM action's record; Moved by Dependabot as in .github/actions/setup.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # Go for the KVM action's record, and Rust for the display plugin's driver.
+      - uses: ./.github/actions/setup
         with:
-          go-version-file: go.work
           cache-dependency-path: |
             **/go.sum
 

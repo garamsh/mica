@@ -1,6 +1,7 @@
 name: daily
 
-# Runs ci.yml and snapshot.yml on the head of dev once a day. A schedule fires only from the default
+# Runs ci.yml and snapshot.yml on the head of dev once a day. ci.yml also runs on every push to dev;
+# the daily run finds what changed outside this repository on a day with no merge. A schedule fires only from the default
 # branch and runs on it, so this dispatches both on dev instead: each run takes its workflow file,
 # its code, its cache scope and its environment's branch rule from dev, whichever branch is the
 # default. This file has to be on the default branch for the schedule to fire. A run dispatched with
