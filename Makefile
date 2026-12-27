@@ -213,6 +213,7 @@ test-scripts:
 	packaging/release-index-test.sh
 	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
+	packaging/repository-kept-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
 	packaging/bundle/talos-image-test.sh
