@@ -81,6 +81,14 @@ func New(cfg Config) (*Starter, error) {
 func (s *Starter) run() {
 	// Not unlocked, so the thread ends with the goroutine.
 	runtime.LockOSThread()
+	if unix.Gettid() == unix.Getpid() {
+		// The program's first thread ends only with the program, so another one does it. This one is
+		// kept from it until then.
+		go s.run()
+		<-s.done
+		runtime.UnlockOSThread()
+		return
+	}
 	for {
 		select {
 		case start := <-s.starts:

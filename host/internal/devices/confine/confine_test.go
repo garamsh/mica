@@ -304,6 +304,18 @@ func TestKillAndClose_EndAProgramThatIgnoresItsConnection(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// The Go runtime puts a goroutine on any thread, and one of them, the program's first, does not end
+// with it. Many rounds meet that one too.
+func TestClose_EndsAProgramWhicheverThreadMadeIt(t *testing.T) {
+	for range 60 {
+		s := starter(t, "probe")
+		r := start(t, s, "a")
+		require.Equal(t, "ok", r.ask("deaf"))
+		s.Close()
+		require.Error(t, r.ended())
+	}
+}
+
 func TestNew_EndsWhatAnEarlierOneLeft(t *testing.T) {
 	left := start(t, starter(t, "probe"), "left")
 	require.Equal(t, "ok", left.ask("deaf"))
@@ -331,7 +343,7 @@ func TestNew_RefusesARootThatHoldsMoreOrThatOthersWrite(t *testing.T) {
 	assert.ErrorContains(t, err, "nobody else may write")
 	require.NoError(t, os.Chmod(good, 0o755))
 
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(good), "more"), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(good), "zmore"), nil, 0o644))
 	_, err = confine.New(cfg)
 	assert.ErrorContains(t, err, "nothing else")
 }
