@@ -147,8 +147,11 @@ func landlockRules(req *pb.StartRequest) []fsRule {
 	rules := []fsRule{{p.GetExecutable(), accessExecutable}, {req.GetRunDirInPath(), accessRunDir}}
 	for _, f := range p.GetBootFiles() {
 		access := uint64(accessFile)
-		if f.GetReadOnly() {
+		switch {
+		case f.GetReadOnly():
 			access = accessRead
+		case f.GetFixedSize():
+			access = accessFixedFile
 		}
 		rules = append(rules, fsRule{f.GetInPath(), access})
 	}
