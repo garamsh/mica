@@ -39,11 +39,17 @@ const (
 // guest, since the call that recorded it may have died before either had it
 // (ADR 0023): reconcileDisks.
 //
+// It is refused, before anything is changed, where a Machine has shared memory
+// and the node none.
+//
 // It waits for VMMs to end no longer than endBy, all of them together.
 func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 	records, err := s.store.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("load the records: %w", err)
+	}
+	if err := s.requireSharedMemoryOf(records); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	for i := range records {
@@ -152,7 +158,7 @@ func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 	}
 	s.settleInterruptedRestores(ctx, ending)
 	s.refollowProbes()
-	return errors.Join(append(errs, s.sweepState(ctx, ending), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
+	return errors.Join(append(errs, s.sweepState(ctx, ending), s.sweepSharedMemory(), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
 }
 
 // endAtStart kills the VMMs the start is to end, side by side, and waits for
@@ -306,6 +312,11 @@ func (s *service) reconcileDisks(ctx context.Context) error {
 				errs = append(errs, err)
 			}
 		}
+		if rec.Machine.State == StateRunning {
+			if err := s.settleSharedMemory(ctx, rec); err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -448,6 +459,7 @@ func (s *service) endUnclaimed(ctx, ending context.Context, id MachineID, rec *R
 		cause, unended = err, true
 		failure = "a supervisor that no record claimed was found" + vmmNotGone + err.Error()
 	} else if recorded && rec.Machine != nil {
+		s.dropSharedMemory(id)
 		if err := s.network.Withdraw(ctx, id); err != nil {
 			cause = err
 			failure = fmt.Sprintf("a supervisor that no record claimed was ended and the network could not be removed: %v", err)
@@ -553,6 +565,9 @@ func (s *service) settleInterrupted(ctx, ending context.Context, id MachineID) e
 	// Also ErrNotAttempted: a cgroup that stays keeps the mark.
 	if err := s.supervisor.RemoveState(ending, id); err != nil {
 		return fail(ErrPreconditionFailed, "remove the state an interrupted restore of %q left: %v", id, err)
+	}
+	if err := s.releaseSharedMemory(id); err != nil {
+		return fail(ErrPreconditionFailed, "remove the shared memory an interrupted restore of %q left: %v", id, err)
 	}
 	// Held, so that no other Machine takes the disk while it is removed.
 	root := RootDiskID(id)

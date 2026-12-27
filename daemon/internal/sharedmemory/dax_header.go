@@ -1,6 +1,10 @@
 package sharedmemory
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	"github.com/garamsh/mica/daemon/internal/machine"
+)
 
 // The header by which Linux finds a device DAX namespace on a pmem device (struct nd_pfn_sb,
 // drivers/nvdimm/pfn.h, version 1.4), which `ndctl create-namespace -m devdax -M mem -a 2M` has the
@@ -25,8 +29,8 @@ func daxHeader(size uint64) []byte {
 	le := binary.LittleEndian
 	le.PutUint16(b[52:], 1)
 	le.PutUint16(b[54:], 4)
-	le.PutUint64(b[56:], Offset)
-	le.PutUint64(b[64:], (size-Offset)/guestPageSize)
+	le.PutUint64(b[56:], machine.SharedMemoryOffset)
+	le.PutUint64(b[64:], (size-machine.SharedMemoryOffset)/guestPageSize)
 	le.PutUint32(b[72:], daxModeRAM)
 	le.PutUint32(b[84:], daxAlign)
 	le.PutUint32(b[88:], guestPageSize)

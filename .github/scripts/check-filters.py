@@ -107,7 +107,7 @@ def check_jobs(root, text):
     if not m:
         fail("cannot find rust_groups in ci.yml")
     rust = json.loads(m.group(1))
-    same("workspaces of rust_groups and RUST_WORKSPACES", [g["ws"] for g in rust],
+    same("workspaces of rust_groups and RUST_WORKSPACES", [w for g in rust for w in g["ws"].split()],
          words(r"^RUST_WORKSPACES := (.+)$", "RUST_WORKSPACES"))
     same("initrd targets of rust_groups and build-initrd", [t for g in rust for t in g["initrd"].split()],
          words(r"^build-initrd: (.+)$", "the rule build-initrd"))
@@ -130,7 +130,7 @@ def check_jobs(root, text):
         if literal - allowed:
             fail("the rule %s names %s: add a check to a CI_ list, which ci.yml runs" % (rule, " ".join(sorted(literal - allowed))))
     print("check-filters: ci.yml runs make ci: %d module(s), %d Rust workspace(s), the initrds and %d CI_ list(s)"
-          % (len(modules), len(rust), len(lists)))
+          % (len(modules), sum(len(g["ws"].split()) for g in rust), len(lists)))
 
 
 def glob_regex(pattern):

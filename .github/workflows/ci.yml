@@ -6,18 +6,26 @@ name: ci
 # branch protection requires, and it passes when every job that was selected passed and the others
 # were skipped.
 #
+# A new commit to a pull request cancels its run, and so does closing or merging it, which starts a
+# run whose jobs are all skipped. No other run is cancelled: a push and a workflow_dispatch each have
+# a concurrency group of their own, since GitHub replaces a group's waiting run even where it cancels
+# none, and a release reads such a run.
+#
+# A draft pull request runs no job, and its last job is not named ci-ok, so the check a branch
+# protection requires stays missing until the pull request is ready for review, which starts the run.
+#
 # Adding or removing a label other than full-ci starts a run whose jobs are all skipped. It has a
 # concurrency group of its own, so it cancels no run, and its last job is not named ci-ok, so it
 # puts no passing check over the result of the run that checked the commit.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, closed, converted_to_draft, ready_for_review, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -28,7 +36,7 @@ jobs:
   # (it needs no checkout) and the script after it turns the filters it matched into the matrices
   # and switches below. A path no filter classifies selects every job.
   changes:
-    if: ${{ !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
+    if: ${{ github.event.action != 'closed' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -46,7 +54,6 @@ jobs:
       firecracker: ${{ steps.select.outputs.firecracker }}
       cloud-hypervisor: ${{ steps.select.outputs.cloud-hypervisor }}
       e2e: ${{ steps.select.outputs.e2e }}
-      devices: ${{ steps.select.outputs.devices }}
       kubernetes: ${{ steps.select.outputs.kubernetes }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
@@ -132,13 +139,6 @@ jobs:
               - *guest-agent
               - *converter
               - *check-host
-            go-e2e:
-              - e2e/**
-              - packaging/containerd/20-mica.toml
-              - packaging/systemd/micad.service
-              - *lib-computerapi
-              - *lib-runtimeapi
-              - *check-host
             go-host:
               - host/**
               - docs/architecture/workspace.md
@@ -168,7 +168,12 @@ jobs:
               - *lib-trust
               - *lib-workspaceapi
               - *check-host
-            go-shim:
+            go-shim-e2e:
+              - e2e/**
+              - packaging/containerd/20-mica.toml
+              - packaging/systemd/micad.service
+              - *lib-computerapi
+              - *lib-runtimeapi
               - shim/**
               - docs/architecture/shim-api.md
               - *lib-release
@@ -202,9 +207,8 @@ jobs:
               - *check-host
             rust-drivers:
               - drivers/**
-              - lib/computerapi/proto/**
-              - *check-host
-            rust-lib-initrd:
+              - e2e/devices/**
+              - *lib-computerapi
               - *lib-initrd
               - *check-host
             repo-paths:
@@ -271,10 +275,6 @@ jobs:
               - image/pkgs/docker-bake.hcl
               - image/build.env
               - *kvm
-            devices:
-              - drivers/**
-              - e2e/devices/**
-              - *lib-computerapi
             kubernetes:
               - e2e/kubernetes/**
               - tooling/k3s/**
@@ -342,18 +342,16 @@ jobs:
           go_groups='[
             {"name":"controller","modules":"./controller","sums":"controller/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"daemon","modules":"./daemon","sums":"daemon/go.sum\ngo.work.sum","prep":"erofs-utils channel-binaries","rust":"true"},
-            {"name":"e2e","modules":"./e2e","sums":"e2e/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"host","modules":"./host","sums":"host/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"mica","modules":"./mica","sums":"mica/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
-            {"name":"shim","modules":"./shim","sums":"shim/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"shim-e2e","modules":"./shim ./e2e","sums":"shim/go.sum\ne2e/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"lib","modules":"./lib/atomicfile ./lib/computerapi ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages","sums":"tooling/*/go.sum\ngo.work.sum","prep":"","rust":"false"}
           ]'
           rust_groups='[
             {"name":"guest-agent","ws":"guest-agent","prep":"","initrd":"guest-initrd"},
             {"name":"converter","ws":"converter","prep":"erofs-utils","initrd":"rebuild-erofs-utils converter-initrd"},
-            {"name":"drivers","ws":"drivers","prep":"","initrd":""},
-            {"name":"lib-initrd","ws":"lib/initrd","prep":"","initrd":""}
+            {"name":"drivers","ws":"drivers lib/initrd","cache":"drivers\nlib/initrd","sums":"tooling/protogen/go.sum\ne2e/go.sum","prep":"","initrd":""}
           ]'
           go=$(jq -c --argjson all "$all" --argjson m "$matched" \
             '[.[] | select($all or (("go-" + .name) as $k | $m | index($k) != null))]' <<<"$go_groups")
@@ -383,7 +381,6 @@ jobs:
             echo "firecracker=$(on firecracker)"
             echo "cloud-hypervisor=$(on cloud-hypervisor)"
             echo "e2e=$(on e2e)"
-            echo "devices=$(on devices)"
             echo "kubernetes=$kubernetes"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -434,9 +431,10 @@ jobs:
   # leaves out, no .proto file breaks a caller of a beta or v1 package, mica builds as the static
   # binary it ships as, and the glob
   # cases of the Guest Agent and of the daemon's in-memory Guest are one file.
+  # It also runs the shell tests of the installers, the release index and the bundle.
   repo:
     needs: changes
-    if: ${{ needs.changes.outputs.repo == 'true' }}
+    if: ${{ needs.changes.outputs.repo == 'true' || needs.changes.outputs.scripts == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -453,8 +451,14 @@ jobs:
             mica/go.sum
             tooling/importcheck/go.sum
           rust: "false"
+      - uses: ./.github/actions/check-host
       - name: Check what reads the whole repository
+        if: ${{ needs.changes.outputs.repo == 'true' }}
         run: make ci-repo BREAKING_BASE=HEAD^1
+      # Reported even where the step above failed.
+      - name: Run the shell tests
+        if: ${{ !cancelled() && needs.changes.outputs.scripts == 'true' }}
+        run: make ci-scripts
 
   # Each Rust workspace of the group: clippy, format, test and the dev and release builds, over the
   # workspace the group names. Its dev-profile build is kept between runs (see the setup action);
@@ -476,9 +480,9 @@ jobs:
       # Go reads buf lint's generator, pinned in tooling/protogen.
       - uses: ./.github/actions/setup
         with:
-          cache-dependency-path: tooling/protogen/go.sum
+          cache-dependency-path: ${{ matrix.sums || 'tooling/protogen/go.sum' }}
           rust-cache: "true"
-          rust-cache-workspaces: ${{ matrix.ws }}
+          rust-cache-workspaces: ${{ matrix.cache || matrix.ws }}
       - uses: ./.github/actions/check-host
       # Pins cargo-deny at the version stack-rust.md names; the action checks the download
       # against the checksum it records for that version.
@@ -500,6 +504,16 @@ jobs:
         env:
           WS: ${{ matrix.ws }}
         run: make audit "RUST_WORKSPACES=$WS"
+      # The drivers of a computer's devices on real X screens, which Xvfb of the runner's archive
+      # makes. In this job, so that they build on what it has built.
+      - name: Install Xvfb
+        if: ${{ matrix.name == 'drivers' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+      - name: Test the device drivers
+        if: ${{ matrix.name == 'drivers' }}
+        run: make test-devices
 
   # Each initrd is built twice, the second time in a fresh target directory, and the job fails
   # unless the two are the same file. Its cache is off, so the build reads only the pinned inputs.
@@ -528,24 +542,6 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           make $TARGETS
-
-  # The shell tests of the installers, the release index and the bundle, which read no toolchain.
-  scripts:
-    needs: changes
-    if: ${{ needs.changes.outputs.scripts == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          cache-dependency-path: go.work.sum
-          rust: "false"
-      - uses: ./.github/actions/check-host
-      - name: Run the shell tests
-        run: make ci-scripts
 
   # The builder every package starts from is pinned by the config digest of builder.env, which a
   # change to its Dockerfile moves. The job builds it and fails when the two disagree, so that
@@ -739,31 +735,6 @@ jobs:
           E2E_DRIVER: ${{ matrix.driver }}
         run: make test-e2e "E2E_DRIVER=$E2E_DRIVER"
 
-  # The drivers of a computer's devices on real X screens, which Xvfb of the runner's archive makes.
-  devices:
-    needs: changes
-    if: ${{ needs.changes.outputs.devices == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          cache-dependency-path: |
-            e2e/go.sum
-            go.work.sum
-          rust-cache: "true"
-          rust-cache-workspaces: drivers
-      - uses: ./.github/actions/check-host
-      - name: Install Xvfb
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb
-      - name: Test the device drivers
-        run: make test-devices
-
   # MICA on one real Kubernetes node, installed from this tree.
   kubernetes:
     needs: changes
@@ -774,9 +745,9 @@ jobs:
   # and every other job was skipped, and it fails when one failed or was cancelled, and when the
   # changes job did not run. Its log lists what ran and what was skipped.
   gate:
-    name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
-    if: ${{ always() && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
-    needs: [changes, go, repo, rust, initrd, scripts, builder, firecracker, cloud-hypervisor, controller, e2e, devices, kubernetes]
+    name: ${{ github.event.action == 'closed' && 'ci-ok (closed)' || github.event.pull_request.draft && 'ci-ok (draft)' || (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
+    if: ${{ always() && github.event.action != 'closed' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
+    needs: [changes, go, repo, rust, initrd, builder, firecracker, cloud-hypervisor, controller, e2e, kubernetes]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

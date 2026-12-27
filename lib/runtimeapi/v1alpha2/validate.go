@@ -1,6 +1,7 @@
 package v1alpha2
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/netip"
@@ -630,6 +631,14 @@ const (
 func (r *ConnectGuestPortRequest) Validate() error {
 	if p := r.GetPort(); p < MinGuestPort || p > MaxGuestPort {
 		return fmt.Errorf("port %d is not %d to %d", p, MinGuestPort, uint32(MaxGuestPort))
+	}
+	return nil
+}
+
+// Validate refuses shared memory of no bytes.
+func (r *AttachSharedMemoryRequest) Validate() error {
+	if r.GetSizeBytes() == 0 {
+		return errors.New("size_bytes is 0")
 	}
 	return nil
 }
