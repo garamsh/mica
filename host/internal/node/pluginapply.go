@@ -178,6 +178,9 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 			// says so for as long as it is applied.
 			merged += ", its signature " + verdictText(r.pulled)
 		}
+		if _, unknown := r.pulled.config.GuestServices(); len(unknown) > 0 {
+			merged += "; " + strings.Join(unknown, "; ")
+		}
 		set(r, PluginApplied, ReasonPluginApplied, "%s", merged)
 	}
 	p.detachUnused(ctx, h, &v1alpha2.Machine{Layers: layersOf(attached)}, apply)
@@ -282,7 +285,7 @@ func guestPlugins(apply []readyPlugin) []*v1alpha2.Plugin {
 		gp := &v1alpha2.Plugin{
 			Name: r.want.Name, UsrLayer: r.pulled.usr.String(),
 			Base:     &v1alpha2.PluginBase{OsId: c.Base.OSID, OsVersionId: c.Base.OSVersionID, Architecture: c.Base.Architecture},
-			Services: pluginServices(c.Services),
+			Services: pluginServices(c),
 		}
 		if r.pulled.etc != nil {
 			gp.EtcLayer = r.pulled.etc.String()
@@ -292,11 +295,17 @@ func guestPlugins(apply []readyPlugin) []*v1alpha2.Plugin {
 	return out
 }
 
-func pluginServices(services []string) []*v1alpha2.PluginService {
-	named := plugin.NameServices(services)
-	out := make([]*v1alpha2.PluginService, 0, len(named))
-	for _, s := range named {
-		out = append(out, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv})
+var restartPolicies = map[plugin.RestartPolicy]v1alpha2.RestartPolicy{
+	plugin.RestartNo:        v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+	plugin.RestartOnFailure: v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+	plugin.RestartAlways:    v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
+}
+
+func pluginServices(c plugin.Config) []*v1alpha2.PluginService {
+	services, _ := c.GuestServices()
+	out := make([]*v1alpha2.PluginService, 0, len(services))
+	for _, s := range services {
+		out = append(out, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv, Restart: restartPolicies[s.Restart]})
 	}
 	return out
 }

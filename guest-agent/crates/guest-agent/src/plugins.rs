@@ -364,16 +364,15 @@ impl Launch {
         Ok(exec_id)
     }
 
-    /// Start it again each time it ends as `restart` says, `now` being the exec ID it runs under, until the process
-    /// whose root it runs in ended.
-    async fn again(self, restart: Restart, now: Arc<Mutex<String>>) {
+    /// Start it again each time it ends as `restart` says, `now` being the run it is at, until the
+    /// process whose root it runs in ended.
+    async fn again(self, restart: Restart, now: Arc<Mutex<Run>>) {
         let mut wait = FIRST_WAIT;
         loop {
-            let ran = lock(&now).clone();
+            let ran = lock(&now).exec_id.clone();
             let began = tokio::time::Instant::now();
-            if let Ok(end) = self.execs.wait(&ran).await
-                && !restart.after(&end)
-            {
+            let end = self.execs.wait(&ran).await.ok();
+            if end.as_ref().is_some_and(|end| !restart.after(end)) {
                 return;
             }
             if began.elapsed() >= SOUND {
@@ -385,7 +384,12 @@ impl Launch {
                 return;
             }
             if let Ok(next) = self.start() {
-                *lock(&now) = next;
+                {
+                    let mut now = lock(&now);
+                    now.exec_id = next;
+                    now.restarts = now.restarts.saturating_add(1);
+                    now.last_end = end;
+                }
                 // A service that ends for ever would leave a record each time.
                 self.execs.forget(&ran);
             }
@@ -393,22 +397,33 @@ impl Launch {
     }
 }
 
+/// The run a service is at.
+struct Run {
+    exec_id: String,
+    /// How many times it was started again.
+    restarts: u32,
+    /// How the run before ended.
+    last_end: Option<ExecRecord>,
+}
+
 /// A service that was started.
 struct Running {
     plugin: String,
     service: Service,
-    /// The exec ID it runs under now.
-    now: Arc<Mutex<String>>,
+    now: Arc<Mutex<Run>>,
     /// What starts it again.
     again: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Running {
     fn told(&self) -> RunningService {
+        let now = lock(&self.now);
         RunningService {
             plugin: self.plugin.clone(),
             service: self.service.name.clone(),
-            exec_id: lock(&self.now).clone(),
+            exec_id: now.exec_id.clone(),
+            restarts: now.restarts,
+            last_end: now.last_end.clone(),
         }
     }
 
@@ -418,7 +433,7 @@ impl Running {
             again.abort();
             let _ = again.await;
         }
-        let exec_id = lock(&self.now).clone();
+        let exec_id = lock(&self.now).exec_id.clone();
         stop(execs, &exec_id).await;
     }
 }
@@ -681,7 +696,11 @@ fn start(
         prefix: format!("{SERVICE_PREFIX}{plugin}/{}/", service.name),
         starts: starts.clone(),
     };
-    let now = Arc::new(Mutex::new(launch.start()?));
+    let now = Arc::new(Mutex::new(Run {
+        exec_id: launch.start()?,
+        restarts: 0,
+        last_end: None,
+    }));
     let again = (service.restart != Restart::No)
         .then(|| tokio::spawn(launch.again(service.restart, now.clone())));
     Ok(Running {

@@ -22,7 +22,9 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/plugin"
 	"github.com/garamsh/mica/lib/runtimeapi"
@@ -93,6 +95,14 @@ type machine struct {
 	client v1alpha2.RuntimeServiceClient
 	execs  int
 	opened []net.Conn
+	// wanted is the list of plugins the guest was given.
+	wanted []*v1alpha2.Plugin
+}
+
+var restarts = map[plugin.RestartPolicy]v1alpha2.RestartPolicy{
+	plugin.RestartNo:        v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+	plugin.RestartOnFailure: v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+	plugin.RestartAlways:    v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
 }
 
 func start(t *testing.T, image string) *machine {
@@ -126,8 +136,8 @@ func start(t *testing.T, image string) *machine {
 	return m
 }
 
-// turnOn merges the plugin as the node agent does, and answers the exec of each service.
-func (m *machine) turnOn(b built) []*v1alpha2.PluginServiceExec {
+// turnOn merges the plugin as the node agent does.
+func (m *machine) turnOn(b built) {
 	m.t.Helper()
 	p := &v1alpha2.Plugin{
 		Name: b.config.Name,
@@ -145,12 +155,24 @@ func (m *machine) turnOn(b built) []*v1alpha2.PluginServiceExec {
 			p.UsrLayer = l.Digest
 		}
 	}
-	for _, s := range plugin.NameServices(b.config.Services) {
-		p.Services = append(p.Services, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv})
+	services, unknown := b.config.GuestServices()
+	require.Empty(m.t, unknown)
+	for _, s := range services {
+		p.Services = append(p.Services, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv, Restart: restarts[s.Restart]})
 	}
-	applied, err := m.client.ApplyPlugins(m.t.Context(), &v1alpha2.ApplyPluginsRequest{MachineId: m.id, Plugins: []*v1alpha2.Plugin{p}})
+	m.wanted = []*v1alpha2.Plugin{p}
+}
+
+// services gives the guest its list, which starts what does not run yet, and answers how each service is.
+func (m *machine) services() map[string]*v1alpha2.PluginServiceExec {
+	m.t.Helper()
+	applied, err := m.client.ApplyPlugins(m.t.Context(), &v1alpha2.ApplyPluginsRequest{MachineId: m.id, Plugins: m.wanted})
 	require.NoError(m.t, err)
-	return applied.GetServices()
+	all := map[string]*v1alpha2.PluginServiceExec{}
+	for _, s := range applied.GetServices() {
+		all[s.GetService()] = s
+	}
+	return all
 }
 
 // run runs a shell script in the VM and answers what it wrote.
@@ -248,7 +270,122 @@ func (m *machine) open(d driverv1alpha1.Declaration) (*wire.Conn, *driverv1alpha
 	_, err := actions.Receive(said)
 	require.NoError(t, err)
 	require.NotNil(t, said.GetReady(), "%s: %v", d.Kind, said)
+	// A driver lets go of what is held once its host is silent. This ends with the connection.
+	go func() {
+		for actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}}) == nil {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}()
 	return actions, said.GetReady()
+}
+
+// press performs the first action of a connection, a press, and waits until it is done.
+func (m *machine) press(actions *wire.Conn, p *driverv1alpha1.Perform) {
+	m.t.Helper()
+	p.Id, p.Epoch, p.ValidFor = 1, 1, durationpb.New(10*time.Second)
+	require.NoError(m.t, actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Perform{Perform: p}}))
+	for {
+		said := &driverv1alpha1.DriverMessage{}
+		_, err := actions.Receive(said)
+		require.NoError(m.t, err)
+		if e := said.GetActionEnd(); e != nil {
+			require.Equal(m.t, driverv1alpha1.Outcome_OUTCOME_DONE.String(), e.GetOutcome().String(), "%s", e.GetDetail())
+			return
+		}
+	}
+}
+
+// openAll opens every driver, sees a picture of the screen, and with hold presses a key and a button.
+func (m *machine) openAll(declared []driverv1alpha1.Declaration, hold bool) {
+	t := m.t
+	t.Helper()
+	for _, d := range declared {
+		actions, is := m.open(d)
+		switch d.Kind {
+		case computerapi.CapabilityMonitor:
+			size := is.GetMonitor().GetSize()
+			assert.Equal(t, [2]uint32{1280, 800}, [2]uint32{size.GetWidth(), size.GetHeight()})
+			require.NoError(t, actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{Monitor: &monitorv1alpha1.Watch{}}}}}))
+			said := &driverv1alpha1.DriverMessage{}
+			_, err := actions.Receive(said)
+			require.NoError(t, err)
+			assert.True(t, said.GetEvent().GetFrame().GetWhole(), "%v", said)
+		case computerapi.CapabilityPointer:
+			assert.NotEmpty(t, is.GetPointer().GetButtons())
+			if hold {
+				const left = 272
+				m.press(actions, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Pointer{Pointer: &pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Press{Press: &pointerv1alpha1.Press{Button: left}}}}})
+			}
+		case computerapi.CapabilityKeyboard:
+			assert.NotZero(t, is.GetKeyboard().GetMaxTextBytes())
+			if hold {
+				const keyA = 30
+				m.press(actions, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Keyboard{Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: keyA}}}}}})
+			}
+		}
+	}
+}
+
+// held is a script that writes how many keys and how many buttons are down on the screen, asked of the
+// X server itself: QueryKeymap, and the mask of QueryPointer.
+const held = `python3 - <<'END'
+import socket, struct
+s = socket.socket(socket.AF_UNIX)
+s.connect("/tmp/.X11-unix/X1")
+def read(n):
+    data = b""
+    while len(data) < n:
+        part = s.recv(n - len(data))
+        assert part, "the X server closed the connection"
+        data += part
+    return data
+s.sendall(struct.pack("<BxHHHHxx", ord("l"), 11, 0, 0, 0))
+head = read(8)
+assert head[0] == 1, head
+setup = read(4 * struct.unpack("<H", head[6:8])[0])
+vendor = struct.unpack("<H", setup[16:18])[0]
+at = 32 + (vendor + 3) // 4 * 4 + 8 * setup[21]
+s.sendall(struct.pack("<BxH", 44, 1))
+keys = sum(bin(b).count("1") for b in read(40)[8:])
+s.sendall(struct.pack("<BxH", 38, 2) + setup[at:at + 4])
+mask = struct.unpack("<H", read(32)[24:26])[0]
+print(keys, bin(mask >> 8 & 31).count("1"))
+END
+`
+
+// killed ends every process of a program by SIGKILL.
+func killed(program string) string {
+	return fmt.Sprintf(`for p in /proc/[0-9]*; do
+  if [ "$(cat $p/comm 2>/dev/null)" = %s ]; then kill -9 ${p#/proc/} || true; fi
+done`, program)
+}
+
+// comesBack kills a program while a key and a button are held, waits until each of its services was
+// started again and serves, and finds nothing held.
+func (m *machine) comesBack(declared []driverv1alpha1.Declaration, program string, services ...string) {
+	t := m.t
+	t.Helper()
+	m.openAll(declared, true)
+	before := m.services()
+	out, err := m.run(held + killed(program))
+	require.NoError(t, err)
+	require.Equal(t, "1 1", strings.TrimSpace(out), "the control: a key and a button are held when %s ends", program)
+	m.hangUp()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		now := m.services()
+		for _, s := range services {
+			assert.Greater(c, now[s].GetRestarts(), before[s].GetRestarts(), s)
+			assert.NotEmpty(c, now[s].GetLastEnd().GetExecId(), s)
+		}
+	}, ready, 200*time.Millisecond)
+	for _, d := range declared {
+		m.listens(d)
+	}
+	m.openAll(declared, false)
+	out, err = m.run(held)
+	require.NoError(t, err)
+	assert.Equal(t, "0 0", strings.TrimSpace(out), "nothing stays held after %s ended", program)
+	m.hangUp()
 }
 
 // used is the processor time and the memory of the drivers' processes: ticks of 10 ms, KiB of their own
@@ -279,7 +416,8 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 			require.Empty(t, others)
 			require.Len(t, declared, 3)
 			m := start(t, b.config.Base.Image)
-			assert.Len(t, m.turnOn(b), 7)
+			m.turnOn(b)
+			assert.Len(t, m.services(), 7)
 
 			// The driver answers its port once the screen is there.
 			for _, d := range declared {
@@ -301,23 +439,7 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 			assert.LessOrEqual(t, after-before, 1)
 			assert.Equal(t, 5, processes, "one of the monitor, and two of each device that can hold")
 
-			for _, d := range declared {
-				actions, is := m.open(d)
-				switch d.Kind {
-				case computerapi.CapabilityMonitor:
-					size := is.GetMonitor().GetSize()
-					assert.Equal(t, [2]uint32{1280, 800}, [2]uint32{size.GetWidth(), size.GetHeight()})
-					require.NoError(t, actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{Monitor: &monitorv1alpha1.Watch{}}}}}))
-					said := &driverv1alpha1.DriverMessage{}
-					_, err := actions.Receive(said)
-					require.NoError(t, err)
-					assert.True(t, said.GetEvent().GetFrame().GetWhole(), "%v", said)
-				case computerapi.CapabilityPointer:
-					assert.NotEmpty(t, is.GetPointer().GetButtons())
-				case computerapi.CapabilityKeyboard:
-					assert.NotZero(t, is.GetKeyboard().GetMaxTextBytes())
-				}
-			}
+			m.openAll(declared, false)
 			out, err := m.run(vnc)
 			require.NoError(t, err, "display/v1 goes on beside the drivers")
 			assert.Equal(t, "RFB 003", out)
@@ -330,9 +452,17 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 
 			// A host that went leaves each driver ready for the next one.
 			m.hangUp()
-			for _, d := range declared {
-				m.open(d)
-			}
+			m.openAll(declared, false)
+			m.hangUp()
+
+			drivers := []string{"mica-display-monitor", "mica-display-pointer", "mica-display-keyboard"}
+			// What a process is called in /proc has at most 15 bytes.
+			m.comesBack(declared, "mica-device-dri", drivers...)
+			// With the screen its drivers end too, and come back on the new one.
+			m.comesBack(declared, "Xvfb", append(drivers, "mica-display-screen")...)
+			screen := m.services()["mica-display-screen"]
+			assert.Equal(t, uint32(1), screen.GetRestarts())
+			assert.Equal(t, int32(9), screen.GetLastEnd().GetTermSignal(), "%v", screen.GetLastEnd())
 		})
 	}
 }
