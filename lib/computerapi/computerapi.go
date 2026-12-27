@@ -10,6 +10,14 @@ const (
 	PathMedia    = "session/v1alpha1/media"
 )
 
+// QueryRole is the query parameter of PathControl that names the session's role at its upgrade, as
+// RolePerson or RoleAgent. The two are also the last part of a role's resource id.
+const (
+	QueryRole  = "role"
+	RolePerson = "person"
+	RoleAgent  = "agent"
+)
+
 // SessionProtocol is the WebSocket subprotocol of a session's connections, and the protocol their
 // upgrade names on a Unix socket.
 const SessionProtocol = "mica.session.v1alpha1"
