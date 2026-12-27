@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -135,48 +136,93 @@ func TestAMediaConnectionThatSendsNothingIsClosed(t *testing.T) {
 	}
 }
 
-// stall sends requests on conn without reading the answers until the server takes no more, which is
-// when it is held up sending. The channel it answers closes when a Send fails.
-func stall(t *testing.T, conn *wire.Conn) <-chan struct{} {
-	t.Helper()
-	var sent atomic.Int64
-	failed := make(chan struct{})
-	go func() {
-		defer close(failed)
-		for id := uint64(2); conn.Send(&computerv1alpha1.MediaRequest{Id: id}) == nil; id++ {
-			sent.Add(1)
-		}
-	}()
-	last := int64(-1)
-	require.Eventually(t, func() bool {
-		now := sent.Load()
-		still := now == last
-		last = now
-		return still
-	}, time.Minute, 500*time.Millisecond)
-	select {
-	case <-failed:
-		t.Fatal("the connection was closed before the server was held up")
-	default:
-	}
-	return failed
+// gate stands for clients that do not read: a write to a connection it holds waits until the
+// connection is closed. A client that only stops reading holds the server up once the buffers between
+// them are full, which over loopback the kernel grows to megabytes.
+type gate struct {
+	net.Listener
+	mu   sync.Mutex
+	last *gated
 }
 
-func closed(t *testing.T, failed <-chan struct{}) {
+func (g *gate) Accept() (net.Conn, error) {
+	conn, err := g.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.last = &gated{Conn: conn, waiting: make(chan struct{}), closed: make(chan struct{})}
+	return g.last, nil
+}
+
+// hold holds the connection accepted last, and answers a channel that closes once a write to it waits.
+func (g *gate) hold() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.last.held.Store(true)
+	return g.last.waiting
+}
+
+type gated struct {
+	net.Conn
+	held            atomic.Bool
+	waiting, closed chan struct{}
+	wait, close     sync.Once
+}
+
+func (c *gated) Write(b []byte) (int, error) {
+	if !c.held.Load() {
+		return c.Conn.Write(b)
+	}
+	c.wait.Do(func() { close(c.waiting) })
+	<-c.closed
+	return 0, net.ErrClosed
+}
+
+func (c *gated) Close() error {
+	c.close.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func serveGated(t *testing.T, onSocket bool, set func(*session.Computer)) (computertest.Config, *gate, *session.Computer) {
+	t.Helper()
+	g := &gate{}
+	var computer *session.Computer
+	cfg := serveOn(t, onSocket, func(l net.Listener) net.Listener {
+		g.Listener = l
+		return g
+	}, set, func(c *session.Computer) { computer = c })
+	return cfg, g, computer
+}
+
+func waits(t *testing.T, waiting <-chan struct{}) {
 	t.Helper()
 	select {
-	case <-failed:
+	case <-waiting:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the connection was not closed")
+		t.Fatal("the server was not held up sending")
 	}
+}
+
+// stall holds up the server on conn, the media connection accepted last: it waits sending an answer,
+// with more requests than it queues answers for behind it.
+func stall(t *testing.T, g *gate, conn *wire.Conn) {
+	t.Helper()
+	waiting := g.hold()
+	for id := range uint64(32) {
+		require.NoError(t, conn.Send(&computerv1alpha1.MediaRequest{Id: id + 2}))
+	}
+	waits(t, waiting)
 }
 
 // A session whose messages are not read ends, and can be told nothing.
 func TestTheConnectionOfASessionThatIsNotReadIsClosedAtOnce(t *testing.T) {
 	for name, onSocket := range bindings {
 		t.Run(name, func(t *testing.T) {
-			cfg := serve(t, onSocket, bounds(16, 48, long, long))
+			cfg, g, _ := serveGated(t, onSocket, bounds(16, 48, long, long))
 			control, _ := welcomed(t, cfg, "agent")
+			g.hold()
 			failed := make(chan struct{})
 			go func() {
 				defer close(failed)
@@ -192,30 +238,10 @@ func TestTheConnectionOfASessionThatIsNotReadIsClosedAtOnce(t *testing.T) {
 	}
 }
 
-// smallSends gives the connections of a listener a small send buffer. Over loopback the kernel's own
-// hold megabytes, more than the answers that do not end a session.
-type smallSends struct{ net.Listener }
-
-func (l smallSends) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
-	}
-	return conn, conn.(*net.TCPConn).SetWriteBuffer(64 << 10)
-}
-
-func serveSmall(t *testing.T, onSocket bool, set func(*session.Computer)) (computertest.Config, *session.Computer) {
-	t.Helper()
-	var computer *session.Computer
-	cfg := serveOn(t, onSocket, func(l net.Listener) net.Listener { return smallSends{l} }, set,
-		func(c *session.Computer) { computer = c })
-	return cfg, computer
-}
-
 // replaced opens a person's sessions on the kept place one after another, each of which is left with
 // answers it does not read before the next one replaces it, and answers their control connections.
 // The server is held up sending on each of those that are replaced, which are all but the last.
-func replaced(t *testing.T, cfg computertest.Config, c *session.Computer, times int) []*wire.Conn {
+func replaced(t *testing.T, cfg computertest.Config, g *gate, c *session.Computer, times int) []*wire.Conn {
 	t.Helper()
 	open := func() *wire.Conn {
 		conn := dial(t, cfg, "person",
@@ -231,10 +257,12 @@ func replaced(t *testing.T, cfg computertest.Config, c *session.Computer, times 
 	var kept []*wire.Conn
 	for range times {
 		conn := open()
-		// Far more than the buffers of the connection hold, and far less than ends the session.
-		for id := range uint64(30000) {
+		waiting := g.hold()
+		// Far less than ends the session.
+		for id := range uint64(100) {
 			require.NoError(t, conn.Send(&computerv1alpha1.ControlRequest{Id: id + 1}))
 		}
+		waits(t, waiting)
 		// The server is held up once what waits to be sent stays as it is.
 		last := 0
 		require.Eventually(t, func() bool {
@@ -255,8 +283,8 @@ func gone(conn *wire.Conn) bool { return conn.Send(&computerv1alpha1.ControlRequ
 func TestASessionThatIsToldWhyItEndedIsClosedThoughItsClientDoesNotRead(t *testing.T) {
 	for name, onSocket := range bindings {
 		t.Run(name, func(t *testing.T) {
-			cfg, c := serveSmall(t, onSocket, bounds(16, 48, long, 100*time.Millisecond))
-			conn := replaced(t, cfg, c, 1)[0]
+			cfg, g, c := serveGated(t, onSocket, bounds(16, 48, long, 100*time.Millisecond))
+			conn := replaced(t, cfg, g, c, 1)[0]
 			require.Eventually(t, func() bool { return gone(conn) }, 10*time.Second, 10*time.Millisecond)
 		})
 	}
@@ -268,8 +296,8 @@ func TestTheConnectionsOfSessionsThatEndedAreBounded(t *testing.T) {
 	for name, onSocket := range bindings {
 		for bound, of := range map[string][2]int{"of one caller": {2, 48}, "of all": {16, 2}} {
 			t.Run(name+" "+bound, func(t *testing.T) {
-				cfg, c := serveSmall(t, onSocket, bounds(of[0], of[1], long, long))
-				conns := replaced(t, cfg, c, 5)
+				cfg, g, c := serveGated(t, onSocket, bounds(of[0], of[1], long, long))
+				conns := replaced(t, cfg, g, c, 5)
 				for _, conn := range conns[:3] {
 					require.Eventually(t, func() bool { return gone(conn) }, 10*time.Second, 10*time.Millisecond)
 				}
@@ -285,11 +313,12 @@ func TestTheConnectionsOfSessionsThatEndedAreBounded(t *testing.T) {
 func TestTheMediaConnectionOfASessionThatEndsIsClosedAtOnce(t *testing.T) {
 	for name, onSocket := range bindings {
 		t.Run(name, func(t *testing.T) {
-			cfg := serve(t, onSocket, bounds(16, 48, long, long))
+			cfg, g, _ := serveGated(t, onSocket, bounds(16, 48, long, long))
 			control, welcome := welcomed(t, cfg, "agent")
-			failed := stall(t, opened(t, cfg, "agent", welcome))
+			conn := opened(t, cfg, "agent", welcome)
+			stall(t, g, conn)
 			require.NoError(t, control.Close())
-			closed(t, failed)
+			ended(t, conn)
 		})
 	}
 }
@@ -297,11 +326,12 @@ func TestTheMediaConnectionOfASessionThatEndsIsClosedAtOnce(t *testing.T) {
 func TestAReplacedMediaConnectionIsClosedAtOnce(t *testing.T) {
 	for name, onSocket := range bindings {
 		t.Run(name, func(t *testing.T) {
-			cfg := serve(t, onSocket, bounds(16, 48, long, long))
+			cfg, g, _ := serveGated(t, onSocket, bounds(16, 48, long, long))
 			_, welcome := welcomed(t, cfg, "agent")
-			failed := stall(t, opened(t, cfg, "agent", welcome))
+			conn := opened(t, cfg, "agent", welcome)
+			stall(t, g, conn)
 			opened(t, cfg, "agent", welcome)
-			closed(t, failed)
+			ended(t, conn)
 		})
 	}
 }
