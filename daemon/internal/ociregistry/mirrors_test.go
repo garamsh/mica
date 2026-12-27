@@ -2,16 +2,24 @@ package ociregistry_test
 
 import (
 	"context"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -73,14 +81,11 @@ func through(t *testing.T, origin *fakeRegistry, creds func(string) ociregistry.
 	return ociregistry.New(opts)
 }
 
+// blobRequests counts the blobs read from f.
 func blobRequests(f *fakeRegistry) int {
-	n := 0
-	for _, p := range f.seen() {
-		if strings.Contains(p, "/blobs/") {
-			n++
-		}
-	}
-	return n
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.blobsRead
 }
 
 func readThrough(ctx context.Context, r *ociregistry.Registry, ref image.Reference, layer image.Descriptor) ([]byte, error) {
@@ -336,4 +341,206 @@ func TestParseMirror_Refuses(t *testing.T) {
 			assert.NotContains(t, err.Error(), "secret")
 		}
 	}
+}
+
+// An index or a manifest a repository holds can name another repository's
+// content, which a mirror that serves by digest alone would hand over.
+func TestMirror_ServesNothingTheRegistryDoesNotHold(t *testing.T) {
+	origin, mirror := newFakeRegistry(t), newMirror(t, true)
+	// The mirror holds another repository's image whole.
+	d, manifest := mirror.imageOf(`{"config":{"Env":["SECRET=1"]}}`, []byte("private layer"))
+	body := mirror.manifests[d].body
+	platform := ocispec.Descriptor{MediaType: ocispec.MediaTypeImageManifest, Digest: digest.Digest(d), Size: int64(len(body)), Platform: &ocispec.Platform{OS: amd64.OS, Architecture: amd64.Architecture}}
+	index, err := json.Marshal(ocispec.Index{MediaType: ocispec.MediaTypeImageIndex, Manifests: []ocispec.Descriptor{platform}})
+	require.NoError(t, err)
+	r := through(t, origin, nil, mirror.url)
+	config := image.Descriptor{Digest: manifest.Config.Digest.String(), Size: manifest.Config.Size}
+	layer := image.Descriptor{Digest: manifest.Layers[0].Digest.String(), Size: manifest.Layers[0].Size}
+
+	_, err = r.Manifest(context.Background(), origin.reference(origin.addManifest(ocispec.MediaTypeImageIndex, index)), amd64)
+	assert.ErrorContains(t, err, "platform manifest", "the platform manifest")
+	_, err = r.Config(context.Background(), origin.reference(d), config)
+	assert.Error(t, err, "the config")
+	_, err = readThrough(context.Background(), r, origin.reference(d), layer)
+	assert.Error(t, err, "the layer")
+	for _, asked := range mirror.seen() {
+		assert.NotContains(t, asked, "/blobs/")
+		assert.NotContains(t, asked, d)
+	}
+}
+
+func TestMirror_ASilentOneLeavesTheRegistry(t *testing.T) {
+	content := []byte(strings.Repeat("0123456789", 2000))
+	for name, sent := range map[string]int{"before it answers": -1, "in the middle of a layer": 5000} {
+		t.Run(name, func(t *testing.T) {
+			origin, mirror := newFakeRegistry(t), newMirror(t, true)
+			layer := origin.addBlob(content)
+			released := make(chan struct{})
+			mirror.serveBlob(layer.Digest, func(w http.ResponseWriter, r *http.Request) {
+				if sent >= 0 {
+					w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+					w.Write(content[:sent])
+					w.(http.Flusher).Flush()
+				}
+				select {
+				case <-r.Context().Done():
+				case <-released:
+				}
+			})
+			t.Cleanup(func() { close(released) })
+			r := through(t, origin, nil, mirror.url)
+			r.SetPatience(100*time.Millisecond, time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+
+			got, err := readThrough(ctx, r, origin.reference(layer.Digest), layer)
+
+			require.NoError(t, err)
+			assert.Equal(t, content, got)
+		})
+	}
+}
+
+// A reader slower than the limit between its reads is not the mirror's silence.
+func TestMirror_ASlowReaderDoesNotEndIt(t *testing.T) {
+	content := []byte(strings.Repeat("0123456789", 1<<20))
+	origin, mirror := newFakeRegistry(t), newMirror(t, true)
+	layer := origin.addBlob(content)
+	mirror.addBlob(content)
+	r := through(t, origin, nil, mirror.url)
+	r.SetPatience(100*time.Millisecond, time.Millisecond)
+
+	body, err := r.Layer(context.Background(), origin.reference(layer.Digest), layer)
+	require.NoError(t, err)
+	defer body.Close()
+	first := make([]byte, 10)
+	_, err = io.ReadFull(body, first)
+	require.NoError(t, err)
+	time.Sleep(300 * time.Millisecond)
+	rest, err := io.ReadAll(body)
+
+	require.NoError(t, err)
+	assert.Equal(t, content, append(first, rest...))
+	assert.Equal(t, 1, blobRequests(mirror.fakeRegistry), "the stream was opened again")
+	assert.Zero(t, blobRequests(origin))
+}
+
+func TestSignedAddressesStayOutOfLogsAndErrors(t *testing.T) {
+	var logged syncBuffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	origin, mirror := newFakeRegistry(t), newMirror(t, true)
+	layer := origin.addBlob([]byte("layer"))
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	t.Cleanup(storage.Close)
+	signed := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, storage.URL+"/blob?X-Amz-Signature=TOPSECRET", http.StatusTemporaryRedirect)
+	}
+	mirror.serveBlob(layer.Digest, signed)
+	get := origin.blobs[layer.Digest]
+	origin.serveBlob(layer.Digest, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			get(w, r)
+			return
+		}
+		signed(w, r)
+	})
+
+	_, err := readThrough(context.Background(), through(t, origin, nil, mirror.url), origin.reference(layer.Digest), layer)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "/blob", "control: the error names the address")
+	assert.NotContains(t, err.Error(), "TOPSECRET")
+	assert.Contains(t, logged.String(), "/blob", "control: the mirror's failure is logged")
+	assert.NotContains(t, logged.String(), "TOPSECRET")
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestLayer_ASourceIsNotAskedAgainAtOnce(t *testing.T) {
+	f := newFakeRegistry(t)
+	layer := f.addBlob([]byte(strings.Repeat("x", 100)))
+	var at []time.Time
+	f.serveBlob(layer.Digest, func(w http.ResponseWriter, _ *http.Request) {
+		at = append(at, time.Now())
+		w.Header().Set("Content-Length", "100")
+		w.Write(make([]byte, 10))
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	})
+	r := f.registry(nil)
+	r.SetPatience(time.Minute, 20*time.Millisecond)
+
+	_, err := readThrough(context.Background(), r, f.reference(layer.Digest), layer)
+
+	require.Error(t, err)
+	require.Len(t, at, 4)
+	// The waits double: 20, 40 and 80 milliseconds.
+	assert.GreaterOrEqual(t, at[3].Sub(at[0]), 140*time.Millisecond)
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMirror_ATLSOneSendsNoCredentialOverHTTP(t *testing.T) {
+	m, err := ociregistry.ParseMirror("https://mirror.example")
+	require.NoError(t, err)
+	var sent []string
+	transport := ociregistry.MirrorTransport(m, roundTrip(func(r *http.Request) (*http.Response, error) {
+		sent = append(sent, r.Header.Get("Authorization"))
+		return &http.Response{Body: http.NoBody}, nil
+	}))
+
+	for _, url := range []string{"https://mirror.example/token", "http://mirror.example/token"} {
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req.Header.Set("Authorization", "Basic c2VjcmV0")
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+	}
+
+	assert.Equal(t, []string{"Basic c2VjcmV0", ""}, sent)
+}
+
+func TestMirror_IsToldDockerHubByOneName(t *testing.T) {
+	for _, name := range []string{"docker.io", "index.docker.io", "registry-1.docker.io"} {
+		assert.Equal(t, "docker.io", ociregistry.NamespaceOf(name), name)
+	}
+	assert.Equal(t, "registry.example:5000", ociregistry.NamespaceOf("registry.example:5000"))
+}
+
+// The mirrors the configuration names are the ones asked.
+func TestNewFromSources_AsksTheConfiguredMirror(t *testing.T) {
+	origin, mirror := newFakeRegistry(t), newMirror(t, true)
+	d, manifest := origin.imageOf(`{}`, []byte("layer"))
+	mirror.imageOf(`{}`, []byte("layer"))
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: origin.srv.Certificate().Raw}), 0o600))
+	r, err := ociregistry.NewFromSources(ociregistry.Sources{CAFile: ca, Mirrors: map[string][]string{origin.host(): {mirror.url}}})
+	require.NoError(t, err)
+
+	got, err := r.Manifest(context.Background(), origin.reference(d), amd64)
+	require.NoError(t, err)
+	_, err = readThrough(context.Background(), r, origin.reference(d), image.Descriptor{Digest: manifest.Layers[0].Digest.String(), Size: got.Layers[0].Size})
+	require.NoError(t, err)
+
+	assert.NotEmpty(t, mirror.seen())
+	assert.Zero(t, blobRequests(origin))
 }
