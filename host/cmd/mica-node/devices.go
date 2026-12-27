@@ -28,7 +28,7 @@ func addDeviceFlags(f *flag.FlagSet) deviceFlags {
 		cgroup:  f.String("device-reader-cgroup", "", "the directory in the cgroup v2 hierarchy for those processes, which nothing else uses: what runs there is ended at the start; required with --device-reader"),
 		users:   f.String("device-reader-users", "", "first:count, the user numbers those processes run as, each as another one, which nothing else on the node runs as; the count is the most VMs with devices on; required with --device-reader"),
 		memory:  f.String("device-memory-limit", "64Mi", "the most shared memory, as a Kubernetes quantity, the devices of a VM may declare; a device above it is not turned on"),
-		readers: f.String("device-readers-memory-limit", "4Gi", "the most memory, as a Kubernetes quantity, those processes have together, outside every Pod; above it the kernel ends the largest, whose devices are opened again"),
+		readers: f.String("device-readers-memory-limit", "4Gi", "the most memory, as a Kubernetes quantity, those processes have together, outside every Pod; above it the kernel ends one of them, whose devices are opened again"),
 	}
 }
 

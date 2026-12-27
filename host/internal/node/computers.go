@@ -29,6 +29,9 @@ const (
 	listenAgain = 100 * time.Millisecond
 	// reachTime bounds all that is asked of micad for one opening of a device.
 	reachTime = 30 * time.Second
+	// detachTime bounds the wait for a VM's shared memory to be taken out, which holds up the other VMs.
+	// micad goes on with it by itself.
+	detachTime = 2 * time.Second
 )
 
 // ComputerOptions is what the Computers turn devices on with.
@@ -52,6 +55,8 @@ type Computers struct {
 	mu sync.Mutex
 	// held are by the VM's key, which a wake from the disk keeps.
 	held map[string]*heldComputer
+	// left names the VMs whose shared memory could not be taken out.
+	left map[string]bool
 }
 
 type heldComputer struct {
@@ -65,7 +70,7 @@ type heldComputer struct {
 // NewComputers answers the Computers of shim's VMs, which shim tells of each sleep and wake. It is
 // called before the shim serves anything.
 func NewComputers(shim *Shim, opts ComputerOptions, log *slog.Logger) *Computers {
-	c := &Computers{shim: shim, opts: opts, log: log, held: map[string]*heldComputer{}}
+	c := &Computers{shim: shim, opts: opts, log: log, held: map[string]*heldComputer{}, left: map[string]bool{}}
 	shim.computers = c
 	return c
 }
@@ -96,11 +101,7 @@ func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared boo
 		have.Close()
 	}
 	if shared && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.SharedMemory != nil }) {
-		ctx, cancel := context.WithTimeout(ctx, reachTime)
-		if _, err := h.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: h.machineID}); err != nil {
-			c.log.Warn("take the shared memory of a device that was turned off", "vm", h.key, "error", err) // The next pass tries again.
-		}
-		cancel()
+		c.detach(ctx, h)
 	}
 	if same {
 		c.wake(h.key)
@@ -124,6 +125,33 @@ func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared boo
 	c.mu.Lock()
 	c.held[h.key] = made
 	c.mu.Unlock()
+}
+
+// detach takes the shared memory out of a VM, or has the next pass try again.
+func (c *Computers) detach(ctx context.Context, h heldVM) {
+	ctx, cancel := context.WithTimeout(ctx, detachTime)
+	defer cancel()
+	_, err := h.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: h.machineID})
+	if err != nil {
+		c.log.Warn("take the shared memory of a device that was turned off", "vm", h.key, "error", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil {
+		c.left[h.key] = true
+	} else {
+		delete(c.left, h.key)
+	}
+}
+
+// leftMemory says whether a VM may have shared memory that could not be taken out.
+func (c *Computers) leftMemory(key string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.left[key]
 }
 
 // states answers how the devices of a VM are, by their kind.
@@ -184,6 +212,7 @@ func (c *Computers) keep(running map[string]bool) {
 		gone = append(gone, h)
 		return true
 	})
+	maps.DeleteFunc(c.left, func(key string, _ bool) bool { _, there := running[key]; return !there })
 	c.mu.Unlock()
 	for _, h := range gone {
 		h.Close()

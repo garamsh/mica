@@ -96,11 +96,22 @@ func (r *Relayed) Left() []uint64 { return r.check.left() }
 // decode leaves out what the host does not know, as a Link does. It refuses one with more than most
 // messages inside before it decodes any, since an empty one takes far more memory than bytes.
 func decode(raw []byte, m proto.Message, most int) error {
-	if inside(raw, m.ProtoReflect().Descriptor(), most) > most {
-		return broken("a %s has more than %d messages inside", m.ProtoReflect().Descriptor().Name(), most)
+	if err := few(raw, m, most); err != nil {
+		return err
 	}
 	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, m); err != nil {
 		return fmt.Errorf("%w: %w", ErrProtocol, err)
+	}
+	return nil
+}
+
+// FewInside refuses an encoded message like m, one that carries a driver's as bytes, with more messages
+// inside than there are in any.
+func FewInside(raw []byte, m proto.Message) error { return few(raw, m, maxInside) }
+
+func few(raw []byte, m proto.Message, most int) error {
+	if of := m.ProtoReflect().Descriptor(); inside(raw, of, most) > most {
+		return broken("a %s has more than %d messages inside", of.Name(), most)
 	}
 	return nil
 }

@@ -126,6 +126,7 @@ func (c *Computer) serve() error {
 	}
 	p := &process{conn: conn, wire: wire.NewConn(conn, driver.MaxRelayed), is: is, over: make(chan struct{})}
 	p.wire.TakeFiles()
+	p.wire.Check(func(raw []byte) error { return driver.FewInside(raw, &readerapi.FromReader{}) })
 	p.out = outbox.New(p.wire, conn, sendTime, maxQueued, nil)
 	if err := p.hello(); err != nil {
 		p.fail(err)

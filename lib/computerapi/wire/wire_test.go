@@ -1,6 +1,7 @@
 package wire_test
 
 import (
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -87,6 +88,34 @@ func TestConn_EndsOnAMessageAboveTheLimit(t *testing.T) {
 	require.NoError(t, c.SendBytes([]byte(strings.Repeat("x", 65))))
 	_, err = c.Receive(&computerv1alpha1.PoolOpened{})
 	assert.Error(t, err)
+}
+
+func TestConn_DecodesNoMessageItsCheckRefuses(t *testing.T) {
+	ours, theirs := net.Pipe()
+	c := wire.NewConn(ours, 64)
+	c.Check(func(message []byte) error {
+		if len(message) > 2 {
+			return errors.New("it is too long")
+		}
+		return nil
+	})
+	said := make(chan error, 1)
+	go func() {
+		peer := wire.NewConn(theirs, 64)
+		_ = peer.Send(&computerv1alpha1.PoolOpened{Pool: 8})
+		_ = peer.Send(&computerv1alpha1.PoolOpened{Pool: 1 << 40})
+		_, err := theirs.Write([]byte{0})
+		said <- err
+	}()
+	m := &computerv1alpha1.PoolOpened{}
+	_, err := c.Receive(m)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(8), m.GetPool())
+	_, err = c.Receive(m)
+	require.ErrorIs(t, err, wire.ErrProtocol)
+	assert.ErrorContains(t, err, "it is too long")
+	assert.Equal(t, uint64(8), m.GetPool(), "it was decoded")
+	assert.Error(t, <-said, "the connection goes on")
 }
 
 func TestDial_AnswersARefusal(t *testing.T) {

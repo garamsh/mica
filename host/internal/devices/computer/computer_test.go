@@ -1,6 +1,7 @@
 package computer_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -684,6 +685,11 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 		}},
 		{"a Down above the most bytes", "a message of", func(a at) {
 			a.k.tries(&readerapi.FromReader{Message: &readerapi.FromReader_Down{Down: &readerapi.Down{Device: monitor, Detail: strings.Repeat("a", tooLong)}}})
+		}},
+		{"many messages in one", "messages inside", func(a at) {
+			one, err := proto.Marshal(&readerapi.FromReader{Message: &readerapi.FromReader_WentNeutral{WentNeutral: &readerapi.WentNeutral{Device: keyboard}}})
+			require.NoError(t, err)
+			require.NoError(t, a.k.conn.SendBytes(bytes.Repeat(one, 17)))
 		}},
 		{"a pool that can be written", "the seals", func(a at) {
 			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_FUTURE_WRITE))

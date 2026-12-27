@@ -136,7 +136,12 @@ func (f *fakeRuntime) AttachSharedMemory(_ context.Context, req *v1alpha2.Attach
 	return &v1alpha2.AttachSharedMemoryResponse{}, nil
 }
 
-func (f *fakeRuntime) DetachSharedMemory(_ context.Context, req *v1alpha2.DetachSharedMemoryRequest) (*v1alpha2.DetachSharedMemoryResponse, error) {
+func (f *fakeRuntime) DetachSharedMemory(ctx context.Context, req *v1alpha2.DetachSharedMemoryRequest) (*v1alpha2.DetachSharedMemoryResponse, error) {
+	if hook := current(f, &f.onDetach); hook != nil {
+		if err := hook(ctx); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DetachSharedMemory " + req.GetMachineId())
@@ -197,7 +202,9 @@ type devicesFixture struct {
 func newDevices(t *testing.T) *devicesFixture {
 	t.Helper()
 	f := &devicesFixture{pluginsFixture: newPlugins(t, nil, nil), drivers: newFakeDrivers(t)}
+	f.rt.mu.Lock()
 	f.rt.drivers = f.drivers
+	f.rt.mu.Unlock()
 	agent := &v1alpha2.GuestAgent{Version: "fake", Features: []string{featurePlugins, featureDrivers, featureSharedMemory}}
 	f.rt.setGuest(f.machine(t, ws1), agent)
 	f.rt.onRestore = func(id string) { f.rt.setGuest(id, agent) }
@@ -553,6 +560,53 @@ func TestDevices_AMonitorThatIsTurnedOffLeavesNoMemory(t *testing.T) {
 	f.rt.mu.Unlock()
 	f.plugins.pass(t.Context())
 	assert.Zero(t, f.memoryOf(id))
+}
+
+func TestDevices_MemoryThatCannotBeTakenOutIsTriedAgain(t *testing.T) {
+	for name, off := range map[string]func(f *devicesFixture, p testPlugin) map[string]string{
+		"the device is off": func(_ *devicesFixture, p testPlugin) map[string]string {
+
+			raw, err := json.Marshal(listed("screen", p, nil))
+			require.NoError(t, err)
+			return listOf(string(raw))
+
+		},
+		"the list is taken off": func(*devicesFixture, testPlugin) map[string]string { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDevices(t)
+			f.drivers.listen(5003, aMonitor, "monitord")
+			p := withDrivers(t, f, "screen", "["+monitord+"]", "/bin/monitord")
+			id := f.machine(t, ws1)
+			f.want(t, listed("screen", p, wantedDevices{aMonitor: map[string]any{}}))
+			f.plugins.computers.sleep(id) // No driver opens it anew meanwhile.
+			f.rt.mu.Lock()
+			f.drivers.memory[id] = 4096
+			f.rt.mu.Unlock()
+
+			tried := 0
+			f.rt.mu.Lock()
+			f.rt.onDetach = func(ctx context.Context) error {
+				tried++
+				until, ok := ctx.Deadline()
+				assert.True(t, ok && time.Until(until) < 3*time.Second, "one VM holds up the pass")
+				if tried <= 4 {
+					return failed("the guest does not let go")
+				}
+				return nil
+			}
+			f.rt.mu.Unlock()
+			f.sandboxes.objects[ws1].Annotations = off(f, p)
+			for range 8 {
+				f.plugins.pass(t.Context())
+			}
+			assert.Zero(t, f.memoryOf(id))
+			assert.Equal(t, 5, tried, "it is taken out once")
+			f.plugins.computers.mu.Lock()
+			assert.Empty(t, f.plugins.computers.left)
+			f.plugins.computers.mu.Unlock()
+		})
+	}
 }
 
 // blocking is a log that holds up who says that a device went down.
