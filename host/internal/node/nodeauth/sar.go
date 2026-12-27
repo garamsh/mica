@@ -33,6 +33,7 @@ var rbacRules = map[nodeapi.Action]rbacRule{
 	nodeapi.ActionPortList:   {"get", "ports"},
 	nodeapi.ActionPortClose:  {"delete", "ports"},
 	nodeapi.ActionPortProxy:  {"create", "proxy"},
+	nodeapi.ActionPrepare:    {"create", "prepare"},
 }
 
 // subjectAccessReview decides by Kubernetes RBAC, the built-in rule when no

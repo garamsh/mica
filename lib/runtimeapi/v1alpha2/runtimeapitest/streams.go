@@ -394,6 +394,11 @@ func PullDockerImage(t *testing.T, cfg Config) {
 	pulled := r.image(ref.GetDigest())
 	require.NotNil(t, pulled, "the pull lists the image by the digest it named")
 	assert.Positive(t, pulled.GetSizeBytes())
+	progress, err := r.c.GetImagePull(r.ctx(), &v1alpha2.GetImagePullRequest{Digest: ref.GetDigest()})
+	require.NoError(t, err, "ask for the pull of an image already pulled")
+	assert.Nil(t, progress.GetPull(), "no pull is running")
+	_, err = r.c.GetImagePull(r.ctx(), &v1alpha2.GetImagePullRequest{})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "ask for a pull and name no digest")
 	_, err = r.c.RemoveImage(r.ctx(), &v1alpha2.RemoveImageRequest{Digest: ref.GetDigest()})
 	require.NoError(t, err, "remove the image pulled")
 

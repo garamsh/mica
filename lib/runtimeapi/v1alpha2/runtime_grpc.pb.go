@@ -71,6 +71,7 @@ const (
 	RuntimeService_Console_FullMethodName              = "/mica.runtime.v1alpha2.RuntimeService/Console"
 	RuntimeService_ConnectGuestPort_FullMethodName     = "/mica.runtime.v1alpha2.RuntimeService/ConnectGuestPort"
 	RuntimeService_PullImage_FullMethodName            = "/mica.runtime.v1alpha2.RuntimeService/PullImage"
+	RuntimeService_GetImagePull_FullMethodName         = "/mica.runtime.v1alpha2.RuntimeService/GetImagePull"
 	RuntimeService_ListImages_FullMethodName           = "/mica.runtime.v1alpha2.RuntimeService/ListImages"
 	RuntimeService_RemoveImage_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/RemoveImage"
 	RuntimeService_AddBootSet_FullMethodName           = "/mica.runtime.v1alpha2.RuntimeService/AddBootSet"
@@ -147,6 +148,8 @@ type RuntimeServiceClient interface {
 	ConnectGuestPort(ctx context.Context, in *ConnectGuestPortRequest, opts ...grpc.CallOption) (*ConnectGuestPortResponse, error)
 	// Images.
 	PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*PullImageResponse, error)
+	// Release 21 (runtime-api.md, RA-205).
+	GetImagePull(ctx context.Context, in *GetImagePullRequest, opts ...grpc.CallOption) (*GetImagePullResponse, error)
 	ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error)
 	RemoveImage(ctx context.Context, in *RemoveImageRequest, opts ...grpc.CallOption) (*RemoveImageResponse, error)
 	// Boot sets (ADR 0063).
@@ -721,6 +724,16 @@ func (c *runtimeServiceClient) PullImage(ctx context.Context, in *PullImageReque
 	return out, nil
 }
 
+func (c *runtimeServiceClient) GetImagePull(ctx context.Context, in *GetImagePullRequest, opts ...grpc.CallOption) (*GetImagePullResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetImagePullResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_GetImagePull_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListImagesResponse)
@@ -870,6 +883,8 @@ type RuntimeServiceServer interface {
 	ConnectGuestPort(context.Context, *ConnectGuestPortRequest) (*ConnectGuestPortResponse, error)
 	// Images.
 	PullImage(context.Context, *PullImageRequest) (*PullImageResponse, error)
+	// Release 21 (runtime-api.md, RA-205).
+	GetImagePull(context.Context, *GetImagePullRequest) (*GetImagePullResponse, error)
 	ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error)
 	RemoveImage(context.Context, *RemoveImageRequest) (*RemoveImageResponse, error)
 	// Boot sets (ADR 0063).
@@ -1037,6 +1052,9 @@ func (UnimplementedRuntimeServiceServer) ConnectGuestPort(context.Context, *Conn
 }
 func (UnimplementedRuntimeServiceServer) PullImage(context.Context, *PullImageRequest) (*PullImageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PullImage not implemented")
+}
+func (UnimplementedRuntimeServiceServer) GetImagePull(context.Context, *GetImagePullRequest) (*GetImagePullResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetImagePull not implemented")
 }
 func (UnimplementedRuntimeServiceServer) ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListImages not implemented")
@@ -1890,6 +1908,24 @@ func _RuntimeService_PullImage_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_GetImagePull_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetImagePullRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).GetImagePull(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_GetImagePull_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).GetImagePull(ctx, req.(*GetImagePullRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_ListImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListImagesRequest)
 	if err := dec(in); err != nil {
@@ -2189,6 +2225,10 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PullImage",
 			Handler:    _RuntimeService_PullImage_Handler,
+		},
+		{
+			MethodName: "GetImagePull",
+			Handler:    _RuntimeService_GetImagePull_Handler,
 		},
 		{
 			MethodName: "ListImages",
