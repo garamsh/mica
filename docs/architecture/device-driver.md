@@ -22,7 +22,7 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - `settings` is a schema of JSON Schema 2020-12, at most 64 KiB, and refers to nothing outside itself: every `$ref` and `$dynamicRef` begins with `#`, and every `$schema` in it, at any depth, is that of 2020-12. The host checks settings with a validator that opens no file and no connection.
 - A declaration of a `contract` the host does not know is left out, and the plugin's other devices work.
 - **A Feature declares its devices as `customizations.mica.drivers` in its `devcontainer-feature.json`**, the list as the config blob holds it. `mica plugin build` copies it, and refuses one a host would refuse, one for a version of this contract it does not know, and a driver whose program is not among the services the build was given. What a Feature it depends on declares is left out.
-- The service of a driver runs only while its device is on. It is started again when it ends, with a growing delay.
+- The service of a driver runs only while its device is on. The Guest Agent starts it again when it ends, with a growing delay, unless the plugin's `restart` says otherwise ([ADR 0249](./adr/0249-a-plugin-says-by-a-services-name-whether-it-is-started-again-no-on-failure-or-always-a-drivers-always-unless-it-says-amending-adr-0122-item-4.md)).
 
 ## Connections
 
