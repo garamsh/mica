@@ -38,4 +38,8 @@ const (
 	faultBoundsNothing
 	faultLetsPagesIn
 	faultNewMediaBeginsAnywhere
+	faultKeepsNoRoomForAPerson
+	faultAnyLeaseEndLetsGo
+	faultSilentStopIsCancelled
+	faultEndsASessionUntold
 )

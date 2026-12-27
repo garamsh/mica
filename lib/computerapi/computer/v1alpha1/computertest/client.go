@@ -140,7 +140,13 @@ func (s *suite) dial(cred Credential, path string, limit int) (*wire.Conn, error
 
 func (s *suite) open(cred Credential) *session {
 	s.Helper()
-	conn, err := s.dial(cred, computerapi.PathControl, wire.MaxControl)
+	return s.openAt(cred, computerapi.PathControl)
+}
+
+// openAt opens a session at a path of the control connection, which may name a role.
+func (s *suite) openAt(cred Credential, path string) *session {
+	s.Helper()
+	conn, err := s.dial(cred, path, wire.MaxControl)
 	require.NoError(s, err)
 	s.Cleanup(func() { _ = conn.Close() })
 	first := &computerv1alpha1.ControlMessage{}
@@ -579,10 +585,12 @@ func typing(text string) *keyboardv1alpha1.Action {
 	return &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: text}}}
 }
 
-const keyA = 30
+const keyA, keyB = 30, 48
 
-func pressing() *keyboardv1alpha1.Action {
-	return &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: keyA, Text: "a"}}}}
+func pressing() *keyboardv1alpha1.Action { return pressingKey(keyA) }
+
+func pressingKey(code uint32) *keyboardv1alpha1.Action {
+	return &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: code}}}}
 }
 
 const leftButton = 0x110

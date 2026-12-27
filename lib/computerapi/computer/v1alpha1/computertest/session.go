@@ -38,6 +38,8 @@ func sessionScenarios() []Scenario {
 		{Name: "SessionRightRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkSessionRevoked},
 		{Name: "CredentialExpired", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsKeyboard, run: checkCredentialExpired},
 		{Name: "OneRole", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkOneRole},
+		{Name: "RoleAtTheUpgrade", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkNamedRole},
+		{Name: "LeaseOfTheOtherRole", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkOtherLease},
 		{Name: "SessionEnd", Part: PartSession, Covers: []string{"CC-11"}, Needs: needsKeyboard, run: checkSessionEnd},
 		{Name: "LeaseExpiry", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseExpiry},
 		{Name: "LeaseRelease", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseRelease},
@@ -131,7 +133,7 @@ func checkNotRenewed(s *suite) {
 	}
 	require.False(s, c.isOver(), "a session that is renewed goes on, with no lease too")
 	s.sleep(ttl)
-	c.eventually("the session to end", c.isOver)
+	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED)
 }
 
 func checkSessionRevoked(s *suite) {
@@ -140,7 +142,50 @@ func checkSessionRevoked(s *suite) {
 	c.renew()
 	defer s.Revoke(computerapi.CapabilitySession)()
 	c.send(c.renewal())
+	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
+}
+
+// toldWhy waits for the end of the session, whose last message has to say why.
+func (c *session) toldWhy(want computerv1alpha1.SessionEndReason) {
+	c.Helper()
 	c.eventually("the session to end", c.isOver)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	require.NotEmpty(c, c.events, "nothing said why the session ended")
+	require.Equal(c, want.String(), c.events[len(c.events)-1].GetSessionEnded().GetReason().String())
+}
+
+const asPerson = computerapi.PathControl + "?" + computerapi.QueryRole + "=" + computerapi.RolePerson
+
+func checkNamedRole(s *suite) {
+	_, err := s.dial(s.Agent, asPerson, wire.MaxControl)
+	s.isRefusal(err, http.StatusForbidden, "")
+	c := s.openAt(s.Person, asPerson)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, acquire(computerapi.CapabilityKeyboard, agent, controlling))
+	c.acquire(computerapi.CapabilityKeyboard, person, controlling)
+	c.renew()
+}
+
+func checkOtherLease(s *suite) {
+	// Each holds the first key, sees the other's lease end, and still holds it with the second.
+	holds := func(c *session, lease string) {
+		from := c.mark()
+		c.done(c.act(lease, pressingKey(keyB)))
+		c.event("both keys to be held", from, func(e *computerv1alpha1.ControlEvent) bool {
+			held := e.GetKeyboard().GetHeld()
+			return slices.Contains(held, keyA) && slices.Contains(held, keyB)
+		})
+	}
+	c, p := s.open(s.Agent), s.open(s.Person)
+	agents := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	c.done(c.act(agents, pressing()))
+	p.release(p.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease())
+	holds(c, agents)
+
+	persons := p.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease()
+	p.done(p.act(persons, pressing()))
+	c.release(agents)
+	holds(p, persons)
 }
 
 func checkCredentialExpired(s *suite) {

@@ -23,6 +23,7 @@ const (
 func limitScenarios() []Scenario {
 	return []Scenario{
 		{Name: "SessionLimit", Part: PartSession, Covers: []string{"CC-42"}, run: checkSessionLimit},
+		{Name: "RoomForAPerson", Part: PartSession, Covers: []string{"CC-42"}, run: checkRoom},
 		{Name: "LeaseLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkLeaseLimit},
 		{Name: "ProcessLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkProcessLimit},
 		{Name: "PoolLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkPoolLimit},
@@ -31,19 +32,39 @@ func limitScenarios() []Scenario {
 	}
 }
 
-func checkSessionLimit(s *suite) {
+// fill opens sessions of a caller until one is refused.
+func (s *suite) fill(cred Credential) []*wire.Conn {
+	s.Helper()
 	var open []*wire.Conn
 	for {
-		conn, err := s.dial(s.Agent, computerapi.PathControl, wire.MaxControl)
+		conn, err := s.dial(cred, computerapi.PathControl, wire.MaxControl)
 		if err != nil {
 			s.isRefusal(err, http.StatusTooManyRequests, "/"+computerapi.ProblemLimit)
-			break
+			return open
 		}
 		s.Cleanup(func() { _ = conn.Close() })
 		open = append(open, conn)
 		require.Less(s, len(open), unbounded, "a computer bounds its sessions")
 	}
+}
+
+func checkRoom(s *suite) {
+	s.fill(s.Agent)
+	s.fill(s.OtherAgent)
+	// A person's own scripts are callers as the person is.
+	s.fill(s.Person)
+	p := s.openAt(s.Person, asPerson)
+	p.halt(ofComputer, person)
+	assert.Equal(s, person.String(), s.describe(s.Person).GetState().GetHaltedBy().String())
+	p.resume(ofComputer, person)
+}
+
+func checkSessionLimit(s *suite) {
+	open := s.fill(s.Agent)
 	require.GreaterOrEqual(s, len(open), 8)
+	other, err := s.dial(s.OtherAgent, computerapi.PathControl, wire.MaxControl)
+	require.NoError(s, err, "one caller does not use up another's sessions")
+	require.NoError(s, other.Close())
 	require.NoError(s, open[0].Close())
 	s.eventually("room for a session", func() bool {
 		conn, err := s.dial(s.Agent, computerapi.PathControl, wire.MaxControl)
@@ -91,10 +112,10 @@ func checkPoolLimit(s *suite) {
 	kept := first.acquire(computerapi.CapabilityMonitor, agent, watching).GetLease()
 	first.acquire(computerapi.CapabilityMonitor, agent, watching)
 
-	// A session may have 16 leases and a computer 8 sessions, so neither bound is met before the pools'.
+	// A session may have 16 leases and a caller 8 sessions, so neither bound is met before the pools'.
 	full := false
 	for range 7 {
-		c := s.open(s.OtherAgent)
+		c := s.open(s.Agent)
 		for range 16 {
 			refused := c.ask(acquire(computerapi.CapabilityMonitor, agent, watching, readers(most))).GetRefusal()
 			if refused != nil {
@@ -112,6 +133,12 @@ func checkPoolLimit(s *suite) {
 		}
 	}
 	require.True(s, full, "a computer bounds the memory of its pools")
+	s.open(s.OtherAgent).acquire(computerapi.CapabilityMonitor, agent, watching)
+	// A person's own scripts used up their share.
+	s.open(s.Person).until(64, func() *computerv1alpha1.ControlRequest {
+		return acquire(computerapi.CapabilityMonitor, agent, watching)
+	})
+	s.openAt(s.Person, asPerson).acquire(computerapi.CapabilityMonitor, person, watching)
 	if most < 4 {
 		return
 	}
