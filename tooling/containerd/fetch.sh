@@ -53,7 +53,7 @@ download() {
   mkdir -p "$out/dl"
   if ! digest_is "$file" "$2"; then
     rm -f "$file" "$file.part"
-    curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+    curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
       --output "$file.part" "$1" || { echo "fetch.sh: downloading $1 failed" >&2; exit 1; }
     local got
     got=$(sha256sum "$file.part" | cut -d' ' -f1)

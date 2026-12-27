@@ -37,7 +37,7 @@ download() {
   local file="$out/$3" got
   if [ -f "$file" ] && [ "$(sha256sum "$file" | cut -d' ' -f1)" = "$2" ]; then return; fi
   rm -f "$file" "$file.part"
-  curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+  curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
     --output "$file.part" "$1" || { echo "fetch.sh: downloading $1 failed" >&2; exit 1; }
   got=$(sha256sum "$file.part" | cut -d' ' -f1)
   if [ "$got" != "$2" ]; then

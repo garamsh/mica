@@ -3234,7 +3234,16 @@ type ExecRequest struct {
 	// hours while the command waits, the command is held no longer. Unset, the
 	// agent keeps the newest bytes and the command never waits. Feature
 	// "hold-output/v1".
-	HoldOutput    bool `protobuf:"varint,10,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
+	HoldOutput bool `protobuf:"varint,10,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
+	// Run the command in a process group of its own, which Signal then signals
+	// as a whole, also after the command itself has ended while a process of the
+	// group lives. A command on a terminal leads its group already. Such a
+	// command does not count towards the 16 that run at once: at most 192 of
+	// them run at once, the agent keeps at least 256 KiB of the output of each,
+	// and the output of the oldest ended beyond 128 is dropped. The time limit
+	// ends what is left in the group after the command ended too. Feature
+	// "process-group/v1".
+	ProcessGroup  bool `protobuf:"varint,11,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3335,6 +3344,13 @@ func (x *ExecRequest) GetContainer() string {
 func (x *ExecRequest) GetHoldOutput() bool {
 	if x != nil {
 		return x.HoldOutput
+	}
+	return false
+}
+
+func (x *ExecRequest) GetProcessGroup() bool {
+	if x != nil {
+		return x.ProcessGroup
 	}
 	return false
 }
@@ -5996,8 +6012,8 @@ type HelloResponse struct {
 	// "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
 	// "containers/v1": BootRequest.pod, the container calls and the container
 	// field of the guest access calls; "hold-output/v1":
-	// ExecRequest.hold_output; and "shared-memory/v1": FindSharedMemory and
-	// ReleaseSharedMemory.
+	// ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
+	// ReleaseSharedMemory; and "process-group/v1": ExecRequest.process_group.
 	Features      []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6547,7 +6563,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"termSignal\x12'\n" +
 	"\x0fearliest_offset\x18\x06 \x01(\x04R\x0eearliestOffset\x125\n" +
 	"\bended_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1b\n" +
-	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\xa1\x03\n" +
+	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\xc6\x03\n" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\x12;\n" +
@@ -6561,7 +6577,8 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\tcontainer\x18\t \x01(\tR\tcontainer\x12\x1f\n" +
 	"\vhold_output\x18\n" +
 	" \x01(\bR\n" +
-	"holdOutput\x1a6\n" +
+	"holdOutput\x12#\n" +
+	"\rprocess_group\x18\v \x01(\bR\fprocessGroup\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +

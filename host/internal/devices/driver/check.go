@@ -13,14 +13,20 @@ import (
 )
 
 const (
-	// maxSilence is the longest a driver may go on without its host (DC-8).
+	// minSilence and maxSilence are the shortest and the longest a driver may go on without its host
+	// (DC-8).
+	minSilence = 500 * time.Millisecond
 	maxSilence = 5 * time.Second
+	// maxSide is the most pixels a picture is wide or high (DC-13).
+	maxSide = 16384
 	// maxDamage bounds the parts of a frame that changed. One with more is taken as changed whole.
 	maxDamage = 256
 	// maxDetail bounds a text for a person.
 	maxDetail = 1024
-	// maxDone bounds the actions an event may still name as done before it.
-	maxDone = 4096
+	// maxNamed is the most actions an event names as done before it (DC-12), and maxDone bounds those
+	// the host remembers that no event named.
+	maxNamed = 4096
+	maxDone  = 4096
 	// pixel is the bytes of a pixel in FORMAT_XRGB8888.
 	pixel = 4
 )
@@ -33,12 +39,20 @@ type checker struct {
 
 	// largest is the size no picture is above, in either direction.
 	largest *monitorv1alpha1.Size
+	// nodes is the most a tree holds.
+	nodes uint32
+	// epoch is the device's, as the latest stop set it.
+	epoch uint64
 	// running are the actions whose end nobody was told of yet.
 	running map[uint64]struct{}
 	last    uint64
 	// done are the actions no event has named yet, the oldest first.
 	done []uint64
-	// slots are those the host has.
+	// before is set by an event that names as many actions as one may: it stands for every action with
+	// a lower ID that had ended too. It is 0 for another event.
+	before uint64
+	// slots are those the driver may not write: true for one the host has, and false for one whose
+	// ReleaseSlot waits to be sent.
 	slots map[uint32]bool
 	// asked is the latest SendWhole, and sequence the latest event.
 	asked, sequence uint64
@@ -48,7 +62,7 @@ type checker struct {
 }
 
 func newChecker(kind string, memory *Memory) checker {
-	return checker{kind: kind, memory: memory, running: map[uint64]struct{}{}, slots: map[uint32]bool{}}
+	return checker{kind: kind, memory: memory, epoch: 1, running: map[uint64]struct{}{}, slots: map[uint32]bool{}}
 }
 
 func broken(format string, args ...any) error {
@@ -80,7 +94,7 @@ func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
 	if m := r.GetMonitor(); m != nil {
 		for _, s := range []*monitorv1alpha1.Size{m.GetSize(), m.GetMaxSize()} {
 			if s != nil && !c.fits(s, uint64(s.GetWidth())*pixel) {
-				return 0, broken("a picture of %dx%d does not fit its memory", s.GetWidth(), s.GetHeight())
+				return 0, broken("a picture of %dx%d is above %d on a side or does not fit its memory", s.GetWidth(), s.GetHeight(), maxSide)
 			}
 		}
 		if m.GetSize() == nil {
@@ -90,20 +104,25 @@ func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
 			c.largest = m.GetSize()
 		}
 	}
+	c.nodes = r.GetElements().GetMaxNodes()
 	if c.kind == computerapi.CapabilitySpeaker {
 		return 0, nil
 	}
 	silence := r.GetMaxSilence().AsDuration()
-	if err := r.GetMaxSilence().CheckValid(); err != nil || silence <= 0 || silence > maxSilence {
-		return 0, broken("its max_silence is %v and not above 0 and at most %v", silence, maxSilence)
+	if err := r.GetMaxSilence().CheckValid(); err != nil || silence < minSilence || silence > maxSilence {
+		return 0, broken("its max_silence is %v and not from %v to %v", silence, minSilence, maxSilence)
 	}
 	return silence, nil
 }
 
+// aliveEvery is how long the host waits between two KeepAlives: less than a third of the silence, which
+// the contract asks for.
+func aliveEvery(silence time.Duration) time.Duration { return silence / 5 }
+
 // fits says whether a picture of the size with rows stride bytes apart is one, and is in a slot.
 func (c *checker) fits(s *monitorv1alpha1.Size, stride uint64) bool {
 	w, h := uint64(s.GetWidth()), uint64(s.GetHeight())
-	return c.memory != nil && w > 0 && h > 0 &&
+	return c.memory != nil && w > 0 && h > 0 && w <= maxSide && h <= maxSide &&
 		stride >= w*pixel && stride <= c.memory.SlotBytes && stride*(h-1)+w*pixel <= c.memory.SlotBytes
 }
 
@@ -180,14 +199,22 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 		if err := c.applied(e.GetId(), e.GetApplied()); err != nil {
 			return false, err
 		}
-		if e.GetOutcome() < driverv1alpha1.Outcome_OUTCOME_DONE || e.GetOutcome() > driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH {
-			return false, broken("action %d ended as %d", e.GetId(), e.GetOutcome())
+		switch o := e.GetOutcome(); {
+		case o == driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED:
+			return false, broken("action %d ended with no outcome", e.GetId())
+		case o < 0 || o > driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH:
+			e.Outcome = driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED // One the host does not know (DC-16).
 		}
 		e.Detail = short(e.GetDetail())
 		return true, nil
 	case *driverv1alpha1.DriverMessage_WentNeutral:
 		if c.kind == computerapi.CapabilitySpeaker {
 			return false, broken("a device that takes no action went neutral")
+		}
+		if epoch := m.WentNeutral.GetEpoch(); epoch > c.epoch {
+			return false, broken("it went neutral in epoch %d, and the latest is %d", epoch, c.epoch)
+		} else if epoch < c.epoch {
+			return false, nil // A stop came after it.
 		}
 		c.neutral = true
 		return true, nil
@@ -231,14 +258,10 @@ func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
 	if e.GetAnswers() > c.asked {
 		return false, broken("an event answers what nobody asked")
 	}
-	// What is not known here may be older than maxDone, so it is left out and no reason to end.
-	e.After = slices.DeleteFunc(e.After, func(id uint64) bool {
-		i := slices.Index(c.done, id)
-		if i >= 0 {
-			c.done = slices.Delete(c.done, i, i+1)
-		}
-		return i < 0
-	})
+	if len(e.GetAfter()) > maxNamed {
+		return false, broken("an event names %d actions done before it, above %d", len(e.GetAfter()), maxNamed)
+	}
+	c.named(e)
 	of, whole, watched := "", true, true
 	switch o := e.GetEvent().(type) {
 	case nil:
@@ -249,6 +272,9 @@ func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
 		of = computerapi.CapabilitySpeaker
 	case *driverv1alpha1.DriverEvent_Tree:
 		of = computerapi.CapabilityElements
+		if n := len(o.Tree.GetNodes()); uint64(n) > uint64(c.nodes) {
+			return false, broken("a tree has %d nodes, above its max_nodes, %d", n, c.nodes)
+		}
 	case *driverv1alpha1.DriverEvent_Pointer:
 		of, watched = computerapi.CapabilityPointer, false
 	case *driverv1alpha1.DriverEvent_Keyboard:
@@ -269,8 +295,34 @@ func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
 	return c.watching || !watched, nil
 }
 
+// named leaves in e.After the actions no event named before, each once and the oldest first. One the
+// host does not know may only be older than it remembers, so it is no reason to end.
+func (c *checker) named(e *driverv1alpha1.DriverEvent) {
+	full := len(e.GetAfter()) == maxNamed
+	c.before = 0
+	if len(e.GetAfter()) == 0 {
+		return
+	}
+	says := make(map[uint64]struct{}, len(e.GetAfter()))
+	for _, id := range e.GetAfter() {
+		says[id] = struct{}{}
+	}
+	e.After = nil
+	c.done = slices.DeleteFunc(c.done, func(id uint64) bool {
+		_, named := says[id]
+		if named {
+			e.After = append(e.After, id)
+		}
+		return named
+	})
+	if full && len(e.GetAfter()) > 0 {
+		c.before = e.GetAfter()[0]
+	}
+}
+
 func (c *checker) frame(f *monitorv1alpha1.Frame) error {
 	slot := f.GetSlot()
+	_, taken := c.slots[slot.GetSlot()]
 	switch {
 	case slot == nil || f.GetFormat() != monitorv1alpha1.Format_FORMAT_XRGB8888:
 		return broken("a frame is not XRGB8888 in a slot")
@@ -278,8 +330,8 @@ func (c *checker) frame(f *monitorv1alpha1.Frame) error {
 		return broken("a frame is in pool %d and not %d", slot.GetPool(), c.memory.Pool)
 	case slot.GetSlot() >= c.memory.Slots:
 		return broken("a frame is in slot %d of %d", slot.GetSlot(), c.memory.Slots)
-	case c.slots[slot.GetSlot()]:
-		return broken("a frame is in slot %d, which the host has", slot.GetSlot())
+	case taken:
+		return broken("a frame is in slot %d, which the host did not give back", slot.GetSlot())
 	case !c.fits(f.GetSize(), uint64(f.GetStride())):
 		return broken("a frame of %dx%d in rows of %d bytes does not fit its slot", f.GetSize().GetWidth(), f.GetSize().GetHeight(), f.GetStride())
 	}

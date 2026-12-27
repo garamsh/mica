@@ -20,6 +20,18 @@ func (s *Server) PullImage(ctx context.Context, req *v1alpha2.PullImageRequest) 
 	return &v1alpha2.PullImageResponse{}, nil
 }
 
+// GetImagePull reports the pull of the digest the node is running.
+func (s *Server) GetImagePull(_ context.Context, req *v1alpha2.GetImagePullRequest) (*v1alpha2.GetImagePullResponse, error) {
+	if req.GetDigest() == "" {
+		return nil, rejected("digest is empty")
+	}
+	resp := &v1alpha2.GetImagePullResponse{}
+	if p, running := s.images.Progress(machine.ImageDigest(req.GetDigest())); running {
+		resp.Pull = &v1alpha2.ImagePull{LayerBytesRead: p.LayerBytesRead, LayerBytesTotal: p.LayerBytesTotal}
+	}
+	return resp, nil
+}
+
 // ListImages and RemoveImage go to the catalog, not the image use case: a
 // removal needs the Machine records, the snapshots and the leases Create and
 // restore hold (ADR 0067).

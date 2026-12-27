@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 19, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 21, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -208,6 +208,8 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-200 | Pod-form Machines and containers: A restore takes a claim only as its snapshot recorded it | `Claims`, with the snapshot capability (a restore on the claim taken once; a second, and one naming a volume the snapshot has not, refused naming the volume) | A disk that is another claim's |
 | RA-201 | Guest access: A command may be held for the client that follows its output | `Exec` (a held command's 40 MiB read whole by a client that comes 2 seconds late) | A Guest Agent without the feature, a read cut by a reset, and the 4 hours without a read |
 | RA-202 | Observation: A Driver lists the other VMM versions whose snapshots it restores | None | Nothing: a suite cannot save a VM under another VMM version. `TestE2E_AVMSavedUnderAnEarlierVMMIsRestoredAfterTheUpgrade` of `e2e/` checks it on both Drivers |
+| RA-204 | Guest access: A command may run in a process group of its own | `Exec` (a command with a group ended by a signal, or refused without the feature) | What the group holds after the command ended, the 192 at once, that they take none of the 16 places, and the reading of a start's answer |
+| RA-205 | Images: Get image pull | `PullDockerImage` (nothing for a digest no pull runs for, and an empty digest refused) | How far a running pull is: a suite cannot hold a pull running |
 
 ## What an implementation supplies
 

@@ -83,7 +83,8 @@ func (Channel) EnumDescriptor() ([]byte, []int) {
 	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{0}
 }
 
-// Outcome is how a Perform ended. What the driver never says is the host's to call uncertain.
+// Outcome is how a Perform ended. What the driver never says is the host's to call uncertain,
+// and so is a value the host does not know.
 type Outcome int32
 
 const (
@@ -1338,7 +1339,7 @@ type Ready struct {
 	//	*Ready_Elements
 	Description isReady_Description `protobuf_oneof:"description"`
 	// The longest time without a message from the host that the device goes on holding or doing
-	// anything. Required of a device that takes actions.
+	// anything, from 500 milliseconds to 5 seconds. Required of a device that takes actions.
 	MaxSilence    *durationpb.Duration `protobuf:"bytes,7,opt,name=max_silence,json=maxSilence,proto3" json:"max_silence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1535,7 +1536,8 @@ type DriverEvent struct {
 	Sequence uint64 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	// On the guest's monotonic clock.
 	HappenedNs uint64 `protobuf:"varint,2,opt,name=happened_ns,json=happenedNs,proto3" json:"happened_ns,omitempty"`
-	// The actions done since the event before it, which this one may show the effect of.
+	// The actions done since the event before it, which this one may show the effect of; the latest
+	// 4096 when there were more. Those left out were done before these and ended before this event.
 	After []uint64 `protobuf:"varint,3,rep,packed,name=after,proto3" json:"after,omitempty"`
 	// The latest SendWhole this whole frame or tree answers; 0 when it answers none.
 	Answers uint64 `protobuf:"varint,9,opt,name=answers,proto3" json:"answers,omitempty"`
@@ -1954,7 +1956,10 @@ func (*Applied_Elements) isApplied_Applied() {}
 // max_silence. The ends of what it cancelled came before. It ends every Perform as
 // OUTCOME_OLD_EPOCH until a stop gives it a new epoch.
 type WentNeutral struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The device's epoch when it went neutral. The two connections have no order between them, so the
+	// host ignores one of an epoch before that of its latest stop.
+	Epoch         uint64 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1987,6 +1992,13 @@ func (x *WentNeutral) ProtoReflect() protoreflect.Message {
 // Deprecated: Use WentNeutral.ProtoReflect.Descriptor instead.
 func (*WentNeutral) Descriptor() ([]byte, []int) {
 	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *WentNeutral) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
 }
 
 // StopRequest is the host's message on the stop connection after the Preamble.
@@ -2197,8 +2209,9 @@ const file_mica_driver_v1alpha1_driver_proto_rawDesc = "" +
 	"microphone\x18\x04 \x01(\v2!.mica.microphone.v1alpha1.AppliedH\x00R\n" +
 	"microphone\x12=\n" +
 	"\belements\x18\x05 \x01(\v2\x1f.mica.elements.v1alpha1.AppliedH\x00R\belementsB\t\n" +
-	"\aapplied\"\r\n" +
-	"\vWentNeutral\"#\n" +
+	"\aapplied\"#\n" +
+	"\vWentNeutral\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\"#\n" +
 	"\vStopRequest\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\"\"\n" +
 	"\n" +

@@ -61,9 +61,9 @@ trap 'rm -rf "$work"' EXIT
 
 base=https://github.com/astral-sh/python-build-standalone/releases/download/$release
 archive=cpython-$version-$target-install_only.tar.gz
-curl -fsSL "$base/SHA256SUMS" -o "$work/SHA256SUMS"
+curl -fsSL --retry 7 "$base/SHA256SUMS" -o "$work/SHA256SUMS"
 line=$(grep -E "^[0-9a-f]{64}  ${archive//+/\\+}$" "$work/SHA256SUMS") || fail "the release $release's SHA256SUMS lists no $archive"
-curl -fsSL "$base/${archive//+/%2B}" -o "$work/$archive"
+curl -fsSL --retry 7 "$base/${archive//+/%2B}" -o "$work/$archive"
 echo "${line%% *}  $work/$archive" | sha256sum -c --quiet - || fail "$archive does not match its SHA-256 in SHA256SUMS"
 
 dest=$prefix/lib/python/${version%%+*}

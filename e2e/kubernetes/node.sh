@@ -4,12 +4,12 @@
 # a step those documents lack fails here. It changes the whole machine and takes nothing back, so it
 # runs only on one that is thrown away afterwards. It runs as root.
 #
-#   node.sh <version> <packages dir> <chart .tgz> <images dir> <k3s dir>
+#   node.sh <version> <packages dir> <chart .tgz> <images dir> <k3s dir> <registry dir>
 #   node.sh logs
 #
 # <packages dir> is make packages', <chart .tgz> make bundle's, <images dir>
-# packaging/bundle/images.sh's and <k3s dir> tooling/k3s/fetch.sh's. "logs" prints what a failed run
-# needs to be read.
+# packaging/bundle/images.sh's, <k3s dir> tooling/k3s/fetch.sh's and <registry dir> registry.sh's.
+# "logs" prints what a failed run needs to be read.
 set -euo pipefail
 
 if [ "${MICA_DISPOSABLE_MACHINE:-}" != 1 ]; then
@@ -41,16 +41,17 @@ if [ "${1:-}" = logs ]; then
   findmnt -R /mnt/mica-e2e
   losetup -l
   df -h
+  journalctl -u mica-e2e-registry --no-pager | grep -v ' 200 ' | tail -50
   journalctl -u k3s --no-pager | grep -i 'mica\|error\|fail' | tail -200
   tail -200 /var/lib/rancher/k3s/agent/containerd/containerd.log
   exit 0
 fi
 
-if [ "$#" -ne 5 ]; then
-  echo "usage: $0 <version> <packages dir> <chart .tgz> <images dir> <k3s dir> | logs" >&2
+if [ "$#" -ne 6 ]; then
+  echo "usage: $0 <version> <packages dir> <chart .tgz> <images dir> <k3s dir> <registry dir> | logs" >&2
   exit 2
 fi
-version=$1 packages=$2 chart=$3 images=$4 k3s=$5
+version=$1 packages=$2 chart=$3 images=$4 k3s=$5 registry=$6
 here=$(cd "$(dirname "$0")" && pwd)
 node=$(hostname | tr '[:upper:]' '[:lower:]')
 
@@ -80,6 +81,9 @@ start_k3s() {
   return 1
 }
 
+echo "node.sh: the registry of the tests' images"
+"$here/registry.sh" "$registry"
+
 echo "node.sh: k3s"
 install -m 0755 "$k3s/k3s" /usr/local/bin/k3s
 install -D -m 0644 "$k3s/k3s-airgap-images-amd64.tar.zst" /var/lib/rancher/k3s/agent/images/k3s-airgap-images-amd64.tar.zst
@@ -105,6 +109,8 @@ dev="$(losetup --find --show --direct-io=on /var/lib/mica-e2e/state.img)"
 # The kernel can drop direct I/O without an error.
 [ "$(losetup --noheadings --output DIO "$dev" | tr -d ' ')" = 1 ]
 mount "$dev" /var/lib/mica
+# micad trusts the tests' registry by the file values.yaml names, in the state directory its Pod has.
+cp /usr/local/share/ca-certificates/mica-e2e-registry.crt /var/lib/mica/registry-ca.crt
 
 echo "node.sh: docs/operations/cluster-install.md"
 # The registry holds no image of this commit, so the node is given them under the chart's names.
@@ -117,34 +123,23 @@ kubectl -n mica-system wait --for=condition=Available deployment --all --timeout
 timeout 120 sh -c "until kubectl wait --for=condition=mica.garam.sh/NodeReady node/$node --timeout=60s; do sleep 1; done"
 echo "node.sh: the node $node runs MICA $version"
 
-# The tests' images are fetched once, here, so that one registry's limit does not fail them. Each goes
-# into containerd under the name the tests give it, and into micad's cache, which holds an image by
-# its digest, by a Pod of mica-light that names the source. A Docker Hub mirror is the first source,
-# so every run uses an image from another name than the tests'.
+# The tests' images are pulled into containerd under the name the tests give them, and into micad's
+# cache by a Pod of mica-light, from the registry here, each under a second repository.
 fetch() {
-  local ref=$1 source from
-  for _ in 1 2 3; do
-    for source in mirror.gcr.io/library public.ecr.aws/docker/library docker.io/library; do
-      from=$source/${ref##*/}
-      if k3s ctr -n k8s.io images pull "$from" >/dev/null &&
-        kubectl run fetch --image="$from" --restart=Never \
-          --overrides='{"spec":{"runtimeClassName":"mica-light","automountServiceAccountToken":false}}' --command -- true &&
-        kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/fetch --timeout=120s; then
-        kubectl delete pod fetch
-        k3s ctr -n k8s.io images tag --force "$from" "$ref"
-        timeout 60 sh -c "until k3s crictl inspecti -q $ref >/dev/null 2>&1; do sleep 1; done"
-        echo "node.sh: $ref fetched from $source"
-        return
-      fi
-      kubectl describe pod fetch || true
-      kubectl delete pod fetch --ignore-not-found
-    done
-    sleep 20
-  done
-  echo "node.sh: no source gave $ref" >&2
-  return 1
+  local ref=$1
+  local from=${ref/\/library\//\/source\/}
+  k3s ctr -n k8s.io images pull "$from" >/dev/null
+  kubectl run fetch --image="$from" --restart=Never \
+    --overrides='{"spec":{"runtimeClassName":"mica-light","automountServiceAccountToken":false}}' --command -- true
+  if ! kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/fetch --timeout=120s; then
+    kubectl describe pod fetch
+    return 1
+  fi
+  kubectl delete pod fetch
+  k3s ctr -n k8s.io images tag --force "$from" "$ref"
+  timeout 60 sh -c "until k3s crictl inspecti -q $ref >/dev/null 2>&1; do sleep 1; done"
 }
-refs=$(grep -oE 'public\.ecr\.aws/docker/library/[a-z]+@sha256:[0-9a-f]{64}' "$here/cluster_test.go")
+refs=$(grep -oE 'registry\.test:5443/library/[a-z]+@sha256:[0-9a-f]{64}' "$here/cluster_test.go")
 for ref in $refs; do
   fetch "$ref"
 done

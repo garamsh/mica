@@ -1,4 +1,4 @@
-.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking ci release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking ci ci-go ci-repo ci-rust ci-scripts release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work. nfpm alone, a tool that
 # ships in nothing, builds with the go line of tooling/nfpm/go.mod (packaging/build.sh).
@@ -74,17 +74,27 @@ endef
 # by the PM with the other pins (.github/workflows/ci.yml).
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
+# What make ci runs, listed once, by the ci.yml job that runs it. A check is added to one of these
+# lists and to nothing else: lint, format, test, build and ci are made from them. The initrd job
+# takes the targets of build-initrd from its matrix, which lint-filters compares.
+CI_GO := lint-go lint-vuln format-go generate-check test-go build-go
+CI_REPO := lint-imports lint-modules lint-shell lint-filters test-glob breaking build-bin
+CI_RUST := lint-rust format-rust test-rust build-rust
+CI_INITRD := build-initrd
+CI_SCRIPTS := test-scripts
+CI_TARGETS := $(CI_GO) $(CI_REPO) $(CI_RUST) $(CI_INITRD) $(CI_SCRIPTS)
+
 # lint is go mod tidy -diff over every module (it fails, and changes nothing, when go.mod or go.sum
 # is not tidy); go vet and go fix -diff over every module, the second pass with REAL_TAGS; buf lint
 # where a module or workspace has a buf.yaml; clippy over every Rust workspace; shellcheck over the
 # scripts of image/ and packaging/ (it must be installed; the GitHub-hosted runner has it); and
 # govulncheck over every module, with REAL_TAGS. No golangci-lint is configured: the repository holds no //nolint
 # directive.
-lint: lint-go lint-rust lint-shell lint-vuln lint-filters
+lint: $(filter lint-%,$(CI_TARGETS))
 
-# The five parts of lint, each a name of its own so that a pipeline runs only the parts a change
+# The parts of lint, each a name of its own so that a pipeline runs only the parts a change
 # needs: lint-go and lint-vuln over the modules MODULES names (every module of go.work by default),
-# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts, lint-filters over the CI path filters.
+# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts, lint-imports and lint-modules over every module, lint-filters over ci.yml.
 lint-go:
 	$(call each_module, (cd "$$dir" && go mod tidy -diff))
 	$(call each_module, $(count_packages); (cd "$$dir" && go vet ./... && go vet -tags $(REAL_TAGS) ./... && \
@@ -144,7 +154,7 @@ lint-modules:
 deps-sync:
 	cd tooling/importcheck && GOWORK=off go run ./cmd/modcheck -root $(CURDIR) -fix $(addprefix -published ,$(PUBLISHED_MODULES))
 
-format: format-go format-rust
+format: $(filter format-%,$(CI_TARGETS))
 
 format-go:
 	$(call each_module, \
@@ -200,7 +210,7 @@ TEST_TIMEOUT ?= 60m
 # RUST_WORKSPACES names, channel-binaries and test-go over the modules MODULES names. test-rust
 # reads erofs-utils and test-go, for mica, reads it too, so a run of either names erofs-utils
 # before it; channel-binaries is for the daemon's tests.
-test: erofs-utils test-glob test-rust test-scripts channel-binaries test-go
+test: erofs-utils channel-binaries $(filter test-%,$(CI_TARGETS))
 
 test-glob:
 	@cmp $(GLOB_CASES)
@@ -429,7 +439,7 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 # amd64 host.
 # build is its parts in order: build-go over the modules MODULES names, build-bin over mica, build-rust over the workspaces RUST_WORKSPACES names, and
 # build-initrd, which builds each initrd twice and compares.
-build: build-go build-bin build-rust build-initrd
+build: $(filter build-%,$(CI_TARGETS))
 
 build-go:
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
@@ -619,7 +629,7 @@ display-driver:
 
 # test-devices runs the drivers of a computer's devices (drivers/) on real X screens: the tests of
 # e2e/devices/, the Driver contract's suite among them. It needs Xvfb and neither root nor a VM, and
-# it is not part of ci: the pipeline runs it as a job of its own.
+# it is not part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
 .PHONY: test-devices
 test-devices:
 	cd drivers && cargo build --locked --bin mica-device-driver-unix
@@ -667,7 +677,7 @@ test-kubernetes:
 	(cd e2e && go test -c -tags kubernetes_real -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	node="sudo MICA_DISPOSABLE_MACHINE=1 e2e/kubernetes/node.sh"; \
-	$$node $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz $(KUBERNETES_OUT)/images tooling/k3s/target || { $$node logs; exit 1; }; \
+	$$node $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz $(KUBERNETES_OUT)/images tooling/k3s/target $(CURDIR)/build/test-images || { $$node logs; exit 1; }; \
 	sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout 20m 2>&1 | tee "$$log"; \
 	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by the kubernetes_real tag in e2e/kubernetes"; \
@@ -777,4 +787,11 @@ sign-release:
 	@test -n "$(VERSION)" || { echo "$@: VERSION is not set; it is the tag of the release in $(RELEASE_DIR)" >&2; exit 2; }
 	cd tooling/packages && go run ./cmd/mica-pkgsign -time "$(SIGN_TIME)" $(CURDIR)/$(RELEASE_DIR) "$(VERSION)"
 
-ci: lint lint-imports lint-modules format generate-check breaking test build
+# ci is every target of the CI_ lists, and ci.yml's jobs run the same lists through ci-go, ci-repo,
+# ci-rust and ci-scripts.
+ci: lint format $(filter-out lint-% format-% test-% build-%,$(CI_TARGETS)) test build
+
+ci-go: $(CI_GO)
+ci-repo: $(CI_REPO)
+ci-rust: $(CI_RUST)
+ci-scripts: $(CI_SCRIPTS)
