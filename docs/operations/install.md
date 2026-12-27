@@ -174,7 +174,7 @@ What each section decides:
 
 | Section | Notes |
 |---|---|
-| `socket` | The socket's file permissions are the only authentication, so `mode` and `group` name who may call micad. The group must exist. The path is bound as written, and a path over 107 bytes fails to bind with `invalid argument` (run). |
+| `socket` | The socket's file permissions are the only authentication, so `mode` and `group` name who may call micad. The group must exist. The path is bound as written, and `<path>.fd` beside it, where the runtime API gives descriptors; a path over 104 bytes is refused. |
 | `state_dir` | Absolute. Holds `micad.db` and the directories in [README.md](./README.md) §What micad keeps. |
 | `driver` | `firecracker`, `cloud-hypervisor` or `memory`. A real Driver needs the `supervision`, `conversion`, `disk` and `network` sections, and the `memory` Driver refuses the `disk`, `conversion` and `registry` sections; the `memory` Driver runs no VMM and is for development (`daemon/internal/app/config.go` `check`, read). |
 | `vmm_uid_range` | The UIDs and GIDs micad gives to Machines and to converters, one each. The first is not zero, and the count bounds the Machines the node holds. Choose a range no account of the host uses. |

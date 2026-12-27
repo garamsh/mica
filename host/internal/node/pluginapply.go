@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/plugin"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -292,23 +292,11 @@ func guestPlugins(apply []readyPlugin) []*v1alpha2.Plugin {
 	return out
 }
 
-// pluginServices names each service of a plugin's config, a command line, by
-// its program's base name, or service-<n> where that is not a name the guest
-// takes or is taken.
 func pluginServices(services []string) []*v1alpha2.PluginService {
-	out := make([]*v1alpha2.PluginService, 0, len(services))
-	taken := map[string]bool{}
-	for i, s := range services {
-		argv := strings.Fields(s)
-		if len(argv) == 0 {
-			continue
-		}
-		name := path.Base(argv[0])
-		if !pluginName.MatchString(name) || taken[name] {
-			name = fmt.Sprintf("service-%d", i)
-		}
-		taken[name] = true
-		out = append(out, &v1alpha2.PluginService{Name: name, Argv: argv})
+	named := plugin.NameServices(services)
+	out := make([]*v1alpha2.PluginService, 0, len(named))
+	for _, s := range named {
+		out = append(out, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv})
 	}
 	return out
 }

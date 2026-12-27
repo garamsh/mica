@@ -67,7 +67,10 @@ func (f *filler) fill(v reflect.Value) {
 		v.SetBool(true)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		v.SetInt(int64(f.number()))
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	case reflect.Uint8:
+		// Never the 0 a count of 256 fields comes to.
+		v.SetUint(uint64(f.number()%255 + 1))
+	case reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		v.SetUint(uint64(f.number()))
 	case reflect.Pointer:
 		v.Set(reflect.New(typ.Elem()))

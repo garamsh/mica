@@ -34,7 +34,9 @@ as the plugin's usr and etc EROFS layers, and adds one plugin per base to the OC
 --output, tagged <version>-<os ID>-<VERSION_ID>-<architecture> (ADR 0122 items 1 and 5). It refuses,
 naming the paths, a Feature that writes or removes anything else outside temporary files, caches,
 logs and package databases, and one that sets an entrypoint, a lifecycle command or a container
-setting. The builder VM reaches the internet and is deleted at the end. The base needs GNU
+setting. The devices a Feature has drivers of are customizations.mica.drivers in its
+devcontainer-feature.json, each naming one of --service by its program's base name; those of a
+Feature it dependsOn are not taken. The builder VM reaches the internet and is deleted at the end. The base needs GNU
 find, tar and coreutils; the EROFS is made here with --mkfs-erofs, the converter's pinned
 mkfs.erofs where make built it.`
 
