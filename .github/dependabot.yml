@@ -113,6 +113,7 @@ updates:
     directories:
       - /guest-agent
       - /converter
+      - /drivers
       - /lib/initrd
     target-branch: dev
     schedule:
@@ -121,6 +122,7 @@ updates:
     directories:
       - /guest-agent
       - /converter
+      - /drivers
       - /lib/initrd
     target-branch: dev
     schedule:
