@@ -233,6 +233,10 @@ message DiskAttachment {
 message Driver {
   string name = 1;
   string version = 2;
+  // The other VMM versions whose snapshots the node restores, each with the
+  // VMM of that version (release 18, runtime-api.md, RA-202). Empty for none,
+  // and on the Driver of a snapshot.
+  repeated string restores = 3;
 }
 
 message Machine {

@@ -62,6 +62,9 @@ type DriverInfo struct {
 	// UnrecordedVersion is the version of the VMM a Running Machine has whose
 	// record was written before Machine.VMMVersion existed.
 	UnrecordedVersion string
+	// Restores are the other versions of the VMM the Driver restores a
+	// snapshot of, each with the VMM of that version (ADR 0234).
+	Restores []string
 	// CPUModel is the host CPU model the Driver's VMM runs guests on, which a
 	// snapshot is only restored on again.
 	CPUModel     string
@@ -152,6 +155,10 @@ type BootSpec struct {
 	// Ceiling is the most the guest can have (ADR 0029). A figure left zero is
 	// the figure of Resources.
 	Ceiling Resources
+	// VMMVersion is the version of the VMM a restore runs, the one that made
+	// the snapshot: the Driver's Version or one of its Restores. A boot has
+	// none and runs the Driver's Version.
+	VMMVersion string
 	// RunDir is the Machine's run directory on the host, where micad connects to
 	// the VMM's API socket and vsock socket by path (ADR 0015); the VMM names
 	// them under InRunDir. The Supervision port names it and the supervisor is

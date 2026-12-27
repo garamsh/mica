@@ -83,14 +83,14 @@ func TestUpgradeCheck_WarnsOfTheSavedVMsATargetsVMMDoesNotRestore(t *testing.T) 
 		to    Shipped
 		want  []string
 	}{
-		{"the control: the same VMMs", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}}, nil},
-		{"one handler's VMM changes", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.1", "cloud-hypervisor": "54.0"}},
+		{"the control: the same VMMs", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.0"}, "cloud-hypervisor": {"54.0"}}}, nil},
+		{"one handler's VMM changes", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.1"}, "cloud-hypervisor": {"54.0"}}},
 			[]string{"node n1: handler mica-light runs firecracker 1.17.0 and v0.2.0 ships 1.17.1: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; saved there: Sandbox ws/kept (suspended), SandboxSnapshot ws/snap", vmmAdvice}},
-		{"a VMM the target does not name", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0"}},
+		{"a VMM the target does not name", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.0"}}},
 			[]string{"handler mica-computer runs cloud-hypervisor 54.0, which that release does not name; saved there: Sandbox ws/disk (asleep on disk)", vmmAdvice}},
-		{"a node agent too old to write them", "", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}},
+		{"a node agent too old to write them", "", Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.0"}, "cloud-hypervisor": {"54.0"}}},
 			[]string{"node n1: cannot tell whether a saved VM is restored after the upgrade to v0.2.0: its node agent is too old", vmmAdvice}},
-		{"written by a node agent gone back from", "v0.2.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}},
+		{"written by a node agent gone back from", "v0.2.0", Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.0"}, "cloud-hypervisor": {"54.0"}}},
 			[]string{`written by a node agent of release "v0.2.0", not by the one running, of "v0.1.0"`, vmmAdvice}},
 		{"an mica of another release", "v0.1.0", ShippedBy("v0.2.0"),
 			[]string{"cannot tell whether the VMs saved on the nodes are restored after the upgrade: this program was built from a checkout and is of no release; run the mica of v0.2.0"}},
@@ -129,14 +129,14 @@ func TestUpgradeCheck_WarnsOfTheSavedVMsATargetsVMMDoesNotRestore(t *testing.T) 
 }
 
 func TestSuspendNode_WarnsBeforeItSuspendsOfAVMMTheUpgradeChanges(t *testing.T) {
-	changed := Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.1", "cloud-hypervisor": "54.0"}}
+	changed := Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.1"}, "cloud-hypervisor": {"54.0"}}}
 	for _, c := range []struct {
 		name, agent, wrote string
 		shipped            Shipped
 		want               string
 	}{
 		{"the VMM changes", "v0.1.0", "v0.1.0", changed, "saved there: Sandbox ws/a (to be suspended)"},
-		{"the control: the same VMMs", "v0.1.0", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}}, ""},
+		{"the control: the same VMMs", "v0.1.0", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.0"}, "cloud-hypervisor": {"54.0"}}}, ""},
 		{"a node agent too old to write them", "v0.1.0", "", changed, "cannot tell whether a saved VM is restored"},
 		{"a node agent newer than mica", "v0.3.0", "v0.3.0", changed, "is of v0.3.0, newer than this mica of v0.2.0"},
 		{"an mica of no release", "v0.1.0", "v0.1.0", ShippedBy(""), "cannot tell whether the VMs of node n1"},
@@ -188,7 +188,7 @@ func TestUpgradeCheck_CannotTellOfAHandlerThatNamedNoVMM(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			n := corev1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"mica.garam.sh/vmms": release.NodeVMMs{Release: "v0.1.0", Handlers: c.handlers}.String()}}}
-			warnings := vmmWarnings(Node{Name: "n1", VMMs: vmmsOf(n, Part{Release: "v0.1.0"})}, Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}})
+			warnings := vmmWarnings(Node{Name: "n1", VMMs: vmmsOf(n, Part{Release: "v0.1.0"})}, Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.0"}, "cloud-hypervisor": {"54.0"}}})
 			require.Len(t, warnings, 1)
 			assert.Contains(t, warnings[0], "node n1: cannot tell whether a saved VM is restored after the upgrade to v0.2.0: "+c.want)
 		})
@@ -198,7 +198,7 @@ func TestUpgradeCheck_CannotTellOfAHandlerThatNamedNoVMM(t *testing.T) {
 // The saved VMs serve a warning, so a list the caller may not read is said and
 // stops neither command; what could be read is still named.
 func TestAListRefusedIsSaidAndStopsNoCommand(t *testing.T) {
-	changed := Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.1", "cloud-hypervisor": "54.0"}}
+	changed := Shipped{Release: "v0.2.0", VMMs: map[string][]string{"firecracker": {"1.17.1"}, "cloud-hypervisor": {"54.0"}}}
 
 	t.Run("upgrade-check", func(t *testing.T) {
 		cs, dyn := world(t, false)
@@ -259,4 +259,19 @@ func TestSuspendNode_WarnsOfAVMWhoseVMMTheNodeReplaced(t *testing.T) {
 		require.Contains(t, out.String(), warning)
 		assert.Less(t, strings.Index(out.String(), warning), strings.Index(out.String(), "suspending Sandbox ws/a"))
 	}
+}
+
+// A node that still restores an earlier version's VMs warns where the target
+// does not, though the target restores the VMM it runs now.
+func TestVMMWarnings_NamesAnEarlierVersionTheTargetDoesNotRestore(t *testing.T) {
+	n := Node{Name: "n1", Saved: []SavedVM{{What: "Sandbox ws/a (suspended)", Handler: "mica-light"}},
+		VMMs: NodeVMMs{Handlers: map[string]release.VMM{"mica-light": {Name: "firecracker", Version: "1.18.0", Restores: []string{"1.17.0"}}}}}
+	to := func(versions ...string) Shipped {
+		return Shipped{Release: "v0.3.0", VMMs: map[string][]string{"firecracker": versions}}
+	}
+	assert.Empty(t, vmmWarnings(n, to("1.19.0", "1.18.0", "1.17.0")), "the control: the target restores both")
+	warnings := vmmWarnings(n, to("1.19.0", "1.18.0"))
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], "restores VMs firecracker 1.17.0 saved and v0.3.0 does not")
+	assert.Contains(t, warnings[0], "Sandbox ws/a (suspended)")
 }

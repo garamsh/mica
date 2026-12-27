@@ -268,6 +268,12 @@ func TestReporterSaysAVMRunsInAReplacedVMM(t *testing.T) {
 	r.report(t.Context())
 	assert.Nil(t, replaced())
 
+	rt.restoredVMMs = []string{"1"}
+	rt.runIn("pod-1", "1")
+	r.report(t.Context())
+	assert.Nil(t, replaced(), "the node holds the VMM of that version")
+	rt.restoredVMMs = nil
+
 	rt.runIn("pod-1", "1")
 	r.report(t.Context())
 	require.NotNil(t, replaced())

@@ -198,7 +198,7 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 		Id:                string(m.ID),
 		State:             states[m.State],
 		LastFailureReason: m.FailureReason,
-		Driver:            &v1alpha2.Driver{Name: m.Driver.Name, Version: m.Driver.Version},
+		Driver:            &v1alpha2.Driver{Name: m.Driver.Name, Version: m.Driver.Version, Restores: m.Driver.Restores},
 		Resources:         resourcesToWire(m.Resources),
 		ResourceCeiling:   resourcesToWire(m.Ceiling),
 		RootDiskBytes:     m.RootDiskBytes,
