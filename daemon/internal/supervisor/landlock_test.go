@@ -88,6 +88,54 @@ func init() {
 	}
 }
 
+type fixedSizeArgs struct{ Fixed, Free string }
+
+func init() {
+	cases["fixed size"] = func(raw []byte) (map[string]string, error) {
+		var a fixedSizeArgs
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return nil, err
+		}
+		if err := noNewPrivs(); err != nil {
+			return nil, err
+		}
+		if err := enforceLandlock([]fsRule{{a.Fixed, accessFixedFile}, {a.Free, accessFile}}); err != nil {
+			return nil, err
+		}
+		res := map[string]string{}
+		for name, dir := range map[string]string{"fixed": a.Fixed, "free": a.Free} {
+			fd, err := unix.Open(dir+"/f", unix.O_RDWR, 0)
+			if err != nil {
+				return nil, err
+			}
+			_, err = unix.Pwrite(fd, []byte("y"), 0)
+			res[name+" write"] = errName(err)
+			res[name+" ftruncate"] = errName(unix.Ftruncate(fd, 0))
+			unix.Close(fd)
+			res[name+" truncate"] = errName(unix.Truncate(dir+"/f", 0))
+			fd, err = unix.Open(dir+"/f", unix.O_WRONLY|unix.O_TRUNC, 0)
+			unix.Close(fd)
+			res[name+" open truncated"] = errName(err)
+		}
+		return res, nil
+	}
+}
+
+func TestEnforceLandlock_AFileOfFixedSizeIsWrittenAndNotTruncated(t *testing.T) {
+	fixed, free := t.TempDir(), t.TempDir()
+	for _, d := range []string{fixed, free} {
+		require.NoError(t, os.WriteFile(d+"/f", []byte("x"), 0o644))
+	}
+	res, err := child(t, "fixed size", fixedSizeArgs{Fixed: fixed, Free: free})
+	require.NoError(t, err)
+
+	assert.Equal(t, "ok", res["fixed write"])
+	for _, way := range []string{"ftruncate", "truncate", "open truncated"} {
+		assert.Equal(t, "EACCES", res["fixed "+way], way)
+		assert.Equal(t, "ok", res["free "+way], "control: %s of a file with the right", way)
+	}
+}
+
 // bindTCP binds a TCP socket to the address, through the system calls
 // themselves, so that the thread that makes the call is the one this case
 // restricted.

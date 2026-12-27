@@ -151,8 +151,8 @@ func (d *Driver) ResizeDisk(ctx context.Context, id machine.MachineID, disk mach
 	return c.do(ctx, "PUT", "/vm.resize-disk", body, nil)
 }
 
-// vmInfo is the part of GET /vm.info the disk and resize calls read: the disks
-// the VMM's configuration holds, its device tree, which keeps a removed
+// vmInfo is the part of GET /vm.info the device and resize calls read: the
+// disks and the shared memory the VMM's configuration holds, its device tree, which keeps a removed
 // device's identifier until the guest has ejected it, and the vCPUs and memory
 // it is configured with and the memory the guest has plugged.
 type vmInfo struct {
@@ -168,6 +168,9 @@ type vmInfo struct {
 			ID   string `json:"id"`
 			Path string `json:"path"`
 		} `json:"disks"`
+		Pmem []struct {
+			ID string `json:"id"`
+		} `json:"pmem"`
 	} `json:"config"`
 	Tree             map[string]json.RawMessage `json:"device_tree"`
 	MemoryActualSize uint64                     `json:"memory_actual_size"`
@@ -183,6 +186,15 @@ func (c *client) info(ctx context.Context) (vmInfo, error) {
 	var info vmInfo
 	err := c.do(ctx, "GET", "/vm.info", nil, &info)
 	return info, err
+}
+
+func (i vmInfo) configuresSharedMemory() bool {
+	for _, have := range i.Config.Pmem {
+		if have.ID == sharedMemoryID {
+			return true
+		}
+	}
+	return false
 }
 
 func (i vmInfo) holdsDisk(name string) bool {
