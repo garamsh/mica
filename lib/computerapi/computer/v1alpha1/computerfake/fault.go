@@ -67,6 +67,7 @@ const (
 	faultMediaOutlivesTheCredential
 	faultSignalNeedsNoLease
 	faultTakesAnyLength
+	faultTakesAnyOpening
 	faultCountsEverybodysProcesses
 	faultAgentsTakeAPersonsRoom
 	faultForgetsTheNamedRole

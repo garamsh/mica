@@ -11,6 +11,7 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
 // ErrEnded is Receive's answer once the session is over: its connections are to be closed.
@@ -35,7 +36,10 @@ type Session struct {
 	ready    chan struct{}
 
 	// What follows is guarded by c.mu.
-	ended     bool
+	ended bool
+	// reason is why it ended, and drop closes the control connection of its binding.
+	reason    computerv1alpha1.SessionEndReason
+	drop      func()
 	principal Principal
 	nonce     string
 	until     time.Time
@@ -118,6 +122,15 @@ func (c *Computer) end(s *Session, reason computerv1alpha1.SessionEndReason) {
 	s.ended = true
 	delete(c.sessions, s)
 	s.cancel()
+	s.reason = reason
+	if s.drop != nil {
+		c.linger(s)
+	}
+	// The media connection has no last message to take, and one that stayed to be flushed would be
+	// counted by no bound.
+	if s.media != nil && s.media.drop != nil {
+		go s.media.drop()
+	}
 }
 
 func (s *Session) expire() {
@@ -261,6 +274,11 @@ func (s *Session) Handle(req *computerv1alpha1.ControlRequest) bool {
 				Reason: computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, Detail: "a request that waits has this id",
 			}},
 		}}}, "")
+		return true
+	}
+	// A client that says what this computer does not know is not taken to have meant less (CC-2).
+	if wire.UnknownField(req) {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 		return true
 	}
 	if s.lapsed(req) {
