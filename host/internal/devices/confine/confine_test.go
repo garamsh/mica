@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/mica/host/internal/devices/confine"
 )
@@ -168,6 +169,10 @@ func TestStart_WhatHoldsAProgramIsSeenFromTheHost(t *testing.T) {
 	require.Equal(t, "ok", dumpable.ask("nothing"))
 	assert.Equal(t, uint32(readerUser), owner(t, of(dumpable.PID(), "environ")))
 
+	limits, err := os.ReadFile(of(entered.PID(), "limits"))
+	require.NoError(t, err)
+	assert.Regexp(t, `Max open files +256 +256 `, string(limits))
+
 	for file, want := range map[string]int{"memory.max": limit, "memory.swap.max": 0} {
 		got, err := os.ReadFile(filepath.Join(os.Getenv(cgroupEnv), "dumpable", file))
 		require.NoError(t, err)
@@ -224,6 +229,12 @@ func TestEnter_ACallOutsideTheAllowedEndsTheProgram(t *testing.T) {
 	}
 	if _, err := os.Stat("/lib64/ld-linux-x86-64.so.2"); err == nil {
 		tries = append(tries, "x32")
+		// A kernel built without the calls of 32-bit x86 ends every program that makes one.
+		if start(t, starter(t, "nofilter"), "int80").ask("int80") != "" {
+			tries = append(tries, "int80")
+		} else {
+			t.Log("this kernel has no system calls of 32-bit x86, so they are not tried")
+		}
 	}
 	without := start(t, starter(t, "nofilter"), "control")
 	for _, try := range tries {
@@ -304,6 +315,60 @@ func TestKillAndClose_EndAProgramThatIgnoresItsConnection(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// A program a guest broke into may hand its standard error to mica-node, which keeps it open after the
+// program's end.
+func TestKill_ReturnsWhateverHoldsTheProgramsStandardError(t *testing.T) {
+	s := starter(t, "probe")
+	for _, end := range []struct {
+		name string
+		by   func(*reader)
+	}{
+		{"killed", func(r *reader) { go r.Kill() }},
+		{"ended by itself", func(r *reader) { require.NoError(t, r.Conn.Close()) }},
+	} {
+		t.Run(end.name, func(t *testing.T) {
+			r := start(t, s, "a")
+			_, err := fmt.Fprintln(r.Conn, "giveaway")
+			require.NoError(t, err)
+			held := take(t, r.Conn)
+			defer held.Close()
+
+			end.by(r)
+			// Not for long, since Kill is waited for.
+			select {
+			case <-r.Done():
+			case <-time.After(5 * time.Second):
+				_ = held.Close() // Else the test does not end either.
+				require.Fail(t, "the end of the process is not seen while its standard error is open")
+			}
+			_, err = held.Stat()
+			require.NoError(t, err, "the control: it is open")
+			assert.NoDirExists(t, filepath.Join(os.Getenv(cgroupEnv), "a"))
+		})
+	}
+}
+
+// take reads the descriptor that comes over the connection.
+func take(t *testing.T, conn *os.File) *os.File {
+	t.Helper()
+	raw, err := conn.SyscallConn()
+	require.NoError(t, err)
+	oob := make([]byte, unix.CmsgSpace(4))
+	var n int
+	var rerr error
+	require.NoError(t, raw.Read(func(fd uintptr) bool {
+		_, n, _, _, rerr = unix.Recvmsg(int(fd), make([]byte, 3), oob, unix.MSG_CMSG_CLOEXEC)
+		return !errors.Is(rerr, unix.EAGAIN)
+	}))
+	require.NoError(t, rerr)
+	messages, err := unix.ParseSocketControlMessage(oob[:n])
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	fds, err := unix.ParseUnixRights(&messages[0])
+	require.NoError(t, err)
+	return os.NewFile(uintptr(fds[0]), "the program's standard error")
+}
+
 // The Go runtime puts a goroutine on any thread, and one of them, the program's first, does not end
 // with it. Many rounds meet that one too.
 func TestClose_EndsAProgramWhicheverThreadMadeIt(t *testing.T) {
@@ -346,6 +411,23 @@ func TestNew_RefusesARootThatHoldsMoreOrThatOthersWrite(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(good), "zmore"), nil, 0o644))
 	_, err = confine.New(cfg)
 	assert.ErrorContains(t, err, "nothing else")
+}
+
+func TestNew_RefusesWhatIsNotItsCgroup(t *testing.T) {
+	cfg := confine.Config{Program: program(t, "probe"), User: readerUser}
+	cfg.Cgroup = t.TempDir()
+	_, err := confine.New(cfg)
+	assert.ErrorContains(t, err, "no cgroup")
+	cfg.Cgroup = "/sys/fs/cgroup"
+	_, err = confine.New(cfg)
+	assert.ErrorContains(t, err, "processes of its own")
+}
+
+func TestEnter_RefusesToRunAsRoot(t *testing.T) {
+	cmd := exec.Command(program(t, "probe"))
+	out, err := cmd.CombinedOutput()
+	assert.Error(t, err)
+	assert.Contains(t, string(out), "does not run as root")
 }
 
 func TestStart_RefusesANameOutsideTheCgroupAndNoLimit(t *testing.T) {

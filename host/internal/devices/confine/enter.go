@@ -10,6 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// maxFiles bounds the descriptors of the program.
+const maxFiles = 256
+
 // Enter gives up what the program needs for nothing but its start, and answers its connection to
 // mica-node. A program calls it before it reads anything. After it a system call that is not among
 // the allowed ends the program.
@@ -22,11 +25,11 @@ func Enter() (*os.File, error) {
 	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
 		return nil, fmt.Errorf("refuse a core file: %w", err)
 	}
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: maxFiles, Max: maxFiles}); err != nil {
+		return nil, fmt.Errorf("bound the descriptors: %w", err)
+	}
 	// Opened before the filter, which allows no question about the descriptor's kind.
 	conn := os.NewFile(connFD, "mica-node")
-	if conn == nil {
-		return nil, errors.New("the program was started without its connection to mica-node")
-	}
 	if err := installFilter(); err != nil {
 		return nil, err
 	}

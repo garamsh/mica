@@ -209,6 +209,13 @@ var tries = map[string]func(string) string{
 		}
 		return "ok"
 	},
+	// giveaway sends the program's standard error to mica-node, where it stays open.
+	"giveaway": func(string) string {
+		if err := unix.Sendmsg(3, []byte("ok\n"), unix.UnixRights(2), nil, 0); err != nil {
+			return err.Error()
+		}
+		return "sent"
+	},
 	"threads": func(string) string {
 		for range 1000 {
 			go func() {

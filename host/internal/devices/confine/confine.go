@@ -1,5 +1,5 @@
 // Package confine runs the program that reads what one computer's guest sends with the least rights
-// (docs/architecture/device-driver.md §Who reads the guest's messages, ADR 0245). A guest may break
+// (docs/architecture/device-driver.md §Who reads the guest's messages, ADR 0246). A guest may break
 // into that program, so what holds it is the kernel's to keep and not the program's:
 //
 //   - its root directory holds the program and nothing else;
@@ -22,12 +22,17 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 // connFD is the descriptor the process has its connection to mica-node as.
 const connFD = 3
+
+// stderrTime is how long a process that ended may keep its standard error open: one a guest broke into
+// may have given it to somebody else.
+const stderrTime = time.Second
 
 // maxTasks bounds the threads of a process; a Go program of maxProcs has far fewer.
 const maxTasks = 64
@@ -181,6 +186,7 @@ func (s *Starter) start(name string, memoryBytes uint64, conn *os.File) (*Proces
 		Env:        []string{"GOMAXPROCS=" + strconv.Itoa(maxProcs), "GOMEMLIMIT=" + strconv.FormatUint(memoryBytes/4*3, 10)},
 		Dir:        "/",
 		Stderr:     said,
+		WaitDelay:  stderrTime,
 		ExtraFiles: []*os.File{conn},
 		SysProcAttr: &syscall.SysProcAttr{
 			Chroot:      filepath.Dir(s.cfg.Program),

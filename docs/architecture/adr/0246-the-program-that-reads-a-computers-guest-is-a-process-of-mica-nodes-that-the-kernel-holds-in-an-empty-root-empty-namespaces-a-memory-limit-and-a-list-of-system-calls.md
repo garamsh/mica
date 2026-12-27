@@ -1,4 +1,4 @@
-# ADR 0245: The program that reads a computer's guest is a process of mica-node's that the kernel holds in an empty root, empty namespaces, a memory limit and a list of system calls
+# ADR 0246: The program that reads a computer's guest is a process of mica-node's that the kernel holds in an empty root, empty namespaces, a memory limit and a list of system calls
 
 > Status: accepted
 > Date: 2026-12-27
@@ -16,7 +16,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 1. **The reader is a program of its own, not `mica-node` started again.** It is linked statically and is the only file in its directory.
 2. **What `mica-node` asks of the kernel at the start**: that directory as the process's root; a network, a PID, an IPC and a UTS namespace of its own; a user that is not root and has no groups; a cgroup with `memory.max`, no swap and a bound on its threads; and SIGKILL when `mica-node` ends (`PR_SET_PDEATHSIG`). Of `mica-node`'s descriptors it gets one, its connection.
-3. **What the program asks of the kernel before it reads anything**: no core file, and a filter that ends it at every system call that is not on a list. The list is what the Go runtime needs, and reading, writing and mapping what the process was handed. It has no call that opens a file, makes a socket, starts a program, reaches another process, maps memory as code, takes huge pages, which the memory limit does not count, or takes back what the start gave.
+3. **What the program asks of the kernel before it reads anything**: no core file, a bound on its descriptors, and a filter that ends it at every system call that is not on a list. The list is what the Go runtime needs, and reading, writing and mapping what the process was handed. It has no call that opens a file, makes a socket, starts a program, reaches another process, maps memory as code, takes huge pages, which the memory limit does not count, or takes back what the start gave.
 4. **Without a memory limit there is no process.** `mica-node` keeps the processes' cgroups in one directory, and when it starts it ends what is left there.
 5. **Each of these has a test that tries to break it** with a program that stands in for one a guest took over, and a control that does the same without what holds it.
 
