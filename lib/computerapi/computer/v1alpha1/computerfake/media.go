@@ -133,6 +133,10 @@ func (c *Computer) takePool(s *session, readers int) bool {
 			lately[p.kept]++
 		}
 	}
+	share := maxPoolSlots
+	if c.faults[faultGivesThreePools] {
+		share = 9
+	}
 	mine, all := readers+2, readers+2
 	for _, other := range c.sessions {
 		slots := other.closedSlots
@@ -149,9 +153,9 @@ func (c *Computer) takePool(s *session, readers int) bool {
 			mine += slots
 		}
 	}
-	fits := (mine <= maxPoolSlots && all <= maxAllPoolSlots && lately[false] < maxNewPools) || c.faults[faultBoundsNothing]
+	fits := (mine <= share && all <= maxAllPoolSlots && lately[false] < maxNewPools) || c.faults[faultBoundsNothing]
 	kept := !fits && s.named == person && readers == 1 && !c.faults[faultKeepsNoRoomForAPerson] &&
-		mine <= maxPoolSlots+readers+2 && lately[true] < maxNewPools
+		mine <= share+readers+2 && (lately[true] < maxNewPools || c.faults[faultKeptPoolsWithoutEnd])
 	if fits || kept {
 		c.newPools = append(c.newPools, newPool{caller: s.caller, at: time.Now(), kept: kept})
 	}

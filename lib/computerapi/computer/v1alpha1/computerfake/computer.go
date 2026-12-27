@@ -55,9 +55,13 @@ const (
 	maxSessions    = 16
 	maxAllSessions = 32
 	maxLeases      = 32
-	maxProcesses   = 64
-	maxKeyBytes    = 128
-	maxUnread      = 4 << 20
+	// maxProcesses is how many a caller may run in each role, and maxRoleProcesses how many all callers of a role.
+	maxProcesses     = 64
+	maxRoleProcesses = 128
+	// maxWaiting is how many requests of a session wait for their turn.
+	maxWaiting  = 32
+	maxKeyBytes = 128
+	maxUnread   = 4 << 20
 	// maxPoolSlots is the most slots the pools of a caller have, and maxAllPoolSlots those of all.
 	maxPoolSlots    = 32
 	maxAllPoolSlots = 64
@@ -160,6 +164,8 @@ type Computer struct {
 	// expired are the bearer tokens that no longer hold.
 	expired map[string]bool
 	faults  map[fault]bool
+	// arrivals numbers the halts of the computer as they arrive, and lastHalt is the latest carried out.
+	arrivals, lastHalt uint64
 }
 
 // New makes a running computer. The caller closes it.
@@ -306,7 +312,7 @@ func (c *Computer) tick(now time.Time) {
 		c.pump(d, now)
 	}
 	for id, p := range c.procs {
-		if !p.killAt.IsZero() && now.After(p.killAt) {
+		if !p.killAt.IsZero() && now.After(p.killAt) && c.power == computerv1alpha1.Power_POWER_RUNNING {
 			p.killAt = time.Time{}
 			p.prog.signal(sigKill)
 		}
@@ -374,6 +380,11 @@ func (c *Computer) wake() {
 		return
 	}
 	c.power = computerv1alpha1.Power_POWER_RUNNING
+	for _, p := range c.procs {
+		if p.stopsAtWake && !c.faults[faultWakeForgetsAHalt] {
+			p.stop()
+		}
+	}
 	if !c.faults[faultWakeKeepsGeneration] {
 		c.raise(true)
 	}

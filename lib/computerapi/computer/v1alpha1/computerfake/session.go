@@ -48,8 +48,12 @@ type session struct {
 
 	epoch  uint64
 	halted bool
-	leases map[string]*lease
-	acts   map[string]*action
+	// arrived counts the halts of the session that came, and halting is closed once those of the computer
+	// it asked for were carried out.
+	arrived uint64
+	halting chan struct{}
+	leases  map[string]*lease
+	acts    map[string]*action
 	// observed are the observations that may still be named, oldest first.
 	observed []*observation
 	lastObs  uint64
@@ -296,16 +300,14 @@ func (s *session) hasOtherRole(role computerv1alpha1.Role) bool {
 	return s.role != 0 && s.role != role && !s.c.faults[faultTakesBothRoles]
 }
 
-// control does what req asks, and answers false when the session is over.
-func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) bool {
-	if req.GetId() == 0 {
-		return false
-	}
+// control does what a request asks.
+func (c *Computer) control(s *session, q queued) {
+	req := q.req
 	if wire.UnknownField(req) && !c.faults[faultIgnoresUnknownFields] {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
-		return true
+		return
 	}
 	// A halt that arrived is carried out, also when its session ended meanwhile.
 	halts := req.GetHalt() != nil
@@ -313,12 +315,12 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 	if s.ended && !halts {
 		// Its connection stays only for the last message.
 		c.mu.Unlock()
-		return true
+		return
 	}
 	if needsCredential(req) && s.lapsed() {
 		s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
 		c.mu.Unlock()
-		return true
+		return
 	}
 	c.mu.Unlock()
 	// The policy is asked before the computer is locked.
@@ -340,6 +342,10 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 			if !c.faults[faultResumeAsksNoRole] {
 				questions = append(questions, Ask{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: r.Resume.GetRole()})
 			}
+			// The halts this session asked for before it are carried out first.
+			if q.after != nil && !c.faults[faultResumeOvertakesItsHalt] {
+				<-q.after
+			}
 			decision = c.decide(questions)
 		}
 	}
@@ -348,23 +354,23 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if s.ended && !halts {
-		return false
+		return
 	}
 	id := req.GetId()
 	switch decision {
 	case Refuse:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, "")
-		return true
+		return
 	case Unavailable:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE, "")
-		return true
+		return
 	case Allow:
 	}
 	switch r := req.GetRequest().(type) {
 	case *computerv1alpha1.ControlRequest_Acquire:
 		c.acquire(s, id, r.Acquire)
 	case *computerv1alpha1.ControlRequest_Renew:
-		return c.renew(s, id, r.Renew, renewed, renewals)
+		c.renew(s, id, r.Renew, renewed, renewals)
 	case *computerv1alpha1.ControlRequest_ReleaseLease:
 		l := s.leases[r.ReleaseLease.GetLease()]
 		if l == nil {
@@ -380,9 +386,12 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 	case *computerv1alpha1.ControlRequest_Cancel:
 		c.cancel(s, id, r.Cancel.GetKey())
 	case *computerv1alpha1.ControlRequest_Halt:
+		if r.Halt.GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER {
+			c.lastHalt = max(c.lastHalt, q.arrivals)
+		}
 		c.halt(s, id, r.Halt, people)
 	case *computerv1alpha1.ControlRequest_Resume:
-		c.resume(s, id, r.Resume)
+		c.resume(s, q, r.Resume)
 	case *computerv1alpha1.ControlRequest_StartProcess:
 		c.startProcess(s, id, r.StartProcess)
 	case *computerv1alpha1.ControlRequest_AttachProcess:
@@ -394,7 +403,6 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 	default:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the request is empty")
 	}
-	return true
 }
 
 func validRole(r computerv1alpha1.Role) bool { return r == agent || r == person }
@@ -481,7 +489,7 @@ func (c *Computer) renewals(s *session) map[string]Decision {
 	c.mu.Unlock()
 	// The session itself is asked for under the empty name.
 	own := []Ask{{Caller: s.caller, Action: computerapi.ActionDescribe}}
-	if s.named != 0 {
+	if s.named != 0 && !c.faults[faultForgetsTheNamedRole] {
 		own = append(own, Ask{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: s.named})
 	}
 	got := map[string]Decision{"": c.decide(own)}
@@ -517,17 +525,17 @@ func (c *Computer) checkRenewal(s *session, r *computerv1alpha1.Renew) error {
 	return err
 }
 
-// renew extends the session and its leases, and answers false when the session is over.
-func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, invalid error, decisions map[string]Decision) bool {
+// renew extends the session and its leases.
+func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, invalid error, decisions map[string]Decision) {
 	if invalid != nil {
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, invalid.Error())
-		return true
+		return
 	}
 	unanswered := slices.Contains(slices.Collect(maps.Values(decisions)), Unavailable)
 	hidden := unanswered && c.faults[faultNoAnswerHidesARefusal]
 	if decisions[""] == Refuse && !c.faults[faultRenewalAsksNobody] && !hidden {
 		c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
-		return true
+		return
 	}
 	if unanswered {
 		// What was refused ends all the same, and the rest keeps the time it had.
@@ -537,7 +545,7 @@ func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, inval
 				c.loseLease(l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN)
 			}
 		}
-		return true
+		return
 	}
 	s.nonce, s.bearer, s.until = rand.Text(), r.GetToken(), time.Now().Add(c.opts.SessionTTL)
 	got := &computerv1alpha1.Renewed{NowNs: c.nowNS(), Nonce: s.nonce}
@@ -558,7 +566,6 @@ func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, inval
 	for _, l := range lost {
 		c.loseLease(l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN)
 	}
-	return true
 }
 
 func (c *Computer) loseLease(l *lease, reason computerv1alpha1.LeaseLostReason) {
@@ -571,7 +578,9 @@ func (c *Computer) endLease(l *lease) {
 	s := l.s
 	delete(s.leases, l.id)
 	if l.watch != nil && l.watch.pool != nil {
-		s.closedSlots += l.watch.pool.slots
+		if !c.faults[faultExpiredPoolIsFree] || time.Now().Before(l.until) {
+			s.closedSlots += l.watch.pool.slots
+		}
 		c.closePool(s, l.watch.pool)
 	}
 	if l.capability == computerapi.CapabilityProcess {
@@ -665,7 +674,9 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 		s.halted = true
 		c.stopSession(s)
 		for _, p := range s.procs {
-			p.stop()
+			if s.owns(p) {
+				p.stop()
+			}
 		}
 	case computerv1alpha1.Scope_SCOPE_COMPUTER:
 		if !validRole(r.GetRole()) {
@@ -715,6 +726,16 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Halted{Halted: &computerv1alpha1.Halted{Epoch: s.epoch}}})
 }
 
+// owns answers whether a halt of the session ends p: the session started it, or has a lease that reaches
+// it while the session that started it is over.
+func (s *session) owns(p *process) bool {
+	if p.lease.s == s || s.c.faults[faultHaltEndsWhatIsOnlyAttached] {
+		return true
+	}
+	l := p.leases[s]
+	return p.lease.s.ended && l != nil && s.leases[l.id] == l && !s.c.faults[faultHaltLeavesWhatWasTakenOver]
+}
+
 // stopSession ends the actions the session has under way, and raises its epoch.
 func (c *Computer) stopSession(s *session) {
 	if !c.faults[faultHaltKeepsEpoch] {
@@ -737,7 +758,16 @@ func (c *Computer) stopSession(s *session) {
 	}
 }
 
-func (c *Computer) resume(s *session, id uint64, r *computerv1alpha1.Resume) {
+func (c *Computer) resume(s *session, q queued, r *computerv1alpha1.Resume) {
+	id := q.req.GetId()
+	later := s.arrived != q.halts && !c.faults[faultResumeUndoesALaterSessionHalt]
+	if r.GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER {
+		later = c.lastHalt > q.arrivals && !c.faults[faultResumeUndoesALaterHalt]
+	}
+	if later {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "a halt came after it")
+		return
+	}
 	switch r.GetScope() {
 	case computerv1alpha1.Scope_SCOPE_SESSION:
 		s.halted = false

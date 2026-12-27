@@ -30,6 +30,7 @@ func processScenarios() []Scenario {
 		{Name: "ProcessInput", Part: PartSession, Covers: []string{"CC-38"}, Needs: needsProcess, run: checkInput},
 		{Name: "ProcessInputWindow", Part: PartSession, Covers: []string{"CC-38"}, Needs: needsProcess, run: checkInputWindow},
 		{Name: "ProcessSignal", Part: PartSession, Covers: []string{"CC-39"}, Needs: needsProcess, run: checkSignal},
+		{Name: "ProcessesNeedALease", Part: PartSession, Covers: []string{"CC-35"}, Needs: needsProcess, run: checkNoLease},
 	}
 }
 
@@ -134,8 +135,14 @@ func (c *session) printed(lease, process string, offset uint64, want string) {
 
 func (c *session) input(id uint64, lease, process string, offset uint64, data []byte, end bool) {
 	c.Helper()
+	c.inputOf(c.epochNow(), id, lease, process, offset, data, end)
+}
+
+// inputOf sends input that names an epoch.
+func (c *session) inputOf(epoch, id uint64, lease, process string, offset uint64, data []byte, end bool) {
+	c.Helper()
 	require.NoError(c, c.media.conn.Send(&computerv1alpha1.MediaRequest{Id: id, Request: &computerv1alpha1.MediaRequest_ProcessInput{ProcessInput: &computerv1alpha1.ProcessInput{
-		Lease: lease, Process: process, Epoch: c.epochNow(), Offset: offset, Data: data, End: end,
+		Lease: lease, Process: process, Epoch: epoch, Offset: offset, Data: data, End: end,
 	}}}))
 }
 
@@ -305,6 +312,18 @@ func checkInputWindow(s *suite) {
 		}
 		sent = next
 	}
+}
+
+func checkNoLease(s *suite) {
+	c, lease := s.runs(s.Agent, agent)
+	id := c.start(lease, script.Copy(), withLease).GetProcess()
+	c.refused(reasonGone, listing("none"))
+	c.read(73, "none", id, 0)
+	assert.Equal(s, reasonGone.String(), c.refusal(73).GetReason().String())
+	c.input(74, "none", id, 0, []byte("no"), false)
+	assert.Equal(s, reasonGone.String(), c.refusal(74).GetReason().String())
+	c.input(75, lease, id, 0, []byte("yes"), false)
+	c.printed(lease, id, 0, "yes")
 }
 
 func checkSignal(s *suite) {

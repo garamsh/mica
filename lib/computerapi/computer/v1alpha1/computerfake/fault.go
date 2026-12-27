@@ -67,4 +67,24 @@ const (
 	faultMediaOutlivesTheCredential
 	faultSignalNeedsNoLease
 	faultTakesAnyLength
+	faultCountsEverybodysProcesses
+	faultAgentsTakeAPersonsRoom
+	faultForgetsTheNamedRole
+	faultInputOfAnOldEpoch
+	faultReadNeedsNoLease
+	faultInputNeedsNoLease
+	faultListNeedsNoLease
+	faultWakeForgetsAHalt
+	faultEndsTheSleeping
+	faultReplacesBeforeTheRole
+	faultExpiredPoolIsFree
+	faultGivesThreePools
+	faultKeptPoolsWithoutEnd
+	faultHaltWaitsItsTurn
+	faultResumeUndoesALaterHalt
+	faultHaltEndsWhatIsOnlyAttached
+	faultHaltLeavesWhatWasTakenOver
+	faultCountsBothRolesTogether
+	faultResumeUndoesALaterSessionHalt
+	faultResumeOvertakesItsHalt
 )

@@ -36,12 +36,20 @@ import (
 type policy struct {
 	mu   sync.Mutex
 	down bool
-	// revoked and undecided are what the agent "alice" with the actor "bot" may not do, and is given no
-	// answer for.
+	// revoked and undecided are what the agent "alice" with the actor "bot", or the person "alice", may
+	// not do and is given no answer for; delayed is what the answer waits for.
 	revoked, undecided []computertest.Right
+	delayed            map[computertest.Right]chan struct{}
 }
 
 func (p *policy) decide(a computerfake.Ask) computerfake.Decision {
+	asked := computertest.Right{Action: a.Action, Device: a.Device, Role: a.Role, Person: a.Caller.Actor == ""}
+	p.mu.Lock()
+	wait := p.delayed[asked]
+	p.mu.Unlock()
+	if wait != nil && (a.Caller.Actor == "" || a.Caller.Actor == "bot") {
+		<-wait
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -51,19 +59,30 @@ func (p *policy) decide(a computerfake.Ask) computerfake.Decision {
 		return computerfake.Refuse
 	case a.Action == computerapi.ActionRoleAssume && a.Role == computerv1alpha1.Role_ROLE_PERSON && a.Caller.Actor != "":
 		return computerfake.Refuse
-	case a.Caller.Actor != "bot":
+	case a.Caller.Actor != "" && a.Caller.Actor != "bot":
 		return computerfake.Allow
 	}
-	is := func(r computertest.Right) bool {
-		return r == computertest.Right{Action: a.Action, Device: a.Device, Role: a.Role}
-	}
 	switch {
-	case slices.ContainsFunc(p.revoked, is):
+	case slices.Contains(p.revoked, asked):
 		return computerfake.Refuse
-	case slices.ContainsFunc(p.undecided, is):
+	case slices.Contains(p.undecided, asked):
 		return computerfake.Unavailable
 	}
 	return computerfake.Allow
+}
+
+// delay keeps the answer about a right back until what it answers is called.
+func (p *policy) delay(r computertest.Right) func() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	wait := make(chan struct{})
+	p.delayed = map[computertest.Right]chan struct{}{r: wait}
+	return sync.OnceFunc(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.delayed = nil
+		close(wait)
+	})
 }
 
 // change changes the policy, and answers what puts it back.
@@ -117,6 +136,7 @@ func serve(t *testing.T, onSocket bool, s computertest.Scenario, broken ...compu
 		Undecided: func(r computertest.Right) func() {
 			return p.change(func() { p.undecided = append(slices.Clone(p.undecided), r) })
 		},
+		Delayed:     p.delay,
 		PolicyDown:  func() func() { return p.change(func() { p.down = true }) },
 		Expire:      func() func() { c.SetExpired("agent", true); return func() { c.SetExpired("agent", false) } },
 		EndDevice:   c.EndDevice,
@@ -204,44 +224,64 @@ var scenariosThatFail = map[string]string{
 	"the guest's word is told as the host's": "OneEnd",
 	"a bound token needs no proof":           "BoundToken",
 
-	"the end of a device keeps the generation":    "DeviceEnds",
-	"a halt leaves a detached process":            "ComputerHaltOfDetachedProcesses",
-	"an old observation is forgotten":             "ObservationHolds",
-	"a session needs no renewal":                  "SessionNotRenewed",
-	"an expired credential is taken":              "CredentialExpired",
-	"a session takes both roles":                  "OneRole",
-	"nothing is bounded":                          "SessionLimit LeaseLimit ProcessLimit PoolLimit ClientThatDoesNotRead",
-	"a browser's page is let in":                  "Origin",
-	"new media begins anywhere":                   "MediaAgain",
-	"no room is kept for a person":                "RoomForAPerson PoolLimit",
-	"the end of any lease lets go":                "LeaseOfTheOtherRole",
-	"a silent device's action is cancelled":       "HaltOfASilentDevice",
-	"a session is ended untold":                   "SessionNotRenewed",
-	"what a still person holds stays held":        "PersonIsStill",
-	"a session's halt stops other sessions":       "HaltOfAnotherSession",
-	"the kept place is not given anew":            "RoomForAPerson",
-	"closed pools are free":                       "PoolsThatClosed",
-	"a refused upgrade ends the kept session":     "RoomForAPerson",
-	"a resume asks for no role":                   "ComputerHaltByAPerson",
-	"a person's later halt is not theirs":         "ComputerHaltByAPerson",
-	"a halted computer starts processes":          "ComputerHaltOfDetachedProcesses",
-	"a start from before a halt is done":          "SessionHalt",
-	"input is taken under a halt":                 "SessionHalt HaltOfAPersonsProcess",
-	"signals are taken under a halt":              "SessionHalt HaltOfAPersonsProcess",
-	"a halt ends a person's process":              "HaltOfAPersonsProcess",
-	"the computer's resume ends a session's halt": "ComputerHalt",
-	"a sleep ends a halt":                         "HaltOutlivesSleep",
-	"a halt is not asked for":                     "RightOfEachRequest",
-	"a resume is not asked for":                   "RightOfEachRequest",
-	"processes are not asked for":                 "RightOfEachRequest",
-	"a renewal asks for no role":                  "RoleRevoked",
-	"no answer hides a refusal":                   "RefusalBesideNoAnswer",
-	"another caller's output is read":             "ProcessOfAnotherCaller",
-	"another caller's process takes input":        "ProcessOfAnotherCaller",
-	"an expired lease leaves its process":         "ProcessEndOfLife",
-	"media goes on with an expired credential":    "CredentialExpiredOnMedia",
-	"a signal needs no lease":                     "ProcessSignal",
-	"a message has no bound":                      "Bounds",
+	"the end of a device keeps the generation":                "DeviceEnds",
+	"a halt leaves a detached process":                        "ComputerHaltOfDetachedProcesses",
+	"an old observation is forgotten":                         "ObservationHolds",
+	"a session needs no renewal":                              "SessionNotRenewed",
+	"an expired credential is taken":                          "CredentialExpired",
+	"a session takes both roles":                              "OneRole",
+	"nothing is bounded":                                      "RequestLimit SessionLimit LeaseLimit ProcessLimit PoolLimit ClientThatDoesNotRead",
+	"a browser's page is let in":                              "Origin",
+	"new media begins anywhere":                               "MediaAgain",
+	"no room is kept for a person":                            "RoomForAPerson PoolLimit",
+	"the end of any lease lets go":                            "LeaseOfTheOtherRole",
+	"a silent device's action is cancelled":                   "HaltOfASilentDevice",
+	"a session is ended untold":                               "SessionNotRenewed",
+	"what a still person holds stays held":                    "PersonIsStill",
+	"a session's halt stops other sessions":                   "HaltOfAnotherSession",
+	"the kept place is not given anew":                        "RoomForAPerson",
+	"closed pools are free":                                   "PoolsThatClosed",
+	"a refused upgrade ends the kept session":                 "RoomForAPerson",
+	"a resume asks for no role":                               "ComputerHaltByAPerson",
+	"a person's later halt is not theirs":                     "ComputerHaltByAPerson",
+	"a halted computer starts processes":                      "ComputerHaltOfDetachedProcesses",
+	"a start from before a halt is done":                      "SessionHalt",
+	"input is taken under a halt":                             "SessionHalt HaltOfAPersonsProcess",
+	"signals are taken under a halt":                          "SessionHalt HaltOfAPersonsProcess",
+	"a halt ends a person's process":                          "HaltOfAPersonsProcess",
+	"the computer's resume ends a session's halt":             "ComputerHalt",
+	"a sleep ends a halt":                                     "HaltOutlivesSleep",
+	"a halt is not asked for":                                 "RightOfEachRequest",
+	"a resume is not asked for":                               "RightOfEachRequest",
+	"processes are not asked for":                             "RightOfEachRequest",
+	"a renewal asks for no role":                              "RoleRevoked",
+	"no answer hides a refusal":                               "RefusalBesideNoAnswer",
+	"another caller's output is read":                         "ProcessOfAnotherCaller",
+	"another caller's process takes input":                    "ProcessOfAnotherCaller",
+	"an expired lease leaves its process":                     "ProcessEndOfLife",
+	"media goes on with an expired credential":                "CredentialExpiredOnMedia",
+	"a signal needs no lease":                                 "ProcessSignal",
+	"a message has no bound":                                  "Bounds",
+	"one caller's processes fill the computer":                "ProcessLimit",
+	"agents' processes take a person's room":                  "ProcessLimit",
+	"a renewal forgets the role the upgrade named":            "NamedRoleRevoked",
+	"input from before a halt is taken":                       "SessionHalt",
+	"output is read with no lease":                            "ProcessesNeedALease",
+	"input needs no lease":                                    "ProcessesNeedALease",
+	"processes are listed with no lease":                      "ProcessesNeedALease",
+	"a wake forgets whom a halt ends":                         "HaltOfASleepingComputer",
+	"a sleeping computer's process ends at once":              "HaltOfASleepingComputer",
+	"the kept session ends before the role is allowed":        "RoomForAPerson",
+	"a pool of an expired lease is free":                      "PoolOfAnExpiredLease",
+	"a caller has three pools":                                "PoolLimit",
+	"kept pools have no bound in a minute":                    "KeptPoolsHaveABound",
+	"a halt waits for the request before it":                  "HaltPastAWaitingRequest",
+	"a resume undoes a later halt":                            "ResumeBeforeAnotherHalt",
+	"a halt ends what a session only attached to":             "SessionHaltOfAttachedProcesses",
+	"a halt leaves what a session took over":                  "SessionHaltOfAttachedProcesses",
+	"a caller's processes of both roles are counted together": "ProcessLimitOfEachRole",
+	"a session's resume undoes a later halt":                  "SessionResumeBeforeAnotherHalt",
+	"a resume overtakes the halt before it":                   "ResumeAfterItsHalt",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
