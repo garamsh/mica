@@ -27,23 +27,32 @@ import (
 )
 
 var (
-	// ErrDown is a device whose driver ended and is not there again; DEVICE_DOWN to a client.
+	// ErrDown is a device whose driver ended and is not there again, or an action that came while the
+	// Listener was being told of a change; DEVICE_DOWN to a client.
 	ErrDown = errors.New("the device's driver is down")
-	// ErrLimit is a pool above what its caller, or all callers, may have; LIMIT to a client.
+	// ErrLimit is a pool above what its caller, or all callers, may have, or one too many in a minute;
+	// LIMIT to a client.
 	ErrLimit = errors.New("the caller's pools would hold too much memory")
 	// ErrFormat is a watch that names no format the device has.
 	ErrFormat = errors.New("the device has none of the formats")
 )
 
-// Computer is the devices of one computer. An implementation is made with its Listener.
+// Computer is the devices of one computer. An implementation is made with its Listener. Every method,
+// and those of a watch, may be called at the same time as any other. Neutral and Close wait for calls
+// of the Listener, so a caller holds no lock then that its Listener takes; no other method waits so.
 type Computer interface {
 	// Capabilities describes the devices that are turned on, also one whose driver is being started
 	// again.
 	Capabilities() []*computerv1alpha1.Capability
 
 	// Perform hands an action to its device and does not wait for it. Every action it took has one
-	// Listener.Ended; one it refuses, as with ErrDown, has none. The caller checked the action, keeps the order and the bound of the queue, and
-	// gives each a new ID.
+	// Listener.Ended; one it refuses, as with ErrDown, has none. The caller checked the action, keeps
+	// the order and the bound of the queue, and gives each a new ID.
+	//
+	// From the moment the implementation knows of a Down, an Up or a Resized until the Listener's
+	// call for it has returned, every action is refused with ErrDown, so that none made for the old
+	// screen reaches the new one. The caller compares the generation and calls Perform under the lock
+	// it raises the generation with.
 	Perform(Action) error
 	// Cancel asks that an action stop; its end shows whether it came in time.
 	Cancel(id uint64)
@@ -52,6 +61,9 @@ type Computer interface {
 	// Neutral has the device let everything go. It returns when every action given to it before has
 	// ended, by a driver's answer or, after a second without one, by taking the driver as ended.
 	// Actions given after it returns are taken as before. confirmed is false when no driver answered.
+	// The process takes a silent driver as ended. mica-node's side measures too, and ends the process
+	// itself when that has not answered after a second and a half, so one that hangs or was broken
+	// into cannot hold up the answer.
 	Neutral(ctx context.Context, capability string) (confirmed bool, err error)
 	// Hold says whether a client controls the device now. While one does, its driver is told that
 	// the host is alive.
@@ -66,6 +78,10 @@ type Computer interface {
 	// Unchanged answers whether the pixels of area are now as Frame.Picture showed them. known is
 	// false when the record does not go back so far.
 	Unchanged(picture uint64, area *monitorv1alpha1.Rect) (same, known bool)
+
+	// SessionEnded says that a session is over, so the pools it closed count against its Caller no
+	// longer.
+	SessionEnded(session string)
 
 	// Close ends every watch and the computer's process, and returns when the process is gone. The
 	// Listener is told nothing after it.
@@ -87,7 +103,8 @@ type Action struct {
 }
 
 // Listener is told what happens to a computer's devices. The calls come one at a time and in order,
-// and must not wait: a caller that needs time keeps what it was told.
+// and must not wait: a caller that needs time keeps what it was told. Down, Up and Resized have
+// returned before a watch is given a frame or a tree made after the change they tell of.
 type Listener interface {
 	// Progressed and Ended tell of an action. What applied says is the guest's word.
 	Progressed(id uint64, applied *driverv1alpha1.Applied)
@@ -133,8 +150,11 @@ type MonitorOptions struct {
 	Formats []monitorv1alpha1.Format
 	// Readers is how many slots the client holds at once, 1 or more; for a pool.
 	Readers uint32
-	// Caller is the subject and actor whose share of the memory a pool counts against.
-	Caller string
+	// Caller is the subject and actor whose share of the memory a pool counts against, and Session
+	// the session the watch is of. A pool that Close or SetReaders closed counts until SessionEnded,
+	// and a caller gets only so many new ones in a minute; past either is ErrLimit.
+	Caller  string
+	Session string
 	// ForPerson says that the session named the role person at its upgrade, which gets the pool that
 	// is kept for one when the shares are used up.
 	ForPerson bool

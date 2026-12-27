@@ -465,6 +465,8 @@ enum SessionEndReason {
   SESSION_END_REASON_FORBIDDEN = 2;
   // The computer is being removed, or the program that serves it stops.
   SESSION_END_REASON_COMPUTER_GONE = 3;
+  // Its caller opened a newer session as a person, which got the room that is kept for one.
+  SESSION_END_REASON_REPLACED = 4;
 }
 
 // Holders is who controls a device now, on the stream "computer".
