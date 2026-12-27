@@ -92,6 +92,7 @@ type machine struct {
 	socket string
 	client v1alpha2.RuntimeServiceClient
 	execs  int
+	opened []net.Conn
 }
 
 func start(t *testing.T, image string) *machine {
@@ -198,7 +199,16 @@ func (m *machine) connect(port uint32) (*wire.Conn, net.Conn, error) {
 		return nil, nil, err
 	}
 	m.t.Cleanup(func() { _ = raw.Close() })
+	m.opened = append(m.opened, raw)
 	return wire.NewConn(raw, wire.MaxDriver), raw, raw.SetDeadline(time.Now().Add(ready))
+}
+
+// hangUp closes every connection to the drivers, as a host that ends does.
+func (m *machine) hangUp() {
+	for _, raw := range m.opened {
+		_ = raw.Close()
+	}
+	m.opened = nil
 }
 
 // listens waits until the driver takes connections.
@@ -318,13 +328,9 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 				assert.Contains(t, strings.Fields(running), program)
 			}
 
-			// The Guest Agent starts a driver again that ended, as any service.
-			_, err = m.run(`for p in /proc/[0-9]*; do
-  if [ "$(cat $p/comm 2>/dev/null)" = mica-device-dri ]; then kill -9 ${p#/proc/}; fi
-done`)
-			require.NoError(t, err)
+			// A host that went leaves each driver ready for the next one.
+			m.hangUp()
 			for _, d := range declared {
-				m.listens(d)
 				m.open(d)
 			}
 		})
