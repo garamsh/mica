@@ -35,7 +35,8 @@ if ! echo "$REGISTRY_SHA256  $archive" | sha256sum --check --status 2>/dev/null;
   echo "$REGISTRY_SHA256  $archive" | sha256sum --check --status ||
     { echo "registry.sh: ${archive##*/} has not the pinned SHA-256" >&2; exit 1; }
 fi
-tar -xzf "$archive" -C "$run" registry
+# Installed as k3s is: /run, where the rest goes, is mounted noexec on Ubuntu.
+tar -xzf "$archive" -C /usr/local/bin --no-same-owner registry
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=registry.test \
   -addext subjectAltName=DNS:registry.test -keyout "$run/tls.key" -out "$run/tls.crt" 2>/dev/null
@@ -54,7 +55,7 @@ http:
     key: $run/tls.key
 EOF
 # A unit, so that it serves the tests after node.sh has returned. It exports no trace.
-systemd-run --quiet --unit=mica-e2e-registry --setenv=OTEL_TRACES_EXPORTER=none "$run/registry" serve "$run/config.yml"
+systemd-run --quiet --unit=mica-e2e-registry --setenv=OTEL_TRACES_EXPORTER=none /usr/local/bin/registry serve "$run/config.yml"
 curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused "https://$address/v2/" >/dev/null
 
 # holds <repository@digest> answers whether the registry here has the manifest; it takes an index
