@@ -177,6 +177,7 @@ var wireCapabilities = map[machine.Capability][]v1alpha2.Capability{
 	machine.CapabilityMemoryResize:         {v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE},
 	machine.CapabilityDiskResize:           {v1alpha2.Capability_CAPABILITY_DISK_RESIZE},
 	machine.CapabilityHostDirectory:        {v1alpha2.Capability_CAPABILITY_HOST_DIRECTORY},
+	machine.CapabilitySharedMemory:         {v1alpha2.Capability_CAPABILITY_SHARED_MEMORY},
 	machine.CapabilityNestedVirtualization: {v1alpha2.Capability_CAPABILITY_NESTED_VIRTUALIZATION},
 }
 

@@ -521,7 +521,11 @@ type Guest interface {
 	// attached (Driver.AttachSharedMemory), and ReleaseSharedMemory to let it go
 	// so that the Driver may detach it; a program of the guest that still has it
 	// mapped is ended by its next access. Both are served before the guest has
-	// booted and are safe to repeat.
+	// booted and are safe to repeat. An agent serves them where it named
+	// FeatureSharedMemory, which the caller checks before it attaches: Firecracker
+	// takes the device back only from a guest that let it go. A find, and that of
+	// a disk too, scans the whole bus, so nothing may come between a release and
+	// its detach.
 	FindSharedMemory(ctx context.Context, id MachineID) error
 	ReleaseSharedMemory(ctx context.Context, id MachineID) error
 }

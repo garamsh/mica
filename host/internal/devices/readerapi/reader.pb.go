@@ -1577,7 +1577,8 @@ type Event struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
 	// mica.driver.v1alpha1.DriverEvent. A frame's slot is of the guest's memory and says nothing. Its
-	// damage is what the process found to differ from the picture before.
+	// damage is what the process found to differ from the picture before. Several may answer the same
+	// SendWhole, since the process asks for a whole one by itself after a stop left some out.
 	Event []byte `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	// True of a frame no pixel of which differs from the picture before.
 	Same          bool `protobuf:"varint,3,opt,name=same,proto3" json:"same,omitempty"`

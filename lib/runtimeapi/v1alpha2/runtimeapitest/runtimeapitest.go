@@ -138,6 +138,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("DiskStreams", func(t *testing.T) { DiskStreams(t, cfg) })
 	t.Run("Console", func(t *testing.T) { Console(t, cfg) })
 	t.Run("GuestPort", func(t *testing.T) { GuestPort(t, cfg) })
+	t.Run("SharedMemory", func(t *testing.T) { SharedMemory(t, cfg) })
 	t.Run("PullImage", func(t *testing.T) { PullImage(t, cfg) })
 	t.Run("PullDockerImage", func(t *testing.T) { PullDockerImage(t, cfg) })
 	t.Run("RunningDisks", func(t *testing.T) { RunningDisks(t, cfg) })
