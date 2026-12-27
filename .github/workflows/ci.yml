@@ -427,7 +427,7 @@ jobs:
           MODULES: ${{ matrix.modules }}
         run: |
           # shellcheck disable=SC2086
-          make $PREP lint-go lint-vuln format-go generate-check test-go build-go "MODULES=$MODULES"
+          make $PREP ci-go "MODULES=$MODULES"
 
   # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
   # imports another, lib imports no unit, the modules agree on every dependency, the scripts of
@@ -455,7 +455,7 @@ jobs:
             tooling/importcheck/go.sum
           rust: "false"
       - name: Check what reads the whole repository
-        run: make lint-imports lint-modules lint-shell lint-filters test-glob breaking build-bin BREAKING_BASE=HEAD^1
+        run: make ci-repo BREAKING_BASE=HEAD^1
 
   # Each Rust workspace of the group: clippy, format, test and the dev and release builds, over the
   # workspace the group names. Its dev-profile build is kept between runs (see the setup action);
@@ -494,7 +494,7 @@ jobs:
           WS: ${{ matrix.ws }}
         run: |
           # shellcheck disable=SC2086
-          make $PREP lint-rust format-rust test-rust build-rust "RUST_WORKSPACES=$WS"
+          make $PREP ci-rust "RUST_WORKSPACES=$WS"
       # Not part of make ci: it fetches the advisory database. Its output is on every run, so a
       # Dependabot cargo pull request carries it.
       - name: Audit the Rust dependencies
@@ -546,7 +546,7 @@ jobs:
           rust: "false"
       - uses: ./.github/actions/check-host
       - name: Run the shell tests
-        run: make test-scripts
+        run: make ci-scripts
 
   # The builder every package starts from is pinned by the config digest of builder.env, which a
   # change to its Dockerfile moves. The job builds it and fails when the two disagree, so that
