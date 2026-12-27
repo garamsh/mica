@@ -17,8 +17,8 @@ import (
 // open after the helper or the pull's context has ended.
 const helperWaitDelay = 5 * time.Second
 
-// Sources is where a node's registry credentials and CA come from, as the
-// configuration names them. Any of the three may be empty.
+// Sources is where a node's registry credentials and CA come from, and the
+// registries' mirrors, as the configuration names them. Any may be empty.
 type Sources struct {
 	// CredentialsFile is the absolute path of a JSON file mapping a registry
 	// to a username and a password.
@@ -28,12 +28,26 @@ type Sources struct {
 	CredentialHelpers map[string]string
 	// CAFile is the absolute path of a PEM bundle added to the system roots.
 	CAFile string
+	// Mirrors maps a registry to the base URLs of its mirrors.
+	Mirrors map[string][]string
 }
 
 // NewFromSources checks every input at start and returns a Registry whose
 // lookup and roots read the file, run the helper and read the CA at each call.
 func NewFromSources(s Sources) (*Registry, error) {
 	var opts Options
+	for registry, urls := range s.Mirrors {
+		for _, raw := range urls {
+			m, err := ParseMirror(raw)
+			if err != nil {
+				return nil, fmt.Errorf("registry.mirrors: %q: %w", registry, err)
+			}
+			if opts.Mirrors == nil {
+				opts.Mirrors = map[string][]Mirror{}
+			}
+			opts.Mirrors[registry] = append(opts.Mirrors[registry], m)
+		}
+	}
 	if s.CredentialsFile != "" {
 		if _, err := readCredentials(s.CredentialsFile, s.CredentialHelpers); err != nil {
 			return nil, err

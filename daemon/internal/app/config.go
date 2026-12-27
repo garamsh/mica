@@ -261,8 +261,9 @@ func platform() image.Platform {
 	return image.Platform{OS: "linux", Architecture: runtime.GOARCH}
 }
 
-// RegistryConfig is how the node authenticates to registries and which CA it
-// trusts for their TLS. At least one key is set.
+// RegistryConfig is how the node authenticates to registries, which CA it
+// trusts for their TLS and which mirrors it asks before them. At least one key
+// is set.
 type RegistryConfig struct {
 	// CredentialsFile is the absolute path of a JSON file mapping a registry,
 	// as a repository names it (host, and :port when it has one), to an
@@ -281,6 +282,13 @@ type RegistryConfig struct {
 	// for registry TLS. It is read at each pull, and refused at start when it
 	// is not a regular file or holds no certificate.
 	CAFile string `json:"ca_file,omitempty"`
+	// Mirrors maps a registry, named as a repository names it, to the base
+	// URLs a pull asks, in order, for an image's manifest and blobs before the
+	// registry: http://host[:port] or https://host[:port]. The registry still
+	// says whether the pull may read the image, and serves what no mirror
+	// does. A mirror gets no credential a call brings; over https it gets the
+	// node's own credential for the mirror's host, over http none.
+	Mirrors map[string][]string `json:"mirrors,omitempty"`
 }
 
 // callTimeout returns the configured bound, or the default when none is set.

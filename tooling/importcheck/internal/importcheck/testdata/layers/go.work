@@ -3,6 +3,7 @@ go 1.26.0
 use (
 	./daemon
 	./host
+	./lib/computerapi
 	./lib/nodeapi
 	./lib/runtimeapi
 	./lib/shimapi

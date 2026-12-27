@@ -45,7 +45,10 @@ type BlockDevice struct {
 	// The file's SHA-256, in hex, or empty when the file is not pinned. The
 	// supervisor hashes the file it opens and mounts the file it hashed, and
 	// refuses the start when the digest differs.
-	Sha256        string `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	Sha256 string `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// Whether the process, which may write the file, is kept from truncating it,
+	// or any file in it when it is a directory.
+	FixedSize     bool `protobuf:"varint,6,opt,name=fixed_size,json=fixedSize,proto3" json:"fixed_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -113,6 +116,13 @@ func (x *BlockDevice) GetSha256() string {
 		return x.Sha256
 	}
 	return ""
+}
+
+func (x *BlockDevice) GetFixedSize() bool {
+	if x != nil {
+		return x.FixedSize
+	}
+	return false
 }
 
 // Process is the Driver's description of the VMM process, in full.
@@ -896,13 +906,15 @@ var File_mica_supervisor_v1alpha1_supervisor_proto protoreflect.FileDescriptor
 
 const file_mica_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"\n" +
-	")mica/supervisor/v1alpha1/supervisor.proto\x12\x18mica.supervisor.v1alpha1\"\x88\x01\n" +
+	")mica/supervisor/v1alpha1/supervisor.proto\x12\x18mica.supervisor.v1alpha1\"\xa7\x01\n" +
 	"\vBlockDevice\x12\x17\n" +
 	"\adisk_id\x18\x01 \x01(\tR\x06diskId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1b\n" +
 	"\tread_only\x18\x03 \x01(\bR\breadOnly\x12\x17\n" +
 	"\ain_path\x18\x04 \x01(\tR\x06inPath\x12\x16\n" +
-	"\x06sha256\x18\x05 \x01(\tR\x06sha256\"\xd6\x03\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1d\n" +
+	"\n" +
+	"fixed_size\x18\x06 \x01(\bR\tfixedSize\"\xd6\x03\n" +
 	"\aProcess\x12\x1e\n" +
 	"\n" +
 	"executable\x18\x01 \x01(\tR\n" +

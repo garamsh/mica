@@ -1,4 +1,4 @@
-.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking ci release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work. nfpm alone, a tool that
 # ships in nothing, builds with the go line of tooling/nfpm/go.mod (packaging/build.sh).
@@ -133,7 +133,7 @@ lint-imports:
 # go.mod's go directive is not go.work's, or a module of PUBLISHED_MODULES, which other repositories
 # require, requires a module of go.work at the placeholder version, which they cannot resolve. It
 # prints how many dependencies it compared.
-PUBLISHED_MODULES := lib/runtimeapi
+PUBLISHED_MODULES := lib/computerapi lib/runtimeapi
 lint-modules:
 	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 
@@ -213,6 +213,8 @@ test-scripts:
 	packaging/release-index-test.sh
 	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
+	packaging/repository-kept-test.sh
+	packaging/repository-upload-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
 	packaging/bundle/talos-image-test.sh
@@ -476,6 +478,43 @@ generate-check:
 	  echo "$@: $$dir: regenerating changed nothing ($$(printf '%s\n' "$$before" | wc -l) files compared)"; \
 	fi)
 
+# breaking compares the .proto files with those of the commit where this branch left BREAKING_BASE. A
+# change that breaks a caller fails, except in an alpha package, one whose version directory says
+# alpha: there it is printed and passes (docs/architecture/target.md, Compatibility). buf's own
+# ignore_unstable_packages lets a beta pass too, so the alpha directories are named to buf here, those
+# of both sides, as an alpha may go. It prints how many directories with a buf.yaml it compared.
+BREAKING_BASE ?= origin/dev
+breaking:
+	@set -e; \
+	base=$$(git merge-base HEAD "$(BREAKING_BASE)"); \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	mkdir "$$tmp/base"; \
+	git archive "$$base" | tar -x -C "$$tmp/base"; \
+	n=0; alphas=0; failed=0; \
+	cd $(CURDIR)/tooling/protogen; \
+	for file in $$(cd "$$tmp/base" && find . -name buf.yaml | sort); do \
+	  n=$$((n+1)); dir=$$(dirname "$${file#./}"); old="$$tmp/base/$$dir"; new="$(CURDIR)/$$dir"; \
+	  if [ ! -f "$$new/buf.yaml" ]; then \
+	    kept=$$(find "$$old" -name '*.proto' | grep -Ev '/v[0-9]+alpha[0-9]+/' || true); \
+	    if [ -n "$$kept" ]; then echo "$@: $$dir: removed with packages that are not alpha" >&2; failed=1; \
+	    else echo "$@: $$dir: removed, alpha packages only"; fi; \
+	    continue; \
+	  fi; \
+	  alpha=$$(for side in "$$old" "$$new"; do (cd "$$side" && find . -name '*.proto' -exec dirname {} +); done | sed 's|^\./||' | grep -E '/v[0-9]+alpha[0-9]+$$' | sort -u || true); \
+	  cp "$$new/buf.yaml" "$$tmp/buf.yaml"; \
+	  if [ -n "$$alpha" ]; then { echo 'breaking:'; echo '  ignore:'; echo "$$alpha" | sed 's/^/    - /'; } >> "$$tmp/buf.yaml"; fi; \
+	  echo "$@: $$dir: $$(find "$$new" -name '*.proto' | wc -l) .proto file(s), $$(echo "$$alpha" | grep -c . || true) alpha package(s)"; \
+	  if [ -n "$$alpha" ]; then \
+	    alphas=$$((alphas+1)); rc=0; $(BUF) breaking "$$new" --against "$$old" || rc=$$?; \
+	    case $$rc in 0) ;; 100) echo "$@: $$dir: the breaks above that are in an alpha package are allowed" ;; *) exit $$rc ;; esac; \
+	  fi; \
+	  $(BUF) breaking "$$new" --config "$$tmp/buf.yaml" --against "$$old" --against-config "$$tmp/buf.yaml" || \
+	    { echo "$@: $$dir: a package that is not alpha breaks its callers, or buf failed" >&2; failed=1; }; \
+	done; \
+	if [ "$$n" -eq 0 ]; then echo "$@: no buf.yaml at $$base" >&2; exit 1; fi; \
+	echo "$@: compared $$n directories with a buf.yaml at $$base; $$alphas hold alpha packages"; \
+	exit "$$failed"
+
 # builder-check builds the builder image from image/builder/Dockerfile and fails unless its config
 # digest is the one of image/builder/builder.env, which image/pkgs/build.sh checks again for the
 # stage 0 of the kernel. The pull request that changes the Dockerfile carries the new digest, so
@@ -684,4 +723,4 @@ sign-release:
 	@test -n "$(VERSION)" || { echo "$@: VERSION is not set; it is the tag of the release in $(RELEASE_DIR)" >&2; exit 2; }
 	cd tooling/packages && go run ./cmd/mica-pkgsign -time "$(SIGN_TIME)" $(CURDIR)/$(RELEASE_DIR) "$(VERSION)"
 
-ci: lint lint-imports lint-modules format generate-check test build
+ci: lint lint-imports lint-modules format generate-check breaking test build
