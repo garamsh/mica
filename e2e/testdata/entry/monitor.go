@@ -27,6 +27,7 @@ func monitor(port string) {
 	exitOn(unix.Bind(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_ANY, Port: uint32(number)}))
 	exitOn(unix.Listen(fd, 8))
 	d := driverfake.New(driverfake.Options{Kind: computerapi.CapabilityMonitor})
+	d.Change() // The first picture has something painted too.
 	go func() {
 		for range time.Tick(200 * time.Millisecond) {
 			d.Change()
