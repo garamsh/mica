@@ -386,11 +386,16 @@ print(width, height)
 END
 `
 
-// killed ends every process of a program by SIGKILL.
+// killed ends every process of a program by SIGKILL, and fails when it ended none. A process that
+// is gone by the time of its kill, as one that ends with another of the program may be, is passed over.
 func killed(program string) string {
-	return fmt.Sprintf(`for p in /proc/[0-9]*; do
-  if [ "$(cat $p/comm 2>/dev/null)" = %s ]; then kill -9 ${p#/proc/} || true; fi
-done`, program)
+	return fmt.Sprintf(`ended=0
+for p in /proc/[0-9]*; do
+  if [ "$(cat $p/comm 2>/dev/null)" = %[1]s ]; then
+    if error=$(kill -9 ${p#/proc/} 2>&1); then ended=$((ended + 1)); elif [ -e $p ]; then echo "$error"; fi
+  fi
+done
+[ $ended -gt 0 ] || { echo "no %[1]s was killed" >&2; exit 1; }`, program)
 }
 
 // comesBack kills a program while a key and a button are held, waits until each of its services was
