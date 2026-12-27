@@ -73,6 +73,8 @@ service RuntimeService {
 
   // Images.
   rpc PullImage(PullImageRequest) returns (PullImageResponse);
+  // Release 19 (runtime-api.md, RA-203).
+  rpc GetImagePull(GetImagePullRequest) returns (GetImagePullResponse);
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
   rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse);
 
@@ -1947,6 +1949,26 @@ message RegistryCredential {
 }
 
 message PullImageResponse {}
+
+message GetImagePullRequest {
+  // The digest of the image, as ImageRef.digest has it.
+  string digest = 1;
+}
+
+message GetImagePullResponse {
+  // The pull of the digest the node is running; unset when it runs none.
+  ImagePull pull = 1;
+}
+
+// ImagePull is how far a running pull is.
+message ImagePull {
+  // The bytes of the image's layers, as the registry holds them, that the pull
+  // has read.
+  uint64 layer_bytes_read = 1;
+  // The bytes of the image's layers, by its manifest; zero until the node has
+  // read the manifest. With every byte read the pull is converting the image.
+  uint64 layer_bytes_total = 2;
+}
 
 // Image is what the node holds of one image, for a client to decide whether to
 // keep it.

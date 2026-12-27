@@ -93,6 +93,10 @@ type Shim struct {
 	kubeletRoot, hostRoot string
 	// pullSecrets give a Pod's image pulls their credentials (SetPullSecrets).
 	pullSecrets PullSecretReader
+	// pullEvents hears of a running pull (SetPullEvents), after
+	// pullReportAfter and every pullReportEvery.
+	pullEvents                       PullEvents
+	pullReportAfter, pullReportEvery time.Duration
 
 	path          string
 	runtimes      Runtimes
@@ -160,7 +164,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{window: NewWindow(release.Version()), defaults: DefaultMachineDefaults, path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, relayed: map[string]chan struct{}{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
+	s := &Shim{window: NewWindow(release.Version()), defaults: DefaultMachineDefaults, path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, relayed: map[string]chan struct{}{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1), pullReportAfter: defaultPullReportAfter, pullReportEvery: defaultPullReportEvery}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.takeUp()

@@ -190,6 +190,7 @@ func run() error {
 	var claims node.ClaimReader
 	if api != nil {
 		claims = api
+		shim.SetPullEvents(api)
 	}
 	if err := shim.SetClaims(claims, *kubeletDir, *hostRoot); err != nil {
 		return err

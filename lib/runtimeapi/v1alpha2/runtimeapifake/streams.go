@@ -238,6 +238,15 @@ func (s *Server) Console(stream grpc.BidiStreamingServer[v1alpha2.ConsoleRequest
 	}
 }
 
+// GetImagePull implements v1alpha2.RuntimeServiceServer. The fake's pulls end
+// within the call, so none is ever running.
+func (s *Server) GetImagePull(_ context.Context, req *v1alpha2.GetImagePullRequest) (*v1alpha2.GetImagePullResponse, error) {
+	if req.GetDigest() == "" {
+		return nil, invalid("digest is empty")
+	}
+	return &v1alpha2.GetImagePullResponse{}, nil
+}
+
 // PullImage implements v1alpha2.RuntimeServiceServer. An image WithPullable offers is stored at
 // once with its size; any other digest fails as a registry that does not hold it does.
 func (s *Server) PullImage(_ context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {

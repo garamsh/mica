@@ -243,6 +243,7 @@ Create Machine and Restore each carry a `NetworkPolicy`, the Machine's until Set
 | Operation | Needs | On success | Repeat | After failure |
 |---|---|---|---|---|
 | Pull image | A reference that names a digest, and optionally credentials for registries (release 13, below) | Image converted and in the node cache | Already present: success | Nothing visible in the cache [RA-126] |
+| Get image pull | A digest (release 19) | How far the running pull of the digest is: the bytes of the image's layers it has read, and the bytes its manifest names, zero until the manifest is read; nothing when no pull of the digest runs | How far it is at that time | Nothing changed. An empty digest is rejected as invalid ([ADR 0236](./adr/0236-the-node-agent-reports-a-running-image-pull-as-pod-events-from-a-get-image-pull-call-of-the-runtime-api.md)) [RA-203] |
 | List images | Nothing | Every image the node holds, ordered by digest, each with the digest it was pulled by, its size in bytes and the time the node stored it | The node's images at that time | Failed with no partial list; nothing changed [RA-127] |
 | Remove image | An image digest; no Machine references the image, in any state; no snapshot references it; no Create or Restore call is locating it | The image is unlisted and the files only it reached are deleted | Already absent: success | The image is still listed, or is unlisted with some files left for the next start's sweep, never half-listed; a repeat succeeds [RA-128] |
 

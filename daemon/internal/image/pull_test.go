@@ -316,3 +316,38 @@ func TestPull_ALayerAMirrorSpoiledIsFetchedAgainWithoutMirrors(t *testing.T) {
 
 	r.requireListed(t, ref)
 }
+
+// heldLayer holds the read of the layer named until release is closed.
+type heldLayer struct {
+	*memory.Registry
+	media   string
+	held    chan struct{}
+	release chan struct{}
+}
+
+func (h heldLayer) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
+	if layer.MediaType == h.media {
+		close(h.held)
+		<-h.release
+	}
+	return h.Registry.Layer(ctx, ref, layer)
+}
+
+func TestProgress_SaysHowManyLayerBytesARunningPullHasRead(t *testing.T) {
+	r := newRig(t)
+	ref := r.add("a")
+	registry := heldLayer{r.registry, layerGzip, make(chan struct{}), make(chan struct{})}
+	r.svc = image.NewService(registry, r.conv, r.store, r.uids, r.driver, r.sup, r.settings)
+	done := make(chan error, 1)
+	go func() { done <- r.pull(ref) }()
+	<-registry.held
+
+	got, running := r.svc.Progress(ref.Digest)
+	close(registry.release)
+
+	require.NoError(t, <-done)
+	assert.True(t, running)
+	assert.Equal(t, image.Progress{LayerBytesRead: uint64(len("base layer of a")), LayerBytesTotal: uint64(len("base layer of a") + len("top layer of a"))}, got)
+	_, running = r.svc.Progress(ref.Digest)
+	assert.False(t, running, "the pull has ended")
+}
