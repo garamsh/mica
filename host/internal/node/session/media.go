@@ -273,6 +273,8 @@ func (m *Media) input(r *computerv1alpha1.ProcessInput) *computerv1alpha1.Refusa
 	switch {
 	case !p.takesInput:
 		return refusal(invalid, "the process takes no input")
+	case p.inputUnknown:
+		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the input taken is not known yet")
 	case r.GetOffset() > p.sent:
 		return refusal(invalid, "the piece leaves a gap")
 	case p.inputEnded() && end > p.sent:

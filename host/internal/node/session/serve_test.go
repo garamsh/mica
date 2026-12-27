@@ -219,6 +219,16 @@ func (h *hostCommands) Output(ctx context.Context, ref session.ProcessRef, from 
 	}
 }
 
+func (h *hostCommands) Adopt(session.ProcessRef) {}
+
+func (h *hostCommands) InputTaken(_ context.Context, ref session.ProcessRef) (uint64, error) {
+	c := h.command(ref)
+	if c == nil {
+		return 0, session.ErrNoProcess
+	}
+	return c.takenNow(), nil
+}
+
 func (h *hostCommands) KeptBytes() uint64 { return keptBytes }
 
 func (h *hostCommands) killAll() {
@@ -398,7 +408,8 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 	t.Helper()
 	commands := &hostCommands{run: map[string]*hostCommand{}}
 	p := &policy{}
-	c := session.NewComputer(p, commands)
+	c, err := session.NewComputer(p, commands, session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")))
+	require.NoError(t, err)
 	for _, s := range set {
 		s(c)
 	}

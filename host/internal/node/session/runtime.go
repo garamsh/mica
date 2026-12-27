@@ -41,6 +41,22 @@ func NewRuntimeProcesses(runtime v1alpha2.RuntimeServiceClient, machine string) 
 	return &runtimeProcesses{runtime: runtime, machine: machine, unsettled: map[ProcessRef]bool{}}
 }
 
+// Adopt implements Processes.
+func (r *runtimeProcesses) Adopt(ref ProcessRef) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unsettled[ref] = true
+}
+
+// InputTaken implements Processes: a write of nothing answers it.
+func (r *runtimeProcesses) InputTaken(ctx context.Context, ref ProcessRef) (uint64, error) {
+	response, err := r.runtime.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: r.machine, Container: ref.Container, ExecId: ref.ID})
+	if err != nil {
+		return 0, fmt.Errorf("ask for the input taken: %w", err)
+	}
+	return response.GetAcceptedOffset(), nil
+}
+
 func (r *runtimeProcesses) KeptBytes() uint64 { return guestKeptBytes }
 
 // Start implements Processes. A start whose answer is lost is repeated until ctx ends, which runs
