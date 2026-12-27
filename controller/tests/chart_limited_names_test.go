@@ -62,6 +62,7 @@ func TestChart_LimitedNamesNeedAGatewayReleaseThatKnowsTheFlag(t *testing.T) {
 		"gateway.image.tag=v0.1.0-dev.9",
 		"gateway.image.tag=v0.1.0-dev.9" + digest,
 		"gateway.image.tag=latest",
+		"gateway.image.tag=v0.1.0-dev.9-amd64",
 		"gateway.image.repository=registry.example.test/sluice@sha256,gateway.image.tag=" + strings.Repeat("0123456789abcdef", 4),
 	} {
 		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", names+","+set)

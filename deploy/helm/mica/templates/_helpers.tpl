@@ -68,11 +68,13 @@ include it, since Helm renders gateway.yaml first.
 
 {{/*
 mica.gatewayVersion is the version gateway.image.tag names, a digest after it read past, and empty
-for a tag that is no version, such as a digest alone.
+for a tag that is no version, such as a digest alone. A tag whose dev number is followed by a
+letter or a hyphen, such as v0.1.0-dev.9-amd64, is read as none: semver orders that identifier as
+text, after every number.
 */}}
 {{- define "mica.gatewayVersion" -}}
 {{- $tag := regexReplaceAll "@sha256:[0-9a-f]{64}$" (toString .Values.gateway.image.tag) "" -}}
-{{- if regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" $tag -}}{{- $tag -}}{{- end -}}
+{{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" $tag) (not (regexMatch "-dev\\.[0-9]+[A-Za-z-]" $tag)) -}}{{- $tag -}}{{- end -}}
 {{- end -}}
 
 {{/*
