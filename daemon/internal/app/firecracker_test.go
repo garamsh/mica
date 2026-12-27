@@ -213,6 +213,8 @@ func TestFirecracker_ConfigRefuses(t *testing.T) {
 		{"the image_store section with the memory driver", imageStoreRaw("memory", "", `{"integrity":"digest-at-pull"}`), "image_store section is for"},
 		{"a relative credentials file", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"credentials_file":"c"}`), "registry.credentials_file"},
 		{"a registry section with no key", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{}`), "sets none of"},
+		{"a mirror with no scheme", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"mirrors":{"r.example":["mirror.example"]}}`), "a mirror is http://"},
+		{"a mirrored registry with no mirror", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"mirrors":{"r.example":[]}}`), "needs a registry host and at least one mirror"},
 		{"a relative CA file", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"ca_file":"ca.pem"}`), "registry.ca_file"},
 		{"a helper name with a slash", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"credential_helpers":{"r.example":"../x"}}`), "registry.credential_helpers"},
 		{"a pull timeout that is not a duration", pullTimeoutRaw("soon"), "pull_timeout"},
