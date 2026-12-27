@@ -656,7 +656,7 @@ test-kubernetes:
 	(cd e2e && go test -c -tags kubernetes_real -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	node="sudo MICA_DISPOSABLE_MACHINE=1 e2e/kubernetes/node.sh"; \
-	$$node $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz $(KUBERNETES_OUT)/images tooling/k3s/target || { $$node logs; exit 1; }; \
+	$$node $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz $(KUBERNETES_OUT)/images tooling/k3s/target $(CURDIR)/build/test-images || { $$node logs; exit 1; }; \
 	sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout 20m 2>&1 | tee "$$log"; \
 	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by the kubernetes_real tag in e2e/kubernetes"; \

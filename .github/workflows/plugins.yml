@@ -28,6 +28,7 @@ jobs:
       # make packages signs nothing but builds the .rpm files with rpm, which check-host installs.
       - uses: ./.github/actions/check-host
       - uses: ./.github/actions/kvm
+      - uses: ./.github/actions/package-downloads
       - name: Build the packages
         run: make packages VERSION=v0.0.0
       - uses: ./.github/actions/build-plugins

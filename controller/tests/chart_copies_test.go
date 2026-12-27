@@ -76,15 +76,18 @@ func TestChart_AgentSandboxIsTheModulesChartUnchanged(t *testing.T) {
 }
 
 // TestChart_GatewayIsThePinnedSluiceRelease holds the gateway image's default tag to the sluice
-// release MICA pins (ADR 0151), which host/go.mod names.
+// release MICA pins (ADR 0151), which host/go.mod names, with the image's digest after it.
 func TestChart_GatewayIsThePinnedSluiceRelease(t *testing.T) {
 	gomod, err := os.ReadFile(filepath.Join("..", "..", "host", "go.mod"))
 	require.NoError(t, err)
 	m := regexp.MustCompile(`(?m)^\s*github\.com/garamsh/sluice/egressapi (\S+)`).FindSubmatch(gomod)
 	require.NotNil(t, m, "host/go.mod requires sluice's egressapi")
 	values := readYAML(t, filepath.Join(chartDir, "values.yaml"))
-	tag := values["gateway"].(map[string]any)["image"].(map[string]any)["tag"]
-	assert.Equal(t, string(m[1]), tag)
+	tag, ok := values["gateway"].(map[string]any)["image"].(map[string]any)["tag"].(string)
+	require.True(t, ok, "gateway.image.tag is a string")
+	version, digest, _ := strings.Cut(tag, "@")
+	assert.Equal(t, string(m[1]), version)
+	assert.Regexp(t, `^sha256:[0-9a-f]{64}$`, digest)
 }
 
 // agentSandboxModule is the directory of the agent-sandbox module this module requires.

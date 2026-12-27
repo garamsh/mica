@@ -102,16 +102,17 @@ trap 'rm -rf "$work"' EXIT
 # download <url> <sha256> puts the file the digest names at $downloaded: the copy kept in
 # <output-dir>/dl when its digest matches, else a fresh download kept there once its digest
 # matches. The digest is checked on every use, cache hits included. A download that fails is retried
-# by curl, which waits 1, 2, 4 and 8 seconds between at most 5 attempts (15 seconds of waiting),
-# --retry-all-errors including an HTTP 5xx, which GitHub's release host returns now and then; each
-# attempt gives up connecting after 30 seconds. The project publishes no second official URL for
-# this file, so there is none to fall back to; the pipeline keeps <output-dir>/dl between runs.
+# by curl, at most 8 attempts, waiting 1 second and then twice as long each time (127 seconds of
+# waiting in all), --retry-all-errors including an HTTP 5xx, which a release host answers now and
+# then; each attempt gives up connecting after 30 seconds. The project publishes no second official
+# URL for this file, so there is none to fall back to; the pipeline keeps <output-dir>/dl between
+# runs.
 download() {
   local file="$dl/${1##*/}"
   mkdir -p "$dl"
   if ! digest_is "$file" "$2"; then
     rm -f "$file" "$file.part"
-    curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+    curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
       --output "$file.part" "$1" || { echo "fetch.sh: downloading $1 failed" >&2; exit 1; }
     verified "$file.part" "$2"
     mv "$file.part" "$file"

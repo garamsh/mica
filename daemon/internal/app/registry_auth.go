@@ -11,8 +11,8 @@ import (
 
 // validate checks the keys of the section that need no file.
 func (r RegistryConfig) validate() error {
-	if r.CredentialsFile == "" && len(r.CredentialHelpers) == 0 && r.CAFile == "" && len(r.Mirrors) == 0 {
-		return errors.New("the registry section sets none of registry.credentials_file, registry.credential_helpers, registry.ca_file and registry.mirrors")
+	if r.CredentialsFile == "" && len(r.CredentialHelpers) == 0 && r.CAFile == "" && len(r.Mirrors) == 0 && r.LayerDirectory == "" {
+		return errors.New("the registry section sets none of registry.credentials_file, registry.credential_helpers, registry.ca_file, registry.mirrors and registry.layer_directory")
 	}
 	for registry, mirrors := range r.Mirrors {
 		if registry == "" || strings.Contains(registry, "/") || len(mirrors) == 0 {
@@ -22,6 +22,17 @@ func (r RegistryConfig) validate() error {
 			if _, err := ociregistry.ParseMirror(raw); err != nil {
 				return fmt.Errorf("registry.mirrors: %q: %w", registry, err)
 			}
+		}
+	}
+	if r.LayerDirectory != "" && !filepath.IsAbs(r.LayerDirectory) {
+		return fmt.Errorf("registry.layer_directory %q is not an absolute path", r.LayerDirectory)
+	}
+	if len(r.LayerDirectoryRegistries) > 0 && r.LayerDirectory == "" {
+		return errors.New("registry.layer_directory_registries is set without registry.layer_directory")
+	}
+	for _, registry := range r.LayerDirectoryRegistries {
+		if registry == "" || strings.Contains(registry, "/") {
+			return fmt.Errorf("registry.layer_directory_registries: %q is not a registry host", registry)
 		}
 	}
 	if r.CredentialsFile != "" && !filepath.IsAbs(r.CredentialsFile) {
@@ -41,5 +52,5 @@ func (r RegistryConfig) validate() error {
 // sources is what the Registry adapter resolves the credentials and the CA
 // from.
 func (r RegistryConfig) sources() ociregistry.Sources {
-	return ociregistry.Sources{CredentialsFile: r.CredentialsFile, CredentialHelpers: r.CredentialHelpers, CAFile: r.CAFile, Mirrors: r.Mirrors}
+	return ociregistry.Sources{CredentialsFile: r.CredentialsFile, CredentialHelpers: r.CredentialHelpers, CAFile: r.CAFile, Mirrors: r.Mirrors, LayerDirectory: r.LayerDirectory, LayerDirectoryRegistries: r.LayerDirectoryRegistries}
 }
