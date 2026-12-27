@@ -87,7 +87,7 @@ fn a_failed_download_stops_the_build_there_and_names_it_and_a_mismatch_is_report
     let asked = calls(&log)?;
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert!(
-        asked[0].contains("--retry 4 --retry-all-errors"),
+        asked[0].contains("--retry 7 --retry-all-errors"),
         "{asked:?}"
     );
 

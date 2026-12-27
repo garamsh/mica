@@ -29,7 +29,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-curl -fsSL "$url" -o "$work/codex.tar.gz"
+curl -fsSL --retry 7 "$url" -o "$work/codex.tar.gz"
 tar -xzf "$work/codex.tar.gz" -C "$work" "$asset"
 release=$(HOME=$work CODEX_HOME=$work/.codex "$work/$asset" --version | awk '{print $NF}')
 case $release in

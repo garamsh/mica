@@ -1,7 +1,6 @@
 package hostcapacity_test
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,27 +109,22 @@ func TestRead_ReportsTheSpaceOfTheStateDirectorysFilesystem(t *testing.T) {
 	assert.Less(t, got.StateAvailableBytes, got.StateTotalBytes, "control: some of the filesystem is in use")
 }
 
+// The state directory is a link moved between the two calls to /proc, a
+// filesystem of no blocks. What other writers free or use on a disk between
+// them cannot change what the second call has to answer.
 func TestRead_ReadsTheAvailableBytesAtEachCall(t *testing.T) {
-	dir := t.TempDir()
-	reader := hostcapacity.New(dir)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	require.NoError(t, os.Symlink(t.TempDir(), stateDir))
+	reader := hostcapacity.New(stateDir)
 	before, err := reader.Read()
 	require.NoError(t, err)
+	require.Positive(t, before.StateAvailableBytes, "control: the first filesystem has space available")
 
-	// Data that is not zero, so a filesystem that does not store zeroes
-	// still uses the space.
-	const written = 32 << 20
-	f, err := os.Create(filepath.Join(dir, "used"))
-	require.NoError(t, err)
-	_, err = f.Write(bytes.Repeat([]byte{0xa5}, written))
-	require.NoError(t, err)
-	require.NoError(t, f.Sync())
-	require.NoError(t, f.Close())
-	_, usedAvail := dfBytes(t, dir)
-	require.Less(t, usedAvail, before.StateAvailableBytes-written/2, "the setup used space on the filesystem")
-
+	require.NoError(t, os.Remove(stateDir))
+	require.NoError(t, os.Symlink("/proc", stateDir))
 	after, err := reader.Read()
 	require.NoError(t, err)
-	assert.Less(t, after.StateAvailableBytes, before.StateAvailableBytes-written/2)
+	assert.Zero(t, after.StateAvailableBytes)
 }
 
 func TestRead_FailsForAStateDirectoryThatDoesNotExist(t *testing.T) {

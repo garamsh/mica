@@ -78,7 +78,7 @@ func (Format) EnumDescriptor() ([]byte, []int) {
 	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{0}
 }
 
-// Size is a picture's size in pixels.
+// Size is a picture's size in pixels, at most 16384 in each direction.
 type Size struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Width         uint32                 `protobuf:"varint,1,opt,name=width,proto3" json:"width,omitempty"`

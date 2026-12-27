@@ -3,11 +3,15 @@ package driver
 import (
 	"encoding/binary"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
+	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 )
 
@@ -47,12 +51,16 @@ func FuzzChecker(f *testing.F) {
 	end := &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_ActionEnd{ActionEnd: &driverv1alpha1.ActionEnd{Id: 2, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}}}
 	add(0, frame(1, 0), frame(2, 1), end)
 	add(1, end)
+	add(1, &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Ready{Ready: &driverv1alpha1.Ready{
+		Description: &driverv1alpha1.Ready_Keyboard{Keyboard: &keyboardv1alpha1.Description{}}, MaxSilence: durationpb.New(1),
+	}}})
+	add(5, &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: &driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1}}}}}}})
 	kinds := []string{computerapi.CapabilityMonitor, computerapi.CapabilityKeyboard, computerapi.CapabilityPointer, computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone, computerapi.CapabilityElements}
 	f.Fuzz(func(t *testing.T, kind uint8, data []byte) {
 		const slotBytes = 4096
 		memory := &Memory{Pool: 9, Slots: 2, SlotBytes: slotBytes, At: slots{t, 2 * slotBytes}}
 		c := newChecker(kinds[int(kind)%len(kinds)], memory)
-		c.watching, c.asked, c.last, c.largest = true, 1, 3, &monitorv1alpha1.Size{Width: 64, Height: 16}
+		c.watching, c.asked, c.last, c.nodes, c.largest = true, 1, 3, 2, &monitorv1alpha1.Size{Width: 64, Height: 16}
 		for id := range uint64(3) {
 			c.running[id+1] = struct{}{}
 			c.done = append(c.done, id+1)
@@ -67,7 +75,13 @@ func FuzzChecker(f *testing.F) {
 				return
 			}
 			if r := m.GetReady(); r != nil {
-				_, _ = c.ready(r)
+				// As a Link does, which panics for an interval that is not above 0.
+				if silence, err := c.ready(r); err == nil && silence > 0 {
+					time.NewTicker(aliveEvery(silence)).Stop()
+					if aliveEvery(silence) < 100*time.Millisecond {
+						t.Fatalf("a KeepAlive every %v", aliveEvery(silence))
+					}
+				}
 			}
 			tell, err := c.message(m)
 			if err != nil {
@@ -82,6 +96,9 @@ func FuzzChecker(f *testing.F) {
 				}
 				ends[e.GetId()] = true
 				delete(c.running, e.GetId()) // As a Link does once the Listener was told.
+			}
+			if n := len(m.GetEvent().GetTree().GetNodes()); uint64(n) > uint64(c.nodes) {
+				t.Fatalf("a tree of %d nodes", n)
 			}
 			if fr := m.GetEvent().GetFrame(); fr != nil {
 				if PictureBytes(fr.GetSize()) > slotBytes {

@@ -17,7 +17,7 @@ command -v curl >/dev/null || fail "the base needs curl, which the official inst
 
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
-curl -fsSL https://claude.ai/install.sh -o "$home/install.sh"
+curl -fsSL --retry 7 https://claude.ai/install.sh -o "$home/install.sh"
 HOME=$home bash "$home/install.sh" "$version"
 
 installed=$(readlink -f "$home/.local/bin/claude") || fail "the installer left no $home/.local/bin/claude"

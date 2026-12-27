@@ -67,7 +67,7 @@ apt_install ca-certificates curl gpg
 # gpg keeps its state in a home of its own, since a build refuses a write into root's.
 export GNUPGHOME=$work/gnupg
 mkdir -m 0700 "$GNUPGHOME"
-curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o "$work/docker.asc"
+curl -fsSL --retry 7 "https://download.docker.com/linux/$ID/gpg" -o "$work/docker.asc"
 got=$(gpg --show-keys --with-colons "$work/docker.asc" | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; exit }')
 [ "$got" = "$fingerprint" ] || fail "the key at download.docker.com is $got, not Docker's $fingerprint"
 gpg --dearmor <"$work/docker.asc" >"$work/docker.gpg"

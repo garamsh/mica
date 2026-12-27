@@ -31,4 +31,8 @@ const (
 	faultOutlivesItsStop
 	faultTakesAnyLength
 	faultStartsWithoutMemory
+	faultNamesNoEpoch
+	faultDeclaresAShortSilence
+	faultDeclaresALongSide
+	faultNamesTooMany
 )
