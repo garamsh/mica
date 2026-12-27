@@ -65,6 +65,20 @@ func signalling(lease, process string, signal int32) *computerv1alpha1.ControlRe
 	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_SignalProcess{SignalProcess: &computerv1alpha1.SignalProcess{Lease: lease, Process: process, Signal: signal}}}
 }
 
+// processes are what ListProcesses answers, by their id.
+func (c *session) processes(lease string) map[string]*computerv1alpha1.ProcessStatus {
+	c.Helper()
+	got := map[string]*computerv1alpha1.ProcessStatus{}
+	for _, p := range c.must(listing(lease)).GetProcesses().GetProcesses() {
+		got[p.GetProcess()] = p
+	}
+	return got
+}
+
+func listing(lease string) *computerv1alpha1.ControlRequest {
+	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ListProcesses{ListProcesses: &computerv1alpha1.ListProcesses{Lease: lease}}}
+}
+
 // read asks for a process's output from offset on.
 func (c *session) read(id uint64, lease, process string, offset uint64) {
 	c.Helper()
@@ -165,6 +179,7 @@ func checkOthersProcess(s *suite) {
 		other.refused(reasonGone, attaching(mine, id, ""))
 		other.refused(reasonGone, attaching(mine, "", r.GetStartProcess().GetKey()))
 		other.refused(reasonGone, signalling(mine, id, 15))
+		assert.Empty(s, other.processes(mine))
 	}
 }
 
@@ -186,6 +201,10 @@ func checkEndOfLife(s *suite) {
 	assert.Nil(s, found.GetEnd())
 	assert.Equal(s, uint64(5), found.GetInputOffset())
 	assert.Equal(s, uint64(5), found.GetNextOffset())
+	listed := later.processes(lease2)
+	assert.Equal(s, goes.GetStartProcess().GetKey(), listed[second].GetKey(), "a client that lost its keys finds them")
+	assert.Nil(s, listed[second].GetEnd())
+	assert.NotNil(s, listed[first].GetEnd())
 	later.printed(lease2, second, 0, "kept\n")
 	later.input(31, lease2, second, found.GetInputOffset(), []byte("on\n"), true)
 	assert.Zero(s, later.exit(second).GetCode())

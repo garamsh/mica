@@ -22,7 +22,7 @@ message Watch {}
 message Tree {
   // Parents come before their children, and siblings in their order.
   repeated Node nodes = 1;
-  // True when the tree had more nodes than Description.max_nodes.
+  // True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes.
   bool cut = 2;
 }
 

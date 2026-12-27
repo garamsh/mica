@@ -12,10 +12,11 @@ name: release
 # The boot tests are `make test-firecracker`, `make test-cloud-hypervisor` and `make test-e2e`,
 # which ci.yml runs on a pull request; this workflow runs `make ci` on the tag, as naru's does.
 #
-# The release carries the runtime API library's tag too: lib/runtimeapi is a Go module in a
-# subdirectory, and Go resolves its version from the tag lib/runtimeapi/<tag>. The build fails
-# unless that tag exists and names the same commit as <tag>, so a release never goes out beside a
-# library version a client cannot fetch. The two tags are pushed together.
+# The release carries the tags of the libraries other repositories require too: lib/runtimeapi and
+# lib/computerapi are Go modules in subdirectories, and Go resolves their versions from the tags
+# lib/runtimeapi/<tag> and lib/computerapi/<tag>. The build fails unless both exist and name the same
+# commit as <tag>, so a release never goes out beside a library version a client cannot fetch. The
+# three tags are pushed together.
 #
 # A tag with "-" in its name (v0.1.0-dev.1 or v0.1.0-rc.1) is a pre-release, which the index says.
 #
@@ -155,26 +156,27 @@ jobs:
           echo "release: $TAG is commit $commit"
           echo "commit=$commit" >>"$GITHUB_OUTPUT"
 
-      # The library's tag is read from the repository and not from the checkout, which holds one
+      # The libraries' tags are read from the repository and not from the checkout, which holds one
       # tag. An annotated tag is followed to the commit it names.
-      - name: Check the library's tag names the same commit
+      - name: Check the libraries' tags name the same commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ steps.commit.outputs.commit }}
         run: |
-          lib="lib/runtimeapi/$TAG"
-          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$lib" --jq '.object.type + " " + .object.sha') \
-            || { echo "release: the tag $lib does not exist; push it with $TAG" >&2; exit 1; }
-          set -- $ref
-          if [ "$1" = tag ]; then
-            set -- commit "$(gh api "repos/$GH_REPO/git/tags/$2" --jq .object.sha)"
-          fi
-          if [ "$2" != "$COMMIT" ]; then
-            echo "release: $lib is $2 and $TAG is $COMMIT; they name one commit" >&2
-            exit 1
-          fi
-          echo "release: $lib and $TAG both name $COMMIT"
+          for lib in "lib/runtimeapi/$TAG" "lib/computerapi/$TAG"; do
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$lib" --jq '.object.type + " " + .object.sha') \
+              || { echo "release: the tag $lib does not exist; push it with $TAG" >&2; exit 1; }
+            set -- $ref
+            if [ "$1" = tag ]; then
+              set -- commit "$(gh api "repos/$GH_REPO/git/tags/$2" --jq .object.sha)"
+            fi
+            if [ "$2" != "$COMMIT" ]; then
+              echo "release: $lib is $2 and $TAG is $COMMIT; they name one commit" >&2
+              exit 1
+            fi
+            echo "release: $lib and $TAG both name $COMMIT"
+          done
 
       # The Go and Rust toolchains, set up as .github/actions/setup describes.
       - uses: ./.github/actions/setup

@@ -1,6 +1,8 @@
 package drivertest
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"io"
 	"sync"
 	"time"
@@ -25,6 +27,7 @@ type host struct {
 	*suite
 	actions, stop *wire.Conn
 	ready         *driverv1alpha1.Ready
+	pair          uint64
 	epoch, id     uint64
 	pool          uint64
 	memory        io.ReaderAt
@@ -38,21 +41,34 @@ type host struct {
 	holds bool
 }
 
-func (s *suite) connect(channel driverv1alpha1.Channel) *wire.Conn {
+const (
+	forActions = driverv1alpha1.Channel_CHANNEL_ACTIONS
+	forStop    = driverv1alpha1.Channel_CHANNEL_STOP
+)
+
+// newPair draws the number of a pair of connections.
+func (s *suite) newPair() uint64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return binary.BigEndian.Uint64(b[:]) | 1
+}
+
+func (s *suite) connect(channel driverv1alpha1.Channel, pair uint64) *wire.Conn {
 	s.Helper()
 	s.need(s.Dial != nil, "Dial")
 	raw, err := s.Dial(s.Context())
 	require.NoError(s, err)
 	conn := wire.NewConn(raw, wire.MaxDriver)
 	s.Cleanup(func() { _ = conn.Close() })
-	require.NoError(s, conn.Send(&driverv1alpha1.Preamble{Kind: s.Kind, Channel: channel}))
+	require.NoError(s, conn.Send(&driverv1alpha1.Preamble{Kind: s.Kind, Channel: channel, Pair: pair}))
 	return conn
 }
 
 // open starts the device as a host does.
 func (s *suite) open() *host {
 	s.Helper()
-	h := &host{suite: s, actions: s.connect(driverv1alpha1.Channel_CHANNEL_ACTIONS), epoch: 1}
+	h := &host{suite: s, pair: s.newPair(), epoch: 1}
+	h.actions, h.stop = s.connect(forActions, h.pair), s.connect(forStop, h.pair)
 	settings := s.Settings
 	if settings == "" {
 		settings = "{}"
@@ -69,7 +85,6 @@ func (s *suite) open() *host {
 	require.NoError(s, err)
 	require.NotNil(s, first.GetReady(), "the driver answered Open with %v", first)
 	h.ready = first.GetReady()
-	h.stop = s.connect(driverv1alpha1.Channel_CHANNEL_STOP)
 	go h.receive()
 	return h
 }
@@ -96,6 +111,23 @@ func (h *host) receive() {
 		if slot := m.GetEvent().GetFrame().GetSlot(); slot != nil && !holds {
 			h.giveBack(slot.GetSlot())
 		}
+	}
+}
+
+// closed waits until the driver ends a connection it has sent nothing on.
+func (s *suite) closed(conn *wire.Conn, within time.Duration) {
+	s.Helper()
+	ended := make(chan error, 1)
+	go func() {
+		m := &driverv1alpha1.DriverMessage{}
+		_, err := conn.Receive(m)
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		require.Error(s, err, "the driver answers on a connection it has to close")
+	case <-time.After(within):
+		require.Fail(s, "the driver keeps a connection it has to close")
 	}
 }
 

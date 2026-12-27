@@ -3,6 +3,7 @@ package computertest
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,11 +28,16 @@ func sessionScenarios() []Scenario {
 		{Name: "UnknownFields", Part: PartSession, Covers: []string{"CC-2"}, Needs: needsKeyboard, run: checkUnknownFields},
 		{Name: "Bounds", Part: PartSession, Covers: []string{"CC-4"}, run: checkBounds},
 		{Name: "BoundToken", Part: PartSession, Covers: []string{"CC-5"}, Needs: needsKeyboard, run: checkBoundToken},
+		{Name: "Origin", Part: PartSession, Covers: []string{"CC-43"}, run: checkOrigin},
 		{Name: "MediaConnection", Part: PartSession, Covers: []string{"CC-6"}, Needs: needsKeyboard, run: checkMediaConnection},
 		{Name: "Roles", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsKeyboard, run: checkRoles},
 		{Name: "RightRevoked", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsPointer, run: checkRevoked},
 		{Name: "PolicyDown", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkPolicyDown},
 		{Name: "RenewalNamesTheCaller", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkRenewalCaller},
+		{Name: "SessionNotRenewed", Part: PartSession, Covers: []string{"CC-44"}, run: checkNotRenewed},
+		{Name: "SessionRightRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkSessionRevoked},
+		{Name: "CredentialExpired", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsKeyboard, run: checkCredentialExpired},
+		{Name: "OneRole", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkOneRole},
 		{Name: "SessionEnd", Part: PartSession, Covers: []string{"CC-11"}, Needs: needsKeyboard, run: checkSessionEnd},
 		{Name: "LeaseExpiry", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseExpiry},
 		{Name: "LeaseRelease", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseRelease},
@@ -86,9 +92,86 @@ func checkDescribeAsleep(s *suite) {
 func (s *suite) upgradeRefused(cred Credential, status int) {
 	s.Helper()
 	_, err := s.dial(cred, computerapi.PathControl, wire.MaxControl)
+	s.isRefusal(err, status, "")
+}
+
+// isRefusal checks that an upgrade was refused with status, and with the problem if one is named.
+func (s *suite) isRefusal(err error, status int, problem string) {
+	s.Helper()
 	refused, ok := errors.AsType[*wire.RefusedError](err)
 	require.True(s, ok, "the upgrade gave %v", err)
 	assert.Equal(s, status, refused.Status)
+	assert.Contains(s, string(refused.Problem), problem)
+}
+
+func checkOrigin(s *suite) {
+	own, err := url.Parse(s.Endpoint.URL)
+	require.NoError(s, err)
+	for _, origin := range []string{"https://page.example", own.Scheme + "://" + own.Host, "null"} {
+		for path, limit := range map[string]int{computerapi.PathControl: wire.MaxControl, computerapi.PathMedia: wire.MaxMedia} {
+			header := s.header(s.Agent, path)
+			header.Set("Origin", origin)
+			conn, err := s.Endpoint.Dial(s.Context(), path, header, limit)
+			if err == nil {
+				_ = conn.Close()
+			}
+			s.isRefusal(err, http.StatusForbidden, "/"+computerapi.ProblemOrigin)
+		}
+	}
+}
+
+func checkNotRenewed(s *suite) {
+	c := s.open(s.Agent)
+	ttl := c.welcome.GetSessionTtl().AsDuration()
+	require.Positive(s, ttl)
+	require.LessOrEqual(s, ttl, time.Minute)
+	for range 3 {
+		s.sleep(ttl / 2)
+		c.renew()
+	}
+	require.False(s, c.isOver(), "a session that is renewed goes on, with no lease too")
+	s.sleep(ttl)
+	c.eventually("the session to end", c.isOver)
+}
+
+func checkSessionRevoked(s *suite) {
+	s.need(s.Revoke != nil, "Revoke")
+	c := s.open(s.Agent)
+	c.renew()
+	defer s.Revoke(computerapi.CapabilitySession)()
+	c.send(c.renewal())
+	c.eventually("the session to end", c.isOver)
+}
+
+func checkCredentialExpired(s *suite) {
+	const expired = computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED
+	s.need(s.Expire != nil, "Expire")
+	c := s.open(s.Agent)
+	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	restore := s.Expire()
+	c.refused(expired, acting(c.act(lease, typing("a"))))
+	c.refused(expired, acquire(computerapi.CapabilityKeyboard, agent, controlling))
+	c.refused(expired, halting(computerv1alpha1.Scope_SCOPE_COMPUTER, agent))
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, c.renewal())
+	// What ends something is still done.
+	c.halt(computerv1alpha1.Scope_SCOPE_SESSION, 0)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, cancelling("none"))
+	c.release(lease)
+	c.refused(expired, resuming(computerv1alpha1.Scope_SCOPE_SESSION, 0))
+	restore()
+	c.renew()
+	c.resume(computerv1alpha1.Scope_SCOPE_SESSION, 0)
+	c.done(c.act(c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease(), typing("a")))
+}
+
+func checkOneRole(s *suite) {
+	const invalid = computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID
+	c := s.open(s.Person)
+	c.acquire(computerapi.CapabilityKeyboard, agent, controlling)
+	c.refused(invalid, acquire(computerapi.CapabilityKeyboard, person, controlling))
+	c.refused(invalid, halting(computerv1alpha1.Scope_SCOPE_COMPUTER, person))
+	c.refused(invalid, resuming(computerv1alpha1.Scope_SCOPE_COMPUTER, person))
+	s.open(s.Person).acquire(computerapi.CapabilityKeyboard, person, controlling)
 }
 
 func checkUpgrade(s *suite) {
@@ -272,8 +355,7 @@ func checkSessionEnd(s *suite) {
 func checkLeaseExpiry(s *suite) {
 	c := s.open(s.Agent)
 	got := c.acquire(computerapi.CapabilityKeyboard, agent, controlling, ttl(time.Second))
-	assert.LessOrEqual(s, got.GetTtl().AsDuration(), time.Second)
-	assert.Positive(s, got.GetTtl().AsDuration())
+	assert.Equal(s, time.Second, got.GetTtl().AsDuration())
 	c.done(c.act(got.GetLease(), pressing()))
 	for range 3 {
 		s.sleep(got.GetTtl().AsDuration() / 2)
@@ -288,7 +370,7 @@ func checkLeaseExpiry(s *suite) {
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, acting(c.act(got.GetLease(), typing("a"))))
 	from = c.mark()
 	again := c.acquire(computerapi.CapabilityKeyboard, agent, controlling, ttl(time.Hour))
-	assert.LessOrEqual(s, again.GetTtl().AsDuration(), time.Minute)
+	assert.Equal(s, time.Minute, again.GetTtl().AsDuration(), "a ttl outside the range is given as the nearest end of it")
 	assert.Empty(s, c.held(from), "no key is held after its lease")
 }
 

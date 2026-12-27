@@ -16,6 +16,7 @@ import (
 func mediaScenarios() []Scenario {
 	return []Scenario{
 		{Name: "WholeFrames", Part: PartSession, Covers: []string{"CC-33"}, Needs: needsMonitor, run: checkWholeFrames},
+		{Name: "MediaAgain", Part: PartSession, Covers: []string{"CC-6"}, Needs: needsMonitor, run: checkMediaAgain},
 		{Name: "FrameCause", Part: PartSession, Covers: []string{"CC-34"}, Needs: needsPointer, run: checkFrameCause},
 		{Name: "NetworkFrames", Part: PartSession, Covers: []string{"CC-3"}, Needs: needsMonitor, Binding: wire.BindingWebSocket, run: checkNetworkFrames},
 		{Name: "ManyWatch", Part: PartSession, Covers: []string{"CC-23"}, Needs: needsMonitor, run: checkManyWatch},
@@ -35,6 +36,22 @@ func checkWholeFrames(s *suite) {
 	assert.True(s, next.GetFrame().GetWhole(), "the first frame of a generation is whole")
 	assert.Equal(s, size.GetWidth()-16, next.GetFrame().GetSize().GetWidth())
 	c.resize(size.GetWidth(), size.GetHeight())
+}
+
+func checkMediaAgain(s *suite) {
+	c := s.open(s.Agent)
+	// No slot is given back, so frames come again only if the new connection counts them as given.
+	c.openMedia().holds = true
+	c.acquire(computerapi.CapabilityMonitor, agent, watching)
+	first := c.frame(0, 0)
+	c.openMedia()
+	next := c.frame(0, 0)
+	assert.True(s, next.GetFrame().GetWhole(), "a watch begins with a whole frame on a new connection")
+	assert.Greater(s, next.GetObservation(), first.GetObservation())
+	if slot := next.GetFrame().GetSlot(); slot != nil {
+		assert.Equal(s, first.GetFrame().GetSlot().GetPool(), slot.GetPool(), "an open pool is given again")
+		assert.NotEmpty(s, c.pixels(slot))
+	}
 }
 
 func checkFrameCause(s *suite) {

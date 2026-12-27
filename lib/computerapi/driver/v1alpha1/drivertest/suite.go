@@ -37,6 +37,8 @@ type Config struct {
 	// Change has a program change what the device shows, in two parts of one redraw; for a monitor
 	// and the elements.
 	Change func()
+	// Fill has a program show more elements than one tree holds; for the elements.
+	Fill func()
 	// Wait is how long the suite waits for what has to happen; 10 seconds when it is 0.
 	Wait time.Duration
 }
@@ -84,18 +86,22 @@ func Scenarios() []Scenario {
 		{Name: "OpenRefused", Covers: []string{"DC-3"}, Kinds: monitors, run: checkOpenRefused},
 		{Name: "Bounds", Covers: []string{"DC-2"}, run: checkBounds},
 		{Name: "OneHost", Covers: []string{"DC-4"}, run: checkOneHost},
+		{Name: "NoStopConnection", Covers: []string{"DC-3", "DC-5"}, run: checkNoStop},
+		{Name: "OldPairEnds", Covers: []string{"DC-4"}, Kinds: holders, run: checkOldPair},
 		{Name: "ActionsConnectionEnds", Covers: []string{"DC-5"}, Kinds: holders, run: checkActionsEnd},
 		{Name: "StopConnectionEnds", Covers: []string{"DC-5"}, Kinds: holders, run: checkStopEnds},
 		{Name: "SpeakEndsWithTheStopConnection", Covers: []string{"DC-5"}, Kinds: microphones, run: checkSpeakStopEnds},
 		{Name: "Stop", Covers: []string{"DC-6", "DC-7"}, Kinds: holders, run: checkStop},
 		{Name: "StopDoesNotWait", Covers: []string{"DC-6"}, Kinds: microphones, run: checkStopAtOnce},
 		{Name: "Silence", Covers: []string{"DC-8"}, Kinds: holders, run: checkSilence},
+		{Name: "SilenceEndsASpeak", Covers: []string{"DC-8"}, Kinds: microphones, run: checkSpeakSilence},
 		{Name: "Order", Covers: []string{"DC-9", "DC-10"}, Kinds: keyboards, run: checkOrder},
 		{Name: "Expiry", Covers: []string{"DC-9"}, Kinds: microphones, run: checkExpiry},
 		{Name: "Speak", Covers: []string{"DC-9", "DC-10"}, Kinds: microphones, run: checkSpeak},
 		{Name: "State", Covers: []string{"DC-10", "DC-12"}, Kinds: holders, run: checkState},
 		{Name: "Resize", Covers: []string{"DC-10", "DC-12"}, Kinds: monitors, run: checkResize},
-		{Name: "SetValue", Covers: []string{"DC-12"}, Kinds: []string{computerapi.CapabilityElements}, run: checkSetValue},
+		{Name: "SetValue", Covers: []string{"DC-12", "DC-17"}, Kinds: []string{computerapi.CapabilityElements}, run: checkSetValue},
+		{Name: "Tree", Covers: []string{"DC-17"}, Kinds: []string{computerapi.CapabilityElements}, run: checkTree},
 		{Name: "Watch", Covers: []string{"DC-11"}, Kinds: watched, run: checkWatch},
 		{Name: "Slots", Covers: []string{"DC-13"}, Kinds: monitors, run: checkSlots},
 		{Name: "Redraw", Covers: []string{"DC-14"}, Kinds: monitors, run: checkRedraw},

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
@@ -35,17 +36,47 @@ func checkOpen(s *suite) {
 	}
 	other := *s
 	other.Kind = "teleporter/v1alpha1"
-	conn := other.connect(driverv1alpha1.Channel_CHANNEL_ACTIONS)
-	_ = conn.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: &driverv1alpha1.Open{Settings: "{}", Epoch: 1}}})
+	conn := other.connect(forActions, s.newPair())
+	_ = conn.Send(opening())
 	m := &driverv1alpha1.DriverMessage{}
 	_, err := conn.Receive(m)
 	assert.True(s, err != nil || m.GetFault() != nil, "a driver serves its own device alone")
-	assert.False(s, h.isOver(), "a connection for another device ends none of this one's")
+	s.closed(s.connect(forActions, 0), s.wait())
+	assert.False(s, h.isOver(), "a connection for another device, or of no pair, ends none of this one's")
+}
+
+func opening() *driverv1alpha1.HostMessage {
+	return &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: &driverv1alpha1.Open{Settings: "{}", Epoch: 1}}}
+}
+
+func checkNoStop(s *suite) {
+	conn := s.connect(forActions, s.newPair())
+	require.NoError(s, conn.Send(opening()))
+	perform := &host{suite: s, epoch: 1}
+	_ = conn.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Perform{Perform: perform.performing(typing("a"))}})
+	s.closed(conn, 5*time.Second+s.wait())
+	s.open()
+}
+
+func checkOldPair(s *suite) {
+	first, second := s.open(), s.open()
+	first.eventually("the first host's connection to end", first.isOver)
+	second.holding(false)
+	_ = first.actions.Close()
+	_ = first.stop.Close()
+	s.closed(s.connect(forStop, first.pair), s.wait())
+	s.sleep(100 * time.Millisecond)
+	_, a := second.pressing(false)
+	_, b := second.pressing(true)
+	assert.ElementsMatch(s, []uint32{a, b}, second.holding(true), "the end of the old pair does nothing to the new one")
+	second.halt()
 }
 
 func checkOpenRefused(s *suite) {
-	conn := s.connect(driverv1alpha1.Channel_CHANNEL_ACTIONS)
-	require.NoError(s, conn.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: &driverv1alpha1.Open{Settings: "{}", Epoch: 1}}}))
+	pair := s.newPair()
+	conn := s.connect(forActions, pair)
+	s.connect(forStop, pair)
+	require.NoError(s, conn.Send(opening()))
 	m := &driverv1alpha1.DriverMessage{}
 	_, err := conn.Receive(m)
 	require.NoError(s, err)
@@ -84,18 +115,18 @@ func checkStopEnds(s *suite) {
 	h := s.open()
 	h.holding(false)
 	require.NoError(s, h.stop.Close())
-	_, second := h.pressing(true)
-	s.eventually("the device to let go when the stop connection ended", func() bool {
-		held := h.holding(true)
-		return len(held) == 1 && held[0] == second
-	})
+	h.eventually("the actions connection to end with the stop connection", h.isOver)
+	again := s.open()
+	_, code := again.pressing(true)
+	assert.Equal(s, []uint32{code}, again.holding(true), "nothing is held after the stop connection ended")
 }
 
 func checkSpeakStopEnds(s *suite) {
 	h := s.open()
-	id := h.begun()
+	h.begun()
 	require.NoError(s, h.stop.Close())
-	assert.NotZero(s, h.ended(id, driverv1alpha1.Outcome_OUTCOME_CANCELLED).GetApplied().GetMicrophone().GetHeard())
+	h.eventually("the actions connection to end with the stop connection", h.isOver)
+	s.open().begun()
 }
 
 func checkStop(s *suite) {
@@ -143,6 +174,31 @@ func checkSilence(s *suite) {
 	h.ended(h.perform(action), driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH)
 	h.halt()
 	assert.Equal(s, []uint32{second}, h.holding(true))
+}
+
+func checkSpeakSilence(s *suite) {
+	h := s.open()
+	id := h.begun()
+	h.message("the device to go neutral by itself", 0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetWentNeutral() != nil })
+	said := h.all(0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetWentNeutral() != nil || endOf(id)(m) })
+	require.Len(s, said, 2)
+	assert.Equal(s, driverv1alpha1.Outcome_OUTCOME_CANCELLED.String(), said[0].GetActionEnd().GetOutcome().String(), "the end comes before WentNeutral")
+}
+
+func checkTree(s *suite) {
+	s.need(s.Fill != nil, "Fill")
+	h := s.open()
+	h.watch()
+	most := int(h.ready.GetElements().GetMaxNodes())
+	require.Positive(s, most)
+	isTree := func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree() != nil }
+	h.message("a tree", 0, isTree)
+	s.Fill()
+	full := h.message("a tree that was cut", 0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree().GetCut() })
+	for _, m := range append(h.all(0, isTree), full) {
+		assert.LessOrEqual(s, len(m.GetEvent().GetTree().GetNodes()), most)
+		assert.LessOrEqual(s, proto.Size(m.GetEvent().GetTree()), 1_000_000)
+	}
 }
 
 func checkOrder(s *suite) {
@@ -238,6 +294,7 @@ func checkSetValue(s *suite) {
 	id := set(tree.GetSequence())
 	h.ended(id, driverv1alpha1.Outcome_OUTCOME_DONE)
 	next := h.message("a tree after the action", 0, after(id)).GetEvent().GetTree()
+	h.ended(set(tree.GetSequence()), driverv1alpha1.Outcome_OUTCOME_DONE)
 	for _, n := range next.GetNodes() {
 		if n.GetRole() == "textbox" {
 			assert.Equal(s, "set", n.GetValue())
@@ -319,8 +376,17 @@ func checkSendWhole(s *suite) {
 	h.message("an event", 0, isEvent)
 	s.sleep(100 * time.Millisecond)
 	from := h.mark()
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: &driverv1alpha1.SendWhole{}}})
-	e := h.message("all of it, although nothing changed", from, isEvent).GetEvent()
+	ask := func(id uint64) {
+		h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: &driverv1alpha1.SendWhole{Id: id}}})
+	}
+	answers := func(id uint64) func(*driverv1alpha1.DriverMessage) bool {
+		return func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetAnswers() == id }
+	}
+	ask(1)
+	e := h.message("all of it, although nothing changed", from, answers(1)).GetEvent()
+	ask(2)
+	ask(3)
+	h.message("the answer that stands for the latest", from, answers(3))
 	if s.Kind == computerapi.CapabilityMonitor {
 		assert.True(s, e.GetFrame().GetWhole())
 	}

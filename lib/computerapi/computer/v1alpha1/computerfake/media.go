@@ -96,7 +96,11 @@ func (c *Computer) newWatch(s *session, l *lease, r *computerv1alpha1.Acquire) (
 		}
 		w.format = offered
 		if offered == monitorv1alpha1.Format_FORMAT_XRGB8888 {
-			p, err := c.newPool(int(max(r.GetMonitor().GetReaders(), 1)))
+			readers := int(max(r.GetMonitor().GetReaders(), 1))
+			if !c.poolFits(readers, nil) {
+				return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too much memory for pools"
+			}
+			p, err := c.newPool(readers)
 			if err != nil {
 				return nil, unsupported, err.Error()
 			}
@@ -118,6 +122,19 @@ func (c *Computer) newWatch(s *session, l *lease, r *computerv1alpha1.Acquire) (
 	return w, 0, ""
 }
 
+// poolFits answers whether one more pool is within what the computer allows, in place of instead.
+func (c *Computer) poolFits(readers int, instead *pool) bool {
+	slots := readers + 2
+	for _, s := range c.sessions {
+		for _, l := range s.leases {
+			if l.watch != nil && l.watch.pool != nil && l.watch.pool != instead {
+				slots += l.watch.pool.slots
+			}
+		}
+	}
+	return slots <= maxPoolSlots || c.faults[faultBoundsNothing]
+}
+
 func (c *Computer) setReaders(s *session, id uint64, r *computerv1alpha1.SetReaders) {
 	l := s.leases[r.GetLease()]
 	switch {
@@ -127,6 +144,8 @@ func (c *Computer) setReaders(s *session, id uint64, r *computerv1alpha1.SetRead
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the lease has no pool")
 	case r.GetReaders() > maxReaders:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "too many readers")
+	case !c.poolFits(int(max(r.GetReaders(), 1)), l.watch.pool):
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too much memory for pools")
 	default:
 		if !c.faults[faultKeepsPoolForNewReaders] {
 			c.replacePool(s, l, int(max(r.GetReaders(), 1)))
@@ -174,7 +193,9 @@ func (c *Computer) openMedia(conn *wire.Conn, caller Caller, r *computerv1alpha1
 		if l.watch == nil {
 			continue
 		}
-		l.watch.changedWhole()
+		if !c.faults[faultNewMediaBeginsAnywhere] {
+			l.watch.changedWhole()
+		}
 		if l.watch.pool != nil {
 			clear(l.watch.pool.busy)
 			s.mediaOut = append(s.mediaOut, l.watch.pool.opened(l))
@@ -277,10 +298,10 @@ func (c *Computer) nextWatched(s *session, l *lease) *mediaOut {
 		w.sounds = w.sounds[1:]
 		return s.mediaEvent(l.id, l.capability, 0, nil, &computerv1alpha1.MediaEvent{Event: &computerv1alpha1.MediaEvent_Sound{Sound: &speakerv1alpha1.Sound{Position: at, Samples: tone(at)}}})
 	}
-	if !w.dirty {
+	if !w.dirty || !c.devices[w.kind].restarts.IsZero() {
 		return nil
 	}
-	o := &observation{generation: c.generation, serial: c.desk.serial, size: [2]int{c.desk.width, c.desk.height}, nodes: nodes}
+	o := &observation{sent: time.Now(), generation: c.generation, serial: c.desk.serial, size: [2]int{c.desk.width, c.desk.height}, nodes: nodes}
 	e := &computerv1alpha1.MediaEvent{}
 	if w.kind == computerapi.CapabilityElements {
 		e.Event = &computerv1alpha1.MediaEvent_Tree{Tree: c.desk.tree()}
@@ -307,7 +328,7 @@ func (c *Computer) nextWatched(s *session, l *lease) *mediaOut {
 	s.lastObs++
 	o.id = s.lastObs
 	s.observed = append(s.observed, o)
-	if len(s.observed) > keptObserved {
+	if len(s.observed) > 128 && c.faults[faultForgetsObservations] {
 		s.observed = s.observed[1:]
 	}
 	causes := w.causes
@@ -320,6 +341,10 @@ func (c *Computer) media(s *session, conn *wire.Conn, req *computerv1alpha1.Medi
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if s.media != conn || s.ended {
+		return
+	}
+	if _, slot := req.GetRequest().(*computerv1alpha1.MediaRequest_ReleaseSlot); !slot && s.lapsed() {
+		s.mediaRefused(req.GetId(), refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, ""))
 		return
 	}
 	var no *computerv1alpha1.Refusal
@@ -339,9 +364,14 @@ func (c *Computer) media(s *session, conn *wire.Conn, req *computerv1alpha1.Medi
 		no = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 	}
 	if no != nil {
-		s.mediaOut = append(s.mediaOut, mediaOut{msg: &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaRefused{MediaRefused: &computerv1alpha1.MediaRefused{Id: req.GetId(), Refusal: no}}}})
+		s.mediaRefused(req.GetId(), no)
 	}
 	c.changed.Broadcast()
+}
+
+func (s *session) mediaRefused(id uint64, why *computerv1alpha1.Refusal) {
+	s.mediaOut = append(s.mediaOut, mediaOut{msg: &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaRefused{MediaRefused: &computerv1alpha1.MediaRefused{Id: id, Refusal: why}}}})
+	s.c.changed.Broadcast()
 }
 
 func releaseSlot(s *session, r *computerv1alpha1.ReleaseSlot) *computerv1alpha1.Refusal {

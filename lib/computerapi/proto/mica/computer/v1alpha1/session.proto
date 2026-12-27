@@ -34,6 +34,7 @@ message ControlRequest {
     StartProcess start_process = 10;
     AttachProcess attach_process = 11;
     SignalProcess signal_process = 12;
+    ListProcesses list_processes = 13;
   }
 }
 
@@ -54,10 +55,13 @@ message Welcome {
   // The session's epoch, which every action carries.
   uint64 epoch = 3;
   State state = 4;
-  // The computer's clock now, which every _ns field of the session is on but a guest's own.
+  // The computer's clock now, which every _ns field of the session is on but a guest's own. It is
+  // the host's: it never goes back, and goes on while the computer sleeps.
   uint64 now_ns = 5;
   // The challenge of the next renewal's proof of possession.
   string nonce = 6;
+  // How long the session lasts without a renewal.
+  google.protobuf.Duration session_ttl = 7;
 }
 
 // Answer answers one ControlRequest.
@@ -75,6 +79,7 @@ message Answer {
     Resumed resumed = 10;
     ProcessStatus process = 11;
     SignalSent signal_sent = 12;
+    ProcessList processes = 13;
   }
 }
 
@@ -115,10 +120,18 @@ enum RefusalReason {
   REFUSAL_REASON_EXPIRED = 11;
   // The action needs an observation and names none, or one this session was not given.
   REFUSAL_REASON_OBSERVATION_REQUIRED = 12;
-  // The observation is of an earlier generation, is too old to be known, or its region changed.
+  // The observation is of an earlier generation or a tree older than 60 seconds, or its region
+  // changed or may have.
   REFUSAL_REASON_OBSERVATION_STALE = 13;
   // The key was used for something else.
   REFUSAL_REASON_KEY_REUSED = 14;
+  // The computer keeps as many leases, requests, processes or pools as it allows; the client gives
+  // one up first.
+  REFUSAL_REASON_LIMIT = 15;
+  // The device's program ended and is being started again; ask again shortly.
+  REFUSAL_REASON_DEVICE_DOWN = 16;
+  // The credential last given has expired; a Renew with a valid one comes first.
+  REFUSAL_REASON_CREDENTIAL_EXPIRED = 17;
 }
 
 // Mode is what a lease lets its holder do.
@@ -134,11 +147,12 @@ enum Mode {
 message Acquire {
   // The capability and its version, as describe names it.
   string capability = 1;
+  // The session's role: the first request that names one sets it.
   Role role = 2;
   // Required for a device; unspecified for process.
   Mode mode = 3;
-  // How long the lease lasts without a renewal; the computer may give less. Absent is the
-  // computer's choice.
+  // How long the lease lasts without a renewal, from 1 to 60 seconds; a value outside that is taken
+  // as the nearest end of it. Absent is 10 seconds.
   google.protobuf.Duration ttl = 4;
   // For a person who controls: how long after their last action an agent may act again. Absent
   // means only once the person releases the lease.
@@ -162,7 +176,8 @@ message Acquired {
   mica.monitor.v1alpha1.Format format = 4;
 }
 
-// Renew extends every lease of the session by its ttl. The policy is asked again for each.
+// Renew extends the session, and every lease of it by its ttl. The policy is asked again for the
+// session and for each lease. A session with no lease is renewed too.
 message Renew {
   // The caller's token now, when the session was opened with one; it names the same caller and
   // the same actor. Empty when the session was opened with a certificate or a scoped socket.
@@ -242,7 +257,8 @@ enum Scope {
   SCOPE_COMPUTER = 2;
 }
 
-// Halt stops everything in its scope. It needs no lease.
+// Halt stops everything in its scope. It needs no lease. A computer a person halted stays halted by
+// a person when an agent halts it after.
 message Halt {
   Scope scope = 1;
   // Who halts, for SCOPE_COMPUTER; the policy has to grant it.
@@ -256,7 +272,7 @@ message Halted {
   uint64 epoch = 1;
 }
 
-// Resume ends a halt of the same scope.
+// Resume ends a halt of the same scope. It does not raise the epoch.
 message Resume {
   Scope scope = 1;
   // Who resumes, for SCOPE_COMPUTER; the policy has to grant it.
@@ -309,6 +325,17 @@ message AttachProcess {
   }
 }
 
+// ListProcesses asks for the caller's processes on this computer that are kept, running or ended.
+message ListProcesses {
+  // A lease on the capability process.
+  string lease = 1;
+}
+
+// ProcessList answers ListProcesses.
+message ProcessList {
+  repeated ProcessStatus processes = 1;
+}
+
 // ProcessStatus answers StartProcess and AttachProcess.
 message ProcessStatus {
   string process = 1;
@@ -323,6 +350,8 @@ message ProcessStatus {
   ProcessEnd end = 6;
   // The offset up to which the command took its input.
   uint64 input_taken = 7;
+  // The key it was started under.
+  string key = 8;
 }
 
 // ProcessEnd is how a process ended.

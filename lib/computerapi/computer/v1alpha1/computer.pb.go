@@ -31,13 +31,15 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Role is who a client acts as.
+// Role says whether a person is at the device now, and nothing else about the client.
 type Role int32
 
 const (
 	Role_ROLE_UNSPECIFIED Role = 0
-	Role_ROLE_PERSON      Role = 1
-	Role_ROLE_AGENT       Role = 2
+	// The client passes on what a person does as they do it.
+	Role_ROLE_PERSON Role = 1
+	// Everything else, a script among them.
+	Role_ROLE_AGENT Role = 2
 )
 
 // Enum value maps for Role.
@@ -139,10 +141,11 @@ func (Power) EnumDescriptor() ([]byte, []int) {
 type State struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Power Power                  `protobuf:"varint,1,opt,name=power,proto3,enum=mica.computer.v1alpha1.Power" json:"power,omitempty"`
-	// Goes up by at least one when what a client saw may no longer hold: a resize, a wake, a
-	// person taking the devices.
+	// Goes up by at least one when what a client saw may no longer hold: a resize, a wake, the
+	// end of a device's program, a person taking the devices.
 	Generation uint64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	// The role that halted the computer; unspecified while it is not halted.
+	// The role that halted the computer; unspecified while it is not halted. A person's halt stays a
+	// person's when an agent halts after.
 	HaltedBy Role `protobuf:"varint,3,opt,name=halted_by,json=haltedBy,proto3,enum=mica.computer.v1alpha1.Role" json:"halted_by,omitempty"`
 	// True while a person has the devices, so an agent's actions are refused.
 	PersonActive  bool `protobuf:"varint,4,opt,name=person_active,json=personActive,proto3" json:"person_active,omitempty"`
@@ -274,7 +277,7 @@ func (x *Description) GetCapabilities() []*Capability {
 type Capability struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The capability and its version, such as "exec/v1", "process/v1alpha1" or
-	// "monitor/v1alpha1".
+	// "monitor/v1alpha1". "session/v1alpha1" is one.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// What this computer offers of it, for the capabilities that say more than their name.
 	//

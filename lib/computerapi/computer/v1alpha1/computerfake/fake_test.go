@@ -47,6 +47,8 @@ func (p *policy) decide(a computerfake.Ask) computerfake.Decision {
 		return computerfake.Refuse
 	case a.Action == computerapi.ActionRoleAssume && a.Role == computerv1alpha1.Role_ROLE_PERSON && a.Caller.Actor != "":
 		return computerfake.Refuse
+	case a.Action == computerapi.ActionDescribe && p.revoked == computerapi.CapabilitySession && a.Caller.Actor != "":
+		return computerfake.Refuse
 	case a.Device != "" && strings.HasPrefix(p.revoked, a.Device+"/") && a.Caller.Actor != "":
 		return computerfake.Refuse
 	}
@@ -60,14 +62,14 @@ func (p *policy) set(down bool, revoked string) {
 }
 
 // serve makes a fake computer of its own and what the suite needs to know of it.
-func serve(t *testing.T, onSocket bool, broken ...computerfake.Fault) computertest.Config {
+func serve(t *testing.T, onSocket bool, s computertest.Scenario, broken ...computerfake.Fault) computertest.Config {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	thumbprint, err := dpop.Thumbprint(&key.PublicKey)
 	require.NoError(t, err)
 	p := &policy{}
-	c := computerfake.New(computerfake.Options{
+	options := computerfake.Options{
 		Callers: map[string]computerfake.Caller{
 			"agent":    {Name: "alice", Actor: "bot"},
 			"other":    {Name: "alice", Actor: "other-bot"},
@@ -76,7 +78,12 @@ func serve(t *testing.T, onSocket bool, broken ...computerfake.Fault) computerte
 			"bound":    {Name: "alice", Actor: "bound-bot", KeyThumbprint: thumbprint},
 		},
 		Policy: p.decide,
-	})
+	}
+	if s.Name == "SessionNotRenewed" {
+		// The scenario waits as long as Welcome says.
+		options.SessionTTL = 2 * time.Second
+	}
+	c := computerfake.New(options)
 	t.Cleanup(c.Close)
 	for _, f := range broken {
 		c.Break(f)
@@ -88,6 +95,7 @@ func serve(t *testing.T, onSocket bool, broken ...computerfake.Fault) computerte
 		Bound:       computertest.Credential{Token: "bound", Key: key},
 		Revoke:      func(capability string) func() { p.set(false, capability); return func() { p.set(false, "") } },
 		PolicyDown:  func() func() { p.set(true, ""); return func() { p.set(false, "") } },
+		Expire:      func() func() { c.SetExpired("agent", true); return func() { c.SetExpired("agent", false) } },
 		EndDevice:   c.EndDevice,
 		ClickAt:     &pointerv1alpha1.Position{X: 20, Y: 40},
 		KnowsCauses: true,
@@ -136,7 +144,7 @@ func applies(cfg computertest.Config, s computertest.Scenario) bool {
 
 func TestTheFakePassesTheSuite(t *testing.T) {
 	each(t, func(t *testing.T, onSocket bool, s computertest.Scenario) {
-		cfg := serve(t, onSocket)
+		cfg := serve(t, onSocket, s)
 		if !applies(cfg, s) {
 			t.Skip("the other binding has what it checks")
 		}
@@ -144,7 +152,7 @@ func TestTheFakePassesTheSuite(t *testing.T) {
 	})
 }
 
-// scenariosThatFail are the scenarios made to find each fault.
+// scenariosThatFail are the scenarios made to find each fault, by name with a space between.
 var scenariosThatFail = map[string]string{
 	"a lease never ends":                     "LeaseExpiry",
 	"a wake keeps the generation":            "SleepAndWake",
@@ -159,7 +167,7 @@ var scenariosThatFail = map[string]string{
 	"a halt keeps the epoch":                 "SessionHalt",
 	"a halt leaves exec":                     "ComputerHaltOfBaseCalls",
 	"an agent resumes a person's halt":       "ComputerHaltByAPerson",
-	"a renewal asks nobody":                  "RightRevoked",
+	"a renewal asks nobody":                  "RightRevoked SessionRightRevoked",
 	"the role is not asked for":              "Roles",
 	"a held slot is written":                 "SlotsAreGivenBack",
 	"the pool can be written":                "PoolIsSealed",
@@ -171,28 +179,42 @@ var scenariosThatFail = map[string]string{
 	"an action ends twice":                   "OneEnd",
 	"the guest's word is told as the host's": "OneEnd",
 	"a bound token needs no proof":           "BoundToken",
+
+	"the end of a device keeps the generation": "DeviceEnds",
+	"a halt leaves a detached process":         "ComputerHaltOfDetachedProcesses",
+	"an old observation is forgotten":          "ObservationHolds",
+	"a session needs no renewal":               "SessionNotRenewed",
+	"an expired credential is taken":           "CredentialExpired",
+	"a session takes both roles":               "OneRole",
+	"nothing is bounded":                       "SessionLimit LeaseLimit ProcessLimit PoolLimit ClientThatDoesNotRead",
+	"a browser's page is let in":               "Origin",
+	"new media begins anywhere":                "MediaAgain",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
 	for name, fault := range computerfake.Faults() {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			i := slices.IndexFunc(scenarios(), func(s computertest.Scenario) bool {
-				return s.Name == scenariosThatFail[name] && s.Part == computertest.PartSession
+		require.Contains(t, scenariosThatFail, name, "no scenario is named for the fault")
+		for scenario := range strings.FieldsSeq(scenariosThatFail[name]) {
+			t.Run(name+"/"+scenario, func(t *testing.T) {
+				t.Parallel()
+				i := slices.IndexFunc(scenarios(), func(s computertest.Scenario) bool {
+					return s.Name == scenario && s.Part == computertest.PartSession
+				})
+				require.GreaterOrEqual(t, i, 0, "there is no such scenario")
+				failures := conformance.Record(t.Context(), func(r conformance.T) {
+					scenarios()[i].Check(r, serve(t, true, scenarios()[i], fault))
+				})
+				require.NotEmpty(t, failures, "the suite passes a computer with the fault")
+				t.Log(failures[0])
 			})
-			require.GreaterOrEqual(t, i, 0, "no scenario is named for the fault")
-			failures := conformance.Record(t.Context(), func(r conformance.T) {
-				scenarios()[i].Check(r, serve(t, true, fault))
-			})
-			require.NotEmpty(t, failures, "the suite passes a computer with the fault")
-			t.Log(failures[0])
-		})
+		}
 	}
 }
 
 // Requirements no client can see broken from outside, with why.
 var notSeen = map[string]string{
 	"CC-13": "whether a computer goes to sleep by itself depends on a rule of its owner's",
+	"CC-48": "where a picture was encoded does not show in it",
 }
 
 func TestEveryRequirementHasAScenario(t *testing.T) {

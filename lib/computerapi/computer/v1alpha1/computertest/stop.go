@@ -32,6 +32,7 @@ func stopScenarios() []Scenario {
 		{Name: "SessionHalt", Part: PartSession, Covers: []string{"CC-26"}, Needs: slices.Concat(needsSound, needsProcess), run: checkSessionHalt},
 		{Name: "ComputerHalt", Part: PartSession, Covers: []string{"CC-27", "CC-28"}, Needs: needsKeyboard, run: checkComputerHalt},
 		{Name: "ComputerHaltByAPerson", Part: PartSession, Covers: []string{"CC-28"}, Needs: needsKeyboard, run: checkPersonHalt},
+		{Name: "ComputerHaltOfDetachedProcesses", Part: PartSession, Covers: []string{"CC-27"}, Needs: needsProcess, run: checkDetachedHalt},
 		{Name: "ComputerHaltOfBaseCalls", Part: PartSession, Covers: []string{"CC-27", "CC-29"}, run: checkBaseHalt},
 		{Name: "HaltWithAFullQueue", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkHaltNotBlocked},
 		{Name: "SleepAndWake", Part: PartSession, Covers: []string{"CC-40", "CC-41"}, Needs: needsPointer, run: checkSessionSleep},
@@ -55,6 +56,7 @@ func checkHeld(s *suite) {
 	lease := first.acquire(capability, agent, controlling).GetLease()
 	second.event("the holders", 0, holders(capability, agent))
 	second.refused(reasonHeld, acquire(capability, agent, controlling))
+	first.refused(reasonHeld, acquire(capability, agent, controlling))
 	// The same caller in another session is another client.
 	s.open(s.Agent).refused(reasonHeld, acquire(capability, agent, controlling))
 	first.done(first.act(lease, typing("mine")))
@@ -85,6 +87,9 @@ func checkPerson(s *suite) {
 	c.refused(reasonHeld, acting(c.act(keyboard, typing("no"))))
 	c.refused(reasonHeld, acting(c.speak()))
 	assert.Contains(s, c.renew().GetLeases(), keyboard, "the agent keeps its leases")
+	c.release(keyboard)
+	keyboard = c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	c.refused(reasonHeld, acting(c.act(keyboard, typing("no"))))
 
 	from = c.mark()
 	p.release(lease)
@@ -174,6 +179,24 @@ func checkPersonHalt(s *suite) {
 	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
 	p.resume(ofComputer, person)
 	c.done(c.act(keyboard, typing("after")))
+}
+
+func checkDetachedHalt(s *suite) {
+	c, lease := s.runs(s.Agent, agent)
+	left := c.start(lease, script.Wait(), itself).GetProcess()
+	require.NoError(s, c.conn.Close())
+	p, mine := s.runs(s.Person, person)
+	persons := p.start(mine, script.Wait(), itself).GetProcess()
+
+	other := s.open(s.OtherAgent)
+	other.halt(ofComputer, agent)
+	other.resume(ofComputer, agent)
+	later, again := s.runs(s.Agent, agent)
+	s.eventually("the process of a session that is over to end", func() bool {
+		return later.must(attaching(again, left, "")).GetProcess().GetEnd() != nil
+	})
+	assert.Nil(s, p.must(attaching(mine, persons, "")).GetProcess().GetEnd(), "a person's process goes on")
+	p.must(signalling(mine, persons, 9))
 }
 
 func checkBaseHalt(s *suite) {

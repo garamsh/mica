@@ -35,6 +35,11 @@ const (
 	tickEvery    = 5 * time.Millisecond
 	// preambleWait bounds how long a connection may take to say what it is for.
 	preambleWait = 5 * time.Second
+	// partnerWait bounds how long the first connection of a pair waits for the second.
+	partnerWait = 5 * time.Second
+	// maxTreeBytes and treeMemory are the most a tree has and how long its nodes can be named.
+	maxTreeBytes = 1_000_000
+	treeMemory   = time.Minute
 )
 
 // Kinds are the devices the fake can be the driver of.
@@ -63,10 +68,11 @@ type Driver struct {
 	stopping chan struct{}
 	conns    map[*wire.Conn]struct{}
 
-	// host is the actions connection the driver has now, and stop the stop connection.
-	host, stop *wire.Conn
-	open       bool
-	epoch      uint64
+	// pair is the connections of the host the driver has now, and ended the numbers of those before.
+	pair  *pair
+	ended map[uint64]bool
+	open  bool
+	epoch uint64
 	// deaf says that the device went neutral by itself, and takes no action until a stop.
 	deaf     bool
 	heard    time.Time
@@ -77,10 +83,12 @@ type Driver struct {
 	watching bool
 	sequence uint64
 	after    []uint64
-	device   device
-	screen   screen
-	sounds   uint64
-	since    time.Time
+	// asked is the latest SendWhole that no event answers yet.
+	asked  uint64
+	device device
+	screen screen
+	sounds uint64
+	since  time.Time
 
 	faults map[fault]bool
 }
@@ -102,7 +110,7 @@ func New(opts Options) *Driver {
 	}
 	d := &Driver{
 		kind: opts.Kind, silence: opts.MaxSilence, made: time.Now(), stopping: make(chan struct{}),
-		conns: map[*wire.Conn]struct{}{}, faults: map[fault]bool{},
+		conns: map[*wire.Conn]struct{}{}, ended: map[uint64]bool{}, faults: map[fault]bool{},
 	}
 	d.changed = sync.NewCond(&d.mu)
 	d.screen.resize(320, 200)
@@ -118,6 +126,7 @@ func (d *Driver) Close() {
 		return
 	}
 	d.closed = true
+	d.drop(d.pair)
 	close(d.stopping)
 	for c := range d.conns {
 		_ = c.Close()
@@ -154,6 +163,15 @@ func (d *Driver) Change() {
 	d.observe()
 }
 
+// Fill has the elements show more than one tree holds.
+func (d *Driver) Fill() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.device.full = true
+	d.screen.change()
+	d.observe()
+}
+
 func (d *Driver) run() {
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
@@ -170,6 +188,9 @@ func (d *Driver) run() {
 }
 
 func (d *Driver) tick(now time.Time) {
+	if p := d.pair; p != nil && !p.complete() && now.Sub(p.born) > partnerWait {
+		d.drop(p)
+	}
 	if !d.open {
 		return
 	}
@@ -232,15 +253,26 @@ func (d *Driver) observe() {
 	switch d.kind {
 	case computerapi.CapabilityMonitor:
 		if f := d.screen.frame(d.faults[faultWritesHeldSlots]); f != nil {
-			d.event(&driverv1alpha1.DriverEvent{Event: &driverv1alpha1.DriverEvent_Frame{Frame: f}})
+			d.event(&driverv1alpha1.DriverEvent{Answers: d.answers(), Event: &driverv1alpha1.DriverEvent_Frame{Frame: f}})
 		}
 	case computerapi.CapabilityElements:
 		if d.screen.dirty {
 			d.screen.sent()
-			d.device.trees = append(d.device.trees, d.sequence+1)
-			d.event(&driverv1alpha1.DriverEvent{Event: &driverv1alpha1.DriverEvent_Tree{Tree: d.device.tree()}})
+			now := time.Now()
+			d.device.trees = slices.DeleteFunc(d.device.trees, func(t sentTree) bool {
+				return now.Sub(t.at) > treeMemory || d.faults[faultForgetsTrees]
+			})
+			d.device.trees = append(d.device.trees, sentTree{sequence: d.sequence + 1, at: now})
+			d.event(&driverv1alpha1.DriverEvent{Answers: d.answers(), Event: &driverv1alpha1.DriverEvent_Tree{Tree: d.device.tree(!d.faults[faultCutsNoTree])}})
 		}
 	}
+}
+
+// answers takes the SendWhole that an event sent now answers.
+func (d *Driver) answers() uint64 {
+	id := d.asked
+	d.asked = 0
+	return id
 }
 
 func (d *Driver) description() *driverv1alpha1.Ready {

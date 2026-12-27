@@ -31,81 +31,129 @@ func (d *Driver) Handle(raw net.Conn) {
 		return
 	}
 	_ = raw.SetReadDeadline(time.Time{})
-	switch p.GetChannel() {
-	case driverv1alpha1.Channel_CHANNEL_ACTIONS:
-		d.serveActions(conn)
-	case driverv1alpha1.Channel_CHANNEL_STOP:
-		d.serveStop(conn)
+	pair := d.join(conn, p)
+	if pair == nil {
+		return
+	}
+	defer d.leave(pair)
+	if p.GetChannel() == driverv1alpha1.Channel_CHANNEL_ACTIONS {
+		d.serveActions(pair)
+	} else {
+		d.serveStop(pair)
 	}
 }
 
-func (d *Driver) serveActions(conn *wire.Conn) {
+// pair is the two connections of one host.
+type pair struct {
+	id            uint64
+	actions, stop *wire.Conn
+	born          time.Time
+}
+
+func (p *pair) complete() bool { return p.actions != nil && p.stop != nil }
+
+// join puts a connection in its pair, a new one in place of the pair before it, or answers nil when
+// it is of none.
+func (d *Driver) join(conn *wire.Conn, m *driverv1alpha1.Preamble) *pair {
 	d.mu.Lock()
-	if d.host != nil {
-		if d.faults[faultKeepsTheOldHost] {
-			d.mu.Unlock()
-			return
+	defer d.mu.Unlock()
+	if m.GetPair() == 0 || d.closed || d.ended[m.GetPair()] {
+		return nil
+	}
+	p := d.pair
+	if p == nil || p.id != m.GetPair() {
+		if p != nil && d.faults[faultKeepsTheOldHost] {
+			return nil
 		}
 		// The host that was there may be gone without the driver having seen it.
-		_ = d.host.Close()
-		if !d.faults[faultKeepsHeldWithoutHost] {
-			d.neutral()
+		d.drop(p)
+		p = &pair{id: m.GetPair(), born: time.Now()}
+		d.pair, d.open, d.outbox, d.watching, d.sequence, d.after, d.asked = p, false, nil, false, 0, nil, 0
+	}
+	switch {
+	case m.GetChannel() == driverv1alpha1.Channel_CHANNEL_ACTIONS && p.actions == nil:
+		p.actions = conn
+	case m.GetChannel() == driverv1alpha1.Channel_CHANNEL_STOP && p.stop == nil:
+		p.stop = conn
+	default:
+		return nil
+	}
+	d.changed.Broadcast()
+	return p
+}
+
+// leave ends the pair one of whose connections ended.
+func (d *Driver) leave(p *pair) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pair != p && d.faults[faultOldPairEndsTheNew] {
+		p = d.pair
+	}
+	d.drop(p)
+}
+
+// drop ends both connections of p and has the device let go, unless another pair took its place.
+func (d *Driver) drop(p *pair) {
+	if p == nil || d.pair != p {
+		return
+	}
+	d.ended[p.id] = true
+	for _, conn := range []*wire.Conn{p.actions, p.stop} {
+		if conn != nil {
+			_ = conn.Close()
 		}
 	}
-	d.host, d.open, d.outbox, d.watching, d.sequence, d.after = conn, false, nil, false, 0, nil
+	d.pair, d.open, d.watching = nil, false, false
+	if !d.faults[faultKeepsHeldWithoutHost] {
+		d.neutral()
+	}
 	d.changed.Broadcast()
-	d.mu.Unlock()
-	defer func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if d.host == conn {
-			d.host, d.open, d.watching = nil, false, false
-			if !d.faults[faultKeepsHeldWithoutHost] {
-				d.neutral()
-			}
-		}
-		d.changed.Broadcast()
-	}()
-	go d.sendTo(conn)
+}
+
+func (d *Driver) serveActions(p *pair) {
+	go d.sendTo(p)
 	for {
 		m := &driverv1alpha1.HostMessage{}
-		if _, err := conn.Receive(m); err != nil {
+		if _, err := p.actions.Receive(m); err != nil {
 			return
 		}
-		if !d.take(conn, m) {
+		if !d.take(p, m) {
 			return
 		}
 	}
 }
 
-func (d *Driver) sendTo(conn *wire.Conn) {
+func (d *Driver) sendTo(p *pair) {
 	for {
 		d.mu.Lock()
-		for d.host == conn && len(d.outbox) == 0 {
+		for d.pair == p && len(d.outbox) == 0 {
 			d.changed.Wait()
 		}
-		if d.host != conn {
+		if d.pair != p {
 			d.mu.Unlock()
 			return
 		}
 		m := d.outbox[0]
 		d.outbox = d.outbox[1:]
 		d.mu.Unlock()
-		if conn.Send(m) != nil {
-			_ = conn.Close()
+		if p.actions.Send(m) != nil {
+			_ = p.actions.Close()
 			return
 		}
 		if m.GetFault() != nil {
-			_ = conn.Close()
+			_ = p.actions.Close()
 		}
 	}
 }
 
 // take does what one message of the host asks, and answers false when the connection is over.
-func (d *Driver) take(conn *wire.Conn, m *driverv1alpha1.HostMessage) bool {
+func (d *Driver) take(p *pair, m *driverv1alpha1.HostMessage) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.host != conn {
+	for d.pair == p && !p.complete() && !d.faults[faultActsWithoutStop] {
+		d.changed.Wait()
+	}
+	if d.pair != p {
 		return false
 	}
 	now := time.Now()
@@ -137,6 +185,9 @@ func (d *Driver) take(conn *wire.Conn, m *driverv1alpha1.HostMessage) bool {
 		d.pump(now)
 	case *driverv1alpha1.HostMessage_SendWhole:
 		if !d.faults[faultIgnoresSendWhole] {
+			if !d.faults[faultNamesNoAnswer] {
+				d.asked = m.SendWhole.GetId()
+			}
 			d.screen.whole()
 			d.observe()
 		}
@@ -177,34 +228,18 @@ func (d *Driver) watch(w *driverv1alpha1.Watch) {
 	}
 }
 
-func (d *Driver) serveStop(conn *wire.Conn) {
-	d.mu.Lock()
-	if d.stop != nil {
-		_ = d.stop.Close()
-	}
-	d.stop = conn
-	d.mu.Unlock()
-	defer func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if d.stop == conn {
-			d.stop = nil
-			if !d.faults[faultKeepsHeldWithoutHost] {
-				d.neutral()
-			}
-		}
-	}()
+func (d *Driver) serveStop(p *pair) {
 	for {
 		m := &driverv1alpha1.StopRequest{}
-		if _, err := conn.Receive(m); err != nil {
+		if _, err := p.stop.Receive(m); err != nil {
 			return
 		}
 		d.mu.Lock()
 		d.heard = time.Now()
-		for d.faults[faultStopWaits] && d.speaking != nil && !d.closed {
+		for d.faults[faultStopWaits] && d.speaking != nil && d.pair == p {
 			d.changed.Wait()
 		}
-		if m.GetEpoch() <= d.epoch {
+		if d.pair != p || !d.open || m.GetEpoch() <= d.epoch {
 			d.mu.Unlock()
 			return
 		}
@@ -213,7 +248,7 @@ func (d *Driver) serveStop(conn *wire.Conn) {
 		}
 		d.epoch, d.deaf = m.GetEpoch(), false
 		d.mu.Unlock()
-		if conn.Send(&driverv1alpha1.StopAnswer{Epoch: m.GetEpoch()}) != nil {
+		if p.stop.Send(&driverv1alpha1.StopAnswer{Epoch: m.GetEpoch()}) != nil {
 			return
 		}
 	}

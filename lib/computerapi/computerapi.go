@@ -5,7 +5,7 @@ package computerapi
 
 // The paths of the contract below the computer's URL.
 const (
-	PathDescribe = "describe"
+	PathDescribe = "describe/v1alpha1"
 	PathControl  = "session/v1alpha1/control"
 	PathMedia    = "session/v1alpha1/media"
 )
@@ -14,8 +14,16 @@ const (
 // upgrade names on a Unix socket.
 const SessionProtocol = "mica.session.v1alpha1"
 
-// The names of the capabilities this version defines messages for.
+// The names of the capabilities. The base ones are the node API's calls, and the others are what this
+// version defines messages for.
 const (
+	CapabilityExec     = "exec/v1"
+	CapabilityTerminal = "terminal/v1"
+	CapabilityFiles    = "files/v1"
+	CapabilityPorts    = "ports/v1"
+	CapabilitySleep    = "sleep/v1"
+
+	CapabilitySession    = "session/v1alpha1"
 	CapabilityProcess    = "process/v1alpha1"
 	CapabilityMonitor    = "monitor/v1alpha1"
 	CapabilityPointer    = "pointer/v1alpha1"
@@ -50,6 +58,11 @@ const (
 	PropertyRole   = "role"
 )
 
-// ProblemHalted is the last part of the type URI of the problem a base call is refused with while
-// the computer is halted.
-const ProblemHalted = "halted"
+// The last parts of the type URIs of the problems this contract adds to the node API's:
+// ProblemHalted refuses a base call while the computer is halted, ProblemLimit an upgrade past the
+// sessions the computer allows, and ProblemOrigin one from a browser's page the operator did not list.
+const (
+	ProblemHalted = "halted"
+	ProblemLimit  = "limit"
+	ProblemOrigin = "origin"
+)

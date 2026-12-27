@@ -2,7 +2,10 @@ package driverfake
 
 import (
 	"slices"
+	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mica/lib/computerapi"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
@@ -22,15 +25,33 @@ type device struct {
 	x, y          uint32
 	buttons, keys []uint32
 	value         string
-	// trees are the sequences of the events that carried one.
-	trees []uint64
+	// full says that the elements show more than a tree holds.
+	full  bool
+	trees []sentTree
 }
 
-func (v *device) tree() *elementsv1alpha1.Tree {
-	return &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{
+// sentTree is the sequence of an event that carried a tree, and when it was sent.
+type sentTree struct {
+	sequence uint64
+	at       time.Time
+}
+
+func (v *device) tree(cut bool) *elementsv1alpha1.Tree {
+	t := &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{
 		{Id: 1, Role: "application", Name: "desk"},
 		{Id: 2, Parent: 1, Role: "textbox", Name: "text", Value: v.value, Focused: true},
 	}}
+	if !v.full {
+		return t
+	}
+	for id := uint32(3); id < 2*maxNodes; id++ {
+		n := &elementsv1alpha1.Node{Id: id, Parent: 1, Role: "text", Name: strings.Repeat("long ", 4000)}
+		if t.Cut = cut && (len(t.Nodes) == maxNodes || proto.Size(t)+proto.Size(n)+16 > maxTreeBytes); t.Cut {
+			break
+		}
+		t.Nodes = append(t.Nodes, n)
+	}
+	return t
 }
 
 func (d *Driver) end(p *perform, outcome driverv1alpha1.Outcome, applied *driverv1alpha1.Applied, detail string) {
@@ -204,7 +225,7 @@ func (d *Driver) do(m *driverv1alpha1.Perform) (*driverv1alpha1.Applied, string)
 		}
 		return &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Keyboard{Keyboard: applied}}, ""
 	case d.kind == computerapi.CapabilityElements && m.GetElements().GetAction().GetAction() != nil:
-		if !slices.Contains(v.trees, m.GetElements().GetTree()) || m.GetElements().GetAction().GetNode() < 1 || m.GetElements().GetAction().GetNode() > 2 {
+		if !slices.ContainsFunc(v.trees, func(t sentTree) bool { return t.sequence == m.GetElements().GetTree() }) || m.GetElements().GetAction().GetNode() < 1 || m.GetElements().GetAction().GetNode() > 2 {
 			return nil, "no such tree or node"
 		}
 		if set := m.GetElements().GetAction().GetSetValue(); set != nil {

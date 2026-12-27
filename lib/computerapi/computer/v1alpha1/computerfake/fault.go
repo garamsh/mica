@@ -29,4 +29,13 @@ const (
 	faultEndsTwice
 	faultSaysHostForGuest
 	faultTakesAnyProof
+	faultDeviceEndKeepsGeneration
+	faultHaltLeavesDetached
+	faultForgetsObservations
+	faultSessionNeedsNoRenewal
+	faultTakesAnExpiredCredential
+	faultTakesBothRoles
+	faultBoundsNothing
+	faultLetsPagesIn
+	faultNewMediaBeginsAnywhere
 )

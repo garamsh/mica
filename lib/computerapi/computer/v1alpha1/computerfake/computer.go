@@ -37,7 +37,8 @@ const (
 	maxTTL          = time.Minute
 	maxValidity     = time.Minute
 	keyMemory       = time.Minute
-	keptObserved    = 128
+	treeMemory      = time.Minute
+	sessionTTL      = time.Minute
 	killGrace       = 5 * time.Second
 	keptProcess     = 10 * time.Minute
 	keptOutputBytes = 64 << 10
@@ -49,7 +50,14 @@ const (
 	soundRate       = 48000
 	maxAhead        = soundRate
 	tickEvery       = 5 * time.Millisecond
-	restartDelay    = 50 * time.Millisecond
+	restartDelay    = 200 * time.Millisecond
+	maxSessions     = 16
+	maxLeases       = 32
+	maxProcesses    = 64
+	maxKeyBytes     = 128
+	maxUnread       = 4 << 20
+	// maxPoolSlots is the most slots the pools of all sessions have.
+	maxPoolSlots = 32
 )
 
 // Caller is who a credential speaks for.
@@ -94,6 +102,11 @@ type Options struct {
 	Policy func(Ask) Decision
 	// Without names the capabilities this computer does not have, such as "speaker/v1alpha1".
 	Without []string
+	// Origins are the origins of the browser's pages that may open a session, as an operator lists them.
+	Origins []string
+	// SessionTTL is how long a session lasts without a renewal; a minute, as the contract has it, when
+	// it is 0.
+	SessionTTL time.Duration
 }
 
 // Computer is a fake computer. It serves the paths below its URL as an http.Handler.
@@ -126,7 +139,9 @@ type Computer struct {
 	files    map[string]*file
 	ports    map[int]struct{}
 	last     uint64
-	faults   map[fault]bool
+	// expired are the bearer tokens that no longer hold.
+	expired map[string]bool
+	faults  map[fault]bool
 }
 
 // New makes a running computer. The caller closes it.
@@ -138,7 +153,10 @@ func New(opts Options) *Computer {
 		power: computerv1alpha1.Power_POWER_RUNNING, generation: 1, solid: 1,
 		sessions: map[string]*session{}, devices: map[string]*device{}, procs: map[string]*process{},
 		calls: map[*call]struct{}{}, files: map[string]*file{"/": {dir: true}, "/tmp": {dir: true}},
-		ports: map[int]struct{}{}, faults: map[fault]bool{},
+		ports: map[int]struct{}{}, expired: map[string]bool{}, faults: map[fault]bool{},
+	}
+	if c.opts.SessionTTL == 0 {
+		c.opts.SessionTTL = sessionTTL
 	}
 	c.changed = sync.NewCond(&c.mu)
 	c.desk.init(320, 200)
@@ -179,10 +197,43 @@ func (c *Computer) EndDevice(capability string) {
 	if d == nil {
 		return
 	}
-	c.endRunning(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
+	c.endActions(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	c.desk.letGo(d.name)
 	d.restarts = time.Now().Add(restartDelay)
 	c.tellNeutral(d, false)
+	c.deviceChanged()
+}
+
+// deviceChanged makes what clients saw stale, since a device's program ended or is there again.
+func (c *Computer) deviceChanged() {
+	if !c.faults[faultDeviceEndKeepsGeneration] {
+		c.raise(true)
+	}
+	c.tellState()
+}
+
+// startAgain has the device of a program that is there again shown anew.
+func (c *Computer) startAgain(d *device) {
+	d.restarts = time.Time{}
+	c.deviceChanged()
+	for _, s := range c.sessions {
+		for _, l := range s.leases {
+			if l.capability == d.name && l.watch != nil {
+				l.watch.changedWhole()
+				if l.watch.pool != nil {
+					c.replacePool(s, l, l.watch.pool.readers)
+				}
+			}
+		}
+	}
+	c.changed.Broadcast()
+}
+
+// SetExpired makes a bearer token expire, or hold again.
+func (c *Computer) SetExpired(token string, expired bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expired[token] = expired
 }
 
 func (c *Computer) run() {
@@ -204,6 +255,10 @@ func (c *Computer) run() {
 // again, processes that are killed or forgotten.
 func (c *Computer) tick(now time.Time) {
 	for _, s := range slices.Collect(maps.Values(c.sessions)) {
+		if now.After(s.until) && !c.faults[faultSessionNeedsNoRenewal] {
+			c.endSession(s)
+			continue
+		}
 		for _, l := range slices.Collect(maps.Values(s.leases)) {
 			if now.After(l.until) && !c.faults[faultLeaseNeverEnds] {
 				c.loseLease(l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_EXPIRED)
@@ -212,6 +267,9 @@ func (c *Computer) tick(now time.Time) {
 	}
 	c.settlePerson(now)
 	for _, d := range c.devices {
+		if !d.restarts.IsZero() && now.After(d.restarts) {
+			c.startAgain(d)
+		}
 		c.pump(d, now)
 	}
 	for id, p := range c.procs {
@@ -247,6 +305,8 @@ func (c *Computer) raise(solid bool) {
 		c.solid = c.generation
 	}
 	for _, s := range c.sessions {
+		// What is of an earlier generation is refused by its number alone.
+		s.observed = slices.DeleteFunc(s.observed, func(o *observation) bool { return o.generation < c.solid })
 		for _, l := range s.leases {
 			if l.watch != nil {
 				l.watch.changedWhole()
@@ -267,8 +327,7 @@ func (c *Computer) sleep() {
 		return
 	}
 	for _, d := range c.devices {
-		c.endRunning(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
-		c.dropQueue(d, nil)
+		c.endActions(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	}
 	c.power = computerv1alpha1.Power_POWER_ASLEEP
 	c.tellState()
@@ -302,6 +361,7 @@ func (c *Computer) describe(binding bool) *computerv1alpha1.Description {
 			d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
 		}
 	}
+	d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: computerapi.CapabilitySession})
 	if !slices.Contains(c.opts.Without, computerapi.CapabilityProcess) {
 		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: computerapi.CapabilityProcess, Detail: &computerv1alpha1.Capability_Process{
 			Process: &computerv1alpha1.ProcessDescription{KeptOutputBytes: keptOutputBytes},

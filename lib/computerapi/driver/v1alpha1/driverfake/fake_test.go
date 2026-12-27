@@ -40,6 +40,7 @@ func serve(t *testing.T, kind string, broken ...driverfake.Fault) drivertest.Con
 		Kind:   kind,
 		Dial:   func(ctx context.Context) (net.Conn, error) { return new(net.Dialer).DialContext(ctx, "unix", path) },
 		Change: d.Change,
+		Fill:   d.Fill,
 		Memory: func() (*driverv1alpha1.SharedMemory, io.ReaderAt) {
 			pools++
 			file, err := os.CreateTemp(t.TempDir(), "frames")
@@ -71,7 +72,8 @@ func TestTheFakePassesTheSuite(t *testing.T) {
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
 	const (
-		monitor, keyboard, microphone = computerapi.CapabilityMonitor, computerapi.CapabilityKeyboard, computerapi.CapabilityMicrophone
+		monitor, keyboard    = computerapi.CapabilityMonitor, computerapi.CapabilityKeyboard
+		microphone, elements = computerapi.CapabilityMicrophone, computerapi.CapabilityElements
 	)
 	broken := map[driverfake.Fault]struct{ kind, scenario string }{
 		driverfake.KeepsTheOldHost:      {keyboard, "OneHost"},
@@ -89,6 +91,11 @@ func TestABrokenFakeFailsTheSuite(t *testing.T) {
 		driverfake.SplitsARedraw:        {monitor, "Redraw"},
 		driverfake.IgnoresSendWhole:     {monitor, "SendWhole"},
 		driverfake.IgnoresUnknownFields: {keyboard, "UnknownFields"},
+		driverfake.ActsWithoutStop:      {keyboard, "NoStopConnection"},
+		driverfake.OldPairEndsTheNew:    {keyboard, "OldPairEnds"},
+		driverfake.NamesNoAnswer:        {monitor, "SendWhole"},
+		driverfake.ForgetsTrees:         {elements, "SetValue"},
+		driverfake.CutsNoTree:           {elements, "Tree"},
 	}
 	require.Len(t, broken, int(driverfake.LastFault), "every fault has a scenario")
 	for fault, found := range broken {

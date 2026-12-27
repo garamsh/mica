@@ -23,10 +23,12 @@ func actionScenarios() []Scenario {
 		{Name: "Expiry", Part: PartSession, Covers: []string{"CC-17"}, Needs: needsKeyboard, run: checkExpiry},
 		{Name: "ExpiryInTheQueue", Part: PartSession, Covers: []string{"CC-17"}, Needs: needsMicrophone, run: checkQueueExpiry},
 		{Name: "Observation", Part: PartSession, Covers: []string{"CC-18"}, Needs: needsPointer, run: checkObservation},
+		{Name: "ObservationHolds", Part: PartSession, Covers: []string{"CC-18"}, Needs: needsPointer, run: checkObservationHolds},
 		{Name: "Elements", Part: PartSession, Covers: []string{"CC-18"}, Needs: needsElements, run: checkElements},
 		{Name: "Unchanged", Part: PartSession, Covers: []string{"CC-19"}, Needs: needsPointer, run: checkUnchanged},
 		{Name: "Busy", Part: PartSession, Covers: []string{"CC-20"}, Needs: needsMicrophone, run: checkBusy},
 		{Name: "UncertainWhenTheDeviceEnds", Part: PartSession, Covers: []string{"CC-21"}, Needs: needsMicrophone, run: checkDeviceEnds},
+		{Name: "DeviceEnds", Part: PartSession, Covers: []string{"CC-47"}, Needs: needsPointer, run: checkMonitorEnds},
 		{Name: "UncertainWhenTheComputerSleeps", Part: PartSession, Covers: []string{"CC-21"}, Needs: needsMicrophone, run: checkSleepsUnderAction},
 		{Name: "Speak", Part: PartSession, Covers: []string{"CC-22"}, Needs: needsMicrophone, run: checkSpeak},
 		{Name: "SpeakCancelled", Part: PartSession, Covers: []string{"CC-15", "CC-22"}, Needs: needsMicrophone, run: checkSpeakCancelled},
@@ -153,19 +155,53 @@ func checkBusy(s *suite) {
 func checkDeviceEnds(s *suite) {
 	s.need(s.EndDevice != nil, "EndDevice")
 	c := s.speaks()
-	a := c.begun()
+	a, waits := c.begun(), c.speak()
+	c.must(acting(waits))
 	from := c.mark()
 	s.EndDevice(computerapi.CapabilityMicrophone)
 	c.ended(a.GetKey(), computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
+	c.ended(waits.GetKey(), computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	assert.False(s, c.neutral(computerapi.CapabilityMicrophone, from).GetConfirmed(), "a device that ended confirms nothing")
 	assert.Equal(s, 1, c.ends(a.GetKey()))
 }
 
+func checkMonitorEnds(s *suite) {
+	s.need(s.EndDevice != nil, "EndDevice")
+	for role, cred := range map[computerv1alpha1.Role]Credential{agent: s.Agent, person: s.Person} {
+		c := s.looks(cred, role)
+		first := c.frame(0, 0)
+		from := c.mark()
+		s.EndDevice(computerapi.CapabilityMonitor)
+		c.event("the generation to go up", from, state(func(st *computerv1alpha1.State) bool {
+			return st.GetGeneration() > first.GetHeader().GetGeneration()
+		}))
+		c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(c.click(first.GetObservation())))
+		// The device may be back already.
+		again := c.ask(acquire(computerapi.CapabilityMonitor, role, watching))
+		if why := again.GetRefusal(); why != nil {
+			assert.Equal(s, computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN.String(), why.GetReason().String())
+		}
+		assert.Subset(s, c.renew().GetLeases(), []string{c.monitor.GetLease(), c.pointer}, "leases go on")
+
+		fresh := c.frame(first.GetObservation(), first.GetHeader().GetGeneration()+2)
+		assert.True(s, fresh.GetFrame().GetWhole(), "the first frame of a device that is back is whole")
+		if old := first.GetFrame().GetSlot(); old != nil {
+			c.message("the old pool to be closed", 0, func(m *computerv1alpha1.MediaMessage) bool { return m.GetPoolClosed().GetPool() == old.GetPool() })
+			assert.NotEqual(s, old.GetPool(), fresh.GetFrame().GetSlot().GetPool())
+		}
+		c.done(c.click(fresh.GetObservation()))
+		require.NoError(s, c.conn.Close())
+		s.eventually("no person to be active", func() bool { return !s.describe(s.Agent).GetState().GetPersonActive() })
+	}
+}
+
 func checkSleepsUnderAction(s *suite) {
 	c := s.speaks()
-	a := c.begun()
+	a, waits := c.begun(), c.speak()
+	c.must(acting(waits))
 	s.power("pause", "Paused")
 	c.ended(a.GetKey(), computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
+	c.ended(waits.GetKey(), computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	s.power("wake", "Running")
 }
 
@@ -192,7 +228,7 @@ func checkSpeakCancelled(s *suite) {
 	heard := c.ended(a.GetKey(), computerv1alpha1.Outcome_OUTCOME_CANCELLED).GetApplied().GetMicrophone().GetHeard()
 	assert.NotZero(s, heard, "the end says how much was heard")
 	assert.Less(s, heard, min(uint64(c.format.GetRate()), c.ahead))
-	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Cancel{Cancel: &computerv1alpha1.Cancel{Key: "none"}}})
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, cancelling("none"))
 }
 
 // looking is a client that watches the monitor and controls the pointer.
@@ -246,6 +282,20 @@ func checkObservation(s *suite) {
 	c.refused(stale, acting(c.click(first.GetObservation())))
 	fresh := c.frame(first.GetObservation(), first.GetHeader().GetGeneration()+1)
 	c.done(c.click(fresh.GetObservation()))
+}
+
+func checkObservationHolds(s *suite) {
+	c := s.looks(s.Agent, agent)
+	first := c.frame(0, 0)
+	begun, last := time.Now(), first
+	for range 150 {
+		a := c.click(last.GetObservation())
+		c.done(a)
+		last = c.frameShowing(a.GetKey(), last.GetObservation())
+	}
+	s.sleep(time.Until(begun.Add(3 * time.Second)))
+	require.Equal(s, first.GetHeader().GetGeneration(), last.GetHeader().GetGeneration())
+	c.done(c.click(first.GetObservation()))
 }
 
 func checkElements(s *suite) {

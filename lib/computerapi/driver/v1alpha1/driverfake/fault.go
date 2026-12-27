@@ -19,4 +19,9 @@ const (
 	faultSplitsARedraw
 	faultIgnoresSendWhole
 	faultIgnoresUnknownFields
+	faultActsWithoutStop
+	faultOldPairEndsTheNew
+	faultNamesNoAnswer
+	faultForgetsTrees
+	faultCutsNoTree
 )

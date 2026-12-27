@@ -37,7 +37,7 @@ type device struct {
 	held    map[computerv1alpha1.Role]*lease
 	queue   []*action
 	running *action
-	// restarts is when the device's program is there again.
+	// restarts is when the device's program, which ended, is there again; zero while it runs.
 	restarts time.Time
 }
 
@@ -68,8 +68,8 @@ func (c *Computer) act(s *session, id uint64, r *computerv1alpha1.Act) {
 			delete(s.acts, key)
 		}
 	}
-	if r.GetKey() == "" {
-		refuse(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "key is required")
+	if r.GetKey() == "" || len(r.GetKey()) > maxKeyBytes {
+		refuse(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "key is required, at most 128 bytes")
 		return
 	}
 	if a := s.acts[r.GetKey()]; a != nil && !c.faults[faultRepeatsAKey] {
@@ -100,6 +100,9 @@ func (c *Computer) act(s *session, id uint64, r *computerv1alpha1.Act) {
 		return
 	case c.power != computerv1alpha1.Power_POWER_RUNNING:
 		refuse(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+		return
+	case !d.restarts.IsZero():
+		refuse(computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN, "")
 		return
 	case l.role == agent && !c.personSince.IsZero():
 		refuse(computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD, "a person has the devices")
@@ -159,6 +162,9 @@ func (c *Computer) observed(s *session, l *lease, r *computerv1alpha1.Act, frame
 			return &observation{frame: frame, size: [2]int{c.desk.width, c.desk.height}, nodes: maxNodes}, 0
 		}
 		if r.GetObservation() != 0 && r.GetObservation() <= s.lastObs && i < 0 {
+			if c.faults[faultTakesStaleObservations] {
+				return &observation{frame: frame, size: [2]int{c.desk.width, c.desk.height}, nodes: maxNodes}, 0
+			}
 			return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE
 		}
 		return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED
@@ -168,7 +174,7 @@ func (c *Computer) observed(s *session, l *lease, r *computerv1alpha1.Act, frame
 	if l.role == person {
 		oldest = c.solid
 	}
-	if o.generation < oldest && !c.faults[faultTakesStaleObservations] {
+	if (o.generation < oldest || (!frame && time.Since(o.sent) > treeMemory)) && !c.faults[faultTakesStaleObservations] {
 		return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE
 	}
 	return o, 0
@@ -279,7 +285,7 @@ func (c *Computer) pump(d *device, now time.Time) {
 			}
 			d.running = nil
 		}
-		if len(d.queue) == 0 || now.Before(d.restarts) || c.power != computerv1alpha1.Power_POWER_RUNNING {
+		if len(d.queue) == 0 || c.power != computerv1alpha1.Power_POWER_RUNNING {
 			return
 		}
 		a := d.queue[0]
@@ -452,30 +458,29 @@ func (c *Computer) cancel(s *session, id uint64, key string) {
 	}
 }
 
-// cancelActions ends the accepted actions of d that in answers for.
-func (c *Computer) cancelActions(d *device, in func(*action) bool) {
-	c.dropQueue(d, in)
-	if d.running != nil && in(d.running) {
-		c.endRunning(d, computerv1alpha1.Outcome_OUTCOME_CANCELLED)
-	}
+// endActions ends every accepted action of d.
+func (c *Computer) endActions(d *device, outcome computerv1alpha1.Outcome) {
+	c.endThose(d, outcome, func(*action) bool { return true })
 }
 
-func (c *Computer) dropQueue(d *device, in func(*action) bool) {
+// cancelActions ends the accepted actions of d that in answers for.
+func (c *Computer) cancelActions(d *device, in func(*action) bool) {
+	c.endThose(d, computerv1alpha1.Outcome_OUTCOME_CANCELLED, in)
+}
+
+func (c *Computer) endThose(d *device, outcome computerv1alpha1.Outcome, in func(*action) bool) {
 	d.queue = slices.DeleteFunc(d.queue, func(a *action) bool {
-		if in != nil && !in(a) {
+		if !in(a) {
 			return false
 		}
 		var applied *computerv1alpha1.Applied
 		if a.speak() != nil {
 			applied = heard(a)
 		}
-		c.end(a, computerv1alpha1.Outcome_OUTCOME_CANCELLED, applied, "")
+		c.end(a, outcome, applied, "")
 		return true
 	})
-}
-
-func (c *Computer) endRunning(d *device, outcome computerv1alpha1.Outcome) {
-	if a := d.running; a != nil {
+	if a := d.running; a != nil && in(a) {
 		d.running = nil
 		c.end(a, outcome, heard(a), "")
 	}

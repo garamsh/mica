@@ -44,10 +44,13 @@ type Config struct {
 	// Wait is how long the suite waits for what has to happen; 10 seconds when it is 0.
 	Wait time.Duration
 
-	// Revoke takes from Agent the right to a device, such as "keyboard/v1alpha1", until restore.
+	// Revoke takes from Agent the right to a device, such as "keyboard/v1alpha1", until restore. For
+	// "session/v1alpha1" it is the right to describe, which a session needs.
 	Revoke func(capability string) (restore func())
 	// PolicyDown makes the policy give no decision until restore.
 	PolicyDown func() (restore func())
+	// Expire makes Agent's token one that has expired, until restore.
+	Expire func() (restore func())
 	// EndDevice ends the program of a device, as a crash does.
 	EndDevice func(capability string)
 	// ClickAt is where a click changes the picture at that pixel each time; typing has to change
@@ -113,7 +116,7 @@ func (s Scenario) Applies(cfg Config, capabilities []string) bool {
 
 // Scenarios answers every scenario of the part.
 func Scenarios(part Part) []Scenario {
-	return slices.DeleteFunc(slices.Concat(baseScenarios(), sessionScenarios(), actionScenarios(), stopScenarios(), mediaScenarios(), poolScenarios(), processScenarios()),
+	return slices.DeleteFunc(slices.Concat(baseScenarios(), sessionScenarios(), actionScenarios(), stopScenarios(), mediaScenarios(), poolScenarios(), processScenarios(), limitScenarios()),
 		func(s Scenario) bool { return s.Part != part })
 }
 
