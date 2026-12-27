@@ -353,6 +353,39 @@ print(keys, bin(mask >> 8 & 31).count("1"))
 END
 `
 
+// picture is a script that takes a whole picture of the screen from the VNC server and writes its size.
+const picture = `python3 - <<'END'
+import socket, struct
+s = socket.create_connection(("127.0.0.1", 5900), 5)
+def read(n):
+    data = b""
+    while len(data) < n:
+        part = s.recv(n - len(data))
+        assert part, "the VNC server closed the connection"
+        data += part
+    return data
+read(12)
+s.sendall(b"RFB 003.008\n")
+assert 1 in read(read(1)[0]), "the VNC server asks for a password"
+s.sendall(b"\x01")
+assert read(4) == bytes(4)
+s.sendall(b"\x01")
+width, height, bits = struct.unpack(">HHB", read(5))
+read(15)
+read(struct.unpack(">I", read(4))[0])
+s.sendall(struct.pack(">BxHi", 2, 1, 0) + struct.pack(">BBHHHH", 3, 0, 0, 0, width, height))
+got = 0
+while got < width * height:
+    assert read(1) == b"\0"
+    for _ in range(struct.unpack(">xH", read(3))[0]):
+        _, _, w, h, encoding = struct.unpack(">HHHHi", read(12))
+        assert encoding == 0, encoding
+        read(w * h * bits // 8)
+        got += w * h
+print(width, height)
+END
+`
+
 // killed ends every process of a program by SIGKILL.
 func killed(program string) string {
 	return fmt.Sprintf(`for p in /proc/[0-9]*; do
@@ -369,6 +402,7 @@ func (m *machine) comesBack(declared []driverv1alpha1.Declaration, program strin
 	before := m.services()
 	out, err := m.run(held + killed(program))
 	require.NoError(t, err)
+	ended := time.Now()
 	require.Equal(t, "1 1", strings.TrimSpace(out), "the control: a key and a button are held when %s ends", program)
 	m.hangUp()
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
@@ -381,6 +415,13 @@ func (m *machine) comesBack(declared []driverv1alpha1.Declaration, program strin
 	for _, d := range declared {
 		m.listens(d)
 	}
+	t.Logf("the drivers serve at most %d ms after %s ended", time.Since(ended).Milliseconds(), program)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		out, err := m.run(picture)
+		assert.NoError(c, err)
+		assert.Equal(c, "1280 800", strings.TrimSpace(out))
+	}, ready, 200*time.Millisecond, "display/v1 shows the screen")
+	t.Logf("VNC shows the screen at most %d ms after %s ended", time.Since(ended).Milliseconds(), program)
 	m.openAll(declared, false)
 	out, err = m.run(held)
 	require.NoError(t, err)
@@ -458,8 +499,13 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 			drivers := []string{"mica-display-monitor", "mica-display-pointer", "mica-display-keyboard"}
 			// What a process is called in /proc has at most 15 bytes.
 			m.comesBack(declared, "mica-device-dri", drivers...)
-			// With the screen its drivers end too, and come back on the new one.
-			m.comesBack(declared, "Xvfb", append(drivers, "mica-display-screen")...)
+			// With the screen all that use it end too, and come back on the new one.
+			m.comesBack(declared, "Xvfb", append(drivers, "mica-display-screen", "mica-display-wm", "mica-display-vnc")...)
+			running, err = m.run("cat /proc/[0-9]*/comm")
+			require.NoError(t, err)
+			for _, program := range []string{"Xvfb", "openbox", "x11vnc", "websockify"} {
+				assert.Contains(t, strings.Fields(running), program)
+			}
 			screen := m.services()["mica-display-screen"]
 			assert.Equal(t, uint32(1), screen.GetRestarts())
 			assert.Equal(t, int32(9), screen.GetLastEnd().GetTermSignal(), "%v", screen.GetLastEnd())

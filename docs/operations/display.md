@@ -12,7 +12,7 @@ How to turn the `display` plugin on: a virtual screen, a VNC server and websocki
 
 The Guest Agent starts them in that order; the window manager and the VNC server wait up to 30 seconds for the screen. `DISPLAY=:1` is in the plugin's environment, so a program a shell starts opens on the screen. The VNC server has no password because only websockify reaches it, and only the node API's port proxy, which authorizes the caller, reaches websockify.
 
-The Guest Agent starts the screen and the three drivers again when they end, however they ended ([ADR 0249](../architecture/adr/0249-a-plugin-says-by-a-services-name-whether-it-is-started-again-no-on-failure-or-always-a-drivers-always-unless-it-says-amending-adr-0122-item-4.md)). The window manager, the VNC server and websockify are not started again: when the screen ended, the drivers come back with it and the VNC server does not.
+The Guest Agent starts the screen, the window manager, the VNC server and the three drivers again when they end, however they ended ([ADR 0249](../architecture/adr/0249-a-plugin-says-by-a-services-name-whether-it-is-started-again-no-on-failure-or-always-a-drivers-always-unless-it-says-amending-adr-0122-item-4.md)). When the screen ended, so do all that use it, and each comes back on the new screen, which is empty: a program that was open on the old one is gone. websockify needs no screen and is not started again.
 
 The base must be Debian or Ubuntu: the Feature installs their `xvfb`, `openbox`, `x11vnc` and `websockify` packages.
 

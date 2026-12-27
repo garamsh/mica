@@ -32,7 +32,11 @@
         { "kind": "pointer/v1alpha1", "contract": "v1alpha1", "service": "mica-display-pointer", "port": 1102 },
         { "kind": "keyboard/v1alpha1", "contract": "v1alpha1", "service": "mica-display-keyboard", "port": 1103 }
       ],
-      "restart": { "mica-display-screen": "always" }
+      "restart": {
+        "mica-display-screen": "always",
+        "mica-display-wm": "always",
+        "mica-display-vnc": "always"
+      }
     }
   }
 }
