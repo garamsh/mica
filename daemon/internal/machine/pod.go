@@ -776,6 +776,9 @@ func (c *Container) applyStatus(status GuestContainerStatus, now time.Time) {
 	}
 }
 
+// sigKill is the number of SIGKILL in the guest.
+const sigKill = 9
+
 // StopContainer signals the container's process and kills it, every process of
 // its cgroup included, if it has not ended when the grace period ends. A
 // container that does not run is a success with no change.
@@ -797,6 +800,14 @@ func (s *service) StopContainer(ctx context.Context, id MachineID, name string, 
 	c, ok := m.container(name)
 	if !ok {
 		return fail(ErrNotFound, "Machine %q has no container %q", id, name)
+	}
+	if c.State == ContainerExited && signal == sigKill {
+		// Its process has ended, and what that process started may not have:
+		// SIGKILL ends all of its cgroup (ADR 0245). The record stands.
+		if _, err := s.guest.StopContainer(ctx, id, name, signal, 0); err != nil && !errors.Is(err, ErrContainerAbsent) {
+			return guestFailure(err, "stop container")
+		}
+		return nil
 	}
 	if c.State != ContainerRunning {
 		return nil

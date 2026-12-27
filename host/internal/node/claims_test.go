@@ -294,7 +294,7 @@ func TestAFailedSuspendWithAClaimEndsByTheStopThatWritesOut(t *testing.T) {
 		assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-1"), "it runs on")
 	}
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
-	assert.Len(t, callsWith(f.rt, "StopContainer"), 1, "its container is asked to end")
+	assert.Len(t, callsWith(f.rt, "SignalExec entrypoint"), 1, "its container is asked to end")
 	assert.Equal(t, StopGrace, f.rt.graces["pod-1"], "and the guest has the time to write out")
 	assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
 }
