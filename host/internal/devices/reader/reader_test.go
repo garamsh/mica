@@ -514,6 +514,20 @@ func doubling(levels int, keyword string) string {
 	return b.String()
 }
 
+// fifty is a schema that refers fifty times to one with keywords.
+func fifty(keywords string) string {
+	return `{"allOf":[` + strings.Repeat(`{"$ref":"#/$defs/a"},`, 49) + `{"$ref":"#/$defs/a"}],"$defs":{"a":{` + keywords + `}}}`
+}
+
+// names are n strings of a JSON list.
+func names(n int) string {
+	b := &strings.Builder{}
+	for i := range n {
+		fmt.Fprintf(b, `"n%d",`, i)
+	}
+	return strings.TrimSuffix(b.String(), ",")
+}
+
 func TestReader_OpensADeviceWithSettingsItsDeclarationTakes(t *testing.T) {
 	const schema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"dpi":{"$ref":"#/$defs/dpi"}},"additionalProperties":false,"$defs":{"dpi":{"type":"integer","minimum":72,"pattern":"^a"}}}`
 	each(t, func(t *testing.T, n *node) {
@@ -535,6 +549,28 @@ func TestReader_OpensADeviceWithSettingsItsDeclarationTakes(t *testing.T) {
 			{"a schema that grows as it is followed", doubling(20, ""), `{"a":1}`, "too much to check"},
 			{"nearly 10000 parts", doubling(11, ""), `{}`, "do not fit"}, // 8190 parts.
 			{"above 10000 parts", doubling(12, ""), `{}`, "too much to check"},
+			{"many required names", fifty(`"required":[` + names(300) + `]`), `{}`, "too much to check"},
+			{"many required names with another", fifty(`"dependentRequired":{"a":[` + names(300) + `]}`), `{"a":1}`, "too much to check"},
+			{"many required names as a dependency", fifty(`"dependencies":{"a":[` + names(300) + `]}`), `{"a":1}`, "too much to check"},
+			{"many values", fifty(`"enum":[` + names(300) + `]`), `{}`, "too much to check"},
+			{"a value of many", fifty(`"const":{"a":[` + names(300) + `]}`), `{}`, "too much to check"},
+			{"a pattern often", fifty(`"properties":{"a":{"pattern":"b{300}"}}`), `{"a":"a"}`, "too much to check"},
+			{"a pattern of names often", fifty(`"patternProperties":{"b{300}":false}`), `{"b":"a"}`, "too much to check"},
+			{"a pattern and a long value", `{"properties":{"a":{"pattern":"b{1000}"}}}`, `{"a":"` + strings.Repeat("a", 1100) + `"}`, "too much to check"},
+			{"a long pattern", `{"properties":{"a":{"pattern":"` + strings.Repeat("b", 1025) + `"}}}`, `{"a":"a"}`, "more than 1024 bytes"},
+			{"a pattern as long as one may be", `{"properties":{"a":{"pattern":"` + strings.Repeat("b", 1024) + `"}}}`, `{"a":"a"}`, "do not fit"},
+			{"a pattern that repeats much", `{"properties":{"a":{"pattern":"` + strings.Repeat("b{1000}", 11) + `"}}}`, `{"a":"a"}`, "written out"},
+			{"a pattern that repeats a group", `{"properties":{"a":{"pattern":"(` + strings.Repeat("b", 900) + `){12,}"}}}`, `{"a":"a"}`, "written out"},
+			{"a pattern that repeats nearly as much as one may", `{"properties":{"a":{"pattern":"` + strings.Repeat("b{1000}", 9) + `"}}}`, `{"a":"a"}`, "do not fit"},
+			{"a pattern that is none", `{"properties":{"a":{"pattern":"("}}}`, `{"a":"a"}`, "are no schema"},
+			{"patterns that repeat much together", `{"properties":{"a":{"pattern":"` + strings.Repeat("b{1000}", 6) + `"},"b":{"pattern":"` + strings.Repeat("c{1000}", 6) + `"}}}`, `{"a":"a"}`, "written out"},
+			{"a setting with a high exponent", `{"properties":{"a":{"minimum":1}}}`, `{"a":1e2000000}`, "exponent"},
+			{"a setting with a low exponent", `{"properties":{"a":{"minimum":1}}}`, `{"a":[1E-1001]}`, "exponent"},
+			{"a setting with an exponent past any number", `{"properties":{"a":{"minimum":1}}}`, `{"a":1e99999999999999999999}`, "exponent"},
+			{"a setting of many digits", `{"properties":{"a":{"minimum":1}}}`, `{"a":0.` + strings.Repeat("1", 100) + `}`, "more than 100 digits"},
+			{"a schema with a high exponent", `{"properties":{"a":{"multipleOf":1e2000000}}}`, `{"a":1}`, "exponent"},
+			{"an exponent as high as one may be", `{"properties":{"a":{"maximum":1}}}`, `{"a":1e1000}`, "do not fit"},
+			{"a recursive schema", `{"$schema":"https://json-schema.org/draft/2019-09/schema","properties":{"a":{"$recursiveRef":"#"}}}`, `{}`, "$recursiveRef"},
 			{"nearly 1 MiB of parts by bytes", doubling(8, ""), `{"a":"` + strings.Repeat("a", 900) + `"}`, "do not fit"}, // 1022 parts.
 			{"above 1 MiB of parts by bytes", doubling(8, ""), `{"a":"` + strings.Repeat("a", 1100) + `"}`, "too much to check"},
 		} {

@@ -119,12 +119,14 @@ func TestContainers_TheGuestIsToldTheUserTheProcessRunsAs(t *testing.T) {
 	e.podRunning(t, "p", spec)
 
 	e.createContainer(t, "p", "image-user")
-	require.NoError(t, e.svc.CreateContainer(ctx, "p", "req-own", machine.ContainerSpec{Name: "own-user", KubernetesName: "own-user", Image: image, User: "1000:0"}))
+	require.NoError(t, e.svc.CreateContainer(ctx, "p", "req-own", machine.ContainerSpec{Name: "own-user", KubernetesName: "own-user", Image: image, User: "1000:0", AdditionalGIDs: []uint32{0, 2000}}))
 
 	created := e.guest.Created("p")
 	require.Len(t, created, 2)
 	assert.Equal(t, "65532:65532", created[0].Run.User, "a container that names no user runs as its image's")
 	assert.Equal(t, "1000:0", created[1].Run.User, "a container's own user replaces its image's")
+	assert.Equal(t, []uint32{0, 2000}, created[1].Run.AdditionalGIDs, "the guest is told the process's additional groups")
+	assert.Empty(t, created[0].Run.AdditionalGIDs, "and none for a container that names none")
 }
 
 func TestContainers_DeleteOnAPausedMachineKeepsTheImageAttachedAndRecorded(t *testing.T) {

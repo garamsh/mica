@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"net"
@@ -26,7 +27,7 @@ import (
 const (
 	testHandler = "mica-light"
 	testDigest  = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	testSpec    = `{"process":{"args":["/bin/agent","--serve"],"env":["PATH=/usr/bin","HOME=/root"],"cwd":"/work","user":{"uid":1000,"gid":1000}},` +
+	testSpec    = `{"process":{"args":["/bin/agent","--serve"],"env":["PATH=/usr/bin","HOME=/root"],"cwd":"/work","user":{"uid":1000,"gid":1000,"additionalGids":[0,1000,2000]}},` +
 		`"linux":` + kubeletResources + `,` +
 		`"annotations":{"io.kubernetes.cri.image-name":"registry.example/ws/base:1@` + testDigest + `",` +
 		`"io.kubernetes.cri.container-name":"ws","io.kubernetes.cri.sandbox-namespace":"team-a","io.kubernetes.cri.sandbox-name":"ws-1","io.kubernetes.cri.sandbox-uid":"uid-1"}}`
@@ -119,11 +120,29 @@ func TestCreateMakesTheVMFromTheSpec(t *testing.T) {
 	assert.Equal(t, testDigest, req.GetImageDigest())
 	assert.Equal(t, []string{"/bin/agent", "--serve"}, append(req.GetCommand(), req.GetArgs()...))
 	assert.Equal(t, "1000:1000", req.GetUser())
+	assert.Equal(t, []uint32{0, 1000, 2000}, req.GetAdditionalGids(), "the groups containerd made of the Pod, and no other")
 	assert.Equal(t, "/work", req.GetWorkingDir())
 	assert.Equal(t, []*v1alpha2.EnvVar{{Name: "HOME", Value: "/root"}, {Name: "PATH", Value: "/usr/bin"}}, req.GetEnv())
 
 	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "ctr-2", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
 	assert.Equal(t, codes.AlreadyExists, status.Code(err), "a Pod's container of a name is made once: %v", err)
+}
+
+// A micad before the additional groups drops them, and the container is made
+// without: the log says so, and says nothing to one that takes them.
+func TestCreateSaysWhenAContainerRunsWithoutItsAdditionalGroups(t *testing.T) {
+	for release, warned := range map[uint32]bool{additionalGroupsRelease - 1: true, additionalGroupsRelease: false} {
+		rt := newFakeRuntime()
+		rt.release = release
+		path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+		var logged bytes.Buffer
+		shim.log = slog.New(slog.NewTextHandler(&logged, nil))
+
+		startPod(t, shimClient(t, path), "pod-1", "ctr-1")
+
+		require.NotNil(t, rt.ctrRequest("pod-1", "ctr-1"), "the container is made either way")
+		assert.Equal(t, warned, strings.Contains(logged.String(), "without its additional groups"), "release %d", release)
+	}
 }
 
 func TestCreateRefusals(t *testing.T) {
@@ -153,7 +172,7 @@ func TestExecInContainer(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "stdout")
 	require.NoError(t, os.WriteFile(out, nil, 0o600))
-	_, err := api.Exec(ctx, &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(`{"args":["echo","hello"],"user":{"uid":0,"gid":0}}`), Stdio: &v1alpha1.Stdio{Stdout: out}})
+	_, err := api.Exec(ctx, &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(`{"args":["echo","hello"],"user":{"uid":0,"gid":0,"additionalGids":[0,2000]}}`), Stdio: &v1alpha1.Stdio{Stdout: out}})
 	require.NoError(t, err)
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
 	require.NoError(t, err)
@@ -162,6 +181,13 @@ func TestExecInContainer(t *testing.T) {
 	got, err := os.ReadFile(out)
 	require.NoError(t, err)
 	assert.Equal(t, "hello\n", string(got))
+	rt.mu.Lock()
+	var sent [][]uint32
+	for _, e := range rt.execs {
+		sent = append(sent, e.req.GetAdditionalGids())
+	}
+	rt.mu.Unlock()
+	assert.Equal(t, [][]uint32{{0, 2000}}, sent, "an exec has the groups of its process")
 
 	_, err = api.Exec(ctx, &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e2", Process: []byte(sleepProcess)})
 	require.NoError(t, err)

@@ -104,6 +104,8 @@ type fakeRuntime struct {
 	onRestore func(id string)
 	// onPause, when set, is called first by PauseMachine and may refuse it.
 	onPause func(id string) error
+	// onDetach, when set, is called first by DetachSharedMemory and may refuse it.
+	onDetach func(ctx context.Context) error
 	// onDelete, onExec and onSignal, when set, are called first by each
 	// DeleteMachine, Exec and SignalExec with its machine, outside mu;
 	// onDeleteSnapshot by each DeleteSnapshot with its snapshot.

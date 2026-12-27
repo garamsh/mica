@@ -22,6 +22,9 @@ type ExecSpec struct {
 	// User is the OCI-form user an exec runs as; empty is the entrypoint's.
 	// The entrypoint's own spec does not set it: Boot carries that user apart.
 	User string
+	// AdditionalGIDs are the command's supplementary groups beside those its
+	// user's name brings; with no User and none, it has the entrypoint's.
+	AdditionalGIDs []uint32
 	// Stdin gives the command an input WriteExecInput writes to, in place of
 	// an empty one.
 	Stdin bool

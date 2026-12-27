@@ -403,7 +403,7 @@ func serve(t *testing.T, onSocket bool, set ...func(*session.Computer)) computer
 	return serveOn(t, onSocket, func(l net.Listener) net.Listener { return l }, set...)
 }
 
-// serveOn is serve with the listener of the TCP connections wrapped.
+// serveOn is serve with its listener wrapped.
 func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, set ...func(*session.Computer)) computertest.Config {
 	t.Helper()
 	commands := &hostCommands{run: map[string]*hostCommand{}}
@@ -438,6 +438,7 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 		var err error
 		srv.Listener, err = net.Listen("unix", path)
 		require.NoError(t, err)
+		srv.Listener = wrap(srv.Listener)
 		srv.Config.Protocols = new(http.Protocols)
 		srv.Config.Protocols.SetHTTP1(true)
 		srv.Config.Protocols.SetUnencryptedHTTP2(true)

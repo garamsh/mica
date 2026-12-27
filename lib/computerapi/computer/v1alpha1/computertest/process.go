@@ -146,11 +146,12 @@ func (c *session) inputOf(epoch, id uint64, lease, process string, offset uint64
 	}}}))
 }
 
+// The lease is the longest there is, as a case starts and ends many processes under it.
 func (s *suite) runs(cred Credential, role computerv1alpha1.Role) (*session, string) {
 	s.Helper()
 	c := s.open(cred)
 	c.openMedia()
-	return c, c.acquire(computerapi.CapabilityProcess, role, 0).GetLease()
+	return c, c.acquire(computerapi.CapabilityProcess, role, 0, ttl(time.Minute)).GetLease()
 }
 
 func checkStart(s *suite) {

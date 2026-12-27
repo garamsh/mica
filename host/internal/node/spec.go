@@ -120,6 +120,9 @@ type ociSize struct {
 type ociUser struct {
 	UID uint32 `json:"uid"`
 	GID uint32 `json:"gid"`
+	// AdditionalGids are the groups containerd made of the image's /etc/group
+	// and the Pod's security context.
+	AdditionalGids []uint32 `json:"additionalGids"`
 }
 
 func parseSpec(raw []byte) (*ociSpec, error) {

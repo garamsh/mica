@@ -21,7 +21,7 @@ use crate::files::{self, Locks, Owner, Reader, Upload};
 use crate::group;
 use crate::plugins::{self, SERVICE_PREFIX};
 use crate::system::{DiskError, DiskMount};
-use crate::user::UserSpec;
+use crate::user::{UserSpec, with_groups};
 use crate::v1alpha1::guest_service_server::GuestService;
 use crate::v1alpha1::{
     ApplyPluginsRequest, ApplyPluginsResponse, BootFailed, BootRequest, BootResponse, BootState,
@@ -397,6 +397,7 @@ impl GuestService for Guest {
                 env: run.env,
                 working_dir: run.working_dir,
                 user: run.user,
+                additional_gids: Vec::new(),
             }),
             Some(name) => {
                 if request.exec_id == ENTRYPOINT {
@@ -415,12 +416,16 @@ impl GuestService for Guest {
             if request.working_dir.is_empty() {
                 request.working_dir = defaults.working_dir;
             }
+            if user.is_none() && request.additional_gids.is_empty() {
+                request.additional_gids = defaults.additional_gids;
+            }
             user = user.or(defaults.user);
         }
         let identity = match user {
             Some(spec) => Some(exec::resolve(execs.clone(), spec).await?),
             None => None,
         };
+        let identity = with_groups(identity, &request.additional_gids);
         let record = execs.start(request, identity.as_ref())?;
         Ok(Response::new(ExecResponse {
             record: Some(record),

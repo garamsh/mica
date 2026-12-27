@@ -154,6 +154,7 @@ func Containers(t *testing.T, cfg Config) {
 
 	web.Env = []*v1alpha2.EnvVar{{Name: "ROLE", Value: "web"}}
 	web.NoNewPrivileges, web.ReadOnlyRoot = true, true
+	web.AdditionalGids = []uint32{0, 2000}
 	web.Capabilities, web.CapabilitiesSet = nil, true // none kept, which is not the guest's default
 	web.Mounts = []*v1alpha2.ContainerMount{{Volume: "shared", Path: "/data", SubPath: "web"}}
 	web.Probes = []*v1alpha2.Probe{{Name: "up", Kind: &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{Port: 8080}}}}

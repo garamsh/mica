@@ -280,17 +280,19 @@ type service struct {
 	claims Claims
 	// freezeBound and monotonic bound a pause over frozen claims.
 	freezeBound time.Duration
-	monotonic   func() time.Time
-	driver      Driver
-	supervisor  Supervision
-	network     Network
-	disks       Disk
-	images      ImageStore
-	snapshots   SnapshotStore
-	guest       Guest
-	clock       WallClock
-	store       StateStore
-	permitter   StartPermitter
+	// sharedMemoryAnswer bounds each wait for the guest about its shared memory.
+	sharedMemoryAnswer time.Duration
+	monotonic          func() time.Time
+	driver             Driver
+	supervisor         Supervision
+	network            Network
+	disks              Disk
+	images             ImageStore
+	snapshots          SnapshotStore
+	guest              Guest
+	clock              WallClock
+	store              StateStore
+	permitter          StartPermitter
 	// failedKept is how many failed attempts that left no Machine the node
 	// remembers under their request IDs (ADR 0164).
 	failedKept int
@@ -354,7 +356,11 @@ type service struct {
 	probeRetry         time.Duration
 	// boot names the host's boot, or is nil where the node names none.
 	boot BootIdentity
-	// restarts counts the restarts, and the ends of VMMs, that Watch has begun and that have not ended.
+	// unfound has the SharedMemoryID of each Machine whose guest is to find its shared memory again
+	// after Restore; mu guards it.
+	unfound map[MachineID]string
+	// restarts counts what Watch has begun and has not ended: restarts, ends of VMMs, and guests asked for
+	// their shared memory.
 	restarts sync.WaitGroup
 	// endWarned is when the log last said that the VMM of a Machine marked
 	// EndPending still does not end; mu guards it.
@@ -513,6 +519,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		resizeTimeout:      DefaultResizeTimeout,
 		catalog:            noCatalog{},
 		freezeBound:        freezeBound,
+		sharedMemoryAnswer: sharedMemoryAnswer,
 		monotonic:          time.Now,
 		callContext:        detached,
 		compensate:         detached,
@@ -531,6 +538,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		events:             events,
 		records:            make(map[MachineID]*Record),
 		locks:              make(map[MachineID]*machineLock),
+		unfound:            make(map[MachineID]string),
 		endWarned:          make(map[MachineID]time.Time),
 		held:               make(map[DiskID]MachineID),
 		following:          make(map[MachineID]*probeFollow),

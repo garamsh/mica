@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,7 +137,12 @@ func (f *fakeRuntime) AttachSharedMemory(_ context.Context, req *v1alpha2.Attach
 	return &v1alpha2.AttachSharedMemoryResponse{}, nil
 }
 
-func (f *fakeRuntime) DetachSharedMemory(_ context.Context, req *v1alpha2.DetachSharedMemoryRequest) (*v1alpha2.DetachSharedMemoryResponse, error) {
+func (f *fakeRuntime) DetachSharedMemory(ctx context.Context, req *v1alpha2.DetachSharedMemoryRequest) (*v1alpha2.DetachSharedMemoryResponse, error) {
+	if hook := current(f, &f.onDetach); hook != nil {
+		if err := hook(ctx); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DetachSharedMemory " + req.GetMachineId())
@@ -197,7 +203,9 @@ type devicesFixture struct {
 func newDevices(t *testing.T) *devicesFixture {
 	t.Helper()
 	f := &devicesFixture{pluginsFixture: newPlugins(t, nil, nil), drivers: newFakeDrivers(t)}
+	f.rt.mu.Lock()
 	f.rt.drivers = f.drivers
+	f.rt.mu.Unlock()
 	agent := &v1alpha2.GuestAgent{Version: "fake", Features: []string{featurePlugins, featureDrivers, featureSharedMemory}}
 	f.rt.setGuest(f.machine(t, ws1), agent)
 	f.rt.onRestore = func(id string) { f.rt.setGuest(id, agent) }
@@ -540,12 +548,17 @@ func TestDevices_AMonitorThatIsTurnedOffLeavesNoMemory(t *testing.T) {
 		f.want(t, listed("screen", p, wantedDevices{aMonitor: map[string]any{}, aPointer: map[string]any{}}))
 		require.Eventually(t, func() bool { return f.memoryOf(id) == 3*262144 }, 10*time.Second, time.Millisecond)
 	}
+	// A pass that comes while micad still answers the opening leaves the memory to the next.
+	taken := func(when string) {
+		t.Helper()
+		require.Eventually(t, func() bool { f.plugins.pass(t.Context()); return f.memoryOf(id) == 0 }, 10*time.Second, 10*time.Millisecond, when)
+	}
 	on()
 	f.want(t, listed("screen", p, wantedDevices{aPointer: map[string]any{}}))
-	assert.Zero(t, f.memoryOf(id), "another device is on")
+	taken("another device is on")
 	on()
 	f.want(t, listed("screen", p, nil))
-	assert.Zero(t, f.memoryOf(id))
+	taken("none is on")
 
 	// What a node agent before this one gave.
 	f.rt.mu.Lock()
@@ -553,6 +566,172 @@ func TestDevices_AMonitorThatIsTurnedOffLeavesNoMemory(t *testing.T) {
 	f.rt.mu.Unlock()
 	f.plugins.pass(t.Context())
 	assert.Zero(t, f.memoryOf(id))
+}
+
+func TestDevices_MemoryThatCannotBeTakenOutIsTriedAgain(t *testing.T) {
+	for name, off := range map[string]func(f *devicesFixture, p testPlugin) map[string]string{
+		"the device is off": func(_ *devicesFixture, p testPlugin) map[string]string {
+			raw, err := json.Marshal(listed("screen", p, nil))
+			require.NoError(t, err)
+			return listOf(string(raw))
+		},
+		"the list is taken off": func(*devicesFixture, testPlugin) map[string]string { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDevices(t)
+			f.drivers.listen(5001, aPointer, "pointerd")
+			p := withDrivers(t, f, "screen", "["+pointerd+"]", "/bin/pointerd")
+			id := f.machine(t, ws1)
+			f.want(t, listed("screen", p, wantedDevices{aPointer: map[string]any{}}))
+			f.eventually(t, "screen", "is up")
+			// A monitor, which this is not, takes it out by itself too.
+			f.rt.mu.Lock()
+			f.drivers.memory[id] = 4096
+			f.rt.mu.Unlock()
+
+			tried := 0
+			f.rt.mu.Lock()
+			f.rt.onDetach = func(context.Context) error {
+				tried++
+				if tried <= 4 {
+					return failed("the guest does not let go")
+				}
+				return nil
+			}
+			f.rt.mu.Unlock()
+			f.sandboxes.objects[ws1].Annotations = off(f, p)
+			for range 8 {
+				f.plugins.pass(t.Context())
+			}
+			assert.Zero(t, f.memoryOf(id))
+			assert.Equal(t, 5, tried, "it is taken out once")
+			f.plugins.computers.mu.Lock()
+			assert.Empty(t, f.plugins.computers.gave)
+			f.plugins.computers.mu.Unlock()
+		})
+	}
+}
+
+// micad goes on with a detach whose client gave up, and a stop takes its turn after it.
+func TestDevices_ASilentGuestHoldsUpNeitherThePassNorAStop(t *testing.T) {
+	const answers = 4 * time.Second // What micad waits for the guest.
+	f := newDevices(t)
+	f.drivers.listen(5001, aPointer, "pointerd")
+	p := withDrivers(t, f, "screen", "["+pointerd+"]", "/bin/pointerd")
+	id := f.machine(t, ws1)
+	f.want(t, listed("screen", p, wantedDevices{aPointer: map[string]any{}}))
+	f.eventually(t, "screen", "is up")
+
+	var turn sync.Mutex
+	var asked atomic.Int32
+	letsGo := make(chan struct{})
+	f.rt.mu.Lock()
+	f.drivers.memory[id] = 4096
+	f.rt.onDetach = func(context.Context) error {
+		asked.Add(1)
+		turn.Lock()
+		defer turn.Unlock()
+		select {
+		case <-letsGo:
+			return nil
+		case <-time.After(answers):
+			return failed("the guest does not answer")
+		}
+	}
+	f.rt.mu.Unlock()
+	f.sandboxes.objects[ws1].Annotations = nil
+	for range 6 {
+		start := time.Now()
+		f.plugins.pass(t.Context())
+		require.Less(t, time.Since(start), answers-time.Second, "one VM holds up the pass")
+		if asked.Load() > 1 {
+			break
+		}
+	}
+	assert.Equal(t, int32(1), asked.Load(), "another waits behind the first")
+	start := time.Now()
+	turn.Lock()
+	assert.Less(t, time.Since(start), answers+time.Second, "a stop waits for more than one answer")
+	turn.Unlock()
+
+	close(letsGo)
+	require.Eventually(t, func() bool { f.plugins.pass(t.Context()); return f.memoryOf(id) == 0 }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { f.plugins.pass(t.Context()); return !f.plugins.computers.gaveMemory(id) }, 10*time.Second, 10*time.Millisecond)
+}
+
+// An opening that was given up may still have micad asked when the next one comes.
+func TestDevices_AnOpeningWaitsForWhatMicadWasAskedBefore(t *testing.T) {
+	f := newDevices(t)
+	f.drivers.listen(5003, aMonitor, "monitord")
+	withDrivers(t, f, "screen", "["+monitord+"]", "/bin/monitord")
+	id := f.machine(t, ws1)
+	c := f.plugins.computers
+	declared, _, err := declarations(plugin.Config{Drivers: json.RawMessage("[" + monitord + "]")})
+	require.NoError(t, err)
+	d := deviceOn{Declaration: declared[0]}
+	guest := &deviceGuest{of: c, key: id, on: []deviceOn{d}}
+	m, err := c.reach(id)
+	require.NoError(t, err)
+
+	var asked atomic.Int32
+	answers := make(chan struct{})
+	f.rt.mu.Lock()
+	f.rt.onDetach = func(context.Context) error {
+		asked.Add(1)
+		<-answers
+		return nil
+	}
+	f.rt.mu.Unlock()
+	givenUp, cancel := context.WithCancel(t.Context())
+	first := make(chan error, 1)
+	go func() { _, err := guest.memory(givenUp, m, d); first <- err }()
+	require.Eventually(t, func() bool { return asked.Load() == 1 }, 10*time.Second, time.Millisecond)
+	cancel()
+	require.ErrorIs(t, <-first, context.Canceled)
+
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err = guest.memory(short, m, d)
+	require.ErrorIs(t, err, errAsking, "it waits no longer than its own time")
+
+	second := make(chan error, 1)
+	go func() {
+		memory, err := guest.memory(t.Context(), m, d)
+		if err == nil {
+			err = memory.File.Close()
+		}
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		require.Fail(t, "the opening did not wait", "%v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	assert.Equal(t, int32(1), asked.Load(), "one call at a time")
+	close(answers)
+	select {
+	case err := <-second:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "the opening still waits")
+	}
+	assert.Equal(t, int32(2), asked.Load())
+}
+
+// The memory came after the pass looked at the VM.
+func TestDevices_MemoryADeviceWasGivenLateIsTakenOut(t *testing.T) {
+	f := newDevices(t)
+	id := f.machine(t, ws1)
+	c := f.plugins.computers
+	f.rt.mu.Lock()
+	f.drivers.memory[id] = 4096
+	f.rt.mu.Unlock()
+	c.mu.Lock()
+	c.gave[id] = true
+	c.mu.Unlock()
+	c.set(t.Context(), f.plugins.shim.heldVMs()[ws1], nil, false)
+	assert.Zero(t, f.memoryOf(id))
+	assert.False(t, c.gaveMemory(id))
 }
 
 // blocking is a log that holds up who says that a device went down.
@@ -652,7 +831,7 @@ func TestDevices_MemoryOfAnotherRunOfTheVMIsNotTaken(t *testing.T) {
 	declared, _, err := declarations(plugin.Config{Drivers: json.RawMessage("[" + monitord + "]")})
 	require.NoError(t, err)
 	m := &reached{runtime: f.plugins.shim.runtimes[testHandler], id: f.machine(t, ws1), socket: handover.Socket(f.drivers.socket), run: "run-0"}
-	_, err = m.memory(t.Context(), deviceOn{Declaration: declared[0]})
+	_, err = (&deviceGuest{of: f.plugins.computers, key: m.id}).memory(t.Context(), m, deviceOn{Declaration: declared[0]})
 	assert.ErrorContains(t, err, "started again meanwhile")
 }
 

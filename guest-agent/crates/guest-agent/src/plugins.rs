@@ -744,6 +744,7 @@ fn start(
             container: String::new(),
             hold_output: false,
             process_group: false,
+            additional_gids: Vec::new(),
         },
         prefix: format!("{SERVICE_PREFIX}{plugin}/{}/", service.name),
         starts: starts.clone(),

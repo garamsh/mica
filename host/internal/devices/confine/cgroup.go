@@ -51,7 +51,7 @@ func prepareCgroup(parent string, memoryBytes uint64) error {
 	if err := set(parent, "cpu.weight", strconv.Itoa(cpuWeight)); err != nil {
 		return fmt.Errorf("set the processor time of the device readers: %w", err)
 	}
-	// Above it the kernel ends the largest of them.
+	// Above it the kernel ends one of them.
 	if err := set(parent, "memory.max", strconv.FormatUint(memoryBytes, 10)); err != nil {
 		return fmt.Errorf("limit the memory of the device readers together: %w", err)
 	}
