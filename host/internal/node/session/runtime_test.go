@@ -203,3 +203,17 @@ func TestRuntimeProcessesSaysACommandWillNotRunOnlyOnceItCannot(t *testing.T) {
 	})
 	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, v1alpha2.KindOf(err))
 }
+
+// A stopped Machine runs nothing, so a start that was never answered needs no more than that.
+func TestRuntimeProcessesHasNoProcessInAStoppedMachine(t *testing.T) {
+	n, p := running(t)
+	n.drop = true
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	ref := session.ProcessRef{ID: "late"}
+	require.Error(t, p.Start(ctx, ref, command(runtimeapifake.ProgramWait)))
+	_, err := n.StopMachine(t.Context(), &v1alpha2.StopMachineRequest{MachineId: testMachine})
+	require.NoError(t, err)
+	_, err = p.Output(t.Context(), ref, 0, func(uint64, computerv1alpha1.Output, []byte) error { return nil })
+	assert.ErrorIs(t, err, session.ErrNoProcess)
+}
