@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -685,18 +686,24 @@ func TestReader_NoPictureIsLeftOfAWatchThatIsOff(t *testing.T) {
 	each(t, func(t *testing.T, n *node) {
 		fake := n.up(monitor)
 		over := make(chan struct{})
+		var left atomic.Int64 // The fake keeps each change until a picture of it goes out.
 		go func() {
 			for {
 				select {
 				case <-over:
 					return
 				default:
-					fake.Change()
 				}
+				if left.Add(-1) < 0 {
+					time.Sleep(10 * time.Microsecond)
+					continue
+				}
+				fake.Change()
 			}
 		}()
 		defer close(over)
 		for id := range uint64(100) {
+			left.Store(20_000)
 			n.watchMonitor()
 			next[*readerapi.FromReader_Event](n)
 			n.say(&readerapi.Observe{Device: monitor, Watch: bytesOf(t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}})})
