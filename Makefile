@@ -397,10 +397,11 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	export MICA_E2E_PREVIOUS_VMM=$$(. tooling/$$tooling/target/previous/inputs.env; eval echo \$$$$name); \
 	export MICA_E2E_PREVIOUS_VMM_SHA256=$$(. tooling/$$tooling/target/previous/inputs.env; eval echo \$$$${name}_SHA256); \
 	export MICA_E2E_PREVIOUS_VMM_VERSION=$${previous#v}; \
+	mkdir -p e2e/target/_previous; \
 	sed -e 's/^\(\tFirecrackerVersion *= \)"[^"]*"/\1"$(patsubst v%,%,$(E2E_PREVIOUS_FIRECRACKER))"/' \
 		-e 's/^\(\tCloudHypervisorVersion *= \)"[^"]*"/\1"$(patsubst v%,%,$(E2E_PREVIOUS_CLOUD_HYPERVISOR))"/' \
-		lib/release/vmm.go >e2e/target/previous-vmm.go; \
-	printf '{"Replace": {"%s": "%s"}}\n' $(CURDIR)/lib/release/vmm.go $(CURDIR)/e2e/target/previous-vmm.go >e2e/target/previous-overlay.json; \
+		lib/release/vmm.go >e2e/target/_previous/vmm.go; \
+	printf '{"Replace": {"%s": "%s"}}\n' $(CURDIR)/lib/release/vmm.go $(CURDIR)/e2e/target/_previous/vmm.go >e2e/target/previous-overlay.json; \
 	(cd daemon && CGO_ENABLED=0 go build -overlay=$(CURDIR)/e2e/target/previous-overlay.json -o $(CURDIR)/e2e/target/micad-previous ./cmd/micad); \
 	export MICA_E2E_PREVIOUS_MICAD=$(CURDIR)/e2e/target/micad-previous; \
 	export MICA_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \

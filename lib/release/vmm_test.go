@@ -45,7 +45,7 @@ func TestVMMVersions_AreThePinnedOnes(t *testing.T) {
 		restores := regexp.MustCompile(`(?m)^` + strings.Replace(c.pin, "_VERSION", "_RESTORES", 1) + `="([^"]*)"$`).FindSubmatch(script)
 		require.NotNil(t, restores, "%s lists the versions it restores", c.script)
 		var pinned []string
-		for _, v := range strings.Fields(string(restores[1])) {
+		for v := range strings.FieldsSeq(string(restores[1])) {
 			pinned = append(pinned, strings.TrimPrefix(v, "v"))
 		}
 		assert.ElementsMatch(t, restored[c.name], pinned, c.script)
