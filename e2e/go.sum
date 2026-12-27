@@ -1,5 +1,5 @@
-github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
-github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
+github.com/coder/websocket v1.8.17 h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
+github.com/coder/websocket v1.8.17/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
 github.com/garamsh/sluice/egressapi v0.1.0-dev.10 h1:gRpld3yv3CKqyEhjjpribgB5uqe4zfqLd554l3KxSm4=
 github.com/garamsh/sluice/egressapi v0.1.0-dev.10/go.mod h1:3AXZOobp7bxsIDvLEcIpobwsgnUPEohe8gBhBvOOO7Y=
 github.com/garamsh/sluice/sealed v0.1.0-dev.10 h1:3kSuv08grAF9Rwm3l5Ij/F0onOfbyhZ3XV9ltYAJBA0=
