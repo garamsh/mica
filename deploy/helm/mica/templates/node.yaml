@@ -27,8 +27,18 @@ holds the digest of.
     "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
     "layers" (dict "directory" (printf "%s/mica-node/plugins/sha256" $state))
   }}
+  {{- $registry := dict }}
   {{- with $.Values.node.registryMirrors }}
-  {{- $_ := set $set "registry" (dict "mirrors" (deepCopy .)) }}
+  {{- $_ := set $registry "mirrors" (deepCopy .) }}
+  {{- end }}
+  {{- with $.Values.node.containerdContentDir }}
+  {{- $_ := set $registry "layer_directory" (clean .) }}
+  {{- with $.Values.node.containerdContentRegistries }}
+  {{- $_ := set $registry "layer_directory_registries" . }}
+  {{- end }}
+  {{- end }}
+  {{- with $registry }}
+  {{- $_ := set $set "registry" . }}
   {{- end }}
   {{- $t := $.Values.gateway.transparent }}
   {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
@@ -353,6 +363,9 @@ spec:
             - --kubelet-kubeconfig={{ . }}
             {{- end }}
             - --kubelet-root={{ clean .Values.node.kubelet.rootDir }}
+            {{- if .Values.node.prepareImages }}
+            - --cri-socket={{ clean .Values.node.containerdRunDir }}/containerd.sock
+            {{- end }}
             {{- with .Values.node.diskAfter }}
             - --disk-after={{ . }}
             {{- end }}
@@ -473,6 +486,11 @@ spec:
             - name: micad-rendered-config
               mountPath: {{ include "mica.renderedConfigDir" $ }}
               readOnly: true
+            {{- with $.Values.node.containerdContentDir }}
+            - name: containerd-content
+              mountPath: {{ clean . }}
+              readOnly: true
+            {{- end }}
         {{- end }}
       volumes:
         - name: state
@@ -507,6 +525,12 @@ spec:
           hostPath:
             path: {{ clean .Values.node.kubelet.rootDir }}/pods
             type: Directory
+        {{- with .Values.node.containerdContentDir }}
+        - name: containerd-content
+          hostPath:
+            path: {{ clean . }}
+            type: Directory
+        {{- end }}
         - name: micad-config
           configMap:
             name: micad-config
@@ -553,7 +577,7 @@ metadata:
     {{- include "mica.labels" . | nindent 4 }}
 rules:
   - apiGroups: [agents.x-k8s.io]
-    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy]
+    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy{{ if .Values.node.prepareImages }}, sandboxes/prepare{{ end }}]
     verbs: [create]
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes/ports]

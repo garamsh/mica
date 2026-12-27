@@ -64,6 +64,10 @@ type storedMachine struct {
 	// Layers is absent from a record written before it existed (ADR 0180),
 	// and from one whose Machine has attached no layer.
 	Layers []storedLayer `json:"Layers,omitempty"`
+	// SharedMemoryBytes is absent from a record written before it existed, and
+	// from one whose Machine shares no memory with the host.
+	SharedMemoryBytes uint64 `json:"SharedMemoryBytes,omitempty"`
+	SharedMemoryID    string `json:"SharedMemoryID,omitempty"`
 	// NestedVirtualization is absent from a record written before it existed
 	// (ADR 0180 item 7), and from one whose Machine has none.
 	NestedVirtualization bool `json:"NestedVirtualization,omitempty"`
@@ -637,6 +641,8 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		EntrypointEnd:        end,
 		Agent:                storeAgent(m.Agent),
 		Layers:               storeLayers(m.Layers),
+		SharedMemoryBytes:    m.SharedMemoryBytes,
+		SharedMemoryID:       m.SharedMemoryID,
 		NestedVirtualization: m.Hardware.NestedVirtualization,
 	}, nil
 }
@@ -742,12 +748,14 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		VMMVersion:    s.VMMVersion,
 		Run:           s.Run,
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending, EndPending: s.EndPending,
-		FenceLapsedAt: s.FenceLapsedAt,
-		Entrypoint:    s.Entrypoint.ids(),
-		EntrypointEnd: end,
-		Agent:         s.Agent.agent(),
-		Layers:        layersOf(s.Layers),
-		Hardware:      machine.Hardware{NestedVirtualization: s.NestedVirtualization},
+		FenceLapsedAt:     s.FenceLapsedAt,
+		Entrypoint:        s.Entrypoint.ids(),
+		EntrypointEnd:     end,
+		Agent:             s.Agent.agent(),
+		Layers:            layersOf(s.Layers),
+		SharedMemoryBytes: s.SharedMemoryBytes,
+		SharedMemoryID:    s.SharedMemoryID,
+		Hardware:          machine.Hardware{NestedVirtualization: s.NestedVirtualization},
 	}, nil
 }
 
