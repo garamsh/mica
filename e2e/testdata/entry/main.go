@@ -8,9 +8,12 @@
 // connection and prints connected, refused or timeout, and "listen PORT..." accepts TCP connections
 // on each port, prints "listening PORT" once each is bound, and stays running, "serve PORT" answers
 // HTTP on the port, 200 to GET /ok, 500 to GET /broken and 404 to any other path, prints "serving
-// PORT" once it is bound, and stays running, "uname" prints the
+// PORT" once it is bound, and stays running, "monitor PORT" is a driver of a monitor whose picture
+// changes five times a second, on the vsock port, prints "monitor PORT" once it is bound, and stays running, "uname" prints the
 // release and the version of the kernel the guest booted, one to a line, "shm" creates a System V
-// shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok", and "ignore-term" ignores
+// shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok",
+// "map-dax FILE WORDS..." maps the first 2 MiB of a device DAX file, prints the line at its start and
+// writes the words there in its place, and "ignore-term" ignores
 // SIGTERM, prints "ignoring SIGTERM" once it does, and stays running, "probe NAME..." prints one line
 // with the user and group the program runs as, its supplementary groups, and each named environment
 // variable as NAME=value, and stays running, "stat FILE" prints the file's mode, owner and group, and
@@ -181,6 +184,13 @@ func command(name string, args []string) {
 			os.Exit(2)
 		}
 		fmt.Println("shm ok")
+	case "map-dax":
+		was, err := mapDAX(args[0], strings.Join(args[1:], " "))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println(was)
 	case "ignore-term":
 		signal.Ignore(syscall.SIGTERM)
 		fmt.Println("ignoring SIGTERM")
@@ -237,6 +247,8 @@ func command(name string, args []string) {
 		ask(args[0], strings.Join(args[1:], " "))
 	case "serve":
 		serve(args[0])
+	case "monitor":
+		monitor(args[0])
 	default:
 		fmt.Fprintln(os.Stderr, "unknown command", name)
 		os.Exit(2)
@@ -592,4 +604,21 @@ func sysvShm() error {
 		return fmt.Errorf("the segment read back %q", got)
 	}
 	return nil
+}
+
+// mapDAX maps the first page of a device DAX file, which is mapped in pages of 2 MiB and has no read
+// or write, puts the line at the page's start and returns the one that was there.
+func mapDAX(path, line string) (string, error) {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	mem, err := syscall.Mmap(int(file.Fd()), 0, 2<<20, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		return "", fmt.Errorf("map %s: %w", path, err)
+	}
+	was, _, _ := strings.Cut(string(mem[:256]), "\n")
+	copy(mem, line+"\n")
+	return strings.TrimRight(was, "\x00"), syscall.Munmap(mem)
 }

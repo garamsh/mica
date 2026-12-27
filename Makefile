@@ -404,7 +404,7 @@ test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX)
 	mkdir -p e2e/target; \
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
 	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mica-v2 ./cmd/containerd-shim-mica-v2); \
-	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node); \
+	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real -o $(CURDIR)/e2e/target/node.test ./internal/node); \
 	(cd mica && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica ./cmd/mica); \
 	export MICA_E2E_MICA=$(CURDIR)/e2e/target/mica; \
 	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
@@ -418,6 +418,8 @@ test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX)
 	set -a; . tooling/containerd/target/inputs.env; set +a; \
 	export MICA_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mica-v2; \
 	export MICA_E2E_MICA_NODE=$(CURDIR)/e2e/target/mica-node; \
+	export MICA_E2E_DEVICE_READER=$(CURDIR)/e2e/target/mica-device-reader; \
+	export MICA_E2E_NODE_TEST=$(CURDIR)/e2e/target/node.test; \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
 	tooling/$(E2E_DRIVER)/fetch.sh tooling/$(E2E_DRIVER)/target; \
 	set -a; . tooling/$(E2E_DRIVER)/target/inputs.env; set +a; \

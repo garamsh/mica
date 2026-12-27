@@ -6,7 +6,6 @@ package driverfake
 import (
 	"errors"
 	"net"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -343,10 +342,10 @@ func (d *Driver) mapMemory(m *driverv1alpha1.SharedMemory) error {
 		}
 		return errors.New("the monitor needs shared memory with slots of its largest picture")
 	}
-	file, err := os.OpenFile(m.GetPath(), os.O_RDWR, 0)
+	mem, err := openSlots(m.GetPath(), int(m.GetSlots())*int(m.GetSlotBytes()))
 	if err != nil {
 		return err
 	}
-	d.screen.give(file, m)
+	d.screen.give(mem, m)
 	return nil
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -80,19 +79,7 @@ func newComputers(shim *node.Shim, cfg deviceConfig, runtimes handlerSockets, lo
 		return nil, nil, fmt.Errorf("--device-reader: %w", err)
 	}
 	computers := node.NewComputers(shim, node.ComputerOptions{
-		Start: func(name string, memoryBytes uint64) (net.Conn, computer.Process, error) {
-			p, err := starter.Start(name, memoryBytes)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer p.Conn.Close()
-			conn, err := net.FileConn(p.Conn)
-			if err != nil {
-				p.Kill()
-				return nil, nil, fmt.Errorf("the connection to the process: %w", err)
-			}
-			return conn, p, nil
-		},
+		Start:       node.Confined(starter),
 		MemoryBytes: cfg.memoryBytes,
 		Sockets:     runtimes,
 	}, log)
