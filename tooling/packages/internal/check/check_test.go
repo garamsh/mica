@@ -408,7 +408,7 @@ func TestDir_RequiresThePackagesToCarryEveryVersionTheReleaseRestores(t *testing
 	}
 	packages := func(t *testing.T, restores ...string) string {
 		firecracker := fetched(t, "firecracker", "MICA_FIRECRACKER", "v1.17.0", restores...)
-		cloudHypervisor := fetched(t, "cloud-hypervisor", "MICA_CLOUD_HYPERVISOR", "v54.0")
+		cloudHypervisor := fetched(t, "cloud-hypervisor", "MICA_CLOUD_HYPERVISOR", "v54.2")
 		in := t.TempDir()
 		out, b, err := buildIn(t, tag, in, func() {
 			b, err := exec.Command("../../../../packaging/vmm-inputs.sh", firecracker, cloudHypervisor, in).CombinedOutput()

@@ -25,11 +25,11 @@
 # file already there that matches its pin is not fetched again.
 set -euo pipefail
 
-# Cloud Hypervisor v54.0, the statically linked build.
-CLOUD_HYPERVISOR_VERSION=v54.0
+# Cloud Hypervisor v54.2, the statically linked build.
+CLOUD_HYPERVISOR_VERSION=v54.2
 CLOUD_HYPERVISOR_URL_BASE=https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/$CLOUD_HYPERVISOR_VERSION
-CLOUD_HYPERVISOR_SHA256_x86_64=4f4f98a3d661a40f3e5272627cc895a1b2e525f2f6bedf5f895f9cd21ba5c65b
-CLOUD_HYPERVISOR_SHA256_aarch64=e8a6d9786ea678e739f1a386682846e93742dcb9c7b6e3e0c62e3bda6cff0ef3
+CLOUD_HYPERVISOR_SHA256_x86_64=44bf32c0806710d3581b3c10f8f9818018f54b3012c4a1a4409550eadcd73839
+CLOUD_HYPERVISOR_SHA256_aarch64=dc77c985f0f5486f8c506442b7c8226727b8ce58cf9315fea4c6afa661b36230
 CLOUD_HYPERVISOR_ASSET_x86_64=cloud-hypervisor-static
 CLOUD_HYPERVISOR_ASSET_aarch64=cloud-hypervisor-static-aarch64
 # The licence texts at the tag, the same for both architectures, as fetched from the tag's tree.
@@ -41,13 +41,11 @@ CLOUD_HYPERVISOR_BSD_3_CLAUSE_TXT_SHA256=a6d3ebd1c2f37d4fd83d0676621f695fc0cc2d8
 # The earlier versions a release restores a saved VM with, separated by spaces: the ones the minor
 # release before it booted and this one does not (ADR 0234). lib/release's restored names the same
 # versions, and its test fails when the two differ. Each has its pins below.
-CLOUD_HYPERVISOR_RESTORES=""
+CLOUD_HYPERVISOR_RESTORES="v54.0"
 
-# Cloud Hypervisor v53.1, which no release boots or restores: the tests make a snapshot with it, as a
-# release before this one would have, and restore it (ADR 0234). Its licence texts are the files
-# pinned above.
-CLOUD_HYPERVISOR_SHA256_x86_64_v53_1=417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22
-CLOUD_HYPERVISOR_SHA256_aarch64_v53_1=2ce78f5cb82ff88c7244be050495fa6b61711ce4787d5d248e7dcd7af3672fca
+# Cloud Hypervisor v54.0, which v0.4 booted. Its licence texts are the files pinned above.
+CLOUD_HYPERVISOR_SHA256_x86_64_v54_0=4f4f98a3d661a40f3e5272627cc895a1b2e525f2f6bedf5f895f9cd21ba5c65b
+CLOUD_HYPERVISOR_SHA256_aarch64_v54_0=e8a6d9786ea678e739f1a386682846e93742dcb9c7b6e3e0c62e3bda6cff0ef3
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
   echo "usage: $0 <output-dir> [<version>]" >&2

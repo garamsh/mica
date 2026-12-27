@@ -34,7 +34,7 @@ func Inputs(in string) error {
 		files["vmm/"+f] = "stand-in " + f + "\n"
 	}
 	files["vmm/firecracker/version"] = "v1.17.0\n"
-	files["vmm/cloud_hypervisor/version"] = "v54.0\n"
+	files["vmm/cloud_hypervisor/version"] = "v54.2\n"
 	for name, content := range files {
 		if err := Write(filepath.Join(in, name), content, max(modes[name], 0o644)); err != nil {
 			return err
