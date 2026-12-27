@@ -24,11 +24,11 @@ use guest_agent::v1alpha1::{
     HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
     NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest, Plugin,
     PluginBase, PluginRefused, PluginService, PodForm, ReadExecOutputRequest, ReadFileRequest,
-    ReleaseDiskRequest, ReleaseSharedMemoryRequest, RunConfig, SearchFilesRequest, SignalRequest,
-    StartContainerRequest, StopContainerRequest, StopContainerResponse, SyncClaimsRequest,
-    TerminateRequest, ThawClaimsRequest, UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount,
-    WatchProbesRequest, WatchProbesResponse, WriteFileRequest, WriteFileStart,
-    read_exec_output_response, write_file_request,
+    ReleaseDiskRequest, ReleaseSharedMemoryRequest, RestartPolicy, RunConfig, SearchFilesRequest,
+    SignalRequest, StartContainerRequest, StopContainerRequest, StopContainerResponse,
+    SyncClaimsRequest, TerminateRequest, ThawClaimsRequest, UpdateNetworkRequest, Volume,
+    VolumeMedium, VolumeMount, WatchProbesRequest, WatchProbesResponse, WriteFileRequest,
+    WriteFileStart, read_exec_output_response, write_file_request,
 };
 use guest_agent::{
     Accounts, BootFile, BootStep, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount,
@@ -4433,17 +4433,17 @@ fn plugin(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
             .map(|(service, script)| PluginService {
                 name: (*service).into(),
                 argv: vec![SH.into(), "-c".into(), (*script).into()],
-                restart: false,
+                restart: RestartPolicy::Unspecified.into(),
             })
             .collect(),
     }
 }
 
-/// `plugin` with every service started again when it ends.
+/// `plugin` with every service started again whenever it ends.
 fn restarted(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
     let mut plugin = plugin(name, n, services);
     for service in &mut plugin.services {
-        service.restart = true;
+        service.set_restart(RestartPolicy::Always);
     }
     plugin
 }
@@ -4676,6 +4676,45 @@ async fn a_service_that_ends_is_started_again_after_a_wait_that_doubles_and_leav
         first.err().map(|status| status.code()),
         Some(Code::NotFound)
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_restarted_on_failure_is_not_after_an_exit_of_0() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let dir = agent.dir.path().to_owned();
+    let script = |name: &str, end: &str| format!("echo >> {}; {end}", dir.join(name).display());
+    let (succeeds, fails, killed, no) = (
+        script("succeeds", "true"),
+        script("fails", "exit 3"),
+        script("killed", "kill -9 $$"),
+        script("no", "exit 3"),
+    );
+    let mut node = plugin(
+        "node",
+        1,
+        &[
+            ("succeeds", &succeeds),
+            ("fails", &fails),
+            ("killed", &killed),
+            ("no", &no),
+        ],
+    );
+    for service in &mut node.services[..3] {
+        service.set_restart(RestartPolicy::OnFailure);
+    }
+    node.services[3].set_restart(RestartPolicy::No);
+
+    agent.client.apply_plugins(plugins(vec![node])).await?;
+
+    // By the third start of the others the wait of a first end has long passed.
+    eventually("the starts after a failure", || {
+        lines(&dir.join("fails")) >= 3 && lines(&dir.join("killed")) >= 3
+    })
+    .await?;
+    assert_eq!(lines(&dir.join("succeeds")), 1);
+    assert_eq!(lines(&dir.join("no")), 1);
     Ok(())
 }
 

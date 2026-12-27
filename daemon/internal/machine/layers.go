@@ -78,10 +78,20 @@ type PluginBase struct {
 type PluginService struct {
 	Name string
 	Argv []string
-	// Restart has the guest start it again when it ends; a Guest Agent without
+	// Restart is when the guest starts it again; a Guest Agent without
 	// FeatureDrivers runs it once.
-	Restart bool
+	Restart RestartPolicy
 }
+
+// RestartPolicy is when a service that ended is started again.
+type RestartPolicy int
+
+// RestartNo is the policy of a service that names none.
+const (
+	RestartNo RestartPolicy = iota
+	RestartOnFailure
+	RestartAlways
+)
 
 // GuestPlugin is a plugin as the guest takes it: its layers by the filesystem
 // UUIDs of the Machine's record, the etc one empty for none.
@@ -383,7 +393,9 @@ func (s *service) ApplyPlugins(ctx context.Context, id MachineID, plugins []Plug
 	for _, p := range plugins {
 		services := slices.Clone(p.Services)
 		for i := range services {
-			services[i].Restart = services[i].Restart && restarts
+			if !restarts {
+				services[i].Restart = RestartNo
+			}
 		}
 		guest = append(guest, GuestPlugin{Name: p.Name, UsrUUID: uuid(p.UsrLayer), EtcUUID: uuid(p.EtcLayer), Base: p.Base, Services: services})
 	}

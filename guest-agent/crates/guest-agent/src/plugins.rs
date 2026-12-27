@@ -18,7 +18,9 @@ use crate::error::Error;
 use crate::exec::{Execs, lock};
 use crate::system::{Layers, MERGED_TREES};
 use crate::uuid::Uuid;
-use crate::v1alpha1::{self as proto, ExecRequest, RunningService};
+use crate::v1alpha1::{
+    self as proto, ExecRecord, ExecRequest, ExecStatus, RestartPolicy, RunningService,
+};
 
 /// The most plugins one list names.
 pub(crate) const MAX_PLUGINS: usize = 32;
@@ -59,8 +61,28 @@ pub(crate) struct Base {
 pub(crate) struct Service {
     name: String,
     argv: Vec<String>,
-    /// Start it again when it ends.
-    restart: bool,
+    restart: Restart,
+}
+
+/// When a service that ended is started again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    No,
+    OnFailure,
+    Always,
+}
+
+impl Restart {
+    /// Whether a run that ended so is followed by another.
+    fn after(self, end: &ExecRecord) -> bool {
+        match self {
+            Self::No => false,
+            Self::OnFailure => {
+                end.status() != ExecStatus::Exited || end.exit_code != 0 || end.term_signal != 0
+            }
+            Self::Always => true,
+        }
+    }
 }
 
 /// A plugin as `ApplyPlugins` names it.
@@ -175,10 +197,21 @@ pub(crate) fn parse(request: proto::ApplyPluginsRequest) -> Result<Vec<Plugin>, 
                     service.name, plugin.name
                 )));
             }
+            let restart = match RestartPolicy::try_from(service.restart) {
+                Ok(RestartPolicy::Unspecified | RestartPolicy::No) => Restart::No,
+                Ok(RestartPolicy::OnFailure) => Restart::OnFailure,
+                Ok(RestartPolicy::Always) => Restart::Always,
+                Err(_) => {
+                    return Err(Error::Invalid(format!(
+                        "service {} of plugin {} has the unknown restart policy {}",
+                        service.name, plugin.name, service.restart
+                    )));
+                }
+            };
             services.push(Service {
                 name: service.name,
                 argv: service.argv,
-                restart: service.restart,
+                restart,
             });
         }
         plugins.push(Plugin {
@@ -331,14 +364,18 @@ impl Launch {
         Ok(exec_id)
     }
 
-    /// Start it again each time it ends, `now` being the exec ID it runs under, until the process
+    /// Start it again each time it ends as `restart` says, `now` being the exec ID it runs under, until the process
     /// whose root it runs in ended.
-    async fn again(self, now: Arc<Mutex<String>>) {
+    async fn again(self, restart: Restart, now: Arc<Mutex<String>>) {
         let mut wait = FIRST_WAIT;
         loop {
             let ran = lock(&now).clone();
             let began = tokio::time::Instant::now();
-            let _ = self.execs.wait(&ran).await;
+            if let Ok(end) = self.execs.wait(&ran).await
+                && !restart.after(&end)
+            {
+                return;
+            }
             if began.elapsed() >= SOUND {
                 wait = FIRST_WAIT;
             }
@@ -645,9 +682,8 @@ fn start(
         starts: starts.clone(),
     };
     let now = Arc::new(Mutex::new(launch.start()?));
-    let again = service
-        .restart
-        .then(|| tokio::spawn(launch.again(now.clone())));
+    let again = (service.restart != Restart::No)
+        .then(|| tokio::spawn(launch.again(service.restart, now.clone())));
     Ok(Running {
         plugin: plugin.to_owned(),
         service: service.clone(),
@@ -688,7 +724,7 @@ mod tests {
             services: vec![proto::PluginService {
                 name: "daemon".into(),
                 argv: vec!["/usr/bin/daemon".into()],
-                restart: false,
+                restart: RestartPolicy::Unspecified.into(),
             }],
         }
     }
@@ -720,6 +756,8 @@ mod tests {
         no_program.services[0].argv.clear();
         let mut twice = wire("node", A);
         twice.services.push(twice.services[0].clone());
+        let mut unknown_policy = wire("node", A);
+        unknown_policy.services[0].restart = 4;
         let mut same_layer = wire("node", A);
         same_layer.etc_layer_uuid = A.into();
         for (list, says) in [
@@ -731,6 +769,7 @@ mod tests {
             (vec![wire("node", "not-a-uuid")], "UUID"),
             (vec![no_base], "no base"),
             (vec![no_program], "no program"),
+            (vec![unknown_policy], "unknown restart policy 4"),
             (vec![twice], "listed twice"),
             (
                 (0..=MAX_PLUGINS).map(|_| wire("x", A)).collect(),

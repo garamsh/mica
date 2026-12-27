@@ -525,6 +525,64 @@ func (Filesystem) EnumDescriptor() ([]byte, []int) {
 	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{7}
 }
 
+// RestartPolicy is when a service that ended is started again, as Docker and
+// Compose name it. One that was stopped, since a list left it out, is not.
+type RestartPolicy int32
+
+const (
+	// As NO.
+	RestartPolicy_RESTART_POLICY_UNSPECIFIED RestartPolicy = 0
+	// Never.
+	RestartPolicy_RESTART_POLICY_NO RestartPolicy = 1
+	// When it ended with an exit code other than 0 or by a signal.
+	RestartPolicy_RESTART_POLICY_ON_FAILURE RestartPolicy = 2
+	// Whenever it ended.
+	RestartPolicy_RESTART_POLICY_ALWAYS RestartPolicy = 3
+)
+
+// Enum value maps for RestartPolicy.
+var (
+	RestartPolicy_name = map[int32]string{
+		0: "RESTART_POLICY_UNSPECIFIED",
+		1: "RESTART_POLICY_NO",
+		2: "RESTART_POLICY_ON_FAILURE",
+		3: "RESTART_POLICY_ALWAYS",
+	}
+	RestartPolicy_value = map[string]int32{
+		"RESTART_POLICY_UNSPECIFIED": 0,
+		"RESTART_POLICY_NO":          1,
+		"RESTART_POLICY_ON_FAILURE":  2,
+		"RESTART_POLICY_ALWAYS":      3,
+	}
+)
+
+func (x RestartPolicy) Enum() *RestartPolicy {
+	p := new(RestartPolicy)
+	*p = x
+	return p
+}
+
+func (x RestartPolicy) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RestartPolicy) Descriptor() protoreflect.EnumDescriptor {
+	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[8].Descriptor()
+}
+
+func (RestartPolicy) Type() protoreflect.EnumType {
+	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[8]
+}
+
+func (x RestartPolicy) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RestartPolicy.Descriptor instead.
+func (RestartPolicy) EnumDescriptor() ([]byte, []int) {
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{8}
+}
+
 // BootSetOrigin is how a boot set came to be offered.
 type BootSetOrigin int32
 
@@ -561,11 +619,11 @@ func (x BootSetOrigin) String() string {
 }
 
 func (BootSetOrigin) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[8].Descriptor()
+	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[9].Descriptor()
 }
 
 func (BootSetOrigin) Type() protoreflect.EnumType {
-	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[8]
+	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[9]
 }
 
 func (x BootSetOrigin) Number() protoreflect.EnumNumber {
@@ -574,7 +632,7 @@ func (x BootSetOrigin) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BootSetOrigin.Descriptor instead.
 func (BootSetOrigin) EnumDescriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{8}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{9}
 }
 
 type ExecStatus int32
@@ -618,11 +676,11 @@ func (x ExecStatus) String() string {
 }
 
 func (ExecStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[9].Descriptor()
+	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[10].Descriptor()
 }
 
 func (ExecStatus) Type() protoreflect.EnumType {
-	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[9]
+	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[10]
 }
 
 func (x ExecStatus) Number() protoreflect.EnumNumber {
@@ -631,7 +689,7 @@ func (x ExecStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ExecStatus.Descriptor instead.
 func (ExecStatus) EnumDescriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{9}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{10}
 }
 
 type OutputStream int32
@@ -667,11 +725,11 @@ func (x OutputStream) String() string {
 }
 
 func (OutputStream) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[10].Descriptor()
+	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[11].Descriptor()
 }
 
 func (OutputStream) Type() protoreflect.EnumType {
-	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[10]
+	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[11]
 }
 
 func (x OutputStream) Number() protoreflect.EnumNumber {
@@ -680,7 +738,7 @@ func (x OutputStream) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use OutputStream.Descriptor instead.
 func (OutputStream) EnumDescriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{10}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{11}
 }
 
 type EntryKind int32
@@ -722,11 +780,11 @@ func (x EntryKind) String() string {
 }
 
 func (EntryKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[11].Descriptor()
+	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[12].Descriptor()
 }
 
 func (EntryKind) Type() protoreflect.EnumType {
-	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[11]
+	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[12]
 }
 
 func (x EntryKind) Number() protoreflect.EnumNumber {
@@ -735,7 +793,7 @@ func (x EntryKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EntryKind.Descriptor instead.
 func (EntryKind) EnumDescriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{11}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{12}
 }
 
 type DeadlinePhase int32
@@ -778,11 +836,11 @@ func (x DeadlinePhase) String() string {
 }
 
 func (DeadlinePhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[12].Descriptor()
+	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[13].Descriptor()
 }
 
 func (DeadlinePhase) Type() protoreflect.EnumType {
-	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[12]
+	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[13]
 }
 
 func (x DeadlinePhase) Number() protoreflect.EnumNumber {
@@ -791,7 +849,7 @@ func (x DeadlinePhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeadlinePhase.Descriptor instead.
 func (DeadlinePhase) EnumDescriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{12}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{13}
 }
 
 type DeadlineEvent_Kind int32
@@ -830,11 +888,11 @@ func (x DeadlineEvent_Kind) String() string {
 }
 
 func (DeadlineEvent_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[13].Descriptor()
+	return file_mica_runtime_v1alpha2_runtime_proto_enumTypes[14].Descriptor()
 }
 
 func (DeadlineEvent_Kind) Type() protoreflect.EnumType {
-	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[13]
+	return &file_mica_runtime_v1alpha2_runtime_proto_enumTypes[14]
 }
 
 func (x DeadlineEvent_Kind) Number() protoreflect.EnumNumber {
@@ -7218,11 +7276,11 @@ type PluginService struct {
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The program and its arguments; the first element is the program.
 	Argv []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
-	// Optional (release 23, runtime-api.md, RA-209). Start it again when it ends,
-	// each time under a new exec ID. It needs the feature "drivers/v1" of
-	// the Machine's Guest Agent; with an agent that does not serve it the service
-	// runs as without the field.
-	Restart       bool `protobuf:"varint,3,opt,name=restart,proto3" json:"restart,omitempty"`
+	// Optional (release 23, runtime-api.md, RA-209). Whether it is started again
+	// when it ends, each time under a new exec ID. It needs the feature
+	// "drivers/v1" of the Machine's Guest Agent; with an agent that does not
+	// serve it the service runs as without the field.
+	Restart       RestartPolicy `protobuf:"varint,3,opt,name=restart,proto3,enum=mica.runtime.v1alpha2.RestartPolicy" json:"restart,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7271,11 +7329,11 @@ func (x *PluginService) GetArgv() []string {
 	return nil
 }
 
-func (x *PluginService) GetRestart() bool {
+func (x *PluginService) GetRestart() RestartPolicy {
 	if x != nil {
 		return x.Restart
 	}
-	return false
+	return RestartPolicy_RESTART_POLICY_UNSPECIFIED
 }
 
 type ApplyPluginsResponse struct {
@@ -12978,11 +13036,11 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"PluginBase\x12\x13\n" +
 	"\x05os_id\x18\x01 \x01(\tR\x04osId\x12\"\n" +
 	"\ros_version_id\x18\x02 \x01(\tR\vosVersionId\x12\"\n" +
-	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"Q\n" +
+	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"w\n" +
 	"\rPluginService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04argv\x18\x02 \x03(\tR\x04argv\x12\x18\n" +
-	"\arestart\x18\x03 \x01(\bR\arestart\"\\\n" +
+	"\x04argv\x18\x02 \x03(\tR\x04argv\x12>\n" +
+	"\arestart\x18\x03 \x01(\x0e2$.mica.runtime.v1alpha2.RestartPolicyR\arestart\"\\\n" +
 	"\x14ApplyPluginsResponse\x12D\n" +
 	"\bservices\x18\x01 \x03(\v2(.mica.runtime.v1alpha2.PluginServiceExecR\bservices\"^\n" +
 	"\x11PluginServiceExec\x12\x16\n" +
@@ -13382,7 +13440,12 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"Filesystem\x12\x1a\n" +
 	"\x16FILESYSTEM_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fFILESYSTEM_NONE\x10\x01\x12\x13\n" +
-	"\x0fFILESYSTEM_EXT4\x10\x02*k\n" +
+	"\x0fFILESYSTEM_EXT4\x10\x02*\x80\x01\n" +
+	"\rRestartPolicy\x12\x1e\n" +
+	"\x1aRESTART_POLICY_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11RESTART_POLICY_NO\x10\x01\x12\x1d\n" +
+	"\x19RESTART_POLICY_ON_FAILURE\x10\x02\x12\x19\n" +
+	"\x15RESTART_POLICY_ALWAYS\x10\x03*k\n" +
 	"\rBootSetOrigin\x12\x1f\n" +
 	"\x1bBOOT_SET_ORIGIN_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aBOOT_SET_ORIGIN_CONFIGURED\x10\x01\x12\x19\n" +
@@ -13491,7 +13554,7 @@ func file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP() []byte {
 	return file_mica_runtime_v1alpha2_runtime_proto_rawDescData
 }
 
-var file_mica_runtime_v1alpha2_runtime_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
+var file_mica_runtime_v1alpha2_runtime_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
 var file_mica_runtime_v1alpha2_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 185)
 var file_mica_runtime_v1alpha2_runtime_proto_goTypes = []any{
 	(OutcomeKind)(0),                     // 0: mica.runtime.v1alpha2.OutcomeKind
@@ -13502,480 +13565,482 @@ var file_mica_runtime_v1alpha2_runtime_proto_goTypes = []any{
 	(VolumeMedium)(0),                    // 5: mica.runtime.v1alpha2.VolumeMedium
 	(ContainerState)(0),                  // 6: mica.runtime.v1alpha2.ContainerState
 	(Filesystem)(0),                      // 7: mica.runtime.v1alpha2.Filesystem
-	(BootSetOrigin)(0),                   // 8: mica.runtime.v1alpha2.BootSetOrigin
-	(ExecStatus)(0),                      // 9: mica.runtime.v1alpha2.ExecStatus
-	(OutputStream)(0),                    // 10: mica.runtime.v1alpha2.OutputStream
-	(EntryKind)(0),                       // 11: mica.runtime.v1alpha2.EntryKind
-	(DeadlinePhase)(0),                   // 12: mica.runtime.v1alpha2.DeadlinePhase
-	(DeadlineEvent_Kind)(0),              // 13: mica.runtime.v1alpha2.DeadlineEvent.Kind
-	(*Failure)(nil),                      // 14: mica.runtime.v1alpha2.Failure
-	(*OutputGone)(nil),                   // 15: mica.runtime.v1alpha2.OutputGone
-	(*ImageRef)(nil),                     // 16: mica.runtime.v1alpha2.ImageRef
-	(*NetworkPolicy)(nil),                // 17: mica.runtime.v1alpha2.NetworkPolicy
-	(*PortRange)(nil),                    // 18: mica.runtime.v1alpha2.PortRange
-	(*NetworkRule)(nil),                  // 19: mica.runtime.v1alpha2.NetworkRule
-	(*Resources)(nil),                    // 20: mica.runtime.v1alpha2.Resources
-	(*DiskAttachment)(nil),               // 21: mica.runtime.v1alpha2.DiskAttachment
-	(*Driver)(nil),                       // 22: mica.runtime.v1alpha2.Driver
-	(*Machine)(nil),                      // 23: mica.runtime.v1alpha2.Machine
-	(*Hardware)(nil),                     // 24: mica.runtime.v1alpha2.Hardware
-	(*Layer)(nil),                        // 25: mica.runtime.v1alpha2.Layer
-	(*GuestAgent)(nil),                   // 26: mica.runtime.v1alpha2.GuestAgent
-	(*HostDirectory)(nil),                // 27: mica.runtime.v1alpha2.HostDirectory
-	(*OsBoot)(nil),                       // 28: mica.runtime.v1alpha2.OsBoot
-	(*Probe)(nil),                        // 29: mica.runtime.v1alpha2.Probe
-	(*ExecProbe)(nil),                    // 30: mica.runtime.v1alpha2.ExecProbe
-	(*TcpProbe)(nil),                     // 31: mica.runtime.v1alpha2.TcpProbe
-	(*HttpGetProbe)(nil),                 // 32: mica.runtime.v1alpha2.HttpGetProbe
-	(*ProbeResult)(nil),                  // 33: mica.runtime.v1alpha2.ProbeResult
-	(*EnvVar)(nil),                       // 34: mica.runtime.v1alpha2.EnvVar
-	(*File)(nil),                         // 35: mica.runtime.v1alpha2.File
-	(*FileInfo)(nil),                     // 36: mica.runtime.v1alpha2.FileInfo
-	(*CreateMachineRequest)(nil),         // 37: mica.runtime.v1alpha2.CreateMachineRequest
-	(*CreateMachineResponse)(nil),        // 38: mica.runtime.v1alpha2.CreateMachineResponse
-	(*RunUpdate)(nil),                    // 39: mica.runtime.v1alpha2.RunUpdate
-	(*StartMachineRequest)(nil),          // 40: mica.runtime.v1alpha2.StartMachineRequest
-	(*StartMachineResponse)(nil),         // 41: mica.runtime.v1alpha2.StartMachineResponse
-	(*StopMachineRequest)(nil),           // 42: mica.runtime.v1alpha2.StopMachineRequest
-	(*StopMachineResponse)(nil),          // 43: mica.runtime.v1alpha2.StopMachineResponse
-	(*PauseMachineRequest)(nil),          // 44: mica.runtime.v1alpha2.PauseMachineRequest
-	(*PauseMachineResponse)(nil),         // 45: mica.runtime.v1alpha2.PauseMachineResponse
-	(*ResumeMachineRequest)(nil),         // 46: mica.runtime.v1alpha2.ResumeMachineRequest
-	(*ResumeMachineResponse)(nil),        // 47: mica.runtime.v1alpha2.ResumeMachineResponse
-	(*SnapshotMachineRequest)(nil),       // 48: mica.runtime.v1alpha2.SnapshotMachineRequest
-	(*SnapshotMachineResponse)(nil),      // 49: mica.runtime.v1alpha2.SnapshotMachineResponse
-	(*RestoreMachineRequest)(nil),        // 50: mica.runtime.v1alpha2.RestoreMachineRequest
-	(*RestoreMachineResponse)(nil),       // 51: mica.runtime.v1alpha2.RestoreMachineResponse
-	(*DeleteMachineRequest)(nil),         // 52: mica.runtime.v1alpha2.DeleteMachineRequest
-	(*DeleteMachineResponse)(nil),        // 53: mica.runtime.v1alpha2.DeleteMachineResponse
-	(*PodForm)(nil),                      // 54: mica.runtime.v1alpha2.PodForm
-	(*Volume)(nil),                       // 55: mica.runtime.v1alpha2.Volume
-	(*ClaimPath)(nil),                    // 56: mica.runtime.v1alpha2.ClaimPath
-	(*Container)(nil),                    // 57: mica.runtime.v1alpha2.Container
-	(*ContainerMount)(nil),               // 58: mica.runtime.v1alpha2.ContainerMount
-	(*CreateContainerRequest)(nil),       // 59: mica.runtime.v1alpha2.CreateContainerRequest
-	(*CreateContainerResponse)(nil),      // 60: mica.runtime.v1alpha2.CreateContainerResponse
-	(*StartContainerRequest)(nil),        // 61: mica.runtime.v1alpha2.StartContainerRequest
-	(*StartContainerResponse)(nil),       // 62: mica.runtime.v1alpha2.StartContainerResponse
-	(*StopContainerRequest)(nil),         // 63: mica.runtime.v1alpha2.StopContainerRequest
-	(*StopContainerResponse)(nil),        // 64: mica.runtime.v1alpha2.StopContainerResponse
-	(*DeleteContainerRequest)(nil),       // 65: mica.runtime.v1alpha2.DeleteContainerRequest
-	(*DeleteContainerResponse)(nil),      // 66: mica.runtime.v1alpha2.DeleteContainerResponse
-	(*CreateDiskRequest)(nil),            // 67: mica.runtime.v1alpha2.CreateDiskRequest
-	(*CreateDiskResponse)(nil),           // 68: mica.runtime.v1alpha2.CreateDiskResponse
-	(*Disk)(nil),                         // 69: mica.runtime.v1alpha2.Disk
-	(*ListDisksRequest)(nil),             // 70: mica.runtime.v1alpha2.ListDisksRequest
-	(*ListDisksResponse)(nil),            // 71: mica.runtime.v1alpha2.ListDisksResponse
-	(*ResizeDiskRequest)(nil),            // 72: mica.runtime.v1alpha2.ResizeDiskRequest
-	(*ResizeDiskResponse)(nil),           // 73: mica.runtime.v1alpha2.ResizeDiskResponse
-	(*SnapshotDiskRequest)(nil),          // 74: mica.runtime.v1alpha2.SnapshotDiskRequest
-	(*SnapshotDiskResponse)(nil),         // 75: mica.runtime.v1alpha2.SnapshotDiskResponse
-	(*DiskSnapshot)(nil),                 // 76: mica.runtime.v1alpha2.DiskSnapshot
-	(*ListDiskSnapshotsRequest)(nil),     // 77: mica.runtime.v1alpha2.ListDiskSnapshotsRequest
-	(*ListDiskSnapshotsResponse)(nil),    // 78: mica.runtime.v1alpha2.ListDiskSnapshotsResponse
-	(*DeleteDiskSnapshotRequest)(nil),    // 79: mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
-	(*DeleteDiskSnapshotResponse)(nil),   // 80: mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
-	(*ReadDiskRequest)(nil),              // 81: mica.runtime.v1alpha2.ReadDiskRequest
-	(*ReadDiskResponse)(nil),             // 82: mica.runtime.v1alpha2.ReadDiskResponse
-	(*DiskStreamHeader)(nil),             // 83: mica.runtime.v1alpha2.DiskStreamHeader
-	(*DiskExtent)(nil),                   // 84: mica.runtime.v1alpha2.DiskExtent
-	(*DiskStreamDigest)(nil),             // 85: mica.runtime.v1alpha2.DiskStreamDigest
-	(*CreateDiskFromStreamRequest)(nil),  // 86: mica.runtime.v1alpha2.CreateDiskFromStreamRequest
-	(*CreateDiskFromStreamStart)(nil),    // 87: mica.runtime.v1alpha2.CreateDiskFromStreamStart
-	(*CreateDiskFromStreamResponse)(nil), // 88: mica.runtime.v1alpha2.CreateDiskFromStreamResponse
-	(*DeleteDiskRequest)(nil),            // 89: mica.runtime.v1alpha2.DeleteDiskRequest
-	(*DeleteDiskResponse)(nil),           // 90: mica.runtime.v1alpha2.DeleteDiskResponse
-	(*AttachDiskRequest)(nil),            // 91: mica.runtime.v1alpha2.AttachDiskRequest
-	(*AttachDiskResponse)(nil),           // 92: mica.runtime.v1alpha2.AttachDiskResponse
-	(*DetachDiskRequest)(nil),            // 93: mica.runtime.v1alpha2.DetachDiskRequest
-	(*DetachDiskResponse)(nil),           // 94: mica.runtime.v1alpha2.DetachDiskResponse
-	(*AttachLayerRequest)(nil),           // 95: mica.runtime.v1alpha2.AttachLayerRequest
-	(*AttachLayerResponse)(nil),          // 96: mica.runtime.v1alpha2.AttachLayerResponse
-	(*DetachLayerRequest)(nil),           // 97: mica.runtime.v1alpha2.DetachLayerRequest
-	(*DetachLayerResponse)(nil),          // 98: mica.runtime.v1alpha2.DetachLayerResponse
-	(*AttachSharedMemoryRequest)(nil),    // 99: mica.runtime.v1alpha2.AttachSharedMemoryRequest
-	(*AttachSharedMemoryResponse)(nil),   // 100: mica.runtime.v1alpha2.AttachSharedMemoryResponse
-	(*DetachSharedMemoryRequest)(nil),    // 101: mica.runtime.v1alpha2.DetachSharedMemoryRequest
-	(*DetachSharedMemoryResponse)(nil),   // 102: mica.runtime.v1alpha2.DetachSharedMemoryResponse
-	(*OpenSharedMemoryRequest)(nil),      // 103: mica.runtime.v1alpha2.OpenSharedMemoryRequest
-	(*OpenSharedMemoryResponse)(nil),     // 104: mica.runtime.v1alpha2.OpenSharedMemoryResponse
-	(*ApplyPluginsRequest)(nil),          // 105: mica.runtime.v1alpha2.ApplyPluginsRequest
-	(*Plugin)(nil),                       // 106: mica.runtime.v1alpha2.Plugin
-	(*PluginBase)(nil),                   // 107: mica.runtime.v1alpha2.PluginBase
-	(*PluginService)(nil),                // 108: mica.runtime.v1alpha2.PluginService
-	(*ApplyPluginsResponse)(nil),         // 109: mica.runtime.v1alpha2.ApplyPluginsResponse
-	(*PluginServiceExec)(nil),            // 110: mica.runtime.v1alpha2.PluginServiceExec
-	(*SetResourcesRequest)(nil),          // 111: mica.runtime.v1alpha2.SetResourcesRequest
-	(*SetResourcesResponse)(nil),         // 112: mica.runtime.v1alpha2.SetResourcesResponse
-	(*SetNetworkPolicyRequest)(nil),      // 113: mica.runtime.v1alpha2.SetNetworkPolicyRequest
-	(*SetNetworkPolicyResponse)(nil),     // 114: mica.runtime.v1alpha2.SetNetworkPolicyResponse
-	(*GetRuntimeInfoRequest)(nil),        // 115: mica.runtime.v1alpha2.GetRuntimeInfoRequest
-	(*DriverInfo)(nil),                   // 116: mica.runtime.v1alpha2.DriverInfo
-	(*DriverLimits)(nil),                 // 117: mica.runtime.v1alpha2.DriverLimits
-	(*NodeCapacity)(nil),                 // 118: mica.runtime.v1alpha2.NodeCapacity
-	(*NodeKernel)(nil),                   // 119: mica.runtime.v1alpha2.NodeKernel
-	(*BootSet)(nil),                      // 120: mica.runtime.v1alpha2.BootSet
-	(*AddBootSetRequest)(nil),            // 121: mica.runtime.v1alpha2.AddBootSetRequest
-	(*AddBootSetStart)(nil),              // 122: mica.runtime.v1alpha2.AddBootSetStart
-	(*AddBootSetResponse)(nil),           // 123: mica.runtime.v1alpha2.AddBootSetResponse
-	(*RemoveBootSetRequest)(nil),         // 124: mica.runtime.v1alpha2.RemoveBootSetRequest
-	(*RemoveBootSetResponse)(nil),        // 125: mica.runtime.v1alpha2.RemoveBootSetResponse
-	(*GetRuntimeInfoResponse)(nil),       // 126: mica.runtime.v1alpha2.GetRuntimeInfoResponse
-	(*OrphanedSupervisor)(nil),           // 127: mica.runtime.v1alpha2.OrphanedSupervisor
-	(*InspectMachineRequest)(nil),        // 128: mica.runtime.v1alpha2.InspectMachineRequest
-	(*InspectMachineResponse)(nil),       // 129: mica.runtime.v1alpha2.InspectMachineResponse
-	(*ListMachinesRequest)(nil),          // 130: mica.runtime.v1alpha2.ListMachinesRequest
-	(*ListMachinesResponse)(nil),         // 131: mica.runtime.v1alpha2.ListMachinesResponse
-	(*WatchEventsRequest)(nil),           // 132: mica.runtime.v1alpha2.WatchEventsRequest
-	(*StateChanged)(nil),                 // 133: mica.runtime.v1alpha2.StateChanged
-	(*MachineDeleted)(nil),               // 134: mica.runtime.v1alpha2.MachineDeleted
-	(*DeadlineEvent)(nil),                // 135: mica.runtime.v1alpha2.DeadlineEvent
-	(*DriverEvent)(nil),                  // 136: mica.runtime.v1alpha2.DriverEvent
-	(*ProbeChanged)(nil),                 // 137: mica.runtime.v1alpha2.ProbeChanged
-	(*SupervisorOrphaned)(nil),           // 138: mica.runtime.v1alpha2.SupervisorOrphaned
-	(*ResyncRequired)(nil),               // 139: mica.runtime.v1alpha2.ResyncRequired
-	(*WatchEventsResponse)(nil),          // 140: mica.runtime.v1alpha2.WatchEventsResponse
-	(*ExecRecord)(nil),                   // 141: mica.runtime.v1alpha2.ExecRecord
-	(*ExecRequest)(nil),                  // 142: mica.runtime.v1alpha2.ExecRequest
-	(*TerminalSize)(nil),                 // 143: mica.runtime.v1alpha2.TerminalSize
-	(*ExecResponse)(nil),                 // 144: mica.runtime.v1alpha2.ExecResponse
-	(*ReadExecOutputRequest)(nil),        // 145: mica.runtime.v1alpha2.ReadExecOutputRequest
-	(*OutputChunk)(nil),                  // 146: mica.runtime.v1alpha2.OutputChunk
-	(*ReadExecOutputResponse)(nil),       // 147: mica.runtime.v1alpha2.ReadExecOutputResponse
-	(*SignalExecRequest)(nil),            // 148: mica.runtime.v1alpha2.SignalExecRequest
-	(*SignalExecResponse)(nil),           // 149: mica.runtime.v1alpha2.SignalExecResponse
-	(*WriteExecInputRequest)(nil),        // 150: mica.runtime.v1alpha2.WriteExecInputRequest
-	(*ResizeTerminalRequest)(nil),        // 151: mica.runtime.v1alpha2.ResizeTerminalRequest
-	(*ResizeTerminalResponse)(nil),       // 152: mica.runtime.v1alpha2.ResizeTerminalResponse
-	(*WriteExecInputResponse)(nil),       // 153: mica.runtime.v1alpha2.WriteExecInputResponse
-	(*ReadFileRequest)(nil),              // 154: mica.runtime.v1alpha2.ReadFileRequest
-	(*ReadFileResponse)(nil),             // 155: mica.runtime.v1alpha2.ReadFileResponse
-	(*WriteFileStart)(nil),               // 156: mica.runtime.v1alpha2.WriteFileStart
-	(*FileOwner)(nil),                    // 157: mica.runtime.v1alpha2.FileOwner
-	(*WriteFileRequest)(nil),             // 158: mica.runtime.v1alpha2.WriteFileRequest
-	(*WriteFileResponse)(nil),            // 159: mica.runtime.v1alpha2.WriteFileResponse
-	(*PatchFileRequest)(nil),             // 160: mica.runtime.v1alpha2.PatchFileRequest
-	(*PatchFileResponse)(nil),            // 161: mica.runtime.v1alpha2.PatchFileResponse
-	(*RemoveFileRequest)(nil),            // 162: mica.runtime.v1alpha2.RemoveFileRequest
-	(*RemoveFileResponse)(nil),           // 163: mica.runtime.v1alpha2.RemoveFileResponse
-	(*ListFilesRequest)(nil),             // 164: mica.runtime.v1alpha2.ListFilesRequest
-	(*FileEntry)(nil),                    // 165: mica.runtime.v1alpha2.FileEntry
-	(*ListFilesResponse)(nil),            // 166: mica.runtime.v1alpha2.ListFilesResponse
-	(*SearchFilesRequest)(nil),           // 167: mica.runtime.v1alpha2.SearchFilesRequest
-	(*SearchFilesResponse)(nil),          // 168: mica.runtime.v1alpha2.SearchFilesResponse
-	(*ConsoleRequest)(nil),               // 169: mica.runtime.v1alpha2.ConsoleRequest
-	(*ConsoleResponse)(nil),              // 170: mica.runtime.v1alpha2.ConsoleResponse
-	(*ConnectGuestPortRequest)(nil),      // 171: mica.runtime.v1alpha2.ConnectGuestPortRequest
-	(*ConnectGuestPortResponse)(nil),     // 172: mica.runtime.v1alpha2.ConnectGuestPortResponse
-	(*PullImageRequest)(nil),             // 173: mica.runtime.v1alpha2.PullImageRequest
-	(*RegistryCredential)(nil),           // 174: mica.runtime.v1alpha2.RegistryCredential
-	(*PullImageResponse)(nil),            // 175: mica.runtime.v1alpha2.PullImageResponse
-	(*GetImagePullRequest)(nil),          // 176: mica.runtime.v1alpha2.GetImagePullRequest
-	(*GetImagePullResponse)(nil),         // 177: mica.runtime.v1alpha2.GetImagePullResponse
-	(*ImagePull)(nil),                    // 178: mica.runtime.v1alpha2.ImagePull
-	(*Image)(nil),                        // 179: mica.runtime.v1alpha2.Image
-	(*ListImagesRequest)(nil),            // 180: mica.runtime.v1alpha2.ListImagesRequest
-	(*ListImagesResponse)(nil),           // 181: mica.runtime.v1alpha2.ListImagesResponse
-	(*RemoveImageRequest)(nil),           // 182: mica.runtime.v1alpha2.RemoveImageRequest
-	(*RemoveImageResponse)(nil),          // 183: mica.runtime.v1alpha2.RemoveImageResponse
-	(*Snapshot)(nil),                     // 184: mica.runtime.v1alpha2.Snapshot
-	(*SnapshotDisk)(nil),                 // 185: mica.runtime.v1alpha2.SnapshotDisk
-	(*ListSnapshotsRequest)(nil),         // 186: mica.runtime.v1alpha2.ListSnapshotsRequest
-	(*ListSnapshotsResponse)(nil),        // 187: mica.runtime.v1alpha2.ListSnapshotsResponse
-	(*DeleteSnapshotRequest)(nil),        // 188: mica.runtime.v1alpha2.DeleteSnapshotRequest
-	(*DeleteSnapshotResponse)(nil),       // 189: mica.runtime.v1alpha2.DeleteSnapshotResponse
-	(*DeadlineStatus)(nil),               // 190: mica.runtime.v1alpha2.DeadlineStatus
-	(*RenewDeadlineRequest)(nil),         // 191: mica.runtime.v1alpha2.RenewDeadlineRequest
-	(*RenewDeadlineResponse)(nil),        // 192: mica.runtime.v1alpha2.RenewDeadlineResponse
-	(*InspectDeadlineRequest)(nil),       // 193: mica.runtime.v1alpha2.InspectDeadlineRequest
-	(*InspectDeadlineResponse)(nil),      // 194: mica.runtime.v1alpha2.InspectDeadlineResponse
-	nil,                                  // 195: mica.runtime.v1alpha2.Machine.AnnotationsEntry
-	nil,                                  // 196: mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
-	nil,                                  // 197: mica.runtime.v1alpha2.ExecRequest.EnvEntry
-	nil,                                  // 198: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
-	(*timestamppb.Timestamp)(nil),        // 199: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),          // 200: google.protobuf.Duration
+	(RestartPolicy)(0),                   // 8: mica.runtime.v1alpha2.RestartPolicy
+	(BootSetOrigin)(0),                   // 9: mica.runtime.v1alpha2.BootSetOrigin
+	(ExecStatus)(0),                      // 10: mica.runtime.v1alpha2.ExecStatus
+	(OutputStream)(0),                    // 11: mica.runtime.v1alpha2.OutputStream
+	(EntryKind)(0),                       // 12: mica.runtime.v1alpha2.EntryKind
+	(DeadlinePhase)(0),                   // 13: mica.runtime.v1alpha2.DeadlinePhase
+	(DeadlineEvent_Kind)(0),              // 14: mica.runtime.v1alpha2.DeadlineEvent.Kind
+	(*Failure)(nil),                      // 15: mica.runtime.v1alpha2.Failure
+	(*OutputGone)(nil),                   // 16: mica.runtime.v1alpha2.OutputGone
+	(*ImageRef)(nil),                     // 17: mica.runtime.v1alpha2.ImageRef
+	(*NetworkPolicy)(nil),                // 18: mica.runtime.v1alpha2.NetworkPolicy
+	(*PortRange)(nil),                    // 19: mica.runtime.v1alpha2.PortRange
+	(*NetworkRule)(nil),                  // 20: mica.runtime.v1alpha2.NetworkRule
+	(*Resources)(nil),                    // 21: mica.runtime.v1alpha2.Resources
+	(*DiskAttachment)(nil),               // 22: mica.runtime.v1alpha2.DiskAttachment
+	(*Driver)(nil),                       // 23: mica.runtime.v1alpha2.Driver
+	(*Machine)(nil),                      // 24: mica.runtime.v1alpha2.Machine
+	(*Hardware)(nil),                     // 25: mica.runtime.v1alpha2.Hardware
+	(*Layer)(nil),                        // 26: mica.runtime.v1alpha2.Layer
+	(*GuestAgent)(nil),                   // 27: mica.runtime.v1alpha2.GuestAgent
+	(*HostDirectory)(nil),                // 28: mica.runtime.v1alpha2.HostDirectory
+	(*OsBoot)(nil),                       // 29: mica.runtime.v1alpha2.OsBoot
+	(*Probe)(nil),                        // 30: mica.runtime.v1alpha2.Probe
+	(*ExecProbe)(nil),                    // 31: mica.runtime.v1alpha2.ExecProbe
+	(*TcpProbe)(nil),                     // 32: mica.runtime.v1alpha2.TcpProbe
+	(*HttpGetProbe)(nil),                 // 33: mica.runtime.v1alpha2.HttpGetProbe
+	(*ProbeResult)(nil),                  // 34: mica.runtime.v1alpha2.ProbeResult
+	(*EnvVar)(nil),                       // 35: mica.runtime.v1alpha2.EnvVar
+	(*File)(nil),                         // 36: mica.runtime.v1alpha2.File
+	(*FileInfo)(nil),                     // 37: mica.runtime.v1alpha2.FileInfo
+	(*CreateMachineRequest)(nil),         // 38: mica.runtime.v1alpha2.CreateMachineRequest
+	(*CreateMachineResponse)(nil),        // 39: mica.runtime.v1alpha2.CreateMachineResponse
+	(*RunUpdate)(nil),                    // 40: mica.runtime.v1alpha2.RunUpdate
+	(*StartMachineRequest)(nil),          // 41: mica.runtime.v1alpha2.StartMachineRequest
+	(*StartMachineResponse)(nil),         // 42: mica.runtime.v1alpha2.StartMachineResponse
+	(*StopMachineRequest)(nil),           // 43: mica.runtime.v1alpha2.StopMachineRequest
+	(*StopMachineResponse)(nil),          // 44: mica.runtime.v1alpha2.StopMachineResponse
+	(*PauseMachineRequest)(nil),          // 45: mica.runtime.v1alpha2.PauseMachineRequest
+	(*PauseMachineResponse)(nil),         // 46: mica.runtime.v1alpha2.PauseMachineResponse
+	(*ResumeMachineRequest)(nil),         // 47: mica.runtime.v1alpha2.ResumeMachineRequest
+	(*ResumeMachineResponse)(nil),        // 48: mica.runtime.v1alpha2.ResumeMachineResponse
+	(*SnapshotMachineRequest)(nil),       // 49: mica.runtime.v1alpha2.SnapshotMachineRequest
+	(*SnapshotMachineResponse)(nil),      // 50: mica.runtime.v1alpha2.SnapshotMachineResponse
+	(*RestoreMachineRequest)(nil),        // 51: mica.runtime.v1alpha2.RestoreMachineRequest
+	(*RestoreMachineResponse)(nil),       // 52: mica.runtime.v1alpha2.RestoreMachineResponse
+	(*DeleteMachineRequest)(nil),         // 53: mica.runtime.v1alpha2.DeleteMachineRequest
+	(*DeleteMachineResponse)(nil),        // 54: mica.runtime.v1alpha2.DeleteMachineResponse
+	(*PodForm)(nil),                      // 55: mica.runtime.v1alpha2.PodForm
+	(*Volume)(nil),                       // 56: mica.runtime.v1alpha2.Volume
+	(*ClaimPath)(nil),                    // 57: mica.runtime.v1alpha2.ClaimPath
+	(*Container)(nil),                    // 58: mica.runtime.v1alpha2.Container
+	(*ContainerMount)(nil),               // 59: mica.runtime.v1alpha2.ContainerMount
+	(*CreateContainerRequest)(nil),       // 60: mica.runtime.v1alpha2.CreateContainerRequest
+	(*CreateContainerResponse)(nil),      // 61: mica.runtime.v1alpha2.CreateContainerResponse
+	(*StartContainerRequest)(nil),        // 62: mica.runtime.v1alpha2.StartContainerRequest
+	(*StartContainerResponse)(nil),       // 63: mica.runtime.v1alpha2.StartContainerResponse
+	(*StopContainerRequest)(nil),         // 64: mica.runtime.v1alpha2.StopContainerRequest
+	(*StopContainerResponse)(nil),        // 65: mica.runtime.v1alpha2.StopContainerResponse
+	(*DeleteContainerRequest)(nil),       // 66: mica.runtime.v1alpha2.DeleteContainerRequest
+	(*DeleteContainerResponse)(nil),      // 67: mica.runtime.v1alpha2.DeleteContainerResponse
+	(*CreateDiskRequest)(nil),            // 68: mica.runtime.v1alpha2.CreateDiskRequest
+	(*CreateDiskResponse)(nil),           // 69: mica.runtime.v1alpha2.CreateDiskResponse
+	(*Disk)(nil),                         // 70: mica.runtime.v1alpha2.Disk
+	(*ListDisksRequest)(nil),             // 71: mica.runtime.v1alpha2.ListDisksRequest
+	(*ListDisksResponse)(nil),            // 72: mica.runtime.v1alpha2.ListDisksResponse
+	(*ResizeDiskRequest)(nil),            // 73: mica.runtime.v1alpha2.ResizeDiskRequest
+	(*ResizeDiskResponse)(nil),           // 74: mica.runtime.v1alpha2.ResizeDiskResponse
+	(*SnapshotDiskRequest)(nil),          // 75: mica.runtime.v1alpha2.SnapshotDiskRequest
+	(*SnapshotDiskResponse)(nil),         // 76: mica.runtime.v1alpha2.SnapshotDiskResponse
+	(*DiskSnapshot)(nil),                 // 77: mica.runtime.v1alpha2.DiskSnapshot
+	(*ListDiskSnapshotsRequest)(nil),     // 78: mica.runtime.v1alpha2.ListDiskSnapshotsRequest
+	(*ListDiskSnapshotsResponse)(nil),    // 79: mica.runtime.v1alpha2.ListDiskSnapshotsResponse
+	(*DeleteDiskSnapshotRequest)(nil),    // 80: mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
+	(*DeleteDiskSnapshotResponse)(nil),   // 81: mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
+	(*ReadDiskRequest)(nil),              // 82: mica.runtime.v1alpha2.ReadDiskRequest
+	(*ReadDiskResponse)(nil),             // 83: mica.runtime.v1alpha2.ReadDiskResponse
+	(*DiskStreamHeader)(nil),             // 84: mica.runtime.v1alpha2.DiskStreamHeader
+	(*DiskExtent)(nil),                   // 85: mica.runtime.v1alpha2.DiskExtent
+	(*DiskStreamDigest)(nil),             // 86: mica.runtime.v1alpha2.DiskStreamDigest
+	(*CreateDiskFromStreamRequest)(nil),  // 87: mica.runtime.v1alpha2.CreateDiskFromStreamRequest
+	(*CreateDiskFromStreamStart)(nil),    // 88: mica.runtime.v1alpha2.CreateDiskFromStreamStart
+	(*CreateDiskFromStreamResponse)(nil), // 89: mica.runtime.v1alpha2.CreateDiskFromStreamResponse
+	(*DeleteDiskRequest)(nil),            // 90: mica.runtime.v1alpha2.DeleteDiskRequest
+	(*DeleteDiskResponse)(nil),           // 91: mica.runtime.v1alpha2.DeleteDiskResponse
+	(*AttachDiskRequest)(nil),            // 92: mica.runtime.v1alpha2.AttachDiskRequest
+	(*AttachDiskResponse)(nil),           // 93: mica.runtime.v1alpha2.AttachDiskResponse
+	(*DetachDiskRequest)(nil),            // 94: mica.runtime.v1alpha2.DetachDiskRequest
+	(*DetachDiskResponse)(nil),           // 95: mica.runtime.v1alpha2.DetachDiskResponse
+	(*AttachLayerRequest)(nil),           // 96: mica.runtime.v1alpha2.AttachLayerRequest
+	(*AttachLayerResponse)(nil),          // 97: mica.runtime.v1alpha2.AttachLayerResponse
+	(*DetachLayerRequest)(nil),           // 98: mica.runtime.v1alpha2.DetachLayerRequest
+	(*DetachLayerResponse)(nil),          // 99: mica.runtime.v1alpha2.DetachLayerResponse
+	(*AttachSharedMemoryRequest)(nil),    // 100: mica.runtime.v1alpha2.AttachSharedMemoryRequest
+	(*AttachSharedMemoryResponse)(nil),   // 101: mica.runtime.v1alpha2.AttachSharedMemoryResponse
+	(*DetachSharedMemoryRequest)(nil),    // 102: mica.runtime.v1alpha2.DetachSharedMemoryRequest
+	(*DetachSharedMemoryResponse)(nil),   // 103: mica.runtime.v1alpha2.DetachSharedMemoryResponse
+	(*OpenSharedMemoryRequest)(nil),      // 104: mica.runtime.v1alpha2.OpenSharedMemoryRequest
+	(*OpenSharedMemoryResponse)(nil),     // 105: mica.runtime.v1alpha2.OpenSharedMemoryResponse
+	(*ApplyPluginsRequest)(nil),          // 106: mica.runtime.v1alpha2.ApplyPluginsRequest
+	(*Plugin)(nil),                       // 107: mica.runtime.v1alpha2.Plugin
+	(*PluginBase)(nil),                   // 108: mica.runtime.v1alpha2.PluginBase
+	(*PluginService)(nil),                // 109: mica.runtime.v1alpha2.PluginService
+	(*ApplyPluginsResponse)(nil),         // 110: mica.runtime.v1alpha2.ApplyPluginsResponse
+	(*PluginServiceExec)(nil),            // 111: mica.runtime.v1alpha2.PluginServiceExec
+	(*SetResourcesRequest)(nil),          // 112: mica.runtime.v1alpha2.SetResourcesRequest
+	(*SetResourcesResponse)(nil),         // 113: mica.runtime.v1alpha2.SetResourcesResponse
+	(*SetNetworkPolicyRequest)(nil),      // 114: mica.runtime.v1alpha2.SetNetworkPolicyRequest
+	(*SetNetworkPolicyResponse)(nil),     // 115: mica.runtime.v1alpha2.SetNetworkPolicyResponse
+	(*GetRuntimeInfoRequest)(nil),        // 116: mica.runtime.v1alpha2.GetRuntimeInfoRequest
+	(*DriverInfo)(nil),                   // 117: mica.runtime.v1alpha2.DriverInfo
+	(*DriverLimits)(nil),                 // 118: mica.runtime.v1alpha2.DriverLimits
+	(*NodeCapacity)(nil),                 // 119: mica.runtime.v1alpha2.NodeCapacity
+	(*NodeKernel)(nil),                   // 120: mica.runtime.v1alpha2.NodeKernel
+	(*BootSet)(nil),                      // 121: mica.runtime.v1alpha2.BootSet
+	(*AddBootSetRequest)(nil),            // 122: mica.runtime.v1alpha2.AddBootSetRequest
+	(*AddBootSetStart)(nil),              // 123: mica.runtime.v1alpha2.AddBootSetStart
+	(*AddBootSetResponse)(nil),           // 124: mica.runtime.v1alpha2.AddBootSetResponse
+	(*RemoveBootSetRequest)(nil),         // 125: mica.runtime.v1alpha2.RemoveBootSetRequest
+	(*RemoveBootSetResponse)(nil),        // 126: mica.runtime.v1alpha2.RemoveBootSetResponse
+	(*GetRuntimeInfoResponse)(nil),       // 127: mica.runtime.v1alpha2.GetRuntimeInfoResponse
+	(*OrphanedSupervisor)(nil),           // 128: mica.runtime.v1alpha2.OrphanedSupervisor
+	(*InspectMachineRequest)(nil),        // 129: mica.runtime.v1alpha2.InspectMachineRequest
+	(*InspectMachineResponse)(nil),       // 130: mica.runtime.v1alpha2.InspectMachineResponse
+	(*ListMachinesRequest)(nil),          // 131: mica.runtime.v1alpha2.ListMachinesRequest
+	(*ListMachinesResponse)(nil),         // 132: mica.runtime.v1alpha2.ListMachinesResponse
+	(*WatchEventsRequest)(nil),           // 133: mica.runtime.v1alpha2.WatchEventsRequest
+	(*StateChanged)(nil),                 // 134: mica.runtime.v1alpha2.StateChanged
+	(*MachineDeleted)(nil),               // 135: mica.runtime.v1alpha2.MachineDeleted
+	(*DeadlineEvent)(nil),                // 136: mica.runtime.v1alpha2.DeadlineEvent
+	(*DriverEvent)(nil),                  // 137: mica.runtime.v1alpha2.DriverEvent
+	(*ProbeChanged)(nil),                 // 138: mica.runtime.v1alpha2.ProbeChanged
+	(*SupervisorOrphaned)(nil),           // 139: mica.runtime.v1alpha2.SupervisorOrphaned
+	(*ResyncRequired)(nil),               // 140: mica.runtime.v1alpha2.ResyncRequired
+	(*WatchEventsResponse)(nil),          // 141: mica.runtime.v1alpha2.WatchEventsResponse
+	(*ExecRecord)(nil),                   // 142: mica.runtime.v1alpha2.ExecRecord
+	(*ExecRequest)(nil),                  // 143: mica.runtime.v1alpha2.ExecRequest
+	(*TerminalSize)(nil),                 // 144: mica.runtime.v1alpha2.TerminalSize
+	(*ExecResponse)(nil),                 // 145: mica.runtime.v1alpha2.ExecResponse
+	(*ReadExecOutputRequest)(nil),        // 146: mica.runtime.v1alpha2.ReadExecOutputRequest
+	(*OutputChunk)(nil),                  // 147: mica.runtime.v1alpha2.OutputChunk
+	(*ReadExecOutputResponse)(nil),       // 148: mica.runtime.v1alpha2.ReadExecOutputResponse
+	(*SignalExecRequest)(nil),            // 149: mica.runtime.v1alpha2.SignalExecRequest
+	(*SignalExecResponse)(nil),           // 150: mica.runtime.v1alpha2.SignalExecResponse
+	(*WriteExecInputRequest)(nil),        // 151: mica.runtime.v1alpha2.WriteExecInputRequest
+	(*ResizeTerminalRequest)(nil),        // 152: mica.runtime.v1alpha2.ResizeTerminalRequest
+	(*ResizeTerminalResponse)(nil),       // 153: mica.runtime.v1alpha2.ResizeTerminalResponse
+	(*WriteExecInputResponse)(nil),       // 154: mica.runtime.v1alpha2.WriteExecInputResponse
+	(*ReadFileRequest)(nil),              // 155: mica.runtime.v1alpha2.ReadFileRequest
+	(*ReadFileResponse)(nil),             // 156: mica.runtime.v1alpha2.ReadFileResponse
+	(*WriteFileStart)(nil),               // 157: mica.runtime.v1alpha2.WriteFileStart
+	(*FileOwner)(nil),                    // 158: mica.runtime.v1alpha2.FileOwner
+	(*WriteFileRequest)(nil),             // 159: mica.runtime.v1alpha2.WriteFileRequest
+	(*WriteFileResponse)(nil),            // 160: mica.runtime.v1alpha2.WriteFileResponse
+	(*PatchFileRequest)(nil),             // 161: mica.runtime.v1alpha2.PatchFileRequest
+	(*PatchFileResponse)(nil),            // 162: mica.runtime.v1alpha2.PatchFileResponse
+	(*RemoveFileRequest)(nil),            // 163: mica.runtime.v1alpha2.RemoveFileRequest
+	(*RemoveFileResponse)(nil),           // 164: mica.runtime.v1alpha2.RemoveFileResponse
+	(*ListFilesRequest)(nil),             // 165: mica.runtime.v1alpha2.ListFilesRequest
+	(*FileEntry)(nil),                    // 166: mica.runtime.v1alpha2.FileEntry
+	(*ListFilesResponse)(nil),            // 167: mica.runtime.v1alpha2.ListFilesResponse
+	(*SearchFilesRequest)(nil),           // 168: mica.runtime.v1alpha2.SearchFilesRequest
+	(*SearchFilesResponse)(nil),          // 169: mica.runtime.v1alpha2.SearchFilesResponse
+	(*ConsoleRequest)(nil),               // 170: mica.runtime.v1alpha2.ConsoleRequest
+	(*ConsoleResponse)(nil),              // 171: mica.runtime.v1alpha2.ConsoleResponse
+	(*ConnectGuestPortRequest)(nil),      // 172: mica.runtime.v1alpha2.ConnectGuestPortRequest
+	(*ConnectGuestPortResponse)(nil),     // 173: mica.runtime.v1alpha2.ConnectGuestPortResponse
+	(*PullImageRequest)(nil),             // 174: mica.runtime.v1alpha2.PullImageRequest
+	(*RegistryCredential)(nil),           // 175: mica.runtime.v1alpha2.RegistryCredential
+	(*PullImageResponse)(nil),            // 176: mica.runtime.v1alpha2.PullImageResponse
+	(*GetImagePullRequest)(nil),          // 177: mica.runtime.v1alpha2.GetImagePullRequest
+	(*GetImagePullResponse)(nil),         // 178: mica.runtime.v1alpha2.GetImagePullResponse
+	(*ImagePull)(nil),                    // 179: mica.runtime.v1alpha2.ImagePull
+	(*Image)(nil),                        // 180: mica.runtime.v1alpha2.Image
+	(*ListImagesRequest)(nil),            // 181: mica.runtime.v1alpha2.ListImagesRequest
+	(*ListImagesResponse)(nil),           // 182: mica.runtime.v1alpha2.ListImagesResponse
+	(*RemoveImageRequest)(nil),           // 183: mica.runtime.v1alpha2.RemoveImageRequest
+	(*RemoveImageResponse)(nil),          // 184: mica.runtime.v1alpha2.RemoveImageResponse
+	(*Snapshot)(nil),                     // 185: mica.runtime.v1alpha2.Snapshot
+	(*SnapshotDisk)(nil),                 // 186: mica.runtime.v1alpha2.SnapshotDisk
+	(*ListSnapshotsRequest)(nil),         // 187: mica.runtime.v1alpha2.ListSnapshotsRequest
+	(*ListSnapshotsResponse)(nil),        // 188: mica.runtime.v1alpha2.ListSnapshotsResponse
+	(*DeleteSnapshotRequest)(nil),        // 189: mica.runtime.v1alpha2.DeleteSnapshotRequest
+	(*DeleteSnapshotResponse)(nil),       // 190: mica.runtime.v1alpha2.DeleteSnapshotResponse
+	(*DeadlineStatus)(nil),               // 191: mica.runtime.v1alpha2.DeadlineStatus
+	(*RenewDeadlineRequest)(nil),         // 192: mica.runtime.v1alpha2.RenewDeadlineRequest
+	(*RenewDeadlineResponse)(nil),        // 193: mica.runtime.v1alpha2.RenewDeadlineResponse
+	(*InspectDeadlineRequest)(nil),       // 194: mica.runtime.v1alpha2.InspectDeadlineRequest
+	(*InspectDeadlineResponse)(nil),      // 195: mica.runtime.v1alpha2.InspectDeadlineResponse
+	nil,                                  // 196: mica.runtime.v1alpha2.Machine.AnnotationsEntry
+	nil,                                  // 197: mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
+	nil,                                  // 198: mica.runtime.v1alpha2.ExecRequest.EnvEntry
+	nil,                                  // 199: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
+	(*timestamppb.Timestamp)(nil),        // 200: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),          // 201: google.protobuf.Duration
 }
 var file_mica_runtime_v1alpha2_runtime_proto_depIdxs = []int32{
 	0,   // 0: mica.runtime.v1alpha2.Failure.kind:type_name -> mica.runtime.v1alpha2.OutcomeKind
-	19,  // 1: mica.runtime.v1alpha2.NetworkPolicy.egress:type_name -> mica.runtime.v1alpha2.NetworkRule
-	19,  // 2: mica.runtime.v1alpha2.NetworkPolicy.ingress:type_name -> mica.runtime.v1alpha2.NetworkRule
+	20,  // 1: mica.runtime.v1alpha2.NetworkPolicy.egress:type_name -> mica.runtime.v1alpha2.NetworkRule
+	20,  // 2: mica.runtime.v1alpha2.NetworkPolicy.ingress:type_name -> mica.runtime.v1alpha2.NetworkRule
 	3,   // 3: mica.runtime.v1alpha2.NetworkRule.protocol:type_name -> mica.runtime.v1alpha2.Protocol
-	18,  // 4: mica.runtime.v1alpha2.NetworkRule.ports:type_name -> mica.runtime.v1alpha2.PortRange
+	19,  // 4: mica.runtime.v1alpha2.NetworkRule.ports:type_name -> mica.runtime.v1alpha2.PortRange
 	1,   // 5: mica.runtime.v1alpha2.Machine.state:type_name -> mica.runtime.v1alpha2.MachineState
-	22,  // 6: mica.runtime.v1alpha2.Machine.driver:type_name -> mica.runtime.v1alpha2.Driver
-	21,  // 7: mica.runtime.v1alpha2.Machine.disks:type_name -> mica.runtime.v1alpha2.DiskAttachment
-	20,  // 8: mica.runtime.v1alpha2.Machine.resources:type_name -> mica.runtime.v1alpha2.Resources
-	17,  // 9: mica.runtime.v1alpha2.Machine.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
-	20,  // 10: mica.runtime.v1alpha2.Machine.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
-	36,  // 11: mica.runtime.v1alpha2.Machine.files:type_name -> mica.runtime.v1alpha2.FileInfo
-	33,  // 12: mica.runtime.v1alpha2.Machine.probes:type_name -> mica.runtime.v1alpha2.ProbeResult
-	28,  // 13: mica.runtime.v1alpha2.Machine.os_boot:type_name -> mica.runtime.v1alpha2.OsBoot
-	199, // 14: mica.runtime.v1alpha2.Machine.fence_lapsed_at:type_name -> google.protobuf.Timestamp
-	195, // 15: mica.runtime.v1alpha2.Machine.annotations:type_name -> mica.runtime.v1alpha2.Machine.AnnotationsEntry
-	27,  // 16: mica.runtime.v1alpha2.Machine.host_directory:type_name -> mica.runtime.v1alpha2.HostDirectory
-	26,  // 17: mica.runtime.v1alpha2.Machine.guest_agent:type_name -> mica.runtime.v1alpha2.GuestAgent
-	141, // 18: mica.runtime.v1alpha2.Machine.entrypoint_end:type_name -> mica.runtime.v1alpha2.ExecRecord
-	25,  // 19: mica.runtime.v1alpha2.Machine.layers:type_name -> mica.runtime.v1alpha2.Layer
-	24,  // 20: mica.runtime.v1alpha2.Machine.hardware:type_name -> mica.runtime.v1alpha2.Hardware
-	54,  // 21: mica.runtime.v1alpha2.Machine.pod:type_name -> mica.runtime.v1alpha2.PodForm
-	57,  // 22: mica.runtime.v1alpha2.Machine.containers:type_name -> mica.runtime.v1alpha2.Container
-	30,  // 23: mica.runtime.v1alpha2.Probe.exec:type_name -> mica.runtime.v1alpha2.ExecProbe
-	31,  // 24: mica.runtime.v1alpha2.Probe.tcp:type_name -> mica.runtime.v1alpha2.TcpProbe
-	32,  // 25: mica.runtime.v1alpha2.Probe.http_get:type_name -> mica.runtime.v1alpha2.HttpGetProbe
-	200, // 26: mica.runtime.v1alpha2.Probe.initial_delay:type_name -> google.protobuf.Duration
-	200, // 27: mica.runtime.v1alpha2.Probe.period:type_name -> google.protobuf.Duration
-	200, // 28: mica.runtime.v1alpha2.Probe.timeout:type_name -> google.protobuf.Duration
+	23,  // 6: mica.runtime.v1alpha2.Machine.driver:type_name -> mica.runtime.v1alpha2.Driver
+	22,  // 7: mica.runtime.v1alpha2.Machine.disks:type_name -> mica.runtime.v1alpha2.DiskAttachment
+	21,  // 8: mica.runtime.v1alpha2.Machine.resources:type_name -> mica.runtime.v1alpha2.Resources
+	18,  // 9: mica.runtime.v1alpha2.Machine.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
+	21,  // 10: mica.runtime.v1alpha2.Machine.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
+	37,  // 11: mica.runtime.v1alpha2.Machine.files:type_name -> mica.runtime.v1alpha2.FileInfo
+	34,  // 12: mica.runtime.v1alpha2.Machine.probes:type_name -> mica.runtime.v1alpha2.ProbeResult
+	29,  // 13: mica.runtime.v1alpha2.Machine.os_boot:type_name -> mica.runtime.v1alpha2.OsBoot
+	200, // 14: mica.runtime.v1alpha2.Machine.fence_lapsed_at:type_name -> google.protobuf.Timestamp
+	196, // 15: mica.runtime.v1alpha2.Machine.annotations:type_name -> mica.runtime.v1alpha2.Machine.AnnotationsEntry
+	28,  // 16: mica.runtime.v1alpha2.Machine.host_directory:type_name -> mica.runtime.v1alpha2.HostDirectory
+	27,  // 17: mica.runtime.v1alpha2.Machine.guest_agent:type_name -> mica.runtime.v1alpha2.GuestAgent
+	142, // 18: mica.runtime.v1alpha2.Machine.entrypoint_end:type_name -> mica.runtime.v1alpha2.ExecRecord
+	26,  // 19: mica.runtime.v1alpha2.Machine.layers:type_name -> mica.runtime.v1alpha2.Layer
+	25,  // 20: mica.runtime.v1alpha2.Machine.hardware:type_name -> mica.runtime.v1alpha2.Hardware
+	55,  // 21: mica.runtime.v1alpha2.Machine.pod:type_name -> mica.runtime.v1alpha2.PodForm
+	58,  // 22: mica.runtime.v1alpha2.Machine.containers:type_name -> mica.runtime.v1alpha2.Container
+	31,  // 23: mica.runtime.v1alpha2.Probe.exec:type_name -> mica.runtime.v1alpha2.ExecProbe
+	32,  // 24: mica.runtime.v1alpha2.Probe.tcp:type_name -> mica.runtime.v1alpha2.TcpProbe
+	33,  // 25: mica.runtime.v1alpha2.Probe.http_get:type_name -> mica.runtime.v1alpha2.HttpGetProbe
+	201, // 26: mica.runtime.v1alpha2.Probe.initial_delay:type_name -> google.protobuf.Duration
+	201, // 27: mica.runtime.v1alpha2.Probe.period:type_name -> google.protobuf.Duration
+	201, // 28: mica.runtime.v1alpha2.Probe.timeout:type_name -> google.protobuf.Duration
 	4,   // 29: mica.runtime.v1alpha2.ProbeResult.status:type_name -> mica.runtime.v1alpha2.ProbeStatus
-	199, // 30: mica.runtime.v1alpha2.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
-	20,  // 31: mica.runtime.v1alpha2.CreateMachineRequest.resources:type_name -> mica.runtime.v1alpha2.Resources
-	21,  // 32: mica.runtime.v1alpha2.CreateMachineRequest.disks:type_name -> mica.runtime.v1alpha2.DiskAttachment
-	17,  // 33: mica.runtime.v1alpha2.CreateMachineRequest.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
-	20,  // 34: mica.runtime.v1alpha2.CreateMachineRequest.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
-	34,  // 35: mica.runtime.v1alpha2.CreateMachineRequest.env:type_name -> mica.runtime.v1alpha2.EnvVar
-	35,  // 36: mica.runtime.v1alpha2.CreateMachineRequest.files:type_name -> mica.runtime.v1alpha2.File
-	29,  // 37: mica.runtime.v1alpha2.CreateMachineRequest.probes:type_name -> mica.runtime.v1alpha2.Probe
-	28,  // 38: mica.runtime.v1alpha2.CreateMachineRequest.os_boot:type_name -> mica.runtime.v1alpha2.OsBoot
-	196, // 39: mica.runtime.v1alpha2.CreateMachineRequest.annotations:type_name -> mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
-	27,  // 40: mica.runtime.v1alpha2.CreateMachineRequest.host_directory:type_name -> mica.runtime.v1alpha2.HostDirectory
-	54,  // 41: mica.runtime.v1alpha2.CreateMachineRequest.pod:type_name -> mica.runtime.v1alpha2.PodForm
-	23,  // 42: mica.runtime.v1alpha2.CreateMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	34,  // 43: mica.runtime.v1alpha2.RunUpdate.env:type_name -> mica.runtime.v1alpha2.EnvVar
-	35,  // 44: mica.runtime.v1alpha2.RunUpdate.files:type_name -> mica.runtime.v1alpha2.File
-	39,  // 45: mica.runtime.v1alpha2.StartMachineRequest.run_update:type_name -> mica.runtime.v1alpha2.RunUpdate
-	24,  // 46: mica.runtime.v1alpha2.StartMachineRequest.hardware:type_name -> mica.runtime.v1alpha2.Hardware
-	23,  // 47: mica.runtime.v1alpha2.StartMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	200, // 48: mica.runtime.v1alpha2.StopMachineRequest.grace_period:type_name -> google.protobuf.Duration
-	23,  // 49: mica.runtime.v1alpha2.StopMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 50: mica.runtime.v1alpha2.PauseMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 51: mica.runtime.v1alpha2.ResumeMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	17,  // 52: mica.runtime.v1alpha2.RestoreMachineRequest.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
-	56,  // 53: mica.runtime.v1alpha2.RestoreMachineRequest.claims:type_name -> mica.runtime.v1alpha2.ClaimPath
-	23,  // 54: mica.runtime.v1alpha2.RestoreMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	55,  // 55: mica.runtime.v1alpha2.PodForm.volumes:type_name -> mica.runtime.v1alpha2.Volume
+	200, // 30: mica.runtime.v1alpha2.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
+	21,  // 31: mica.runtime.v1alpha2.CreateMachineRequest.resources:type_name -> mica.runtime.v1alpha2.Resources
+	22,  // 32: mica.runtime.v1alpha2.CreateMachineRequest.disks:type_name -> mica.runtime.v1alpha2.DiskAttachment
+	18,  // 33: mica.runtime.v1alpha2.CreateMachineRequest.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
+	21,  // 34: mica.runtime.v1alpha2.CreateMachineRequest.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
+	35,  // 35: mica.runtime.v1alpha2.CreateMachineRequest.env:type_name -> mica.runtime.v1alpha2.EnvVar
+	36,  // 36: mica.runtime.v1alpha2.CreateMachineRequest.files:type_name -> mica.runtime.v1alpha2.File
+	30,  // 37: mica.runtime.v1alpha2.CreateMachineRequest.probes:type_name -> mica.runtime.v1alpha2.Probe
+	29,  // 38: mica.runtime.v1alpha2.CreateMachineRequest.os_boot:type_name -> mica.runtime.v1alpha2.OsBoot
+	197, // 39: mica.runtime.v1alpha2.CreateMachineRequest.annotations:type_name -> mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
+	28,  // 40: mica.runtime.v1alpha2.CreateMachineRequest.host_directory:type_name -> mica.runtime.v1alpha2.HostDirectory
+	55,  // 41: mica.runtime.v1alpha2.CreateMachineRequest.pod:type_name -> mica.runtime.v1alpha2.PodForm
+	24,  // 42: mica.runtime.v1alpha2.CreateMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	35,  // 43: mica.runtime.v1alpha2.RunUpdate.env:type_name -> mica.runtime.v1alpha2.EnvVar
+	36,  // 44: mica.runtime.v1alpha2.RunUpdate.files:type_name -> mica.runtime.v1alpha2.File
+	40,  // 45: mica.runtime.v1alpha2.StartMachineRequest.run_update:type_name -> mica.runtime.v1alpha2.RunUpdate
+	25,  // 46: mica.runtime.v1alpha2.StartMachineRequest.hardware:type_name -> mica.runtime.v1alpha2.Hardware
+	24,  // 47: mica.runtime.v1alpha2.StartMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	201, // 48: mica.runtime.v1alpha2.StopMachineRequest.grace_period:type_name -> google.protobuf.Duration
+	24,  // 49: mica.runtime.v1alpha2.StopMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 50: mica.runtime.v1alpha2.PauseMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 51: mica.runtime.v1alpha2.ResumeMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	18,  // 52: mica.runtime.v1alpha2.RestoreMachineRequest.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
+	57,  // 53: mica.runtime.v1alpha2.RestoreMachineRequest.claims:type_name -> mica.runtime.v1alpha2.ClaimPath
+	24,  // 54: mica.runtime.v1alpha2.RestoreMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	56,  // 55: mica.runtime.v1alpha2.PodForm.volumes:type_name -> mica.runtime.v1alpha2.Volume
 	5,   // 56: mica.runtime.v1alpha2.Volume.medium:type_name -> mica.runtime.v1alpha2.VolumeMedium
 	6,   // 57: mica.runtime.v1alpha2.Container.state:type_name -> mica.runtime.v1alpha2.ContainerState
-	141, // 58: mica.runtime.v1alpha2.Container.exit:type_name -> mica.runtime.v1alpha2.ExecRecord
-	199, // 59: mica.runtime.v1alpha2.Container.started_at:type_name -> google.protobuf.Timestamp
-	199, // 60: mica.runtime.v1alpha2.Container.ended_at:type_name -> google.protobuf.Timestamp
-	34,  // 61: mica.runtime.v1alpha2.CreateContainerRequest.env:type_name -> mica.runtime.v1alpha2.EnvVar
-	35,  // 62: mica.runtime.v1alpha2.CreateContainerRequest.files:type_name -> mica.runtime.v1alpha2.File
-	29,  // 63: mica.runtime.v1alpha2.CreateContainerRequest.probes:type_name -> mica.runtime.v1alpha2.Probe
-	143, // 64: mica.runtime.v1alpha2.CreateContainerRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
-	58,  // 65: mica.runtime.v1alpha2.CreateContainerRequest.mounts:type_name -> mica.runtime.v1alpha2.ContainerMount
-	23,  // 66: mica.runtime.v1alpha2.CreateContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 67: mica.runtime.v1alpha2.StartContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	200, // 68: mica.runtime.v1alpha2.StopContainerRequest.grace_period:type_name -> google.protobuf.Duration
-	23,  // 69: mica.runtime.v1alpha2.StopContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 70: mica.runtime.v1alpha2.DeleteContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	142, // 58: mica.runtime.v1alpha2.Container.exit:type_name -> mica.runtime.v1alpha2.ExecRecord
+	200, // 59: mica.runtime.v1alpha2.Container.started_at:type_name -> google.protobuf.Timestamp
+	200, // 60: mica.runtime.v1alpha2.Container.ended_at:type_name -> google.protobuf.Timestamp
+	35,  // 61: mica.runtime.v1alpha2.CreateContainerRequest.env:type_name -> mica.runtime.v1alpha2.EnvVar
+	36,  // 62: mica.runtime.v1alpha2.CreateContainerRequest.files:type_name -> mica.runtime.v1alpha2.File
+	30,  // 63: mica.runtime.v1alpha2.CreateContainerRequest.probes:type_name -> mica.runtime.v1alpha2.Probe
+	144, // 64: mica.runtime.v1alpha2.CreateContainerRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
+	59,  // 65: mica.runtime.v1alpha2.CreateContainerRequest.mounts:type_name -> mica.runtime.v1alpha2.ContainerMount
+	24,  // 66: mica.runtime.v1alpha2.CreateContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 67: mica.runtime.v1alpha2.StartContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	201, // 68: mica.runtime.v1alpha2.StopContainerRequest.grace_period:type_name -> google.protobuf.Duration
+	24,  // 69: mica.runtime.v1alpha2.StopContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 70: mica.runtime.v1alpha2.DeleteContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
 	7,   // 71: mica.runtime.v1alpha2.CreateDiskRequest.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	69,  // 72: mica.runtime.v1alpha2.CreateDiskResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
+	70,  // 72: mica.runtime.v1alpha2.CreateDiskResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
 	7,   // 73: mica.runtime.v1alpha2.Disk.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	69,  // 74: mica.runtime.v1alpha2.ListDisksResponse.disks:type_name -> mica.runtime.v1alpha2.Disk
-	76,  // 75: mica.runtime.v1alpha2.SnapshotDiskResponse.disk_snapshot:type_name -> mica.runtime.v1alpha2.DiskSnapshot
+	70,  // 74: mica.runtime.v1alpha2.ListDisksResponse.disks:type_name -> mica.runtime.v1alpha2.Disk
+	77,  // 75: mica.runtime.v1alpha2.SnapshotDiskResponse.disk_snapshot:type_name -> mica.runtime.v1alpha2.DiskSnapshot
 	7,   // 76: mica.runtime.v1alpha2.DiskSnapshot.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	199, // 77: mica.runtime.v1alpha2.DiskSnapshot.created_at:type_name -> google.protobuf.Timestamp
-	76,  // 78: mica.runtime.v1alpha2.ListDiskSnapshotsResponse.disk_snapshots:type_name -> mica.runtime.v1alpha2.DiskSnapshot
-	83,  // 79: mica.runtime.v1alpha2.ReadDiskResponse.header:type_name -> mica.runtime.v1alpha2.DiskStreamHeader
-	84,  // 80: mica.runtime.v1alpha2.ReadDiskResponse.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
-	85,  // 81: mica.runtime.v1alpha2.ReadDiskResponse.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
+	200, // 77: mica.runtime.v1alpha2.DiskSnapshot.created_at:type_name -> google.protobuf.Timestamp
+	77,  // 78: mica.runtime.v1alpha2.ListDiskSnapshotsResponse.disk_snapshots:type_name -> mica.runtime.v1alpha2.DiskSnapshot
+	84,  // 79: mica.runtime.v1alpha2.ReadDiskResponse.header:type_name -> mica.runtime.v1alpha2.DiskStreamHeader
+	85,  // 80: mica.runtime.v1alpha2.ReadDiskResponse.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
+	86,  // 81: mica.runtime.v1alpha2.ReadDiskResponse.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
 	7,   // 82: mica.runtime.v1alpha2.DiskStreamHeader.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	87,  // 83: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.start:type_name -> mica.runtime.v1alpha2.CreateDiskFromStreamStart
-	84,  // 84: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
-	85,  // 85: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
+	88,  // 83: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.start:type_name -> mica.runtime.v1alpha2.CreateDiskFromStreamStart
+	85,  // 84: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
+	86,  // 85: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
 	7,   // 86: mica.runtime.v1alpha2.CreateDiskFromStreamStart.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	69,  // 87: mica.runtime.v1alpha2.CreateDiskFromStreamResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
-	21,  // 88: mica.runtime.v1alpha2.AttachDiskRequest.disk:type_name -> mica.runtime.v1alpha2.DiskAttachment
-	23,  // 89: mica.runtime.v1alpha2.AttachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 90: mica.runtime.v1alpha2.DetachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 91: mica.runtime.v1alpha2.AttachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 92: mica.runtime.v1alpha2.DetachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 93: mica.runtime.v1alpha2.AttachSharedMemoryResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 94: mica.runtime.v1alpha2.DetachSharedMemoryResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	106, // 95: mica.runtime.v1alpha2.ApplyPluginsRequest.plugins:type_name -> mica.runtime.v1alpha2.Plugin
-	107, // 96: mica.runtime.v1alpha2.Plugin.base:type_name -> mica.runtime.v1alpha2.PluginBase
-	108, // 97: mica.runtime.v1alpha2.Plugin.services:type_name -> mica.runtime.v1alpha2.PluginService
-	110, // 98: mica.runtime.v1alpha2.ApplyPluginsResponse.services:type_name -> mica.runtime.v1alpha2.PluginServiceExec
-	20,  // 99: mica.runtime.v1alpha2.SetResourcesRequest.target:type_name -> mica.runtime.v1alpha2.Resources
-	20,  // 100: mica.runtime.v1alpha2.SetResourcesRequest.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
-	20,  // 101: mica.runtime.v1alpha2.SetResourcesResponse.resources:type_name -> mica.runtime.v1alpha2.Resources
-	20,  // 102: mica.runtime.v1alpha2.SetResourcesResponse.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
-	17,  // 103: mica.runtime.v1alpha2.SetNetworkPolicyRequest.policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
-	23,  // 104: mica.runtime.v1alpha2.SetNetworkPolicyResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	22,  // 105: mica.runtime.v1alpha2.DriverInfo.driver:type_name -> mica.runtime.v1alpha2.Driver
-	2,   // 106: mica.runtime.v1alpha2.DriverInfo.capabilities:type_name -> mica.runtime.v1alpha2.Capability
-	117, // 107: mica.runtime.v1alpha2.DriverInfo.limits:type_name -> mica.runtime.v1alpha2.DriverLimits
-	8,   // 108: mica.runtime.v1alpha2.BootSet.origin:type_name -> mica.runtime.v1alpha2.BootSetOrigin
-	122, // 109: mica.runtime.v1alpha2.AddBootSetRequest.start:type_name -> mica.runtime.v1alpha2.AddBootSetStart
-	120, // 110: mica.runtime.v1alpha2.AddBootSetResponse.boot_set:type_name -> mica.runtime.v1alpha2.BootSet
-	116, // 111: mica.runtime.v1alpha2.GetRuntimeInfoResponse.drivers:type_name -> mica.runtime.v1alpha2.DriverInfo
-	118, // 112: mica.runtime.v1alpha2.GetRuntimeInfoResponse.capacity:type_name -> mica.runtime.v1alpha2.NodeCapacity
-	119, // 113: mica.runtime.v1alpha2.GetRuntimeInfoResponse.kernels:type_name -> mica.runtime.v1alpha2.NodeKernel
-	120, // 114: mica.runtime.v1alpha2.GetRuntimeInfoResponse.boot_sets:type_name -> mica.runtime.v1alpha2.BootSet
-	127, // 115: mica.runtime.v1alpha2.GetRuntimeInfoResponse.orphaned_supervisors:type_name -> mica.runtime.v1alpha2.OrphanedSupervisor
-	23,  // 116: mica.runtime.v1alpha2.InspectMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 117: mica.runtime.v1alpha2.ListMachinesResponse.machines:type_name -> mica.runtime.v1alpha2.Machine
-	1,   // 118: mica.runtime.v1alpha2.StateChanged.state:type_name -> mica.runtime.v1alpha2.MachineState
-	13,  // 119: mica.runtime.v1alpha2.DeadlineEvent.kind:type_name -> mica.runtime.v1alpha2.DeadlineEvent.Kind
-	33,  // 120: mica.runtime.v1alpha2.ProbeChanged.result:type_name -> mica.runtime.v1alpha2.ProbeResult
-	133, // 121: mica.runtime.v1alpha2.WatchEventsResponse.state_changed:type_name -> mica.runtime.v1alpha2.StateChanged
-	135, // 122: mica.runtime.v1alpha2.WatchEventsResponse.deadline:type_name -> mica.runtime.v1alpha2.DeadlineEvent
-	136, // 123: mica.runtime.v1alpha2.WatchEventsResponse.driver:type_name -> mica.runtime.v1alpha2.DriverEvent
-	139, // 124: mica.runtime.v1alpha2.WatchEventsResponse.resync_required:type_name -> mica.runtime.v1alpha2.ResyncRequired
-	134, // 125: mica.runtime.v1alpha2.WatchEventsResponse.machine_deleted:type_name -> mica.runtime.v1alpha2.MachineDeleted
-	137, // 126: mica.runtime.v1alpha2.WatchEventsResponse.probe_changed:type_name -> mica.runtime.v1alpha2.ProbeChanged
-	138, // 127: mica.runtime.v1alpha2.WatchEventsResponse.supervisor_orphaned:type_name -> mica.runtime.v1alpha2.SupervisorOrphaned
-	9,   // 128: mica.runtime.v1alpha2.ExecRecord.status:type_name -> mica.runtime.v1alpha2.ExecStatus
-	199, // 129: mica.runtime.v1alpha2.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
-	197, // 130: mica.runtime.v1alpha2.ExecRequest.env:type_name -> mica.runtime.v1alpha2.ExecRequest.EnvEntry
-	143, // 131: mica.runtime.v1alpha2.ExecRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
-	141, // 132: mica.runtime.v1alpha2.ExecResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
-	10,  // 133: mica.runtime.v1alpha2.OutputChunk.stream:type_name -> mica.runtime.v1alpha2.OutputStream
-	146, // 134: mica.runtime.v1alpha2.ReadExecOutputResponse.chunk:type_name -> mica.runtime.v1alpha2.OutputChunk
-	141, // 135: mica.runtime.v1alpha2.ReadExecOutputResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
-	143, // 136: mica.runtime.v1alpha2.ResizeTerminalRequest.size:type_name -> mica.runtime.v1alpha2.TerminalSize
-	157, // 137: mica.runtime.v1alpha2.WriteFileStart.owner:type_name -> mica.runtime.v1alpha2.FileOwner
-	156, // 138: mica.runtime.v1alpha2.WriteFileRequest.start:type_name -> mica.runtime.v1alpha2.WriteFileStart
-	157, // 139: mica.runtime.v1alpha2.PatchFileRequest.owner:type_name -> mica.runtime.v1alpha2.FileOwner
-	11,  // 140: mica.runtime.v1alpha2.FileEntry.kind:type_name -> mica.runtime.v1alpha2.EntryKind
-	165, // 141: mica.runtime.v1alpha2.ListFilesResponse.entries:type_name -> mica.runtime.v1alpha2.FileEntry
-	16,  // 142: mica.runtime.v1alpha2.PullImageRequest.image:type_name -> mica.runtime.v1alpha2.ImageRef
-	198, // 143: mica.runtime.v1alpha2.PullImageRequest.registry_credentials:type_name -> mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
-	178, // 144: mica.runtime.v1alpha2.GetImagePullResponse.pull:type_name -> mica.runtime.v1alpha2.ImagePull
-	199, // 145: mica.runtime.v1alpha2.Image.created_at:type_name -> google.protobuf.Timestamp
-	179, // 146: mica.runtime.v1alpha2.ListImagesResponse.images:type_name -> mica.runtime.v1alpha2.Image
-	22,  // 147: mica.runtime.v1alpha2.Snapshot.driver:type_name -> mica.runtime.v1alpha2.Driver
-	185, // 148: mica.runtime.v1alpha2.Snapshot.disks:type_name -> mica.runtime.v1alpha2.SnapshotDisk
-	199, // 149: mica.runtime.v1alpha2.Snapshot.created_at:type_name -> google.protobuf.Timestamp
-	184, // 150: mica.runtime.v1alpha2.ListSnapshotsResponse.snapshots:type_name -> mica.runtime.v1alpha2.Snapshot
-	12,  // 151: mica.runtime.v1alpha2.DeadlineStatus.phase:type_name -> mica.runtime.v1alpha2.DeadlinePhase
-	200, // 152: mica.runtime.v1alpha2.DeadlineStatus.length:type_name -> google.protobuf.Duration
-	200, // 153: mica.runtime.v1alpha2.DeadlineStatus.remaining:type_name -> google.protobuf.Duration
-	200, // 154: mica.runtime.v1alpha2.RenewDeadlineRequest.length:type_name -> google.protobuf.Duration
-	190, // 155: mica.runtime.v1alpha2.RenewDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
-	190, // 156: mica.runtime.v1alpha2.InspectDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
-	174, // 157: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry.value:type_name -> mica.runtime.v1alpha2.RegistryCredential
-	37,  // 158: mica.runtime.v1alpha2.RuntimeService.CreateMachine:input_type -> mica.runtime.v1alpha2.CreateMachineRequest
-	40,  // 159: mica.runtime.v1alpha2.RuntimeService.StartMachine:input_type -> mica.runtime.v1alpha2.StartMachineRequest
-	42,  // 160: mica.runtime.v1alpha2.RuntimeService.StopMachine:input_type -> mica.runtime.v1alpha2.StopMachineRequest
-	44,  // 161: mica.runtime.v1alpha2.RuntimeService.PauseMachine:input_type -> mica.runtime.v1alpha2.PauseMachineRequest
-	46,  // 162: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:input_type -> mica.runtime.v1alpha2.ResumeMachineRequest
-	48,  // 163: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:input_type -> mica.runtime.v1alpha2.SnapshotMachineRequest
-	50,  // 164: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:input_type -> mica.runtime.v1alpha2.RestoreMachineRequest
-	52,  // 165: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:input_type -> mica.runtime.v1alpha2.DeleteMachineRequest
-	59,  // 166: mica.runtime.v1alpha2.RuntimeService.CreateContainer:input_type -> mica.runtime.v1alpha2.CreateContainerRequest
-	61,  // 167: mica.runtime.v1alpha2.RuntimeService.StartContainer:input_type -> mica.runtime.v1alpha2.StartContainerRequest
-	63,  // 168: mica.runtime.v1alpha2.RuntimeService.StopContainer:input_type -> mica.runtime.v1alpha2.StopContainerRequest
-	65,  // 169: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:input_type -> mica.runtime.v1alpha2.DeleteContainerRequest
-	67,  // 170: mica.runtime.v1alpha2.RuntimeService.CreateDisk:input_type -> mica.runtime.v1alpha2.CreateDiskRequest
-	70,  // 171: mica.runtime.v1alpha2.RuntimeService.ListDisks:input_type -> mica.runtime.v1alpha2.ListDisksRequest
-	72,  // 172: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:input_type -> mica.runtime.v1alpha2.ResizeDiskRequest
-	74,  // 173: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:input_type -> mica.runtime.v1alpha2.SnapshotDiskRequest
-	77,  // 174: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:input_type -> mica.runtime.v1alpha2.ListDiskSnapshotsRequest
-	79,  // 175: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:input_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
-	89,  // 176: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:input_type -> mica.runtime.v1alpha2.DeleteDiskRequest
-	81,  // 177: mica.runtime.v1alpha2.RuntimeService.ReadDisk:input_type -> mica.runtime.v1alpha2.ReadDiskRequest
-	86,  // 178: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:input_type -> mica.runtime.v1alpha2.CreateDiskFromStreamRequest
-	91,  // 179: mica.runtime.v1alpha2.RuntimeService.AttachDisk:input_type -> mica.runtime.v1alpha2.AttachDiskRequest
-	93,  // 180: mica.runtime.v1alpha2.RuntimeService.DetachDisk:input_type -> mica.runtime.v1alpha2.DetachDiskRequest
-	111, // 181: mica.runtime.v1alpha2.RuntimeService.SetResources:input_type -> mica.runtime.v1alpha2.SetResourcesRequest
-	95,  // 182: mica.runtime.v1alpha2.RuntimeService.AttachLayer:input_type -> mica.runtime.v1alpha2.AttachLayerRequest
-	97,  // 183: mica.runtime.v1alpha2.RuntimeService.DetachLayer:input_type -> mica.runtime.v1alpha2.DetachLayerRequest
-	105, // 184: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:input_type -> mica.runtime.v1alpha2.ApplyPluginsRequest
-	99,  // 185: mica.runtime.v1alpha2.RuntimeService.AttachSharedMemory:input_type -> mica.runtime.v1alpha2.AttachSharedMemoryRequest
-	101, // 186: mica.runtime.v1alpha2.RuntimeService.DetachSharedMemory:input_type -> mica.runtime.v1alpha2.DetachSharedMemoryRequest
-	103, // 187: mica.runtime.v1alpha2.RuntimeService.OpenSharedMemory:input_type -> mica.runtime.v1alpha2.OpenSharedMemoryRequest
-	113, // 188: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:input_type -> mica.runtime.v1alpha2.SetNetworkPolicyRequest
-	115, // 189: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:input_type -> mica.runtime.v1alpha2.GetRuntimeInfoRequest
-	128, // 190: mica.runtime.v1alpha2.RuntimeService.InspectMachine:input_type -> mica.runtime.v1alpha2.InspectMachineRequest
-	130, // 191: mica.runtime.v1alpha2.RuntimeService.ListMachines:input_type -> mica.runtime.v1alpha2.ListMachinesRequest
-	132, // 192: mica.runtime.v1alpha2.RuntimeService.WatchEvents:input_type -> mica.runtime.v1alpha2.WatchEventsRequest
-	142, // 193: mica.runtime.v1alpha2.RuntimeService.Exec:input_type -> mica.runtime.v1alpha2.ExecRequest
-	145, // 194: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:input_type -> mica.runtime.v1alpha2.ReadExecOutputRequest
-	148, // 195: mica.runtime.v1alpha2.RuntimeService.SignalExec:input_type -> mica.runtime.v1alpha2.SignalExecRequest
-	150, // 196: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:input_type -> mica.runtime.v1alpha2.WriteExecInputRequest
-	151, // 197: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:input_type -> mica.runtime.v1alpha2.ResizeTerminalRequest
-	154, // 198: mica.runtime.v1alpha2.RuntimeService.ReadFile:input_type -> mica.runtime.v1alpha2.ReadFileRequest
-	158, // 199: mica.runtime.v1alpha2.RuntimeService.WriteFile:input_type -> mica.runtime.v1alpha2.WriteFileRequest
-	160, // 200: mica.runtime.v1alpha2.RuntimeService.PatchFile:input_type -> mica.runtime.v1alpha2.PatchFileRequest
-	162, // 201: mica.runtime.v1alpha2.RuntimeService.RemoveFile:input_type -> mica.runtime.v1alpha2.RemoveFileRequest
-	164, // 202: mica.runtime.v1alpha2.RuntimeService.ListFiles:input_type -> mica.runtime.v1alpha2.ListFilesRequest
-	167, // 203: mica.runtime.v1alpha2.RuntimeService.SearchFiles:input_type -> mica.runtime.v1alpha2.SearchFilesRequest
-	169, // 204: mica.runtime.v1alpha2.RuntimeService.Console:input_type -> mica.runtime.v1alpha2.ConsoleRequest
-	171, // 205: mica.runtime.v1alpha2.RuntimeService.ConnectGuestPort:input_type -> mica.runtime.v1alpha2.ConnectGuestPortRequest
-	173, // 206: mica.runtime.v1alpha2.RuntimeService.PullImage:input_type -> mica.runtime.v1alpha2.PullImageRequest
-	176, // 207: mica.runtime.v1alpha2.RuntimeService.GetImagePull:input_type -> mica.runtime.v1alpha2.GetImagePullRequest
-	180, // 208: mica.runtime.v1alpha2.RuntimeService.ListImages:input_type -> mica.runtime.v1alpha2.ListImagesRequest
-	182, // 209: mica.runtime.v1alpha2.RuntimeService.RemoveImage:input_type -> mica.runtime.v1alpha2.RemoveImageRequest
-	121, // 210: mica.runtime.v1alpha2.RuntimeService.AddBootSet:input_type -> mica.runtime.v1alpha2.AddBootSetRequest
-	124, // 211: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:input_type -> mica.runtime.v1alpha2.RemoveBootSetRequest
-	186, // 212: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:input_type -> mica.runtime.v1alpha2.ListSnapshotsRequest
-	188, // 213: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:input_type -> mica.runtime.v1alpha2.DeleteSnapshotRequest
-	191, // 214: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:input_type -> mica.runtime.v1alpha2.RenewDeadlineRequest
-	193, // 215: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:input_type -> mica.runtime.v1alpha2.InspectDeadlineRequest
-	38,  // 216: mica.runtime.v1alpha2.RuntimeService.CreateMachine:output_type -> mica.runtime.v1alpha2.CreateMachineResponse
-	41,  // 217: mica.runtime.v1alpha2.RuntimeService.StartMachine:output_type -> mica.runtime.v1alpha2.StartMachineResponse
-	43,  // 218: mica.runtime.v1alpha2.RuntimeService.StopMachine:output_type -> mica.runtime.v1alpha2.StopMachineResponse
-	45,  // 219: mica.runtime.v1alpha2.RuntimeService.PauseMachine:output_type -> mica.runtime.v1alpha2.PauseMachineResponse
-	47,  // 220: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:output_type -> mica.runtime.v1alpha2.ResumeMachineResponse
-	49,  // 221: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:output_type -> mica.runtime.v1alpha2.SnapshotMachineResponse
-	51,  // 222: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:output_type -> mica.runtime.v1alpha2.RestoreMachineResponse
-	53,  // 223: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:output_type -> mica.runtime.v1alpha2.DeleteMachineResponse
-	60,  // 224: mica.runtime.v1alpha2.RuntimeService.CreateContainer:output_type -> mica.runtime.v1alpha2.CreateContainerResponse
-	62,  // 225: mica.runtime.v1alpha2.RuntimeService.StartContainer:output_type -> mica.runtime.v1alpha2.StartContainerResponse
-	64,  // 226: mica.runtime.v1alpha2.RuntimeService.StopContainer:output_type -> mica.runtime.v1alpha2.StopContainerResponse
-	66,  // 227: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:output_type -> mica.runtime.v1alpha2.DeleteContainerResponse
-	68,  // 228: mica.runtime.v1alpha2.RuntimeService.CreateDisk:output_type -> mica.runtime.v1alpha2.CreateDiskResponse
-	71,  // 229: mica.runtime.v1alpha2.RuntimeService.ListDisks:output_type -> mica.runtime.v1alpha2.ListDisksResponse
-	73,  // 230: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:output_type -> mica.runtime.v1alpha2.ResizeDiskResponse
-	75,  // 231: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:output_type -> mica.runtime.v1alpha2.SnapshotDiskResponse
-	78,  // 232: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:output_type -> mica.runtime.v1alpha2.ListDiskSnapshotsResponse
-	80,  // 233: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:output_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
-	90,  // 234: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:output_type -> mica.runtime.v1alpha2.DeleteDiskResponse
-	82,  // 235: mica.runtime.v1alpha2.RuntimeService.ReadDisk:output_type -> mica.runtime.v1alpha2.ReadDiskResponse
-	88,  // 236: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:output_type -> mica.runtime.v1alpha2.CreateDiskFromStreamResponse
-	92,  // 237: mica.runtime.v1alpha2.RuntimeService.AttachDisk:output_type -> mica.runtime.v1alpha2.AttachDiskResponse
-	94,  // 238: mica.runtime.v1alpha2.RuntimeService.DetachDisk:output_type -> mica.runtime.v1alpha2.DetachDiskResponse
-	112, // 239: mica.runtime.v1alpha2.RuntimeService.SetResources:output_type -> mica.runtime.v1alpha2.SetResourcesResponse
-	96,  // 240: mica.runtime.v1alpha2.RuntimeService.AttachLayer:output_type -> mica.runtime.v1alpha2.AttachLayerResponse
-	98,  // 241: mica.runtime.v1alpha2.RuntimeService.DetachLayer:output_type -> mica.runtime.v1alpha2.DetachLayerResponse
-	109, // 242: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:output_type -> mica.runtime.v1alpha2.ApplyPluginsResponse
-	100, // 243: mica.runtime.v1alpha2.RuntimeService.AttachSharedMemory:output_type -> mica.runtime.v1alpha2.AttachSharedMemoryResponse
-	102, // 244: mica.runtime.v1alpha2.RuntimeService.DetachSharedMemory:output_type -> mica.runtime.v1alpha2.DetachSharedMemoryResponse
-	104, // 245: mica.runtime.v1alpha2.RuntimeService.OpenSharedMemory:output_type -> mica.runtime.v1alpha2.OpenSharedMemoryResponse
-	114, // 246: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:output_type -> mica.runtime.v1alpha2.SetNetworkPolicyResponse
-	126, // 247: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:output_type -> mica.runtime.v1alpha2.GetRuntimeInfoResponse
-	129, // 248: mica.runtime.v1alpha2.RuntimeService.InspectMachine:output_type -> mica.runtime.v1alpha2.InspectMachineResponse
-	131, // 249: mica.runtime.v1alpha2.RuntimeService.ListMachines:output_type -> mica.runtime.v1alpha2.ListMachinesResponse
-	140, // 250: mica.runtime.v1alpha2.RuntimeService.WatchEvents:output_type -> mica.runtime.v1alpha2.WatchEventsResponse
-	144, // 251: mica.runtime.v1alpha2.RuntimeService.Exec:output_type -> mica.runtime.v1alpha2.ExecResponse
-	147, // 252: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:output_type -> mica.runtime.v1alpha2.ReadExecOutputResponse
-	149, // 253: mica.runtime.v1alpha2.RuntimeService.SignalExec:output_type -> mica.runtime.v1alpha2.SignalExecResponse
-	153, // 254: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:output_type -> mica.runtime.v1alpha2.WriteExecInputResponse
-	152, // 255: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:output_type -> mica.runtime.v1alpha2.ResizeTerminalResponse
-	155, // 256: mica.runtime.v1alpha2.RuntimeService.ReadFile:output_type -> mica.runtime.v1alpha2.ReadFileResponse
-	159, // 257: mica.runtime.v1alpha2.RuntimeService.WriteFile:output_type -> mica.runtime.v1alpha2.WriteFileResponse
-	161, // 258: mica.runtime.v1alpha2.RuntimeService.PatchFile:output_type -> mica.runtime.v1alpha2.PatchFileResponse
-	163, // 259: mica.runtime.v1alpha2.RuntimeService.RemoveFile:output_type -> mica.runtime.v1alpha2.RemoveFileResponse
-	166, // 260: mica.runtime.v1alpha2.RuntimeService.ListFiles:output_type -> mica.runtime.v1alpha2.ListFilesResponse
-	168, // 261: mica.runtime.v1alpha2.RuntimeService.SearchFiles:output_type -> mica.runtime.v1alpha2.SearchFilesResponse
-	170, // 262: mica.runtime.v1alpha2.RuntimeService.Console:output_type -> mica.runtime.v1alpha2.ConsoleResponse
-	172, // 263: mica.runtime.v1alpha2.RuntimeService.ConnectGuestPort:output_type -> mica.runtime.v1alpha2.ConnectGuestPortResponse
-	175, // 264: mica.runtime.v1alpha2.RuntimeService.PullImage:output_type -> mica.runtime.v1alpha2.PullImageResponse
-	177, // 265: mica.runtime.v1alpha2.RuntimeService.GetImagePull:output_type -> mica.runtime.v1alpha2.GetImagePullResponse
-	181, // 266: mica.runtime.v1alpha2.RuntimeService.ListImages:output_type -> mica.runtime.v1alpha2.ListImagesResponse
-	183, // 267: mica.runtime.v1alpha2.RuntimeService.RemoveImage:output_type -> mica.runtime.v1alpha2.RemoveImageResponse
-	123, // 268: mica.runtime.v1alpha2.RuntimeService.AddBootSet:output_type -> mica.runtime.v1alpha2.AddBootSetResponse
-	125, // 269: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:output_type -> mica.runtime.v1alpha2.RemoveBootSetResponse
-	187, // 270: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:output_type -> mica.runtime.v1alpha2.ListSnapshotsResponse
-	189, // 271: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:output_type -> mica.runtime.v1alpha2.DeleteSnapshotResponse
-	192, // 272: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:output_type -> mica.runtime.v1alpha2.RenewDeadlineResponse
-	194, // 273: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:output_type -> mica.runtime.v1alpha2.InspectDeadlineResponse
-	216, // [216:274] is the sub-list for method output_type
-	158, // [158:216] is the sub-list for method input_type
-	158, // [158:158] is the sub-list for extension type_name
-	158, // [158:158] is the sub-list for extension extendee
-	0,   // [0:158] is the sub-list for field type_name
+	70,  // 87: mica.runtime.v1alpha2.CreateDiskFromStreamResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
+	22,  // 88: mica.runtime.v1alpha2.AttachDiskRequest.disk:type_name -> mica.runtime.v1alpha2.DiskAttachment
+	24,  // 89: mica.runtime.v1alpha2.AttachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 90: mica.runtime.v1alpha2.DetachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 91: mica.runtime.v1alpha2.AttachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 92: mica.runtime.v1alpha2.DetachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 93: mica.runtime.v1alpha2.AttachSharedMemoryResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 94: mica.runtime.v1alpha2.DetachSharedMemoryResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	107, // 95: mica.runtime.v1alpha2.ApplyPluginsRequest.plugins:type_name -> mica.runtime.v1alpha2.Plugin
+	108, // 96: mica.runtime.v1alpha2.Plugin.base:type_name -> mica.runtime.v1alpha2.PluginBase
+	109, // 97: mica.runtime.v1alpha2.Plugin.services:type_name -> mica.runtime.v1alpha2.PluginService
+	8,   // 98: mica.runtime.v1alpha2.PluginService.restart:type_name -> mica.runtime.v1alpha2.RestartPolicy
+	111, // 99: mica.runtime.v1alpha2.ApplyPluginsResponse.services:type_name -> mica.runtime.v1alpha2.PluginServiceExec
+	21,  // 100: mica.runtime.v1alpha2.SetResourcesRequest.target:type_name -> mica.runtime.v1alpha2.Resources
+	21,  // 101: mica.runtime.v1alpha2.SetResourcesRequest.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
+	21,  // 102: mica.runtime.v1alpha2.SetResourcesResponse.resources:type_name -> mica.runtime.v1alpha2.Resources
+	21,  // 103: mica.runtime.v1alpha2.SetResourcesResponse.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
+	18,  // 104: mica.runtime.v1alpha2.SetNetworkPolicyRequest.policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
+	24,  // 105: mica.runtime.v1alpha2.SetNetworkPolicyResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	23,  // 106: mica.runtime.v1alpha2.DriverInfo.driver:type_name -> mica.runtime.v1alpha2.Driver
+	2,   // 107: mica.runtime.v1alpha2.DriverInfo.capabilities:type_name -> mica.runtime.v1alpha2.Capability
+	118, // 108: mica.runtime.v1alpha2.DriverInfo.limits:type_name -> mica.runtime.v1alpha2.DriverLimits
+	9,   // 109: mica.runtime.v1alpha2.BootSet.origin:type_name -> mica.runtime.v1alpha2.BootSetOrigin
+	123, // 110: mica.runtime.v1alpha2.AddBootSetRequest.start:type_name -> mica.runtime.v1alpha2.AddBootSetStart
+	121, // 111: mica.runtime.v1alpha2.AddBootSetResponse.boot_set:type_name -> mica.runtime.v1alpha2.BootSet
+	117, // 112: mica.runtime.v1alpha2.GetRuntimeInfoResponse.drivers:type_name -> mica.runtime.v1alpha2.DriverInfo
+	119, // 113: mica.runtime.v1alpha2.GetRuntimeInfoResponse.capacity:type_name -> mica.runtime.v1alpha2.NodeCapacity
+	120, // 114: mica.runtime.v1alpha2.GetRuntimeInfoResponse.kernels:type_name -> mica.runtime.v1alpha2.NodeKernel
+	121, // 115: mica.runtime.v1alpha2.GetRuntimeInfoResponse.boot_sets:type_name -> mica.runtime.v1alpha2.BootSet
+	128, // 116: mica.runtime.v1alpha2.GetRuntimeInfoResponse.orphaned_supervisors:type_name -> mica.runtime.v1alpha2.OrphanedSupervisor
+	24,  // 117: mica.runtime.v1alpha2.InspectMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	24,  // 118: mica.runtime.v1alpha2.ListMachinesResponse.machines:type_name -> mica.runtime.v1alpha2.Machine
+	1,   // 119: mica.runtime.v1alpha2.StateChanged.state:type_name -> mica.runtime.v1alpha2.MachineState
+	14,  // 120: mica.runtime.v1alpha2.DeadlineEvent.kind:type_name -> mica.runtime.v1alpha2.DeadlineEvent.Kind
+	34,  // 121: mica.runtime.v1alpha2.ProbeChanged.result:type_name -> mica.runtime.v1alpha2.ProbeResult
+	134, // 122: mica.runtime.v1alpha2.WatchEventsResponse.state_changed:type_name -> mica.runtime.v1alpha2.StateChanged
+	136, // 123: mica.runtime.v1alpha2.WatchEventsResponse.deadline:type_name -> mica.runtime.v1alpha2.DeadlineEvent
+	137, // 124: mica.runtime.v1alpha2.WatchEventsResponse.driver:type_name -> mica.runtime.v1alpha2.DriverEvent
+	140, // 125: mica.runtime.v1alpha2.WatchEventsResponse.resync_required:type_name -> mica.runtime.v1alpha2.ResyncRequired
+	135, // 126: mica.runtime.v1alpha2.WatchEventsResponse.machine_deleted:type_name -> mica.runtime.v1alpha2.MachineDeleted
+	138, // 127: mica.runtime.v1alpha2.WatchEventsResponse.probe_changed:type_name -> mica.runtime.v1alpha2.ProbeChanged
+	139, // 128: mica.runtime.v1alpha2.WatchEventsResponse.supervisor_orphaned:type_name -> mica.runtime.v1alpha2.SupervisorOrphaned
+	10,  // 129: mica.runtime.v1alpha2.ExecRecord.status:type_name -> mica.runtime.v1alpha2.ExecStatus
+	200, // 130: mica.runtime.v1alpha2.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
+	198, // 131: mica.runtime.v1alpha2.ExecRequest.env:type_name -> mica.runtime.v1alpha2.ExecRequest.EnvEntry
+	144, // 132: mica.runtime.v1alpha2.ExecRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
+	142, // 133: mica.runtime.v1alpha2.ExecResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
+	11,  // 134: mica.runtime.v1alpha2.OutputChunk.stream:type_name -> mica.runtime.v1alpha2.OutputStream
+	147, // 135: mica.runtime.v1alpha2.ReadExecOutputResponse.chunk:type_name -> mica.runtime.v1alpha2.OutputChunk
+	142, // 136: mica.runtime.v1alpha2.ReadExecOutputResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
+	144, // 137: mica.runtime.v1alpha2.ResizeTerminalRequest.size:type_name -> mica.runtime.v1alpha2.TerminalSize
+	158, // 138: mica.runtime.v1alpha2.WriteFileStart.owner:type_name -> mica.runtime.v1alpha2.FileOwner
+	157, // 139: mica.runtime.v1alpha2.WriteFileRequest.start:type_name -> mica.runtime.v1alpha2.WriteFileStart
+	158, // 140: mica.runtime.v1alpha2.PatchFileRequest.owner:type_name -> mica.runtime.v1alpha2.FileOwner
+	12,  // 141: mica.runtime.v1alpha2.FileEntry.kind:type_name -> mica.runtime.v1alpha2.EntryKind
+	166, // 142: mica.runtime.v1alpha2.ListFilesResponse.entries:type_name -> mica.runtime.v1alpha2.FileEntry
+	17,  // 143: mica.runtime.v1alpha2.PullImageRequest.image:type_name -> mica.runtime.v1alpha2.ImageRef
+	199, // 144: mica.runtime.v1alpha2.PullImageRequest.registry_credentials:type_name -> mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
+	179, // 145: mica.runtime.v1alpha2.GetImagePullResponse.pull:type_name -> mica.runtime.v1alpha2.ImagePull
+	200, // 146: mica.runtime.v1alpha2.Image.created_at:type_name -> google.protobuf.Timestamp
+	180, // 147: mica.runtime.v1alpha2.ListImagesResponse.images:type_name -> mica.runtime.v1alpha2.Image
+	23,  // 148: mica.runtime.v1alpha2.Snapshot.driver:type_name -> mica.runtime.v1alpha2.Driver
+	186, // 149: mica.runtime.v1alpha2.Snapshot.disks:type_name -> mica.runtime.v1alpha2.SnapshotDisk
+	200, // 150: mica.runtime.v1alpha2.Snapshot.created_at:type_name -> google.protobuf.Timestamp
+	185, // 151: mica.runtime.v1alpha2.ListSnapshotsResponse.snapshots:type_name -> mica.runtime.v1alpha2.Snapshot
+	13,  // 152: mica.runtime.v1alpha2.DeadlineStatus.phase:type_name -> mica.runtime.v1alpha2.DeadlinePhase
+	201, // 153: mica.runtime.v1alpha2.DeadlineStatus.length:type_name -> google.protobuf.Duration
+	201, // 154: mica.runtime.v1alpha2.DeadlineStatus.remaining:type_name -> google.protobuf.Duration
+	201, // 155: mica.runtime.v1alpha2.RenewDeadlineRequest.length:type_name -> google.protobuf.Duration
+	191, // 156: mica.runtime.v1alpha2.RenewDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
+	191, // 157: mica.runtime.v1alpha2.InspectDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
+	175, // 158: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry.value:type_name -> mica.runtime.v1alpha2.RegistryCredential
+	38,  // 159: mica.runtime.v1alpha2.RuntimeService.CreateMachine:input_type -> mica.runtime.v1alpha2.CreateMachineRequest
+	41,  // 160: mica.runtime.v1alpha2.RuntimeService.StartMachine:input_type -> mica.runtime.v1alpha2.StartMachineRequest
+	43,  // 161: mica.runtime.v1alpha2.RuntimeService.StopMachine:input_type -> mica.runtime.v1alpha2.StopMachineRequest
+	45,  // 162: mica.runtime.v1alpha2.RuntimeService.PauseMachine:input_type -> mica.runtime.v1alpha2.PauseMachineRequest
+	47,  // 163: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:input_type -> mica.runtime.v1alpha2.ResumeMachineRequest
+	49,  // 164: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:input_type -> mica.runtime.v1alpha2.SnapshotMachineRequest
+	51,  // 165: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:input_type -> mica.runtime.v1alpha2.RestoreMachineRequest
+	53,  // 166: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:input_type -> mica.runtime.v1alpha2.DeleteMachineRequest
+	60,  // 167: mica.runtime.v1alpha2.RuntimeService.CreateContainer:input_type -> mica.runtime.v1alpha2.CreateContainerRequest
+	62,  // 168: mica.runtime.v1alpha2.RuntimeService.StartContainer:input_type -> mica.runtime.v1alpha2.StartContainerRequest
+	64,  // 169: mica.runtime.v1alpha2.RuntimeService.StopContainer:input_type -> mica.runtime.v1alpha2.StopContainerRequest
+	66,  // 170: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:input_type -> mica.runtime.v1alpha2.DeleteContainerRequest
+	68,  // 171: mica.runtime.v1alpha2.RuntimeService.CreateDisk:input_type -> mica.runtime.v1alpha2.CreateDiskRequest
+	71,  // 172: mica.runtime.v1alpha2.RuntimeService.ListDisks:input_type -> mica.runtime.v1alpha2.ListDisksRequest
+	73,  // 173: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:input_type -> mica.runtime.v1alpha2.ResizeDiskRequest
+	75,  // 174: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:input_type -> mica.runtime.v1alpha2.SnapshotDiskRequest
+	78,  // 175: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:input_type -> mica.runtime.v1alpha2.ListDiskSnapshotsRequest
+	80,  // 176: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:input_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
+	90,  // 177: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:input_type -> mica.runtime.v1alpha2.DeleteDiskRequest
+	82,  // 178: mica.runtime.v1alpha2.RuntimeService.ReadDisk:input_type -> mica.runtime.v1alpha2.ReadDiskRequest
+	87,  // 179: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:input_type -> mica.runtime.v1alpha2.CreateDiskFromStreamRequest
+	92,  // 180: mica.runtime.v1alpha2.RuntimeService.AttachDisk:input_type -> mica.runtime.v1alpha2.AttachDiskRequest
+	94,  // 181: mica.runtime.v1alpha2.RuntimeService.DetachDisk:input_type -> mica.runtime.v1alpha2.DetachDiskRequest
+	112, // 182: mica.runtime.v1alpha2.RuntimeService.SetResources:input_type -> mica.runtime.v1alpha2.SetResourcesRequest
+	96,  // 183: mica.runtime.v1alpha2.RuntimeService.AttachLayer:input_type -> mica.runtime.v1alpha2.AttachLayerRequest
+	98,  // 184: mica.runtime.v1alpha2.RuntimeService.DetachLayer:input_type -> mica.runtime.v1alpha2.DetachLayerRequest
+	106, // 185: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:input_type -> mica.runtime.v1alpha2.ApplyPluginsRequest
+	100, // 186: mica.runtime.v1alpha2.RuntimeService.AttachSharedMemory:input_type -> mica.runtime.v1alpha2.AttachSharedMemoryRequest
+	102, // 187: mica.runtime.v1alpha2.RuntimeService.DetachSharedMemory:input_type -> mica.runtime.v1alpha2.DetachSharedMemoryRequest
+	104, // 188: mica.runtime.v1alpha2.RuntimeService.OpenSharedMemory:input_type -> mica.runtime.v1alpha2.OpenSharedMemoryRequest
+	114, // 189: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:input_type -> mica.runtime.v1alpha2.SetNetworkPolicyRequest
+	116, // 190: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:input_type -> mica.runtime.v1alpha2.GetRuntimeInfoRequest
+	129, // 191: mica.runtime.v1alpha2.RuntimeService.InspectMachine:input_type -> mica.runtime.v1alpha2.InspectMachineRequest
+	131, // 192: mica.runtime.v1alpha2.RuntimeService.ListMachines:input_type -> mica.runtime.v1alpha2.ListMachinesRequest
+	133, // 193: mica.runtime.v1alpha2.RuntimeService.WatchEvents:input_type -> mica.runtime.v1alpha2.WatchEventsRequest
+	143, // 194: mica.runtime.v1alpha2.RuntimeService.Exec:input_type -> mica.runtime.v1alpha2.ExecRequest
+	146, // 195: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:input_type -> mica.runtime.v1alpha2.ReadExecOutputRequest
+	149, // 196: mica.runtime.v1alpha2.RuntimeService.SignalExec:input_type -> mica.runtime.v1alpha2.SignalExecRequest
+	151, // 197: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:input_type -> mica.runtime.v1alpha2.WriteExecInputRequest
+	152, // 198: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:input_type -> mica.runtime.v1alpha2.ResizeTerminalRequest
+	155, // 199: mica.runtime.v1alpha2.RuntimeService.ReadFile:input_type -> mica.runtime.v1alpha2.ReadFileRequest
+	159, // 200: mica.runtime.v1alpha2.RuntimeService.WriteFile:input_type -> mica.runtime.v1alpha2.WriteFileRequest
+	161, // 201: mica.runtime.v1alpha2.RuntimeService.PatchFile:input_type -> mica.runtime.v1alpha2.PatchFileRequest
+	163, // 202: mica.runtime.v1alpha2.RuntimeService.RemoveFile:input_type -> mica.runtime.v1alpha2.RemoveFileRequest
+	165, // 203: mica.runtime.v1alpha2.RuntimeService.ListFiles:input_type -> mica.runtime.v1alpha2.ListFilesRequest
+	168, // 204: mica.runtime.v1alpha2.RuntimeService.SearchFiles:input_type -> mica.runtime.v1alpha2.SearchFilesRequest
+	170, // 205: mica.runtime.v1alpha2.RuntimeService.Console:input_type -> mica.runtime.v1alpha2.ConsoleRequest
+	172, // 206: mica.runtime.v1alpha2.RuntimeService.ConnectGuestPort:input_type -> mica.runtime.v1alpha2.ConnectGuestPortRequest
+	174, // 207: mica.runtime.v1alpha2.RuntimeService.PullImage:input_type -> mica.runtime.v1alpha2.PullImageRequest
+	177, // 208: mica.runtime.v1alpha2.RuntimeService.GetImagePull:input_type -> mica.runtime.v1alpha2.GetImagePullRequest
+	181, // 209: mica.runtime.v1alpha2.RuntimeService.ListImages:input_type -> mica.runtime.v1alpha2.ListImagesRequest
+	183, // 210: mica.runtime.v1alpha2.RuntimeService.RemoveImage:input_type -> mica.runtime.v1alpha2.RemoveImageRequest
+	122, // 211: mica.runtime.v1alpha2.RuntimeService.AddBootSet:input_type -> mica.runtime.v1alpha2.AddBootSetRequest
+	125, // 212: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:input_type -> mica.runtime.v1alpha2.RemoveBootSetRequest
+	187, // 213: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:input_type -> mica.runtime.v1alpha2.ListSnapshotsRequest
+	189, // 214: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:input_type -> mica.runtime.v1alpha2.DeleteSnapshotRequest
+	192, // 215: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:input_type -> mica.runtime.v1alpha2.RenewDeadlineRequest
+	194, // 216: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:input_type -> mica.runtime.v1alpha2.InspectDeadlineRequest
+	39,  // 217: mica.runtime.v1alpha2.RuntimeService.CreateMachine:output_type -> mica.runtime.v1alpha2.CreateMachineResponse
+	42,  // 218: mica.runtime.v1alpha2.RuntimeService.StartMachine:output_type -> mica.runtime.v1alpha2.StartMachineResponse
+	44,  // 219: mica.runtime.v1alpha2.RuntimeService.StopMachine:output_type -> mica.runtime.v1alpha2.StopMachineResponse
+	46,  // 220: mica.runtime.v1alpha2.RuntimeService.PauseMachine:output_type -> mica.runtime.v1alpha2.PauseMachineResponse
+	48,  // 221: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:output_type -> mica.runtime.v1alpha2.ResumeMachineResponse
+	50,  // 222: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:output_type -> mica.runtime.v1alpha2.SnapshotMachineResponse
+	52,  // 223: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:output_type -> mica.runtime.v1alpha2.RestoreMachineResponse
+	54,  // 224: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:output_type -> mica.runtime.v1alpha2.DeleteMachineResponse
+	61,  // 225: mica.runtime.v1alpha2.RuntimeService.CreateContainer:output_type -> mica.runtime.v1alpha2.CreateContainerResponse
+	63,  // 226: mica.runtime.v1alpha2.RuntimeService.StartContainer:output_type -> mica.runtime.v1alpha2.StartContainerResponse
+	65,  // 227: mica.runtime.v1alpha2.RuntimeService.StopContainer:output_type -> mica.runtime.v1alpha2.StopContainerResponse
+	67,  // 228: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:output_type -> mica.runtime.v1alpha2.DeleteContainerResponse
+	69,  // 229: mica.runtime.v1alpha2.RuntimeService.CreateDisk:output_type -> mica.runtime.v1alpha2.CreateDiskResponse
+	72,  // 230: mica.runtime.v1alpha2.RuntimeService.ListDisks:output_type -> mica.runtime.v1alpha2.ListDisksResponse
+	74,  // 231: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:output_type -> mica.runtime.v1alpha2.ResizeDiskResponse
+	76,  // 232: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:output_type -> mica.runtime.v1alpha2.SnapshotDiskResponse
+	79,  // 233: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:output_type -> mica.runtime.v1alpha2.ListDiskSnapshotsResponse
+	81,  // 234: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:output_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
+	91,  // 235: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:output_type -> mica.runtime.v1alpha2.DeleteDiskResponse
+	83,  // 236: mica.runtime.v1alpha2.RuntimeService.ReadDisk:output_type -> mica.runtime.v1alpha2.ReadDiskResponse
+	89,  // 237: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:output_type -> mica.runtime.v1alpha2.CreateDiskFromStreamResponse
+	93,  // 238: mica.runtime.v1alpha2.RuntimeService.AttachDisk:output_type -> mica.runtime.v1alpha2.AttachDiskResponse
+	95,  // 239: mica.runtime.v1alpha2.RuntimeService.DetachDisk:output_type -> mica.runtime.v1alpha2.DetachDiskResponse
+	113, // 240: mica.runtime.v1alpha2.RuntimeService.SetResources:output_type -> mica.runtime.v1alpha2.SetResourcesResponse
+	97,  // 241: mica.runtime.v1alpha2.RuntimeService.AttachLayer:output_type -> mica.runtime.v1alpha2.AttachLayerResponse
+	99,  // 242: mica.runtime.v1alpha2.RuntimeService.DetachLayer:output_type -> mica.runtime.v1alpha2.DetachLayerResponse
+	110, // 243: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:output_type -> mica.runtime.v1alpha2.ApplyPluginsResponse
+	101, // 244: mica.runtime.v1alpha2.RuntimeService.AttachSharedMemory:output_type -> mica.runtime.v1alpha2.AttachSharedMemoryResponse
+	103, // 245: mica.runtime.v1alpha2.RuntimeService.DetachSharedMemory:output_type -> mica.runtime.v1alpha2.DetachSharedMemoryResponse
+	105, // 246: mica.runtime.v1alpha2.RuntimeService.OpenSharedMemory:output_type -> mica.runtime.v1alpha2.OpenSharedMemoryResponse
+	115, // 247: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:output_type -> mica.runtime.v1alpha2.SetNetworkPolicyResponse
+	127, // 248: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:output_type -> mica.runtime.v1alpha2.GetRuntimeInfoResponse
+	130, // 249: mica.runtime.v1alpha2.RuntimeService.InspectMachine:output_type -> mica.runtime.v1alpha2.InspectMachineResponse
+	132, // 250: mica.runtime.v1alpha2.RuntimeService.ListMachines:output_type -> mica.runtime.v1alpha2.ListMachinesResponse
+	141, // 251: mica.runtime.v1alpha2.RuntimeService.WatchEvents:output_type -> mica.runtime.v1alpha2.WatchEventsResponse
+	145, // 252: mica.runtime.v1alpha2.RuntimeService.Exec:output_type -> mica.runtime.v1alpha2.ExecResponse
+	148, // 253: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:output_type -> mica.runtime.v1alpha2.ReadExecOutputResponse
+	150, // 254: mica.runtime.v1alpha2.RuntimeService.SignalExec:output_type -> mica.runtime.v1alpha2.SignalExecResponse
+	154, // 255: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:output_type -> mica.runtime.v1alpha2.WriteExecInputResponse
+	153, // 256: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:output_type -> mica.runtime.v1alpha2.ResizeTerminalResponse
+	156, // 257: mica.runtime.v1alpha2.RuntimeService.ReadFile:output_type -> mica.runtime.v1alpha2.ReadFileResponse
+	160, // 258: mica.runtime.v1alpha2.RuntimeService.WriteFile:output_type -> mica.runtime.v1alpha2.WriteFileResponse
+	162, // 259: mica.runtime.v1alpha2.RuntimeService.PatchFile:output_type -> mica.runtime.v1alpha2.PatchFileResponse
+	164, // 260: mica.runtime.v1alpha2.RuntimeService.RemoveFile:output_type -> mica.runtime.v1alpha2.RemoveFileResponse
+	167, // 261: mica.runtime.v1alpha2.RuntimeService.ListFiles:output_type -> mica.runtime.v1alpha2.ListFilesResponse
+	169, // 262: mica.runtime.v1alpha2.RuntimeService.SearchFiles:output_type -> mica.runtime.v1alpha2.SearchFilesResponse
+	171, // 263: mica.runtime.v1alpha2.RuntimeService.Console:output_type -> mica.runtime.v1alpha2.ConsoleResponse
+	173, // 264: mica.runtime.v1alpha2.RuntimeService.ConnectGuestPort:output_type -> mica.runtime.v1alpha2.ConnectGuestPortResponse
+	176, // 265: mica.runtime.v1alpha2.RuntimeService.PullImage:output_type -> mica.runtime.v1alpha2.PullImageResponse
+	178, // 266: mica.runtime.v1alpha2.RuntimeService.GetImagePull:output_type -> mica.runtime.v1alpha2.GetImagePullResponse
+	182, // 267: mica.runtime.v1alpha2.RuntimeService.ListImages:output_type -> mica.runtime.v1alpha2.ListImagesResponse
+	184, // 268: mica.runtime.v1alpha2.RuntimeService.RemoveImage:output_type -> mica.runtime.v1alpha2.RemoveImageResponse
+	124, // 269: mica.runtime.v1alpha2.RuntimeService.AddBootSet:output_type -> mica.runtime.v1alpha2.AddBootSetResponse
+	126, // 270: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:output_type -> mica.runtime.v1alpha2.RemoveBootSetResponse
+	188, // 271: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:output_type -> mica.runtime.v1alpha2.ListSnapshotsResponse
+	190, // 272: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:output_type -> mica.runtime.v1alpha2.DeleteSnapshotResponse
+	193, // 273: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:output_type -> mica.runtime.v1alpha2.RenewDeadlineResponse
+	195, // 274: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:output_type -> mica.runtime.v1alpha2.InspectDeadlineResponse
+	217, // [217:275] is the sub-list for method output_type
+	159, // [159:217] is the sub-list for method input_type
+	159, // [159:159] is the sub-list for extension type_name
+	159, // [159:159] is the sub-list for extension extendee
+	0,   // [0:159] is the sub-list for field type_name
 }
 
 func init() { file_mica_runtime_v1alpha2_runtime_proto_init() }
@@ -14026,7 +14091,7 @@ func file_mica_runtime_v1alpha2_runtime_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_runtime_v1alpha2_runtime_proto_rawDesc), len(file_mica_runtime_v1alpha2_runtime_proto_rawDesc)),
-			NumEnums:      14,
+			NumEnums:      15,
 			NumMessages:   185,
 			NumExtensions: 0,
 			NumServices:   1,
