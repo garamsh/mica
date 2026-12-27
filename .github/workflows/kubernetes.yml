@@ -28,6 +28,24 @@ jobs:
       # make packages checks the .rpm files with rpm, which check-host installs.
       - uses: ./.github/actions/check-host
       - uses: ./.github/actions/erofs-downloads
+      - uses: ./.github/actions/package-downloads
+      # k3s's binary, images and install script, which fetch.sh checks against its pins on each use.
+      - name: Key the pinned k3s
+        id: k3s
+        run: echo "key=$(grep -E '^K3S_[A-Z0-9_]+=' tooling/k3s/fetch.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tooling/k3s/target
+          key: k3s-${{ runner.os }}-${{ runner.arch }}-${{ steps.k3s.outputs.key }}
+      # The registry's release and the tests' images it serves (e2e/kubernetes/registry.sh), so that
+      # a run asks an outside registry only when a pin changed. Both are checked by digest on each use.
+      - name: Key the tests' images
+        id: images
+        run: echo "key=$(grep -hE '^REGISTRY_[A-Z0-9_]+=|@sha256:' e2e/kubernetes/registry.sh e2e/kubernetes/cluster_test.go | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/test-images
+          key: test-images-${{ runner.os }}-${{ runner.arch }}-${{ steps.images.outputs.key }}
       # The guest kernel ci.yml's jobs keep, under the same key.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

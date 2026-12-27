@@ -162,7 +162,7 @@ message Ready {
     mica.elements.v1alpha1.Description elements = 6;
   }
   // The longest time without a message from the host that the device goes on holding or doing
-  // anything. Required of a device that takes actions.
+  // anything, from 500 milliseconds to 5 seconds. Required of a device that takes actions.
   google.protobuf.Duration max_silence = 7;
 }
 
@@ -178,7 +178,8 @@ message DriverEvent {
   uint64 sequence = 1;
   // On the guest's monotonic clock.
   uint64 happened_ns = 2;
-  // The actions done since the event before it, which this one may show the effect of.
+  // The actions done since the event before it, which this one may show the effect of; the latest
+  // 4096 when there were more. Those left out were done before these and ended before this event.
   repeated uint64 after = 3;
   // The latest SendWhole this whole frame or tree answers; 0 when it answers none.
   uint64 answers = 9;
@@ -207,7 +208,8 @@ message ActionEnd {
   string detail = 4;
 }
 
-// Outcome is how a Perform ended. What the driver never says is the host's to call uncertain.
+// Outcome is how a Perform ended. What the driver never says is the host's to call uncertain,
+// and so is a value the host does not know.
 enum Outcome {
   OUTCOME_UNSPECIFIED = 0;
   OUTCOME_DONE = 1;
@@ -234,7 +236,11 @@ message Applied {
 // WentNeutral says the device let everything go by itself, since the host was silent for
 // max_silence. The ends of what it cancelled came before. It ends every Perform as
 // OUTCOME_OLD_EPOCH until a stop gives it a new epoch.
-message WentNeutral {}
+message WentNeutral {
+  // The device's epoch when it went neutral. The two connections have no order between them, so the
+  // host ignores one of an epoch before that of its latest stop.
+  uint64 epoch = 1;
+}
 
 // StopRequest is the host's message on the stop connection after the Preamble.
 message StopRequest {

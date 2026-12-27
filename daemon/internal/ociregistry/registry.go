@@ -85,12 +85,22 @@ type Options struct {
 	// Mirrors maps a registry, named as a reference names it, to the servers
 	// asked for its manifests and blobs before it, in order.
 	Mirrors map[string][]Mirror
+	// LayerDirectory holds blobs as an OCI image layout does, blobs/sha256/<hex>,
+	// and is asked for a layer before any server; empty for none.
+	LayerDirectory string
+	// LayerDirectoryRegistries are the registries, named as a repository
+	// names them, whose images' layers are read from LayerDirectory; with none
+	// it is not read. Whether a repository holds a blob is that registry's
+	// word, so a registry belongs here only when its word is taken for it.
+	LayerDirectoryRegistries []string
 }
 
 // Registry is an image.Registry over OCI distribution registries.
 type Registry struct {
-	httpClient *http.Client
-	node       func(ctx context.Context, registry string) (Credential, error)
+	httpClient      *http.Client
+	layerDirectory  string
+	layerRegistries []string
+	node            func(ctx context.Context, registry string) (Credential, error)
 	// client serves every call that brings no credential for its registry,
 	// with the node's own credentials and one token cache. A call that does
 	// is served by a client of its own (clientFor).
@@ -108,7 +118,7 @@ func New(opts Options) *Registry {
 	if opts.RootCAs != nil {
 		httpClient = &http.Client{Transport: &rootsTransport{roots: opts.RootCAs}}
 	}
-	r := &Registry{httpClient: httpClient, node: opts.Credentials, mirrorIdle: defaultMirrorIdle, resumePause: defaultResumePause}
+	r := &Registry{httpClient: httpClient, node: opts.Credentials, layerDirectory: opts.LayerDirectory, layerRegistries: opts.LayerDirectoryRegistries, mirrorIdle: defaultMirrorIdle, resumePause: defaultResumePause}
 	r.client = r.newClient(false)
 	r.mirrors = make(map[string][]mirrorClient, len(opts.Mirrors))
 	for registry, mirrors := range opts.Mirrors {
@@ -300,24 +310,27 @@ func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.D
 	if err != nil {
 		return nil, err
 	}
+	if local := r.localLayer(ctx, ref, sources, desc); local != nil {
+		return &blamed{verifying: newVerifying(fromNode{local}, layer), elsewhere: func() bool { return true }}, nil
+	}
 	body := &resuming{ctx: ctx, desc: desc, sources: held(ctx, sources, desc, isBlob), pause: r.resumePause}
 	if err := body.open(); err != nil {
 		return nil, fail(ctx, "fetch the layer", err)
 	}
-	return &blamed{verifying: newVerifying(body, layer), from: body}, nil
+	return &blamed{verifying: newVerifying(body, layer), elsewhere: func() bool { return body.mirrored }}, nil
 }
 
-// blamed marks a layer that does not verify with image.ErrMirrored when a
-// mirror served bytes of it.
+// blamed marks a layer that does not verify with image.ErrNotFromRegistry when
+// bytes of it came from elsewhere.
 type blamed struct {
 	*verifying
-	from *resuming
+	elsewhere func() bool
 }
 
 func (b *blamed) Read(p []byte) (int, error) {
 	n, err := b.verifying.Read(p)
-	if b.from.mirrored && (errors.Is(err, errSize) || errors.Is(err, errDigest)) {
-		err = fmt.Errorf("%w: %w", err, image.ErrMirrored)
+	if b.elsewhere() && (errors.Is(err, errSize) || errors.Is(err, errDigest)) {
+		err = fmt.Errorf("%w: %w", err, image.ErrNotFromRegistry)
 	}
 	return n, err
 }

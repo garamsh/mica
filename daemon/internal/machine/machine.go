@@ -265,6 +265,13 @@ type Machine struct {
 	// attached them (ADR 0180); a Created or Stopped Machine's are plugged at
 	// its next start, after its disks.
 	Layers []Layer
+	// SharedMemoryBytes is the size of the memory the guest shares with the host,
+	// zero for none. A start and a restore give the guest new memory of the size.
+	SharedMemoryBytes uint64
+	// SharedMemoryID names the memory made last, drawn at random each time some
+	// is made: a detach and an attach give one run another. In a record it is
+	// kept past the memory's end.
+	SharedMemoryID string
 	// Images are the images a Pod-form Machine has attached, read-only: those
 	// of its image volumes and of its containers, once each. Like Layers, a
 	// Created or Stopped Machine's are plugged at its next start, and the
