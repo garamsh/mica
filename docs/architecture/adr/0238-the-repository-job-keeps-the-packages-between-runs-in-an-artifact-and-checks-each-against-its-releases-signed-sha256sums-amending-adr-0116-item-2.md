@@ -29,7 +29,7 @@ Candidates weighed:
 - A run that follows another within 90 days downloads the packages of the releases added since. The first run, and one after 90 days without a run, downloads all of them.
 - A missing, damaged or foreign artifact costs time and changes no repository.
 - A release whose `SHA256SUMS` has no cosign signature of its tag fails the job.
-- The artifact holds every package of every release, so its upload and download grow with the releases.
+- The artifact holds every package of every release, so its upload and download grow with the releases, and so does the runner's disk the job takes: the packages, the repositories built from them and, while it is fetched, the artifact's archive.
 
 ## Signs the decision was wrong
 

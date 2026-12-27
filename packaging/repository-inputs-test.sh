@@ -123,6 +123,8 @@ cp "$s/v0.1.0/SHA256SUMS" "$work/sums"
 printf '' >"$s/v0.1.0/SHA256SUMS"
 sign "$s/v0.1.0" v0.1.0
 "$tool" "file://$s" "$work/bad2" 2>/dev/null && fail "a sum SHA256SUMS does not list was taken"
+cp -r "$work/out" "$work/kept5"
+"$tool" "file://$s" "$work/bad5" "$work/kept5" 2>/dev/null && fail "a kept file SHA256SUMS does not list was taken"
 cp "$work/sums" "$s/v0.1.0/SHA256SUMS"
 sign "$s/v0.1.0" v0.1.0
 

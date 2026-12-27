@@ -11,18 +11,23 @@ mkdir "$work/bin"
 
 fail() { echo "repository-kept-test: $*" >&2; exit 1; }
 
-# The stub lists $STUB/list, and downloads the folder $STUB/run/<id> where --dir says.
+# The stub lists $STUB/list, and downloads the folder $STUB/run/<id> where --dir says. It answers
+# only for the artifact repository-packages of the repository.
 cat >"$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = api ]; then
+  [ "$2" = "repos/o/r/actions/artifacts?name=repository-packages&per_page=100" ] || exit 1
   cat "$STUB/list"
   exit
 fi
 id=$3
+name=
 while [ "$#" -gt 0 ]; do
   [ "$1" = --dir ] && dir=$2
+  [ "$1" = --name ] && name=$2
   shift
 done
+[ "$name" = repository-packages ] || exit 1
 cp "$STUB/run/$id"/* "$dir/"
 STUB
 chmod +x "$work/bin/gh"
@@ -43,7 +48,8 @@ printf '{"artifacts": [%s, %s, %s, %s]}' \
 
 echo '{"artifacts": []}' >"$STUB/list"
 "$tool" "$work/out2" 2>/dev/null || fail "no artifact failed the run"
-[ -d "$work/out2" ] && [ -z "$(ls "$work/out2")" ] || fail "no artifact did not leave an empty folder"
+[ -d "$work/out2" ] || fail "no artifact did not leave a folder"
+[ -z "$(ls "$work/out2")" ] || fail "no artifact did not leave an empty folder"
 
 printf '{"artifacts": [%s]}' "$(artifact 15 2026-05-05 false 1)" >"$STUB/list"
 "$tool" "$work/out3" >/dev/null 2>&1 || fail "a download that fails failed the run"
