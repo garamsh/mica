@@ -110,16 +110,14 @@ func (s *Shim) preparationOf(sandbox nodeapi.Sandbox, image string, ref *v1alpha
 	p := &preparation{image: image, cancel: cancel, done: make(chan struct{})}
 	s.preparing[sandbox] = p
 	handler, of := rec.Handler, rec.Pod
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		defer cancel()
 		defer close(p.done)
 		p.err = s.fetch(ctx, handler, of, image, ref)
 		if p.err != nil {
 			s.log.Info("image not prepared", "namespace", of.Namespace, "pod", of.Name, "image", image, "error", p.err)
 		}
-	}()
+	})
 	return p
 }
 
