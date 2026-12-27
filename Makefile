@@ -1,4 +1,4 @@
-.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking ci ci-go ci-repo ci-rust ci-scripts release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking e2e-covered ci ci-go ci-repo ci-rust ci-scripts release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work. nfpm alone, a tool that
 # ships in nothing, builds with the go line of tooling/nfpm/go.mod (packaging/build.sh).
@@ -375,7 +375,16 @@ E2E_PREVIOUS_CLOUD_HYPERVISOR := v54.0
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
 
-test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
+# E2E_SHARD of E2E_SHARDS runs one part of the e2e package's tests, split by gotesplit, which reads
+# their names from the sources (go test -list would run TestMain); the host's test runs in the first. E2E_INPUTS names what builds the
+# initrds; ci sets it empty and gives a shard the ones its initrd job built.
+E2E_SHARDS ?= 1
+E2E_SHARD ?= 0
+E2E_INPUTS ?= guest-initrd converter-initrd
+# Run from source at this version: the module checksum database verifies it. Moved by the PM.
+GOTESPLIT := github.com/Songmu/gotesplit/cmd/gotesplit@v0.5.0
+
+test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX)
 	@set -e; \
 	mkdir -p e2e/target; \
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
@@ -425,13 +434,27 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	export MICA_E2E_SUPERVISOR=$(CURDIR)/e2e/target/micad-supervisor; \
 	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd e2e && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_' ./...) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd e2e && go run $(GOTESPLIT) -list-mode=ast -total $(E2E_SHARDS) -index $(E2E_SHARD) ./... -- -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_') >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	root=; [ "$$(id -u)" = 0 ] || root='-exec=sudo -n -E'; \
-	if ! (cd host && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) $${root:+"$$root"} -run '^TestE2E_' ./internal/node/) >>"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if [ "$(E2E_SHARD)" = 0 ] && ! (cd host && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) $${root:+"$$root"} -run '^TestE2E_' ./internal/node/) >>"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
+	grep -oE '^--- (PASS|SKIP): TestE2E_[A-Za-z0-9_]+' "$$log" | awk '{print $$3}' >e2e/target/ran-$(E2E_DRIVER)-$(E2E_SHARD).txt || true; \
 	n=$$(grep -c '^--- PASS: TestE2E_' "$$log" || true); \
-	echo "$@: $$n test(s) passed under $(E2E_DRIVER), selected by -run '^TestE2E_' under the e2e_real tag"; \
+	echo "$@: $$n test(s) passed under $(E2E_DRIVER), shard $(E2E_SHARD) of $(E2E_SHARDS) of the TestE2E_ tests under the e2e_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
+
+# e2e-covered fails when a TestE2E_ function ran in no shard: E2E_RAN holds the ran-<driver>-<shard>
+# files the shards of both Drivers wrote.
+E2E_RAN ?= e2e/target
+e2e-covered:
+	@set -e; \
+	want=$$(sed -nE 's/^func (TestE2E_[A-Za-z0-9_]+)\(.*/\1/p' e2e/*_test.go host/internal/node/*_test.go | sort); \
+	test -n "$$want" || { echo "$@: no TestE2E_ function found" >&2; exit 1; }; \
+	for driver in firecracker cloud-hypervisor; do \
+		missing=$$(for t in $$want; do grep -qxF "$$t" $(E2E_RAN)/ran-$$driver-*.txt || echo "$$t"; done); \
+		test -z "$$missing" || { echo "$@: $$driver: in no shard:" $$missing >&2; exit 1; }; \
+		echo "$@: $$driver: each of $$(printf '%s\n' "$$want" | wc -l) TestE2E_ function(s) ran in a shard"; \
+	done
 
 # build builds every module on its own, outside the workspace, so a module that builds only with
 # go.work's help fails here. Its output goes to /dev/null: a module of one main package would
