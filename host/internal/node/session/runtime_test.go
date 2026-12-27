@@ -217,3 +217,30 @@ func TestRuntimeProcessesHasNoProcessInAStoppedMachine(t *testing.T) {
 	_, err = p.Output(t.Context(), ref, 0, func(uint64, computerv1alpha1.Output, []byte) error { return nil })
 	assert.ErrorIs(t, err, session.ErrNoProcess)
 }
+
+func TestRuntimeProcessesTakesUpACommandAnEarlierRunStarted(t *testing.T) {
+	n, p := running(t)
+	ref := session.ProcessRef{ID: "copy"}
+	spec := command(runtimeapifake.ProgramCopy)
+	spec.TakesInput = true
+	require.NoError(t, p.Start(t.Context(), ref, spec))
+	_, err := p.WriteInput(t.Context(), ref, 0, []byte("hel"), false)
+	require.NoError(t, err)
+
+	later := session.NewRuntimeProcesses(n, testMachine)
+	later.Adopt(ref)
+	taken, err := later.InputTaken(t.Context(), ref)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, taken)
+	_, err = later.WriteInput(t.Context(), ref, taken, []byte("lo"), true)
+	require.NoError(t, err)
+	out, end := read(t, later, ref)
+	assert.Equal(t, "hello", out)
+	assert.Zero(t, end.GetCode())
+
+	// A command saved and never asked of the node is answered as none, once it cannot run.
+	unasked := session.ProcessRef{ID: "unasked"}
+	later.Adopt(unasked)
+	assert.ErrorIs(t, later.Signal(t.Context(), unasked, 15), session.ErrNoProcess)
+	assert.Error(t, later.Start(t.Context(), unasked, command(runtimeapifake.ProgramWait)))
+}
