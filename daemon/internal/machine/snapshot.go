@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 )
 
 // catchUpEntropy is the bytes of entropy a restore sends its guest, within the
@@ -260,9 +261,9 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	case ref.Digest != "" && held.Digest != ref.Digest:
 		return fail(ErrPreconditionFailed, "snapshot %q is not of digest %s", snapshot, ref.Digest)
 	}
-	if want := (SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel}); !held.Compat.compatible(want) {
+	if !held.Compat.compatible(info) {
 		return fail(ErrPreconditionFailed, "snapshot %q was made by %s %s on %q; this node has %s %s on %q",
-			snapshot, held.Compat.Driver, held.Compat.Version, held.Compat.CPUModel, want.Driver, want.Version, want.CPUModel)
+			snapshot, held.Compat.Driver, held.Compat.Version, held.Compat.CPUModel, info.Name, strings.Join(append([]string{info.Version}, info.Restores...), " or "), info.CPUModel)
 	}
 	if err := s.overLimits(held.Spec.Resources, held.Spec.Ceiling, ErrPreconditionFailed); err != nil {
 		return err
@@ -355,7 +356,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	}
 	t.slots = append(t.slots, RootDiskID(id))
 	spec.Disks = attachments(held.Disks)
-	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: RootDiskID(id), RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: info.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
+	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: RootDiskID(id), RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: held.Compat.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
 	m.Layers = slices.Clone(held.Layers)
 	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	if err := s.recordRestoring(ctx, m, asked); err != nil {
@@ -496,9 +497,11 @@ func (s *service) restorePlan(m Machine, request RequestID, files SnapshotFiles)
 		restoredDisks: m.Disks,
 		newIdentity:   m.Hostname != "",
 		describe: func(ctx context.Context, boot BootSpec) (ProcessDescription, error) {
+			boot.VMMVersion = m.VMMVersion
 			return s.driver.DescribeRestore(ctx, id, boot, files.State)
 		},
 		vmm: func(ctx context.Context, boot BootSpec) error {
+			boot.VMMVersion = m.VMMVersion
 			if err := s.driver.Restore(ctx, id, boot); err != nil {
 				return fmt.Errorf("load the snapshot: %w", err)
 			}
@@ -694,11 +697,12 @@ func (s *service) DeleteSnapshotRef(ctx context.Context, ref SnapshotRef) error 
 	return nil
 }
 
-// compatible reports whether a snapshot made on c can be restored on a node
-// that is on. The kernel digest is recorded and not compared: the kernel is in
-// the snapshot's memory (ADR 0209).
-func (c SnapshotCompat) compatible(on SnapshotCompat) bool {
-	return c.Driver == on.Driver && c.Version == on.Version && c.CPUModel == on.CPUModel
+// compatible reports whether a snapshot made on c can be restored by the
+// Driver in service, which restores one of its own version or of one it holds
+// the VMM of (ADR 0234). The kernel digest is recorded and not compared: the
+// kernel is in the snapshot's memory (ADR 0209).
+func (c SnapshotCompat) compatible(on DriverInfo) bool {
+	return c.Driver == on.Name && (c.Version == on.Version || slices.Contains(on.Restores, c.Version)) && c.CPUModel == on.CPUModel
 }
 
 // runningVMM is the version of the VMM a recorded Machine runs in, empty for

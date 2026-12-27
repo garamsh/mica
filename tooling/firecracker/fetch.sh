@@ -8,7 +8,10 @@
 # Moved by: the PM, who reviews these pins monthly against both projects' releases and security
 # advisories, and at once when an advisory names a pinned version (driver.md). No bot proposes it.
 #
-# Usage: fetch.sh <output-dir>
+# Usage: fetch.sh <output-dir> [<version>]
+# <version> is an earlier Firecracker this script pins below; without it, the current one is fetched,
+# and every version of FIRECRACKER_RESTORES into <output-dir>/restores/<version>/ beside it. FETCH_DL,
+# in the environment, keeps the downloads of every version in one directory; it is <output-dir>/dl.
 # <output-dir> keeps the download in dl/ and receives firecracker and inputs.env, which names it
 # with the digest pinned here and not the one read back from the file, so a test that checks a file
 # against it checks it against the pin, and names Firecracker's version. It also receives
@@ -32,12 +35,27 @@ FIRECRACKER_LICENSE_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003
 FIRECRACKER_NOTICE_SHA256=0f443af83ca8226c7ec44e2ade3a09fa3eed8c9b923b6c014b6d439816b6f1c2
 FIRECRACKER_THIRD_PARTY_SHA256=a6d3ebd1c2f37d4fd83d0676621f695fc0cc2d8c6e646cdbb831b46e0650c208
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 <output-dir>" >&2
+# The earlier versions a release restores a saved VM with, separated by spaces: the ones the minor
+# release before it booted and this one does not (ADR 0234). lib/release's restored names the same
+# versions, and its test fails when the two differ. Each has its pins below.
+FIRECRACKER_RESTORES=""
+
+# Firecracker v1.16.2, which no release boots or restores: the tests make a snapshot with it, as a
+# release before this one would have, and restore it (ADR 0234). Its licence notices are the files
+# pinned above.
+FIRECRACKER_TGZ_SHA256_x86_64_v1_16_2=32e3cdcd4081f91fe2b024a266f57dcb3b4e5fec5033e0cb22467ad7f7820bda
+FIRECRACKER_BIN_SHA256_x86_64_v1_16_2=8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377
+FIRECRACKER_TGZ_SHA256_aarch64_v1_16_2=751365040ca3dde7616c5a1d97cc1304674fae469ce02993104eab22f5961950
+FIRECRACKER_BIN_SHA256_aarch64_v1_16_2=f7168507c37b2b047ea2b30433cbe4faa3986c36d1209c046fd1814118ce3d48
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "usage: $0 <output-dir> [<version>]" >&2
   exit 2
 fi
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
+mkdir -p "${FETCH_DL:-$out/dl}"
+dl=$(cd "${FETCH_DL:-$out/dl}" && pwd)
 
 case "$(uname -m)" in
   x86_64) arch=x86_64 ;;
@@ -47,7 +65,23 @@ case "$(uname -m)" in
     exit 1
     ;;
 esac
-pin() { local name=$1_$arch; echo "${!name}"; }
+# An earlier version's pins carry its version, v1_16_2 for v1.16.2.
+suffix=
+restores=$FIRECRACKER_RESTORES
+if [ -n "${2:-}" ] && [ "$2" != "$FIRECRACKER_VERSION" ]; then
+  FIRECRACKER_VERSION=$2
+  FIRECRACKER_URL_BASE=${FIRECRACKER_URL_BASE%/*}/$2
+  suffix=_${2//./_}
+  restores=
+fi
+pin() {
+  local name=$1_$arch$suffix
+  if [ -z "${!name:-}" ]; then
+    echo "fetch.sh: no pin $name for Firecracker $FIRECRACKER_VERSION" >&2
+    return 1
+  fi
+  echo "${!name}"
+}
 
 # digest_is succeeds when the file exists and has the SHA-256.
 digest_is() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
@@ -73,8 +107,8 @@ trap 'rm -rf "$work"' EXIT
 # attempt gives up connecting after 30 seconds. The project publishes no second official URL for
 # this file, so there is none to fall back to; the pipeline keeps <output-dir>/dl between runs.
 download() {
-  local file="$out/dl/${1##*/}"
-  mkdir -p "$out/dl"
+  local file="$dl/${1##*/}"
+  mkdir -p "$dl"
   if ! digest_is "$file" "$2"; then
     rm -f "$file" "$file.part"
     curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
@@ -122,3 +156,9 @@ fi
   echo "MICA_FIRECRACKER_SHA256=$fc_bin_sha256"
   echo "MICA_FIRECRACKER_VERSION=$FIRECRACKER_VERSION"
 } >"$out/inputs.env"
+
+# What a restore directory holds is what this release restores and no more.
+rm -rf "$out/restores"
+for v in $restores; do
+  FETCH_DL=$dl "$0" "$out/restores/$v" "$v"
+done

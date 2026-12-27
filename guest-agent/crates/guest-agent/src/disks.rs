@@ -183,6 +183,17 @@ pub(crate) fn pci_address(device: &Path) -> Option<String> {
     (address.contains(':') && address.contains('.')).then(|| address.to_string())
 }
 
+/// Whether the resolved `/sys` path of a block device is that of a disk, whose `block` directory
+/// sits in the virtio device itself. The block device of a virtio-pmem sits below an nvdimm bus.
+fn is_disk(device: &Path) -> bool {
+    device
+        .parent()
+        .filter(|block| block.ends_with("block"))
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .is_some_and(|virtio| virtio.to_string_lossy().starts_with("virtio"))
+}
+
 /// Claims a block device for the agent alone, or fails.
 type Claim = fn(&Path) -> io::Result<File>;
 
@@ -293,6 +304,9 @@ impl LinuxDisks {
             let Ok(real) = fs::canonicalize(entry.path()) else {
                 continue;
             };
+            if !is_disk(&real) {
+                continue;
+            }
             if let Some(address) = pci_address(&real) {
                 found.insert(entry.file_name().to_string_lossy().into_owned(), address);
             }
@@ -974,6 +988,19 @@ mod tests {
         tree.unreadable("vdb", false)?;
         tree.busy("vdb", true)?;
         assert!(matches!(disks.release("data"), Err(DiskError::InUse)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_block_device_of_a_virtio_pmem_is_not_a_disk() -> io::Result<()> {
+        let tree = Tree::new()?;
+        let real = tree.sys().join(
+            "devices/pci0000:00/0000:00:07.0/virtio2/ndbus0/region0/namespace0.0/block/pmem0",
+        );
+        fs::create_dir_all(&real)?;
+        symlink(&real, tree.sys().join("class/block/pmem0"))?;
+
+        assert!(!tree.disks().block_devices()?.contains_key("pmem0"));
         Ok(())
     }
 
