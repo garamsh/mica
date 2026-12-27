@@ -58,6 +58,36 @@ func (f *pluginsFixture) cached(t *testing.T, digest string) bool {
 	return err == nil
 }
 
+// Each service is given the policy its plugin says, a driver's always where it says none, and a policy
+// of a later release is no, which the plugin's status tells.
+func TestPlugins_GivesTheGuestEachServicesRestartPolicy(t *testing.T) {
+	f := newDevices(t)
+	screen := addPluginConfig(t, f.reg, plugin.Config{
+		Name: "screen", Version: "1.0.0", Base: plugin.Base{OSID: "ubuntu", OSVersionID: "24.04", Architecture: "amd64"},
+		Services: []string{"/usr/bin/Xvfb :1", "/usr/bin/pointerd", "/usr/bin/keyboardd", "/usr/bin/plain", "/usr/bin/newer"},
+		Drivers:  json.RawMessage("[" + pointerd + "," + keyboardd + "]"),
+		Restart:  map[string]plugin.RestartPolicy{"Xvfb": plugin.RestartOnFailure, "keyboardd": plugin.RestartNo, "newer": "unless-stopped"},
+	})
+	m := f.machine(t, ws1)
+	f.want(t, listed("screen", screen, wantedDevices{aPointer: map[string]any{}, aKeyboard: map[string]any{}}))
+	state := f.state(t, "screen")
+	assert.Equal(t, PluginApplied, state.State)
+	assert.Contains(t, state.Message, `service newer is not started again when it ends: the restart policy "unless-stopped" is not known`)
+	f.rt.mu.Lock()
+	defer f.rt.mu.Unlock()
+	got := map[string]v1alpha2.RestartPolicy{}
+	for _, s := range f.rt.merged[m][0].GetServices() {
+		got[s.GetName()] = s.GetRestart()
+	}
+	assert.Equal(t, map[string]v1alpha2.RestartPolicy{
+		"Xvfb":      v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+		"pointerd":  v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
+		"keyboardd": v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+		"plain":     v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+		"newer":     v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+	}, got)
+}
+
 // A plugin turned on is attached and merged, with its service named by its program; turned off
 // it is unmerged and its layer detached; one the guest refuses for its base is Failed while the
 // rest of the list is merged; and taking the list off unmerges and detaches everything, after

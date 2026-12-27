@@ -11,9 +11,11 @@
 package plugin
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"strconv"
@@ -66,6 +68,10 @@ type Config struct {
 	// Services are the command lines of the services the Guest Agent starts while the plugin is on. One
 	// that a driver's declaration names runs only while the driver's device is on.
 	Services []string `json:"services,omitempty"`
+	// Restart is what the Guest Agent does with a service that ends, by the service's name as
+	// NameServices gives it. A service that is not here is started again always when it is a driver's,
+	// and otherwise not. A node of a release before this field starts none again.
+	Restart map[string]RestartPolicy `json:"restart,omitempty"`
 	// Listens are the addresses the services listen on once they answer, each tcp:<port>, on any of
 	// the guest's addresses, or unix:<path>, as the service binds it. A template snapshot that bakes
 	// the plugin is taken once all of them listen; a plugin that names none is not waited for
@@ -80,10 +86,28 @@ type Config struct {
 	Installed []Feature `json:"installed"`
 }
 
+// RestartPolicy says whether a service that ended is started again. The names and what they mean are
+// Docker's.
+type RestartPolicy string
+
+// The policies.
+const (
+	RestartNo        RestartPolicy = "no"
+	RestartOnFailure RestartPolicy = "on-failure"
+	RestartAlways    RestartPolicy = "always"
+)
+
+// Known says whether p is one of the policies above.
+func (p RestartPolicy) Known() bool {
+	return p == RestartNo || p == RestartOnFailure || p == RestartAlways
+}
+
 // Service is a service of a plugin as the guest is given it.
 type Service struct {
 	Name string
 	Argv []string
+	// Restart is the service's policy, which Config.GuestServices sets and NameServices leaves empty.
+	Restart RestartPolicy
 }
 
 var serviceName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
@@ -107,6 +131,32 @@ func NameServices(services []string) []Service {
 		out = append(out, Service{Name: name, Argv: argv})
 	}
 	return out
+}
+
+// GuestServices are the services of c, each with its restart policy. A policy that is not known is
+// taken as no, and unknown says so of each, for whoever reads the plugin's status: a plugin may be of a
+// later release than the node.
+func (c Config) GuestServices() (services []Service, unknown []string) {
+	var drivers []struct {
+		Service string `json:"service"`
+	}
+	// A list that does not parse names no driver; what refuses it is the Driver contract's check.
+	_ = json.Unmarshal(c.Drivers, &drivers)
+	policies := map[string]RestartPolicy{}
+	for _, d := range drivers {
+		policies[d.Service] = RestartAlways
+	}
+	maps.Copy(policies, c.Restart)
+	services = NameServices(c.Services)
+	for i := range services {
+		s := &services[i]
+		s.Restart = cmp.Or(policies[s.Name], RestartNo)
+		if !s.Restart.Known() {
+			unknown = append(unknown, fmt.Sprintf("service %s is not started again when it ends: the restart policy %q is not known", s.Name, s.Restart))
+			s.Restart = RestartNo
+		}
+	}
+	return services, unknown
 }
 
 var listenAddress = regexp.MustCompile(`^(?:tcp:([1-9][0-9]{0,4})|unix:/\S+)$`)

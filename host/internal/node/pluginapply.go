@@ -191,6 +191,9 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		if devices != "" {
 			merged += "; " + devices
 		}
+		if _, unknown := r.pulled.config.GuestServices(); len(unknown) > 0 {
+			merged += "; " + strings.Join(unknown, "; ")
+		}
 		set(r, state, reason, "%s", merged)
 	}
 	p.detachUnused(ctx, h, &v1alpha2.Machine{Layers: layersOf(attached)}, apply)
@@ -309,20 +312,23 @@ func guestPlugins(apply []readyPlugin) []*v1alpha2.Plugin {
 	return out
 }
 
+var restartPolicies = map[plugin.RestartPolicy]v1alpha2.RestartPolicy{
+	plugin.RestartNo:        v1alpha2.RestartPolicy_RESTART_POLICY_NO,
+	plugin.RestartOnFailure: v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+	plugin.RestartAlways:    v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
+}
+
 // pluginServices are the services of a plugin that run: a driver's program
-// only while its device is on, and then for as long as it is.
+// only while its device is on.
 func pluginServices(c plugin.Config, on []deviceOn) []*v1alpha2.PluginService {
-	named, drivers := plugin.NameServices(c.Services), driverServices(c)
-	out := make([]*v1alpha2.PluginService, 0, len(named))
-	for _, s := range named {
-		svc := &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv}
-		if drivers[s.Name] {
-			if !slices.ContainsFunc(on, func(d deviceOn) bool { return d.Service == s.Name }) {
-				continue
-			}
-			svc.Restart = v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS
+	services, _ := c.GuestServices()
+	drivers := driverServices(c)
+	out := make([]*v1alpha2.PluginService, 0, len(services))
+	for _, s := range services {
+		if drivers[s.Name] && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.Service == s.Name }) {
+			continue
 		}
-		out = append(out, svc)
+		out = append(out, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv, Restart: restartPolicies[s.Restart]})
 	}
 	return out
 }

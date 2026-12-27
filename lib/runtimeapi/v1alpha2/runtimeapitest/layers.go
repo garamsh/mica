@@ -95,6 +95,8 @@ func Layers(t *testing.T, cfg Config) {
 	svc := applied.GetServices()[0]
 	assert.Equal(t, "conformance", svc.GetPlugin())
 	assert.Equal(t, "waiter", svc.GetService())
+	assert.Zero(t, svc.GetRestarts(), "a service that was started once was not started again")
+	assert.Nil(t, svc.GetLastEnd(), "and no run before it ended")
 	_, _, record, err := r.readExecOnce(id, svc.GetExecId(), 0, 0)
 	require.NoError(t, err, "the service's exec is read as an exec is")
 	assert.Nil(t, record, "the service runs")

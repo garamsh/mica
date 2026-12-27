@@ -23,7 +23,7 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - **What the host does not know is left out alone**: a declaration of another `contract`, or of a `kind` this version of the contract does not name. The plugin's other devices work, and its status says what was left out and why.
 - **A declaration of a kind the host knows that breaks a rule has the whole list refused.** None of the plugin's devices is turned on, and its status says why. A field with a name the host does not know is ignored.
 - **A Feature declares its devices as `customizations.mica.drivers` in its `devcontainer-feature.json`**, the list as the config blob holds it. `mica plugin build` copies it, and is stricter than a host, since who builds a plugin can correct it: it refuses what a host would refuse or leave out, a field with a name that is not in the table, a driver whose program is not among the services the build was given, and one service for two devices. What a Feature it depends on declares is left out.
-- The service of a driver runs only while its device is on. It is started again when it ends, with a growing delay.
+- The service of a driver runs only while its device is on. The Guest Agent starts it again when it ends, with a growing delay, unless the plugin's `restart` says otherwise ([ADR 0249](./adr/0249-a-plugin-says-by-a-services-name-whether-it-is-started-again-no-on-failure-or-always-a-drivers-always-unless-it-says-amending-adr-0122-item-4.md)).
 - The JSON schema and the Go type take the same lists, which a test holds them to.
 
 ## Turning a device on
@@ -96,7 +96,7 @@ A driver ends when either of its connections does, when it is silent at a stop, 
 - **After the tenth end in a row the device is given up** until the computer wakes or its devices are made anew. It stays among the capabilities, and whatever is asked of it is answered as of a device that is down. The other devices go on.
 - The process that reads the guest is started again by the same rule, with a count of its own. Every device of the computer is down while it is not there.
 - Each start gives a monitor new and empty memory, and the pictures of the watches that were open go on in new pools. An action that had no end ends as uncertain first.
-- The Guest Agent starts the driver's program again whenever it ends, by waits of its own ([guest.md](./guest.md)), and does not give up: what is given up is the opening, which costs the host.
+- The Guest Agent starts the driver's program again when it ends, unless the plugin's `restart` says otherwise, by waits of its own ([guest.md](./guest.md)), and does not give up: what is given up is the opening, which costs the host.
 - While the computer sleeps nothing is started, and a wake begins the count anew.
 
 ## What the host does not trust
