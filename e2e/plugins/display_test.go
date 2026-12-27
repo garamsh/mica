@@ -502,7 +502,7 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 			m.comesBack(declared, "mica-device-dri", drivers...)
 			// With the screen all that use it end too, and come back on the new one.
 			m.comesBack(declared, "Xvfb", append(drivers, "mica-display-screen", "mica-display-wm", "mica-display-vnc")...)
-			running, err = m.run("cat /proc/[0-9]*/comm")
+			running, err = m.run("cat /proc/[0-9]*/comm 2>/dev/null || true")
 			require.NoError(t, err)
 			for _, program := range []string{"Xvfb", "openbox", "x11vnc", "websockify"} {
 				assert.Contains(t, strings.Fields(running), program)
