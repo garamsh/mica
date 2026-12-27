@@ -75,7 +75,11 @@ func text(s string) uintptr {
 	return uintptr(unsafe.Pointer(b))
 }
 
-const page = 4096
+const (
+	page = 4096
+	// most is the memory a try takes at most: four times the limit the tests give.
+	most = 256 << 20
+)
 
 var tries = map[string]func(string) string{
 	"nothing": func(string) string { return "ok" },
@@ -176,34 +180,37 @@ var tries = map[string]func(string) string{
 		}
 		return call(unix.SYS_KILL, uintptr(n), 0)
 	},
-	// memory is private memory, and pool shared memory no process maps any more.
+	// memory is private memory, and pool shared memory no process maps any more. Each stops by itself
+	// at most, so a limit that is missing fails the test and does not use up the host.
 	"memory": func(string) string {
-		var kept [][]byte
-		for {
-			b, err := unix.Mmap(-1, 0, 1<<20, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON|unix.MAP_POPULATE)
-			if err != nil {
-				return err.Error()
-			}
-			kept = append(kept, b)
-			for i := 0; i < len(b); i += page {
-				b[i] = byte(len(kept))
-			}
+		b, err := unix.Mmap(-1, 0, most, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON)
+		if err != nil {
+			return err.Error()
 		}
+		for i := 0; i < len(b); i += page {
+			b[i] = 1
+		}
+		if err := unix.Munmap(b); err != nil {
+			return err.Error()
+		}
+		return "ok"
 	},
 	"pool": func(string) string {
-		for {
-			fd, err := unix.MemfdCreate("pool", unix.MFD_CLOEXEC)
-			if err != nil {
-				return err.Error()
-			}
-			b := make([]byte, 1<<20)
+		fd, err := unix.MemfdCreate("pool", unix.MFD_CLOEXEC)
+		if err != nil {
+			return err.Error()
+		}
+		defer unix.Close(fd)
+		b := make([]byte, 1<<20)
+		for range most / len(b) {
 			if _, err := unix.Write(fd, b); err != nil {
 				return err.Error()
 			}
 		}
+		return "ok"
 	},
 	"threads": func(string) string {
-		for range 10_000 {
+		for range 1000 {
 			go func() {
 				runtime.LockOSThread()
 				select {}

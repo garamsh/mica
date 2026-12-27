@@ -30,6 +30,9 @@ const (
 // system calls, so what stops it is only what Start gave it.
 func program(t *testing.T, name string) string {
 	t.Helper()
+	if unprivileged {
+		t.Skip("needs root or passwordless sudo")
+	}
 	dir := t.TempDir()
 	require.NoError(t, os.Chmod(dir, 0o755))
 	raw, err := os.ReadFile(filepath.Join(os.Getenv(programsEnv), "probe"))
@@ -245,13 +248,15 @@ func TestStart_AProgramAboveItsLimitEndsAloneAndSaysSo(t *testing.T) {
 	s := starter(t, "probe")
 	other := start(t, s, "other")
 
+	plain := unconfined(t)
 	for _, try := range []string{"memory", "pool"} {
+		require.Equal(t, "ok", plain.ask(try), "the control: it stops by itself above the limit")
 		r := start(t, s, try)
 		assert.Empty(t, r.ask(try))
 		assert.ErrorIs(t, r.ended(), confine.ErrMemory, try)
 	}
 	r := start(t, s, "threads")
-	assert.Empty(t, r.ask("threads"), "it made 10000 threads")
+	assert.Empty(t, r.ask("threads"), "it made 1000 threads")
 	err := r.ended()
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, confine.ErrMemory)
