@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,10 +32,11 @@ const (
 	flushTimeout = 5 * time.Second
 	// openTimeout bounds the wait for the first message of a media connection.
 	openTimeout = 10 * time.Second
-	// The most media connections that have named no session yet, of one caller and of all: each may
-	// have a session, and one that replaces it.
-	openingPerCaller = 2 * sessionsPerCaller
-	allOpening       = 2 * allSessions
+	// The most connections of one caller, and of all, that no bound of sessions counts: the media
+	// connections that have named no session yet, and apart from them the control connections of
+	// sessions that are over and still being told why. Each session may have one, and one after it.
+	uncountedPerCaller = 2 * sessionsPerCaller
+	allUncounted       = 2 * allSessions
 )
 
 // ServeControl upgrades r to the control connection of a session of p and serves it until either end
@@ -73,6 +75,8 @@ func (c *Computer) ServeControl(w http.ResponseWriter, r *http.Request, p Princi
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUpgrade, err)
 	}
+	defer s.detach()
+	s.attach(func() { _ = conn.Close() })
 	pump(conn, s.ctx, c.flushTimeout,
 		func() (proto.Message, error) { return s.Receive(context.Background()) },
 		func() bool {
@@ -153,7 +157,7 @@ func (c *Computer) opening(who caller) (func(), bool) {
 	for _, n := range c.unnamed {
 		all += n
 	}
-	if c.unnamed[who] >= c.openingPerCaller || all >= c.allOpening {
+	if c.unnamed[who] >= c.uncountedPerCaller || all >= c.allUncounted {
 		return nil, false
 	}
 	c.unnamed[who]++
@@ -187,6 +191,52 @@ func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest, 
 		}
 	}
 	return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such session")
+}
+
+// attach gives s the control connection of a binding, which drop closes.
+func (s *Session) attach(drop func()) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.drop = drop
+	if s.ended {
+		s.c.linger(s)
+	}
+}
+
+// detach forgets the control connection, which is closed.
+func (s *Session) detach() {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.c.lingering = slices.DeleteFunc(s.c.lingering, func(l *Session) bool { return l == s })
+}
+
+// linger takes the control connection of s, which is over. One whose client is not told why is
+// closed at once: the client closed it, broke the protocol or does not read. The others stay until
+// the client took the last message, within flushTimeout, and no more of them than the bounds allow:
+// above those the oldest is closed. c.mu is held.
+func (c *Computer) linger(s *Session) {
+	if s.reason == computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED {
+		go s.drop()
+		return
+	}
+	c.lingering = append(c.lingering, s)
+	own, oldest := 0, -1
+	for i, l := range c.lingering {
+		if l.principal.caller() == s.principal.caller() {
+			own++
+			if oldest < 0 {
+				oldest = i
+			}
+		}
+	}
+	if own > c.uncountedPerCaller {
+		go c.lingering[oldest].drop()
+		c.lingering = slices.Delete(c.lingering, oldest, oldest+1)
+	}
+	if len(c.lingering) > c.allUncounted {
+		go c.lingering[0].drop()
+		c.lingering = slices.Delete(c.lingering, 0, 1)
+	}
 }
 
 // pump sends what next answers and takes what the client sends until take answers false. over ends

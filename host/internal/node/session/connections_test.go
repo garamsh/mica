@@ -170,11 +170,11 @@ func closed(t *testing.T, failed <-chan struct{}) {
 	}
 }
 
-// A session whose messages are not read ends, and its control connection stays until the flush.
-func TestAConnectionThatIsOverIsClosedThoughItsClientDoesNotRead(t *testing.T) {
+// A session whose messages are not read ends, and can be told nothing.
+func TestTheConnectionOfASessionThatIsNotReadIsClosedAtOnce(t *testing.T) {
 	for name, onSocket := range bindings {
 		t.Run(name, func(t *testing.T) {
-			cfg := serve(t, onSocket, bounds(16, 48, long, 100*time.Millisecond))
+			cfg := serve(t, onSocket, bounds(16, 48, long, long))
 			control, _ := welcomed(t, cfg, "agent")
 			failed := make(chan struct{})
 			go func() {
@@ -184,10 +184,99 @@ func TestAConnectionThatIsOverIsClosedThoughItsClientDoesNotRead(t *testing.T) {
 			}()
 			select {
 			case <-failed:
-			case <-time.After(time.Minute):
+			case <-time.After(30 * time.Second):
 				t.Fatal("the connection was not closed")
 			}
 		})
+	}
+}
+
+// smallSends gives the connections of a listener a small send buffer. Over loopback the kernel's own
+// hold megabytes, more than the answers that do not end a session.
+type smallSends struct{ net.Listener }
+
+func (l smallSends) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return conn, conn.(*net.TCPConn).SetWriteBuffer(64 << 10)
+}
+
+func serveSmall(t *testing.T, onSocket bool, set func(*session.Computer)) (computertest.Config, *session.Computer) {
+	t.Helper()
+	var computer *session.Computer
+	cfg := serveOn(t, onSocket, func(l net.Listener) net.Listener { return smallSends{l} }, set,
+		func(c *session.Computer) { computer = c })
+	return cfg, computer
+}
+
+// replaced opens a person's sessions on the kept place one after another, each of which is left with
+// answers it does not read before the next one replaces it, and answers their control connections.
+// The server is held up sending on each of those that are replaced, which are all but the last.
+func replaced(t *testing.T, cfg computertest.Config, c *session.Computer, times int) []*wire.Conn {
+	t.Helper()
+	open := func() *wire.Conn {
+		conn := dial(t, cfg, "person",
+			computerapi.PathControl+"?"+computerapi.QueryRole+"="+computerapi.RolePerson, wire.MaxControl)
+		_, err := conn.Receive(&computerv1alpha1.ControlMessage{})
+		require.NoError(t, err)
+		return conn
+	}
+	// Eight are the bound of one caller, and the next takes the kept place.
+	for range 8 {
+		open()
+	}
+	var kept []*wire.Conn
+	for range times {
+		conn := open()
+		// Far more than the buffers of the connection hold, and far less than ends the session.
+		for id := range uint64(30000) {
+			require.NoError(t, conn.Send(&computerv1alpha1.ControlRequest{Id: id + 1}))
+		}
+		// The server is held up once what waits to be sent stays as it is.
+		last := 0
+		require.Eventually(t, func() bool {
+			now := c.MostUnsent()
+			still := now == last && now > 0
+			last = now
+			return still
+		}, time.Minute, 200*time.Millisecond)
+		kept = append(kept, conn)
+	}
+	open()
+	return kept
+}
+
+// gone answers once the server closed conn, which is seen by sending on it.
+func gone(conn *wire.Conn) bool { return conn.Send(&computerv1alpha1.ControlRequest{Id: 1}) != nil }
+
+func TestASessionThatIsToldWhyItEndedIsClosedThoughItsClientDoesNotRead(t *testing.T) {
+	for name, onSocket := range bindings {
+		t.Run(name, func(t *testing.T) {
+			cfg, c := serveSmall(t, onSocket, bounds(16, 48, long, 100*time.Millisecond))
+			conn := replaced(t, cfg, c, 1)[0]
+			require.Eventually(t, func() bool { return gone(conn) }, 10*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+// However many sessions end with a client that does not read, no more connections stay than the
+// bounds allow, the newest of them, and no new session is refused for it.
+func TestTheConnectionsOfSessionsThatEndedAreBounded(t *testing.T) {
+	for name, onSocket := range bindings {
+		for bound, of := range map[string][2]int{"of one caller": {2, 48}, "of all": {16, 2}} {
+			t.Run(name+" "+bound, func(t *testing.T) {
+				cfg, c := serveSmall(t, onSocket, bounds(of[0], of[1], long, long))
+				conns := replaced(t, cfg, c, 5)
+				for _, conn := range conns[:3] {
+					require.Eventually(t, func() bool { return gone(conn) }, 10*time.Second, 10*time.Millisecond)
+				}
+				for _, conn := range conns[3:] {
+					require.Never(t, func() bool { return gone(conn) }, 500*time.Millisecond, 50*time.Millisecond)
+				}
+			})
+		}
 	}
 }
 

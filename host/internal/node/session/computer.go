@@ -122,9 +122,12 @@ type Computer struct {
 	procs    map[string]*process
 	// unnamed counts each caller's media connections that have named no session yet.
 	unnamed map[caller]int
+	// lingering are the sessions that are over whose control connection is not closed yet, the
+	// longest over first.
+	lingering []*Session
 	// The bounds of the connections, which are constants but in a test.
-	openingPerCaller, allOpening int
-	openTimeout, flushTimeout    time.Duration
+	uncountedPerCaller, allUncounted int
+	openTimeout, flushTimeout        time.Duration
 	// arrivals numbers the halts of the computer as they arrive, and lastHalt is the highest number
 	// of one that was done, so that no Resume undoes a halt that came after it.
 	arrivals uint64
@@ -137,7 +140,7 @@ func NewComputer(authority Authority, processes Processes) *Computer {
 	return &Computer{
 		authority: authority, processes: processes, id: rand.Text()[:8], ctx: ctx, cancel: cancel,
 		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{},
-		unnamed: map[caller]int{}, openingPerCaller: openingPerCaller, allOpening: allOpening,
+		unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
 		openTimeout: openTimeout, flushTimeout: flushTimeout,
 	}
 }

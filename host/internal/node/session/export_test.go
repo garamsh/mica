@@ -14,6 +14,17 @@ func (c *Computer) Expire(name, actor string) {
 }
 
 // SetBounds changes the bounds of the connections, before any is served.
-func (c *Computer) SetBounds(openingPerCaller, allOpening int, open, flush time.Duration) {
-	c.openingPerCaller, c.allOpening, c.openTimeout, c.flushTimeout = openingPerCaller, allOpening, open, flush
+func (c *Computer) SetBounds(uncountedPerCaller, allUncounted int, open, flush time.Duration) {
+	c.uncountedPerCaller, c.allUncounted, c.openTimeout, c.flushTimeout = uncountedPerCaller, allUncounted, open, flush
+}
+
+// MostUnsent answers the most messages a session that goes on has waiting to be sent.
+func (c *Computer) MostUnsent() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	most := 0
+	for s := range c.sessions {
+		most = max(most, len(s.outbox))
+	}
+	return most
 }
