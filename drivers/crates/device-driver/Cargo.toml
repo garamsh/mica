@@ -1,0 +1,32 @@
+[package]
+name = "device-driver"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mica-device-driver"
+path = "src/main.rs"
+
+[[bin]]
+name = "mica-device-driver-unix"
+path = "src/unix.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+memmap2 = "0.9.12"
+prost = "0.14.6"
+prost-reflect = "0.16.5"
+prost-types = "0.14.6"
+rustix = { version = "1.1.7", features = ["fs", "time"] }
+thiserror = "2.0.24"
+vsock = "0.5.5"
+x11rb = { version = "0.14.0", features = ["damage", "randr", "shm", "xfixes", "xtest"] }
+
+[build-dependencies]
+prost = "0.14.6"
+prost-build = "0.14.6"
+protox = "0.10.0"

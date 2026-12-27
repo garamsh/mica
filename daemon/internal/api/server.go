@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/garamsh/mica/daemon/internal/api/handover"
 	"github.com/garamsh/mica/daemon/internal/catalog"
 	"github.com/garamsh/mica/daemon/internal/events"
 	"github.com/garamsh/mica/daemon/internal/fencing"
@@ -41,6 +42,7 @@ type Server struct {
 	events   events.Service
 	kernels  machine.Kernels
 	prefixes []netip.Prefix
+	desk     *handover.Desk
 	// diskStreamIdle bounds a disk stream's wait on its peer; zero is the default.
 	diskStreamIdle time.Duration
 	// stopping ends the event streams when Stop is called: a stream has no
@@ -77,6 +79,12 @@ func WithKernels(k machine.Kernels) Option {
 // none.
 func WithMachinePrefixes(p ...netip.Prefix) Option {
 	return func(s *Server) { s.prefixes = p }
+}
+
+// WithDesk sets where a connection to a guest's port waits for the client that
+// brings its ticket (ADR 0236).
+func WithDesk(d *handover.Desk) Option {
+	return func(s *Server) { s.desk = d }
 }
 
 // Stop ends every event stream, so the gRPC server can stop gracefully.

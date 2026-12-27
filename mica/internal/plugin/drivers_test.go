@@ -1,0 +1,44 @@
+package plugin_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mica/mica/internal/plugin"
+)
+
+func TestDrivers(t *testing.T) {
+	const pointer = `{"kind": "pointer/v1alpha1", "contract": "v1alpha1", "service": "pointerd", "port": 5001}`
+	of := func(drivers string) (json.RawMessage, error) {
+		m, err := plugin.ParseMetadata([]byte(`{"id": "input", "version": "1", "customizations": {"vscode": {"extensions": []}, "mica": {"drivers": ` + drivers + `}}}`))
+		require.NoError(t, err)
+		return plugin.Drivers(m, []string{"/usr/bin/other", "/usr/local/bin/pointerd --relative"})
+	}
+
+	got, err := of("[" + pointer + "]")
+	require.NoError(t, err)
+	assert.JSONEq(t, "["+pointer+"]", string(got))
+
+	for name, drivers := range map[string]string{"none": "[]", "null": "null"} {
+		got, err := of(drivers)
+		require.NoError(t, err, name)
+		assert.Nil(t, got, name)
+	}
+	m, err := plugin.ParseMetadata([]byte(nodeLike))
+	require.NoError(t, err)
+	got, err = plugin.Drivers(m, nil)
+	require.NoError(t, err)
+	assert.Nil(t, got, "a Feature with no customizations")
+
+	for want, drivers := range map[string]string{
+		"customizations.mica.drivers[0]: port 80":        `[{"kind": "pointer/v1alpha1", "contract": "v1alpha1", "service": "pointerd", "port": 80}]`,
+		"pointer/v2 for a version of the Driver contrac": `[{"kind": "pointer/v2", "contract": "v2"}]`,
+		`the service "keyd", which no --service`:         `[{"kind": "keyboard/v1alpha1", "contract": "v1alpha1", "service": "keyd", "port": 5001}]`,
+	} {
+		_, err := of(drivers)
+		assert.ErrorContains(t, err, want)
+	}
+}

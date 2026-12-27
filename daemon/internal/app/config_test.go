@@ -3,6 +3,7 @@ package app_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -93,6 +94,7 @@ func TestConfig_Refuses(t *testing.T) {
 	tests := []struct{ name, raw, reason string }{
 		{"an option nothing reads", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","extra":1}`, "unknown field"},
 		{"a relative socket path", `{"socket":{"path":"s","mode":"0660"},"state_dir":"/v","driver":"memory"}`, "socket.path"},
+		{"a socket path the second socket does not fit beside", `{"socket":{"path":"/` + strings.Repeat("s", 104) + `","mode":"0660"},"state_dir":"/v","driver":"memory"}`, "too long"},
 		{"a relative state directory", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"v","driver":"memory"}`, "state_dir"},
 		{"a mode that is not octal", `{"socket":{"path":"/s","mode":"rw"},"state_dir":"/v","driver":"memory"}`, "socket.mode"},
 		{"a mode above 0777", `{"socket":{"path":"/s","mode":"1777"},"state_dir":"/v","driver":"memory"}`, "socket.mode"},

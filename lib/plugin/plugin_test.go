@@ -91,3 +91,11 @@ func TestValidListen(t *testing.T) {
 		assert.Equal(t, want, pattern.MatchString(address), "the schema's pattern on %q", address)
 	}
 }
+
+func TestNameServices(t *testing.T) {
+	assert.Equal(t, []plugin.Service{
+		{Name: "Xvfb", Argv: []string{"/usr/bin/Xvfb", ":1"}},
+		{Name: "service-2", Argv: []string{"/opt/Xvfb"}},
+		{Name: "service-3", Argv: []string{"/opt/a+b"}},
+	}, plugin.NameServices([]string{"/usr/bin/Xvfb :1", " ", "/opt/Xvfb", "/opt/a+b"}))
+}
