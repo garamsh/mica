@@ -17,7 +17,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 2. **The policy is Docker's, by its names**: `no`, `on-failure` and `always`. A service that was told to stop is not started again under any.
 3. **It is a field of its own in the config, `restart`**, an object from a service's name to its policy. A Feature gives it as `customizations.mica.restart`.
 4. **Without an entry a driver's service is `always` and any other is `no`.** An entry is followed for a driver too.
-5. **`mica plugin build` refuses a name that is not among the services, and a policy that is not known.** A node takes a policy it does not know as `no`, and the plugin's status says so.
+5. **`mica plugin build` refuses a name that is not among the services, and a policy that is not known.** A node takes a policy it does not know as `no`, and the plugin's status says so. A policy is always a string: a node cannot read a config that gives anything else, and refuses the plugin.
 6. **The waits are the Guest Agent's own**, and no setting: a caller could only make them worse for its own guest.
 
 ## What this amends
