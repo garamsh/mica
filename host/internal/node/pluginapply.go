@@ -46,6 +46,8 @@ type readyPlugin struct {
 	// in is the name in the Machine of the container whose root the plugin
 	// is merged into, once it is known.
 	in string
+	// on are its devices that are turned on.
+	on []deviceOn
 }
 
 // layers are the digests of the plugin's usr layer and, when it has one, its
@@ -138,6 +140,7 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		}
 		return false
 	})
+	notes := p.chooseDevices(m, apply)
 	for d := range attached {
 		if !slices.Contains(p.inUse[h.machineID], d) {
 			p.inUse[h.machineID] = append(p.inUse[h.machineID], d)
@@ -163,6 +166,7 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 				}
 				p.refused[h.machineID][pluginKey(apply[i])] = statuses[apply[i].at].Message
 				apply = slices.Delete(apply, i, i+1)
+				notes = p.chooseDevices(m, apply)
 				continue
 			}
 		}
@@ -171,14 +175,23 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		}
 		return
 	}
+	var on []deviceOn
 	for _, r := range apply {
+		on = append(on, r.on...)
+	}
+	p.computers.set(h, on)
+	for i, r := range apply {
 		merged := fmt.Sprintf("%s %s merged", r.pulled.config.Name, r.pulled.config.Version)
 		if r.pulled.unchecked != nil {
 			// A plugin taken under a TrustPolicy whose signers cannot be read
 			// says so for as long as it is applied.
 			merged += ", its signature " + verdictText(r.pulled)
 		}
-		set(r, PluginApplied, ReasonPluginApplied, "%s", merged)
+		state, reason, devices := p.deviceState(h, r, notes[i])
+		if devices != "" {
+			merged += "; " + devices
+		}
+		set(r, state, reason, "%s", merged)
 	}
 	p.detachUnused(ctx, h, &v1alpha2.Machine{Layers: layersOf(attached)}, apply)
 }
@@ -221,12 +234,16 @@ func layersOf(digests map[string]bool) []*v1alpha2.Layer {
 }
 
 // appliedKey names a list of plugins as the guest merges it: each one's name
-// and manifest digest, in order.
+// and manifest digest and the devices whose drivers it runs, in order.
 func appliedKey(apply []readyPlugin) string {
 	var b strings.Builder
 	b.WriteString("applied:")
 	for _, r := range apply {
-		b.WriteString(r.in + "/" + pluginKey(r) + ";")
+		b.WriteString(r.in + "/" + pluginKey(r))
+		for _, d := range r.on {
+			b.WriteString("+" + d.Kind)
+		}
+		b.WriteString(";")
 	}
 	return b.String()
 }
@@ -282,7 +299,7 @@ func guestPlugins(apply []readyPlugin) []*v1alpha2.Plugin {
 		gp := &v1alpha2.Plugin{
 			Name: r.want.Name, UsrLayer: r.pulled.usr.String(),
 			Base:     &v1alpha2.PluginBase{OsId: c.Base.OSID, OsVersionId: c.Base.OSVersionID, Architecture: c.Base.Architecture},
-			Services: pluginServices(c.Services),
+			Services: pluginServices(c, r.on),
 		}
 		if r.pulled.etc != nil {
 			gp.EtcLayer = r.pulled.etc.String()
@@ -292,11 +309,17 @@ func guestPlugins(apply []readyPlugin) []*v1alpha2.Plugin {
 	return out
 }
 
-func pluginServices(services []string) []*v1alpha2.PluginService {
-	named := plugin.NameServices(services)
+// pluginServices are the services of a plugin that run: a driver's program
+// only while its device is on, and then for as long as it is.
+func pluginServices(c plugin.Config, on []deviceOn) []*v1alpha2.PluginService {
+	named, drivers := plugin.NameServices(c.Services), driverServices(c)
 	out := make([]*v1alpha2.PluginService, 0, len(named))
 	for _, s := range named {
-		out = append(out, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv})
+		isDriver := drivers[s.Name]
+		if isDriver && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.Service == s.Name }) {
+			continue
+		}
+		out = append(out, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv, Restart: isDriver})
 	}
 	return out
 }
@@ -321,6 +344,8 @@ var errHardwareUnsupported = errors.New("the node's runtime cannot give the hard
 func (s *Shim) restartVM(ctx context.Context, h heldVM, hardware *v1alpha2.Hardware) error {
 	defer s.sleep.turning(h.key)()
 	defer s.sleep.use(h.key)()
+	// They are opened again once the plugins are merged again.
+	s.computers.sleep(h.key)
 	s.mu.Lock()
 	s.restarts[h.machineID]++
 	s.mu.Unlock()

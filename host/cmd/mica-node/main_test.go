@@ -1,11 +1,14 @@
 package main
 
 import (
+	"flag"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/garamsh/mica/host/internal/devices/confine"
 )
 
 func TestNodeAPIEndpoint(t *testing.T) {
@@ -126,5 +129,43 @@ func TestTemplateDiskBudget(t *testing.T) {
 		if _, err := templateDiskBudget(bad); err == nil || !strings.Contains(err.Error(), "--template-disk-budget") {
 			t.Errorf("%s: %v", bad, err)
 		}
+	}
+}
+
+func TestDeviceFlags(t *testing.T) {
+	for name, c := range map[string]struct {
+		args []string
+		want deviceConfig
+		err  string
+	}{
+		"none": {},
+		"all": {
+			args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=32Mi"},
+			want: deviceConfig{Config: confine.Config{Program: "/r/reader", Cgroup: "/c", Users: confine.Users{First: 200000, Count: 64}}, memoryBytes: 32 << 20},
+		},
+		"without a program":  {args: []string{"--device-reader-cgroup=/c"}, err: "--device-reader, which is not given"},
+		"without a cgroup":   {args: []string{"--device-reader=/r/reader", "--device-reader-users=200000:64"}, err: "--device-reader-cgroup"},
+		"without users":      {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c"}, err: "--device-reader-users"},
+		"root among them":    {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=0:64"}, err: "--device-reader-users"},
+		"users past the end": {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=4294967295:1"}, err: "--device-reader-users"},
+		"no memory":          {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=0"}, err: "--device-memory-limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set := flag.NewFlagSet("", flag.ContinueOnError)
+			f := addDeviceFlags(set)
+			if err := set.Parse(c.args); err != nil {
+				t.Fatal(err)
+			}
+			got, on, err := f.config()
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("the error is %v, not one of %s", err, c.err)
+				}
+				return
+			}
+			if err != nil || on != (len(c.args) > 0) || got != c.want {
+				t.Errorf("the flags say %+v, %t, %v; want %+v", got, on, err, c.want)
+			}
+		})
 	}
 }

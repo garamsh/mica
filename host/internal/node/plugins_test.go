@@ -36,6 +36,13 @@ func TestParsePlugins(t *testing.T) {
 			value: `[{"name":"go","ref":"ghcr.io/garamsh/plugins/go:1.26"}]`,
 			want:  []wantedPlugin{{Name: "go", Ref: "ghcr.io/garamsh/plugins/go:1.26", Enabled: true}},
 		},
+		{
+			name:  "devices with settings and without",
+			value: `[{"name":"x","ref":"r","devices":{"pointer/v1alpha1":{"speed":3},"keyboard/v1alpha1":{}}}]`,
+			want:  []wantedPlugin{{Name: "x", Ref: "r", Enabled: true, Devices: map[string]string{"pointer/v1alpha1": `{"speed":3}`, "keyboard/v1alpha1": `{}`}}},
+		},
+		{name: "a device with no settings object", value: `[{"name":"x","ref":"r","devices":{"pointer/v1alpha1":true}}]`, err: `the settings of the device "pointer/v1alpha1" are not a JSON object`},
+		{name: "a device that is null", value: `[{"name":"x","ref":"r","devices":{"pointer/v1alpha1":null}}]`, err: "are not a JSON object"},
 		{name: "not an array", value: `{"name":"go"}`, err: "not a JSON array"},
 		{name: "an unknown field", value: `[{"name":"go","ref":"r","version":"1"}]`, err: "not a JSON array"},
 		{name: "two values", value: `[] []`, err: "more than one"},

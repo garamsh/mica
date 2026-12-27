@@ -186,6 +186,14 @@ type vm struct {
 	shim      *Shim
 }
 
+// devices are the node's Computers, nil where none are.
+func (v *vm) devices() *Computers {
+	if v.shim == nil {
+		return nil
+	}
+	return v.shim.computers
+}
+
 // newID answers a request id, the problem's instance and the runtime exec
 // id's suffix.
 func newID() string {

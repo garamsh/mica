@@ -38,6 +38,9 @@ type PluginOptions struct {
 	Endpoint string
 	// Interval zero is DefaultPluginInterval.
 	Interval time.Duration
+	// Computers turns on the devices the lists name, nil on a node that
+	// turns on none.
+	Computers *Computers
 }
 
 // Plugins brings the plugins of each Sandbox whose VM the node runs to its
@@ -55,6 +58,7 @@ type Plugins struct {
 	sandboxes SandboxWriter
 	templates TemplateReader
 	puller    *pluginPuller
+	computers *Computers
 	endpoint  string
 	interval  time.Duration
 	log       *slog.Logger
@@ -92,7 +96,7 @@ func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, o
 		opts.Interval = DefaultPluginInterval
 	}
 	p := &Plugins{
-		shim: shim, sandboxes: sandboxes, templates: templates, endpoint: opts.Endpoint, interval: opts.Interval, log: log, now: time.Now,
+		shim: shim, sandboxes: sandboxes, templates: templates, computers: opts.Computers, endpoint: opts.Endpoint, interval: opts.Interval, log: log, now: time.Now,
 		reported: map[nodeapi.Sandbox]bool{}, applied: map[string]string{}, unsupported: map[string]bool{}, refused: map[string]map[string]string{}, restarted: map[string]string{},
 		inUse: map[string][]string{}, known: map[string]bool{},
 	}
@@ -127,6 +131,11 @@ func (p *Plugins) Run(ctx context.Context) {
 // status from those it no longer holds.
 func (p *Plugins) pass(ctx context.Context) {
 	held := p.shim.heldVMs()
+	running := map[string]bool{}
+	for _, h := range held {
+		running[h.key] = !h.stopped
+	}
+	p.computers.keep(running)
 	used := map[string]bool{}
 	complete := true
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {

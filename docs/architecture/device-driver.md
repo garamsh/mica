@@ -2,7 +2,7 @@
 
 What the host of a computer may ask of the program that drives one device in the guest, and how a workspace plugin declares that device: version `v1alpha1` ([ADR 0233](./adr/0233-the-driver-contracts-v1alpha1-is-one-program-for-each-device-on-a-vsock-port-with-a-stop-connection-of-its-own-declared-under-drivers-in-the-plugins-config.md), after [ADR 0214](./adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)). The encoding is `lib/computerapi/proto/mica/driver/`, and a device's own messages are those of the [Computer contract](./computer.md). A `[DC-<n>]` tag names a requirement, and each scenario of the conformance suite, `lib/computerapi/driver/v1alpha1/drivertest/`, names those it covers. The VMM Driver port is another thing: [driver.md](./driver.md).
 
-**The contract is defined, and nothing runs a driver yet.** `drivers/` has those of an X screen: the monitor, the pointer and the keyboard. The host's end of a driver is `host/internal/devices/driver/`. A fake driver of any of the devices, `lib/computerapi/driver/v1alpha1/driverfake/`, stands in for one in a host's tests. [#1372](https://github.com/garamsh/mica/issues/1372) builds the rest of the host side; until it does, a node reads no declaration and runs a driver's service as any other of the plugin. [#1374](https://github.com/garamsh/mica/issues/1374) and [#1375](https://github.com/garamsh/mica/issues/1375) build the drivers and their plugins.
+**A node turns devices on only where its operator gave `mica-node` the program that reads them**, `--device-reader`; the install bundle does not yet. `drivers/` has the drivers of an X screen: the monitor, the pointer and the keyboard. A fake driver of any of the devices, `lib/computerapi/driver/v1alpha1/driverfake/`, stands in for one in a host's tests. No session uses a device that is on yet: [#1373](https://github.com/garamsh/mica/issues/1373) builds that. [#1374](https://github.com/garamsh/mica/issues/1374) and [#1375](https://github.com/garamsh/mica/issues/1375) build the drivers and their plugins.
 
 ## The declaration
 
@@ -17,12 +17,24 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 | `settings` | a JSON schema of the settings a user may give; absent when there are none |
 | `sharedMemory` | `slots`, 2 to 16, and `slotBytes`, 4096 to 268435456 and a multiple of 4096: the memory for frames; only for a monitor, and required there |
 
-- **[DC-1]** A computer runs at most one driver of a device, whatever its version, and two drivers that are on have two ports. #1372 checks this between plugins when a device is turned on, and names both plugins in its error.
+- **[DC-1]** A computer runs at most one driver of a device, whatever its version, and two drivers that are on have two ports. Within a plugin's list the whole list is refused. Between plugins the earlier in the Sandbox's list keeps the device or the port, and the later one's status names both.
 - A slot holds the largest picture the monitor can make, `Ready.max_size` or else `size`, rows of `stride` bytes and all. The host adds what the VMM needs around the slots, such as the alignment and the first 2 MiB of a virtio-pmem file, and refuses to turn on a device that asks for more than its operator allows.
 - `settings` is a schema of JSON Schema 2020-12, at most 64 KiB, and refers to nothing outside itself: every `$ref` and `$dynamicRef` begins with `#`, and every `$schema` in it, at any depth, is that of 2020-12. The host checks settings with a validator that opens no file and no connection.
-- A declaration of a `contract` the host does not know is left out, and the plugin's other devices work.
-- **A Feature declares its devices as `customizations.mica.drivers` in its `devcontainer-feature.json`**, the list as the config blob holds it. `mica plugin build` copies it, and refuses one a host would refuse, one for a version of this contract it does not know, and a driver whose program is not among the services the build was given. What a Feature it depends on declares is left out.
+- **What the host does not know is left out alone**: a declaration of another `contract`, or of a `kind` this version of the contract does not name. The plugin's other devices work, and its status says what was left out and why.
+- **A declaration of a kind the host knows that breaks a rule has the whole list refused.** None of the plugin's devices is turned on, and its status says why. A field with a name the host does not know is ignored.
+- **A Feature declares its devices as `customizations.mica.drivers` in its `devcontainer-feature.json`**, the list as the config blob holds it. `mica plugin build` copies it, and is stricter than a host, since who builds a plugin can correct it: it refuses what a host would refuse or leave out, a field with a name that is not in the table, a driver whose program is not among the services the build was given, and one service for two devices. What a Feature it depends on declares is left out.
 - The service of a driver runs only while its device is on. It is started again when it ends, with a growing delay.
+- The JSON schema and the Go type take the same lists, which a test holds them to.
+
+## Turning a device on
+
+- **A device is on when the Sandbox's list of plugins says so**, in the `devices` of its plugin's entry, with its settings ([ADR 0248](./adr/0248-a-plugins-entry-in-the-sandboxs-list-names-the-devices-that-are-on-with-their-settings-and-a-device-two-plugins-drive-stays-with-the-earlier-amending-adr-0122-item-9.md)). No device is on by itself. The list is [workspace.md](./workspace.md)'s.
+- With no device on, a VM has no process that reads it, no shared memory and no driver running. A template's Machine never has one, so a snapshot of it holds none.
+- A device is not turned on, and its plugin stays merged with a status that says why, when the plugin does not declare it, when an earlier plugin has the device or the port, when its slots take more than the operator's `--device-memory-limit`, or when the VM's Guest Agent does not run drivers.
+- Turning a device on or off opens the VM's other devices anew too.
+- The settings are checked against the declaration's schema in the process that reads the guest, before the driver gets them. Settings that do not fit are a failed start.
+- A VM's devices are put down before it is paused, and opened again once it runs.
+- `--device-reader`, `--device-reader-cgroup` and `--device-reader-users` name the program, the cgroup its processes are in and the users they run as. `mica-node` does not start where they cannot be used.
 
 ## Connections
 
@@ -72,9 +84,9 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
   - It is killed when `mica-node` ends, whatever it does about its connection, and a new `mica-node` ends what an earlier one left.
   - Before it reads anything it gives up every system call but those of the Go runtime and those that read, write and map what it was handed. Any other ends it: one that opens a file, makes a socket, starts a program, reaches another process, maps memory as code, or takes back one of these.
 - **`mica-node` does not trust it either**, since a guest may have broken into it. It checks each message before it uses it: its length, at most 1 MiB, or 16 MiB with a picture or sound; that a number in it names an action, a watch, a pool or a slot that is there; that a frame's rows fit its slot; and that a size, a position, a code or a sample's number that comes back is one there can be. It checks a pool's descriptor before a client gets it: that it is a memfd as large as its slots, sealed so that nobody can resize it, change the seals or map it for writing from then on. What fails ends the process. When a device was told to become neutral, the process answers for a silent driver after 1 second, by taking it as ended. `mica-node` measures too, and ends the process when it has no answer after 1.5 seconds. It cannot check the H.264, which only a client decodes.
-- What the sessions of a computer ask of this side, and what it tells them, is the Go interface `host/internal/devices/`. This side keeps the connections, the memory, the pools, the record of what changed on the screen, which it tells by the pixels it copied and not by what the driver says, and the epoch of each device. The sessions keep the leases, the roles, the order and expiry of actions, the generation and the session's epoch, and turn a position into a pixel. [#1372](https://github.com/garamsh/mica/issues/1372) and [#1373](https://github.com/garamsh/mica/issues/1373) build the two. Nothing calls it yet.
+- What the sessions of a computer ask of this side, and what it tells them, is the Go interface `host/internal/devices/`. This side keeps the connections, the memory, the pools, the record of what changed on the screen, which it tells by the pixels it copied and not by what the driver says, and the epoch of each device. The sessions keep the leases, the roles, the order and expiry of actions, the generation and the session's epoch, and turn a position into a pixel. [#1372](https://github.com/garamsh/mica/issues/1372) and [#1373](https://github.com/garamsh/mica/issues/1373) build the two. No session calls it yet.
 - The host's end of one driver, with its epoch, its silence and every check of what it says, is `host/internal/devices/driver/`. The process of the computer runs it: `host/internal/devices/reader/`, built as `host/cmd/mica-device-reader/`. It says what it was told in the messages of `host/proto/mica/devicereader/`, which are no public contract: a node ships both ends together.
-- `mica-node`'s side of one computer is `host/internal/devices/computer/`: it has the process started, opens the devices, and checks each message. Nothing in `mica-node` makes one yet.
+- `mica-node`'s side of one computer is `host/internal/devices/computer/`: it has the process started, opens the devices, and checks each message. `mica-node` makes one for each VM that has a device on (`host/internal/node/computers.go`).
 
 ## Restart
 
@@ -84,6 +96,7 @@ A driver ends when either of its connections does, when it is silent at a stop, 
 - **After the tenth end in a row the device is given up** until the computer wakes or its devices are made anew. It stays among the capabilities, and whatever is asked of it is answered as of a device that is down. The other devices go on.
 - The process that reads the guest is started again by the same rule, with a count of its own. Every device of the computer is down while it is not there.
 - Each start gives a monitor new and empty memory, and the pictures of the watches that were open go on in new pools. An action that had no end ends as uncertain first.
+- The Guest Agent starts the driver's program again whenever it ends, by waits of its own ([guest.md](./guest.md)), and does not give up: what is given up is the opening, which costs the host.
 - While the computer sleeps nothing is started, and a wake begins the count anew.
 
 ## What the host does not trust
@@ -102,4 +115,4 @@ ADR 0233 and ADR 0236 hold the choices and what each rejected. The measurements 
 
 ## Open questions
 
-- The user a driver's program runs as, and its rights in the guest: #1372.
+- Whether a driver's program should run with fewer rights in the guest than it has now, those of the plugin's other services: a user of the computer may be root there already, so it would protect the driver from the user's programs and not the host.

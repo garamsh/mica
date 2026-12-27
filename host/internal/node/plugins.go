@@ -81,6 +81,15 @@ const (
 	ReasonBaseMismatch = "BaseMismatch"
 	// ReasonApplyFailed is a list the runtime would not apply.
 	ReasonApplyFailed = "ApplyFailed"
+	// ReasonDeviceRefused is a merged plugin with a device the list turns on
+	// and the node does not.
+	ReasonDeviceRefused = "DeviceRefused"
+	// ReasonDeviceFailed is a merged plugin with a device whose driver ended
+	// again and again.
+	ReasonDeviceFailed = "DeviceFailed"
+	// ReasonAgentLacksDrivers is a merged plugin with a device that needs a
+	// Guest Agent a restart boots.
+	ReasonAgentLacksDrivers = "AgentLacksDrivers"
 )
 
 // pluginName is a plugin's name as the Guest Agent takes it.
@@ -101,6 +110,9 @@ type wantedPlugin struct {
 	// Container is the Kubernetes name of the container the plugin is
 	// merged into; empty is the main container.
 	Container string
+	// Devices are the devices of the plugin that are turned on, by their
+	// kind, each with its settings, a JSON object.
+	Devices map[string]string
 }
 
 // pluginEntry is a list entry as JSON. An entry without "enabled" is
@@ -113,6 +125,8 @@ type pluginEntry struct {
 	// Container is the Pod's container whose root the plugin is merged
 	// into; empty is the Pod's main container.
 	Container string `json:"container,omitempty"`
+	// Devices turns on devices the plugin declares, each with its settings.
+	Devices map[string]json.RawMessage `json:"devices,omitempty"`
 }
 
 // parsePlugins reads a plugin list: a JSON array of at most maxPlugins
@@ -124,7 +138,7 @@ func parsePlugins(value string) ([]wantedPlugin, error) {
 	dec := json.NewDecoder(strings.NewReader(value))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&entries); err != nil {
-		return nil, fmt.Errorf("not a JSON array of {name, ref, options, enabled}: %w", err)
+		return nil, fmt.Errorf("not a JSON array of {name, ref, options, enabled, container, devices}: %w", err)
 	}
 	if dec.More() {
 		return nil, errors.New("more than one JSON value")
@@ -147,6 +161,16 @@ func parsePlugins(value string) ([]wantedPlugin, error) {
 		}
 		p := wantedPlugin{Name: e.Name, Ref: e.Ref, Enabled: e.Enabled == nil || *e.Enabled, Container: e.Container}
 		p.Repository, p.Digest, p.Pinned = splitRef(e.Ref)
+		for kind, settings := range e.Devices {
+			var object map[string]json.RawMessage
+			if err := json.Unmarshal(settings, &object); err != nil || object == nil {
+				return nil, fmt.Errorf("entry %d (%s): the settings of the device %q are not a JSON object", i, e.Name, kind)
+			}
+			if p.Devices == nil {
+				p.Devices = map[string]string{}
+			}
+			p.Devices[kind] = string(settings)
+		}
 		out = append(out, p)
 	}
 	return out, nil

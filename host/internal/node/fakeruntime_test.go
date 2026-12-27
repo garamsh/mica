@@ -159,6 +159,9 @@ type fakeRuntime struct {
 	claimed map[string]bool
 	// prefixes are the Machine prefixes runtime info reports.
 	prefixes []string
+	// drivers are the drivers of the guests' devices, for the calls that reach
+	// them.
+	drivers *fakeDrivers
 }
 
 // fakeMemory is every fake machine's memory.

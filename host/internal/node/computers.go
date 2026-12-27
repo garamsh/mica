@@ -1,0 +1,298 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/garamsh/mica/host/internal/devices"
+	"github.com/garamsh/mica/host/internal/devices/computer"
+	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/handover"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+)
+
+const (
+	// guestMemory is where the Guest Agent shows a container the shared memory (guest.md).
+	guestMemory = "/dev/mica/memory"
+	// listenTime is how long a driver's program may take until it listens, and listenAgain how long to
+	// wait before asking again.
+	listenTime  = 10 * time.Second
+	listenAgain = 100 * time.Millisecond
+	// reachTime bounds all that is asked of micad for one opening of a device.
+	reachTime = 30 * time.Second
+)
+
+// ComputerOptions is what the Computers turn devices on with.
+type ComputerOptions struct {
+	// Start starts the process that reads one VM's guest, with a name no other running one has and a
+	// limit of its memory.
+	Start func(name string, memoryBytes uint64) (net.Conn, computer.Process, error)
+	// MemoryBytes is the most shared memory a VM's devices may have.
+	MemoryBytes uint64
+	// Sockets are the runtime API sockets of the handlers.
+	Sockets map[string]string
+}
+
+// Computers holds the devices of each VM that has any turned on. A VM with none has no process and no
+// shared memory.
+type Computers struct {
+	shim *Shim
+	opts ComputerOptions
+	log  *slog.Logger
+
+	mu sync.Mutex
+	// held are by the VM's key, which a wake from the disk keeps.
+	held map[string]*heldComputer
+}
+
+type heldComputer struct {
+	*computer.Computer
+	on     []deviceOn
+	asleep bool
+}
+
+// NewComputers answers the Computers of shim's VMs, which shim tells of each sleep and wake. It is
+// called before the shim serves anything.
+func NewComputers(shim *Shim, opts ComputerOptions, log *slog.Logger) *Computers {
+	c := &Computers{shim: shim, opts: opts, log: log, held: map[string]*heldComputer{}}
+	shim.computers = c
+	return c
+}
+
+// set turns on the devices of a VM that runs, and off those not in the list. While the list stays the
+// same they go on, and any change of it opens all of them anew.
+func (c *Computers) set(h heldVM, on []deviceOn) {
+	if c == nil {
+		return
+	}
+	// So that no pause comes between the look and what is started.
+	defer c.shim.sleep.turning(h.key)()
+	if _, asleep, _ := c.shim.sleep.asleep(h.key); asleep {
+		return
+	}
+	if _, onDisk := c.shim.onDisk(h.vm(c.shim)); onDisk {
+		return
+	}
+	c.mu.Lock()
+	have := c.held[h.key]
+	same := have != nil && slices.EqualFunc(have.on, on, deviceOn.equal)
+	if !same {
+		delete(c.held, h.key)
+	}
+	c.mu.Unlock()
+	if same {
+		c.wake(h.key)
+		return
+	}
+	if have != nil {
+		have.Close()
+	}
+	if len(on) == 0 {
+		return
+	}
+	guest, slotBytes := &deviceGuest{of: c, key: h.key, on: on}, uint64(0)
+	cfg := computer.Config{Guest: guest, Listener: unheard{}, Log: c.log.With("vm", h.key)}
+	for _, d := range on {
+		cfg.Devices = append(cfg.Devices, computer.Device{Capability: d.Kind, Settings: d.settings, SettingsSchema: d.Settings})
+		if d.SharedMemory != nil {
+			slotBytes = d.SharedMemory.SlotBytes
+		}
+	}
+	cfg.Start = func() (net.Conn, computer.Process, error) {
+		return c.opts.Start(h.key, computer.MemoryLimit(slotBytes))
+	}
+	made := &heldComputer{Computer: computer.New(cfg), on: on}
+	c.mu.Lock()
+	c.held[h.key] = made
+	c.mu.Unlock()
+}
+
+// states answers how the devices of a VM are, by their kind.
+func (c *Computers) states(key string) map[string]computer.State {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h := c.held[key]; h != nil {
+		return h.States()
+	}
+	return nil
+}
+
+// sleep has the devices of a VM put down, before it is paused or stopped.
+func (c *Computers) sleep(key string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h := c.held[key]; h != nil {
+		h.asleep = true
+		h.Sleep()
+	}
+}
+
+// wake has the devices of a VM that runs opened again when sleep put them down.
+func (c *Computers) wake(key string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h := c.held[key]; h != nil && h.asleep {
+		h.asleep = false
+		h.Wake()
+	}
+}
+
+// keep turns off the devices of every VM that running does not name.
+func (c *Computers) keep(running map[string]bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	var gone []*heldComputer
+	maps.DeleteFunc(c.held, func(key string, h *heldComputer) bool {
+		if running[key] {
+			return false
+		}
+		gone = append(gone, h)
+		return true
+	})
+	c.mu.Unlock()
+	for _, h := range gone {
+		h.Close()
+	}
+}
+
+// Close turns every device off.
+func (c *Computers) Close() { c.keep(nil) }
+
+// deviceGuest reaches the drivers of one VM through the micad that runs it.
+type deviceGuest struct {
+	of  *Computers
+	key string
+	on  []deviceOn
+}
+
+// Open implements computer.Guest. A monitor's memory is made anew each time, so that nothing an
+// earlier driver wrote is taken for a picture.
+func (g *deviceGuest) Open(ctx context.Context, kind string) (*computer.Connections, error) {
+	ctx, cancel := context.WithTimeout(ctx, reachTime)
+	defer cancel()
+	m, err := g.of.reach(g.key)
+	if err != nil {
+		return nil, err
+	}
+	d := g.on[slices.IndexFunc(g.on, func(d deviceOn) bool { return d.Kind == kind })]
+	conns := &computer.Connections{}
+	open := func() error {
+		if d.SharedMemory != nil {
+			if conns.Memory, err = m.memory(ctx, d); err != nil {
+				return fmt.Errorf("give the guest shared memory: %w", err)
+			}
+		}
+		if conns.Actions, err = m.connect(ctx, d.Port); err != nil {
+			return fmt.Errorf("connect to the driver on port %d: %w", d.Port, err)
+		}
+		if conns.Stop, err = m.connect(ctx, d.Port); err != nil {
+			return fmt.Errorf("connect to the driver on port %d for a stop: %w", d.Port, err)
+		}
+		return nil
+	}
+	if err := open(); err != nil {
+		for _, f := range []*os.File{conns.Actions, conns.Stop} {
+			if f != nil {
+				_ = f.Close()
+			}
+		}
+		if conns.Memory != nil {
+			_ = conns.Memory.File.Close()
+		}
+		return nil, err
+	}
+	return conns, nil
+}
+
+// reached is a VM as micad has it now.
+type reached struct {
+	runtime v1alpha2.RuntimeServiceClient
+	id      string
+	socket  string
+	// run is that of the first answer, which every other has to be of.
+	run string
+}
+
+func (c *Computers) reach(key string) (*reached, error) {
+	c.shim.mu.Lock()
+	defer c.shim.mu.Unlock()
+	rec, ok := c.shim.recs.Containers[key]
+	if !ok || rec.MachineID == "" || rec.Disk != nil {
+		return nil, errNotAwake
+	}
+	return &reached{runtime: c.shim.runtimes[rec.Handler], id: rec.MachineID, socket: handover.Socket(c.opts.Sockets[rec.Handler])}, nil
+}
+
+// take takes the descriptor of a ticket.
+func (m *reached) take(ctx context.Context, run string, ticket []byte) (*os.File, error) {
+	if m.run != "" && m.run != run {
+		return nil, errors.New("the VM was started again meanwhile")
+	}
+	m.run = run
+	return handover.Receive(ctx, m.socket, ticket)
+}
+
+// memory gives the VM new and empty memory of the device's slots.
+func (m *reached) memory(ctx context.Context, d deviceOn) (*computer.Memory, error) {
+	if _, err := m.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: m.id}); err != nil {
+		return nil, err
+	}
+	if _, err := m.runtime.AttachSharedMemory(ctx, &v1alpha2.AttachSharedMemoryRequest{MachineId: m.id, SizeBytes: d.memoryBytes()}); err != nil {
+		return nil, err
+	}
+	is, err := m.runtime.OpenSharedMemory(ctx, &v1alpha2.OpenSharedMemoryRequest{MachineId: m.id})
+	if err != nil {
+		return nil, err
+	}
+	f, err := m.take(ctx, is.GetRun(), is.GetTicket())
+	if err != nil {
+		return nil, err
+	}
+	return &computer.Memory{File: f, Path: guestMemory, Slots: d.SharedMemory.Slots, SlotBytes: d.SharedMemory.SlotBytes, Offset: is.GetOffsetBytes()}, nil
+}
+
+// connect answers a connection to a port of the guest, once a program listens on it.
+func (m *reached) connect(ctx context.Context, port uint32) (*os.File, error) {
+	for end := time.Now().Add(listenTime); ; {
+		is, err := m.runtime.ConnectGuestPort(ctx, &v1alpha2.ConnectGuestPortRequest{MachineId: m.id, Port: port})
+		if err == nil {
+			return m.take(ctx, is.GetRun(), is.GetTicket())
+		}
+		if v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED || time.Now().After(end) {
+			return nil, err
+		}
+		select {
+		case <-time.After(listenAgain):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// unheard is the Listener of a computer that no session uses.
+type unheard struct{}
+
+func (unheard) Progressed(uint64, *driverv1alpha1.Applied) {}
+func (unheard) Ended(devices.End)                          {}
+func (unheard) State(string, *driverv1alpha1.DriverEvent)  {}
+func (unheard) WentNeutral(string)                         {}
+func (unheard) Down(string)                                {}
+func (unheard) Up(string)                                  {}
+func (unheard) Resized(*monitorv1alpha1.Size)              {}

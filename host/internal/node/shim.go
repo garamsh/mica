@@ -133,6 +133,9 @@ type Shim struct {
 
 	// sleep keeps each VM's use and sleep, which has a lock of its own.
 	sleep *sleepBook
+	// computers holds the devices turned on in the VMs, nil on a node that
+	// turns on none.
+	computers *Computers
 	// deepen asks the DiskSleeper for a pass, after a wake from the node's
 	// disk took memory from the wake reserve.
 	deepen chan struct{}
