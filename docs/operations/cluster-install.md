@@ -128,6 +128,8 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 
 ### Callers outside the cluster
 
+A client that changes a Sandbox's image calls `POST .../sandboxes/<name>/prepare` with `{"image": "<repository>@<digest>"}` until the answer's `state` is `Ready`, and then deletes the Pod or suspends the Sandbox, so that neither the kubelet nor micad fetches the image while the workspace is down. The chart gives `mica-node` containerd's socket, `node.containerdRunDir`'s `containerd.sock`, for it. The caller needs `create` on `sandboxes/prepare`, or the AuthZEN action `sandbox.prepare`.
+
 `node.nodeAPI.authentication` and `node.nodeAPI.authorization` are written as they are into the `nodeAPI` section of `mica-node`'s configuration file ([ADR 0125](../architecture/adr/0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md) item 10), so the keys are the file's, and a key it does not know fails the node agent at start. By default the node API accepts the ServiceAccount tokens of programs in the cluster. A caller outside the cluster presents an OIDC token of an issuer you list, or a client certificate of a CA or SPIFFE trust domain you list; each listed source is accepted beside the ServiceAccount tokens unless `serviceAccount.enabled` is `false`.
 
 ```yaml

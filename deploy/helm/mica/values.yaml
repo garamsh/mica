@@ -66,6 +66,8 @@ node:
   # containerd's run directory on the node, mounted at the same path in mica-node, which relays a
   # container's stdio through the FIFOs the CRI makes under it (<dir>/io.containerd.grpc.v1.cri/
   # containers/<id>/io/); without it exec and logs have nothing to open.
+  # <dir>/containerd.sock is the CRI socket through which mica-node fetches an image a caller
+  # prepares on a Sandbox's node.
   containerdRunDir: /run/containerd
   # image_store of each handler's micad: integrity is fs-verity or digest-at-pull (ADR 0171), and
   # rehashOnBoot, under digest-at-pull alone, measures an image's file again before each boot.

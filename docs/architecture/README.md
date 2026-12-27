@@ -256,5 +256,6 @@ Decisions:
 - [ADR 0235](./adr/0235-a-node-names-a-registrys-mirrors-in-keys-of-its-own-the-registry-still-says-who-may-read-and-a-mirror-gets-no-credential-a-call-brings.md) — a node names a registry's mirrors in keys of its own, the registry still says who may read, a mirror gets no credential a call brings, and a broken layer stream is resumed
 - [ADR 0240](./adr/0240-the-node-agent-reports-a-running-image-pull-as-pod-events-from-a-get-image-pull-call-of-the-runtime-api.md) — the node agent reports a running image pull as Pod events, from a Get image pull call of the runtime API (release 19)
 - [ADR 0241](./adr/0241-micad-reads-a-layer-from-a-directory-of-blobs-the-node-holds-after-the-registry-says-the-repository-holds-it.md) — `micad` reads a layer from a directory of blobs the node holds, such as containerd's content store, after the registry says the repository holds it
+- [ADR 0242](./adr/0242-a-client-prepares-a-sandboxs-next-image-on-its-node-through-the-node-api-which-pulls-it-into-containerd-and-micad.md) — a client prepares a Sandbox's next image on its node through the node API, which pulls it into containerd and `micad` (`sandbox.prepare`)
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

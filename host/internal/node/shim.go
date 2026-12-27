@@ -97,6 +97,12 @@ type Shim struct {
 	// pullReportAfter and every pullReportEvery.
 	pullEvents                       PullEvents
 	pullReportAfter, pullReportEvery time.Duration
+	// images fills containerd's store for prepare (SetImageStore), which
+	// waits prepareWait before it answers that the fetch goes on. preparing
+	// holds, per Sandbox, its one preparation not yet answered; mu guards it.
+	images      ImageStore
+	prepareWait time.Duration
+	preparing   map[nodeapi.Sandbox]*preparation
 
 	path          string
 	runtimes      Runtimes
@@ -164,7 +170,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{window: NewWindow(release.Version()), defaults: DefaultMachineDefaults, path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, relayed: map[string]chan struct{}{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1), pullReportAfter: defaultPullReportAfter, pullReportEvery: defaultPullReportEvery}
+	s := &Shim{window: NewWindow(release.Version()), defaults: DefaultMachineDefaults, path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, relayed: map[string]chan struct{}{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1), pullReportAfter: defaultPullReportAfter, pullReportEvery: defaultPullReportEvery, prepareWait: defaultPrepareWait, preparing: map[nodeapi.Sandbox]*preparation{}}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.takeUp()

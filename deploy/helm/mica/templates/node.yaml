@@ -363,6 +363,7 @@ spec:
             - --kubelet-kubeconfig={{ . }}
             {{- end }}
             - --kubelet-root={{ clean .Values.node.kubelet.rootDir }}
+            - --cri-socket={{ clean .Values.node.containerdRunDir }}/containerd.sock
             {{- with .Values.node.diskAfter }}
             - --disk-after={{ . }}
             {{- end }}
@@ -574,7 +575,7 @@ metadata:
     {{- include "mica.labels" . | nindent 4 }}
 rules:
   - apiGroups: [agents.x-k8s.io]
-    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy]
+    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy, sandboxes/prepare]
     verbs: [create]
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes/ports]
