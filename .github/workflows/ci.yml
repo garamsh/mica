@@ -137,6 +137,7 @@ jobs:
               - packaging/containerd/20-mica.toml
               - packaging/systemd/micad.service
               - *lib-computerapi
+              - *lib-plugin
               - *lib-runtimeapi
               - *check-host
             go-host:
@@ -255,6 +256,7 @@ jobs:
               - e2e/**
               - '!e2e/devices/**'
               - '!e2e/kubernetes/**'
+              - '!e2e/plugins/**'
               - mica/**
               - tooling/firecracker/**
               - tooling/cloud-hypervisor/**

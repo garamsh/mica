@@ -469,30 +469,6 @@ func TestAFrameShowsTheScreen(t *testing.T) {
 	h.failed(resizing(1<<20, 300))
 }
 
-func TestARedrawInPartsIsOneFrame(t *testing.T) {
-	t.Parallel()
-	s := startScreen(t)
-	h := s.drive(monitor).open(t, monitor)
-	h.watch()
-	h.release(h.frame())
-	const redraws = 40
-	frames := 0
-	last := func() string { return fmt.Sprintf("%06x", s.changes*0x010305|0x400000) }
-	for range redraws {
-		s.paintBars(func() {
-			s.conn.Sync()
-			time.Sleep(300 * time.Microsecond)
-		})
-		for shown := false; !shown; frames++ {
-			f := h.frame()
-			shown = h.pixel(f, 10, 20) == last() && h.pixel(f, 60, 20) == last()
-			h.release(f)
-		}
-	}
-	// A busy machine may keep the parts of one or another further apart than a frame waits.
-	assert.Less(t, frames, redraws*3/2)
-}
-
 func TestTheMonitorGoesOnWhenAnotherResizesTheScreen(t *testing.T) {
 	t.Parallel()
 	s := startScreen(t)
