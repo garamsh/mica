@@ -85,7 +85,7 @@ var (
 // Scenarios answers every scenario.
 func Scenarios() []Scenario {
 	return []Scenario{
-		{Name: "Open", Covers: []string{"DC-2", "DC-3"}, run: checkOpen},
+		{Name: "Open", Covers: []string{"DC-2", "DC-3", "DC-8", "DC-13"}, run: checkOpen},
 		{Name: "OpenRefused", Covers: []string{"DC-3"}, Kinds: monitors, run: checkOpenRefused},
 		{Name: "Bounds", Covers: []string{"DC-2"}, run: checkBounds},
 		{Name: "OneHost", Covers: []string{"DC-4"}, run: checkOneHost},
@@ -104,6 +104,7 @@ func Scenarios() []Scenario {
 		{Name: "State", Covers: []string{"DC-10", "DC-12"}, Kinds: holders, run: checkState},
 		{Name: "Resize", Covers: []string{"DC-10", "DC-12"}, Kinds: monitors, run: checkResize},
 		{Name: "SetValue", Covers: []string{"DC-12", "DC-17"}, Kinds: []string{computerapi.CapabilityElements}, run: checkSetValue},
+		{Name: "ManyActions", Covers: []string{"DC-12"}, Kinds: []string{computerapi.CapabilityElements}, run: checkManyActions},
 		{Name: "Tree", Covers: []string{"DC-17"}, Kinds: []string{computerapi.CapabilityElements}, run: checkTree},
 		{Name: "Watch", Covers: []string{"DC-11"}, Kinds: watched, run: checkWatch},
 		{Name: "Slots", Covers: []string{"DC-13"}, Kinds: monitors, run: checkSlots},
