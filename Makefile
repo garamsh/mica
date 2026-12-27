@@ -1,4 +1,4 @@
-.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking e2e-covered ci ci-go ci-repo ci-rust ci-scripts release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking e2e-covered go-cache ci ci-go ci-repo ci-rust ci-scripts release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work. nfpm alone, a tool that
 # ships in nothing, builds with the go line of tooling/nfpm/go.mod (packaging/build.sh).
@@ -125,6 +125,21 @@ lint-shell:
 
 lint-vuln:
 	$(call each_module, (cd "$$dir" && go run $(GOVULNCHECK) -tags $(REAL_TAGS) ./...))
+
+# go-cache fills the module cache and the build cache that every job of ci.yml restores: what the
+# parts of CI_GO, the tests of the VM jobs and the builds of the programs compile, and the pinned
+# tools they run. It runs no test or tool: go test and go run hand each built binary to true.
+go-cache:
+	$(call each_module, (cd "$$dir" && GOWORK=off go mod download && \
+	  go test -race -exec true ./... && go test -tags $(REAL_TAGS) -exec true ./... && \
+	  go vet ./... && go vet -tags $(REAL_TAGS) ./... && \
+	  GOWORK=off go build -o /dev/null ./... && CGO_ENABLED=0 go build -o /dev/null ./... && \
+	  CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /dev/null ./...))
+	cd tooling/protogen && $(TOOL_ENV) go mod download && $(TOOL_ENV) go build tool
+	cd tooling/nfpm && GOWORK=off GOTOOLCHAIN=$$(sed -n 's/^go /go/p' go.mod) go build -o /dev/null github.com/goreleaser/nfpm/v2/cmd/nfpm
+	go run -exec true $(GOVULNCHECK)
+	go run -exec true $(SETUP_ENVTEST)
+	go run -exec true $(GOTESPLIT)
 
 # lint-filters fails when a Go test reads a file outside its own module that the path filter of the
 # CI group running it does not list: a pull request that changes only that file would skip the test.
