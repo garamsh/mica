@@ -417,6 +417,8 @@ const (
 	SessionEndReason_SESSION_END_REASON_FORBIDDEN SessionEndReason = 2
 	// The computer is being removed, or the program that serves it stops.
 	SessionEndReason_SESSION_END_REASON_COMPUTER_GONE SessionEndReason = 3
+	// Its caller opened a newer session as a person, which got the room that is kept for one.
+	SessionEndReason_SESSION_END_REASON_REPLACED SessionEndReason = 4
 )
 
 // Enum value maps for SessionEndReason.
@@ -426,12 +428,14 @@ var (
 		1: "SESSION_END_REASON_NOT_RENEWED",
 		2: "SESSION_END_REASON_FORBIDDEN",
 		3: "SESSION_END_REASON_COMPUTER_GONE",
+		4: "SESSION_END_REASON_REPLACED",
 	}
 	SessionEndReason_value = map[string]int32{
 		"SESSION_END_REASON_UNSPECIFIED":   0,
 		"SESSION_END_REASON_NOT_RENEWED":   1,
 		"SESSION_END_REASON_FORBIDDEN":     2,
 		"SESSION_END_REASON_COMPUTER_GONE": 3,
+		"SESSION_END_REASON_REPLACED":      4,
 	}
 )
 
@@ -5440,12 +5444,13 @@ const file_mica_computer_v1alpha1_session_proto_rawDesc = "" +
 	"\x11TRUST_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"TRUST_HOST\x10\x01\x12\x0f\n" +
-	"\vTRUST_GUEST\x10\x02*\xa2\x01\n" +
+	"\vTRUST_GUEST\x10\x02*\xc3\x01\n" +
 	"\x10SessionEndReason\x12\"\n" +
 	"\x1eSESSION_END_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eSESSION_END_REASON_NOT_RENEWED\x10\x01\x12 \n" +
 	"\x1cSESSION_END_REASON_FORBIDDEN\x10\x02\x12$\n" +
-	" SESSION_END_REASON_COMPUTER_GONE\x10\x03*\x97\x01\n" +
+	" SESSION_END_REASON_COMPUTER_GONE\x10\x03\x12\x1f\n" +
+	"\x1bSESSION_END_REASON_REPLACED\x10\x04*\x97\x01\n" +
 	"\x0fLeaseLostReason\x12!\n" +
 	"\x1dLEASE_LOST_REASON_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19LEASE_LOST_REASON_EXPIRED\x10\x01\x12\x1f\n" +

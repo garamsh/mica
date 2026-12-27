@@ -181,7 +181,7 @@ func (e Endpoint) dialUnix(ctx context.Context, path string, header http.Header,
 		return nil, refused(resp)
 	}
 	early, _ := buf.Peek(buf.Buffered())
-	return &Conn{raw: raw, max: limit, early: bytes.NewReader(bytes.Clone(early))}, nil
+	return &Conn{raw: raw, max: limit, early: bytes.NewReader(bytes.Clone(early)), takesFiles: true}, nil
 }
 
 func refused(resp *http.Response) error {

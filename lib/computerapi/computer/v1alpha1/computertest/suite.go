@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/internal/conformance"
 	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
@@ -26,6 +27,15 @@ type T = conformance.T
 type Credential struct {
 	Token string
 	Key   *ecdsa.PrivateKey
+}
+
+// Right is one question of the policy: an action, and the device or the role it is asked for.
+type Right struct {
+	Action computerapi.Action
+	// Device is set for ActionDeviceWatch and ActionDeviceControl, such as "pointer".
+	Device string
+	// Role is set for ActionRoleAssume.
+	Role computerv1alpha1.Role
 }
 
 // Config is the computer under test and what the suite may do to it. Its commands are sh, echo,
@@ -44,9 +54,11 @@ type Config struct {
 	// Wait is how long the suite waits for what has to happen; 10 seconds when it is 0.
 	Wait time.Duration
 
-	// Revoke takes from Agent the right to a device, such as "keyboard/v1alpha1", until restore. For
-	// "session/v1alpha1" it is the right to describe, which a session needs.
-	Revoke func(capability string) (restore func())
+	// Revoke takes a right from Agent, and from no other, until restore.
+	Revoke func(Right) (restore func())
+	// Undecided makes the policy give no decision about a right of Agent, and answer the rest, until
+	// restore.
+	Undecided func(Right) (restore func())
 	// PolicyDown makes the policy give no decision until restore.
 	PolicyDown func() (restore func())
 	// Expire makes Agent's token one that has expired, until restore.

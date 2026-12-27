@@ -141,7 +141,14 @@ func (c *Computer) startProcess(s *session, id uint64, r *computerv1alpha1.Start
 		s.answer(id, p.status())
 		return
 	}
-	if s.halts(l, r.GetEpoch()) {
+	epoch, role := r.GetEpoch(), c.haltedBy
+	if c.faults[faultStartsWithAnOldEpoch] {
+		epoch = s.epoch
+	}
+	if c.faults[faultHaltedComputerStarts] {
+		role = 0
+	}
+	if s.halted || epoch != s.epoch || (role != 0 && l.role == agent) {
 		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
 		return
 	}
@@ -215,12 +222,17 @@ func (c *Computer) listProcesses(s *session, id uint64, r *computerv1alpha1.List
 }
 
 func (c *Computer) signalProcess(s *session, id uint64, r *computerv1alpha1.SignalProcess) {
-	_, refused := s.processLease(r.GetLease())
+	l, refused := s.processLease(r.GetLease())
+	if refused != nil && c.faults[faultSignalNeedsNoLease] {
+		l, refused = &lease{}, nil
+	}
 	p := s.procs[r.GetProcess()]
 	switch {
 	case refused != nil:
 	case p == nil || p.end != nil:
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process, or it ended")
+	case s.halts(l, s.epoch) && !c.faults[faultSignalsUnderAHalt]:
+		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
 	case r.GetSignal() < 1 || r.GetSignal() > 64:
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "no such signal")
 	}
@@ -238,6 +250,9 @@ func (c *Computer) readProcess(s *session, r *computerv1alpha1.ReadProcess) *com
 		return refused
 	}
 	p := s.procs[r.GetProcess()]
+	if c.faults[faultReadsOthersProcesses] {
+		p = c.procs[r.GetProcess()]
+	}
 	switch {
 	case p == nil:
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process")
@@ -259,10 +274,13 @@ func (c *Computer) takeInput(s *session, r *computerv1alpha1.ProcessInput) *comp
 		return refused
 	}
 	p := s.procs[r.GetProcess()]
+	if c.faults[faultWritesToOthersProcesses] {
+		p = c.procs[r.GetProcess()]
+	}
 	if p == nil || p.end != nil {
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process, or it ended")
 	}
-	if s.halts(l, r.GetEpoch()) {
+	if s.halts(l, r.GetEpoch()) && !c.faults[faultInputUnderAHalt] {
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
 	}
 	end := r.GetOffset() + uint64(len(r.GetData()))

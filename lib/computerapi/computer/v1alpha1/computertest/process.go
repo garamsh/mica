@@ -2,6 +2,7 @@ package computertest
 
 import (
 	"crypto/rand"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,17 @@ func (c *session) exit(process string) *computerv1alpha1.ProcessEnd {
 	return c.event("the end of a process", 0, func(e *computerv1alpha1.ControlEvent) bool {
 		return e.GetProcessEnded().GetProcess() == process
 	}).GetProcessEnded().GetEnd()
+}
+
+// exitSeenBy waits for the end of a process whose own lease may be over, by asking under another.
+func (c *session) exitSeenBy(lease, process string) *computerv1alpha1.ProcessEnd {
+	c.Helper()
+	var end *computerv1alpha1.ProcessEnd
+	c.eventually("the process to end", func() bool {
+		end = c.must(attaching(lease, process, "")).GetProcess().GetEnd()
+		return end != nil
+	})
+	return end
 }
 
 func attaching(lease, id, key string) *computerv1alpha1.ControlRequest {
@@ -180,6 +192,10 @@ func checkOthersProcess(s *suite) {
 		other.refused(reasonGone, attaching(mine, "", r.GetStartProcess().GetKey()))
 		other.refused(reasonGone, signalling(mine, id, 15))
 		assert.Empty(s, other.processes(mine))
+		other.read(32, mine, id, 0)
+		assert.Equal(s, reasonGone.String(), other.refusal(32).GetReason().String(), "its output is not read")
+		other.input(33, mine, id, 0, []byte("no"), false)
+		assert.Equal(s, reasonGone.String(), other.refusal(33).GetReason().String(), "it takes no input")
 	}
 }
 
@@ -209,6 +225,11 @@ func checkEndOfLife(s *suite) {
 	later.input(31, lease2, second, found.GetInputOffset(), []byte("on\n"), true)
 	assert.Zero(s, later.exit(second).GetCode())
 	later.printed(lease2, second, 5, "on\n")
+
+	// A lease that ends while its session goes on ends the process too.
+	short := later.acquire(computerapi.CapabilityProcess, agent, 0, ttl(time.Second)).GetLease()
+	third := later.start(short, script.Wait(), withLease).GetProcess()
+	assert.Equal(s, int32(15), later.exitSeenBy(lease2, third).GetSignal())
 }
 
 func checkOutput(s *suite) {
@@ -297,6 +318,7 @@ func checkSignal(s *suite) {
 	c.refused(reasonGone, signalling(lease, id, 15))
 
 	waits := c.start(lease, script.Wait(), withLease).GetProcess()
+	c.refused(reasonGone, signalling("none", waits, 9))
 	c.must(signalling(lease, waits, 9))
 	end := c.exit(waits)
 	assert.Equal(s, int32(9), end.GetSignal())

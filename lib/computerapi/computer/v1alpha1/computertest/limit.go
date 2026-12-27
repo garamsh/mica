@@ -27,6 +27,7 @@ func limitScenarios() []Scenario {
 		{Name: "LeaseLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkLeaseLimit},
 		{Name: "ProcessLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkProcessLimit},
 		{Name: "PoolLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkPoolLimit},
+		{Name: "PoolsThatClosed", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkClosedPools},
 		{Name: "ClientThatDoesNotRead", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkUnread},
 		{Name: "KeyLength", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsKeyboard, run: checkKeyLength},
 	}
@@ -53,7 +54,15 @@ func checkRoom(s *suite) {
 	s.fill(s.OtherAgent)
 	// A person's own scripts are callers as the person is.
 	s.fill(s.Person)
+	// The person comes again while the computer still takes the lost connection for theirs.
+	lost := s.openAt(s.Person, asPerson)
+	header := s.header(s.Person, asPerson)
+	header.Set("Origin", "https://page.example")
+	_, err := s.Endpoint.Dial(s.Context(), asPerson, header, wire.MaxControl)
+	s.isRefusal(err, http.StatusForbidden, "/"+computerapi.ProblemOrigin)
+	lost.renew()
 	p := s.openAt(s.Person, asPerson)
+	lost.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_REPLACED)
 	p.halt(ofComputer, person)
 	assert.Equal(s, person.String(), s.describe(s.Person).GetState().GetHaltedBy().String())
 	p.resume(ofComputer, person)
@@ -150,6 +159,35 @@ func checkPoolLimit(s *suite) {
 	for _, m := range first.media.messages {
 		assert.NotEqual(s, old, m.GetPoolClosed().GetPool(), "SetReaders that is refused keeps the pool")
 	}
+}
+
+// checkClosedPools has pools closed that a client may still hold, in one session after another.
+func checkClosedPools(s *suite) {
+	more := func() *computerv1alpha1.ControlRequest {
+		return acquire(computerapi.CapabilityMonitor, agent, watching)
+	}
+	for range 64 {
+		c := s.open(s.Agent)
+		var refused *computerv1alpha1.Refusal
+		for range 64 {
+			got := c.ask(more())
+			if refused = got.GetRefusal(); refused != nil {
+				break
+			}
+			c.release(got.GetAcquired().GetLease())
+		}
+		require.Equal(s, reasonLimit.String(), refused.GetReason().String(), "a pool that closed counts while its session goes on")
+		require.NoError(s, c.conn.Close())
+		// The pools of the session stop counting once the computer saw it end.
+		s.sleep(200 * time.Millisecond)
+		next := s.open(s.Agent)
+		if next.ask(more()).GetRefusal() != nil {
+			s.open(s.OtherAgent).must(more())
+			return
+		}
+		require.NoError(s, next.conn.Close())
+	}
+	require.Fail(s, "sessions that end let a caller open pools without a bound")
 }
 
 func checkUnread(s *suite) {
