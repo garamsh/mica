@@ -117,13 +117,17 @@ func TestApplyPlugins_AsksForARestartOfAnAgentThatServesIt(t *testing.T) {
 			e.inState(t, "m", machine.StateRunning)
 			require.NoError(t, e.svc.AttachLayer(ctx, "m", usrLayer))
 			asked := plugin("")
-			asked[0].Services[0].Restart = true
+			asked[0].Services[0].Restart = machine.RestartOnFailure
 
 			_, err := e.svc.ApplyPlugins(ctx, "m", asked)
 			require.NoError(t, err)
 
-			assert.Equal(t, serves, e.guest.Plugins("m")[0].Services[0].Restart)
-			assert.True(t, asked[0].Services[0].Restart, "the caller's list stays as it was")
+			want := machine.RestartNo
+			if serves {
+				want = machine.RestartOnFailure
+			}
+			assert.Equal(t, want, e.guest.Plugins("m")[0].Services[0].Restart)
+			assert.Equal(t, machine.RestartOnFailure, asked[0].Services[0].Restart, "the caller's list stays as it was")
 		})
 	}
 }

@@ -65,7 +65,8 @@ type state struct {
 	disks        []string                         // "find:<id>" and "release:<id>", in the order they arrived
 	sharedMemory []string                         // the shared memory calls, in order
 	finds        []*guestv1alpha1.FindDiskRequest // each FindDisk request as it arrived
-	onlined      []uint32                         // the vCPU counts OnlineVcpus asked for, in order
+	plugins      []*guestv1alpha1.ApplyPluginsRequest
+	onlined      []uint32 // the vCPU counts OnlineVcpus asked for, in order
 	exec         *guestv1alpha1.ExecRequest
 	execStatus   guestv1alpha1.ExecStatus
 	endedAt      *timestamppb.Timestamp // the time the exec's records carry
@@ -238,6 +239,13 @@ func (a *agent) FindDisk(_ context.Context, r *guestv1alpha1.FindDiskRequest) (*
 		return nil, err
 	}
 	return &guestv1alpha1.FindDiskResponse{Device: "/dev/vdb"}, nil
+}
+
+func (a *agent) ApplyPlugins(_ context.Context, r *guestv1alpha1.ApplyPluginsRequest) (*guestv1alpha1.ApplyPluginsResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.plugins = append(a.plugins, r)
+	return &guestv1alpha1.ApplyPluginsResponse{}, nil
 }
 
 func (a *agent) GrowDisk(_ context.Context, r *guestv1alpha1.GrowDiskRequest) (*guestv1alpha1.GrowDiskResponse, error) {
@@ -961,6 +969,23 @@ func TestSharedMemory_IsFoundAndReleased(t *testing.T) {
 	require.NoError(t, h.guest.FindSharedMemory(ctx, "m"))
 	require.NoError(t, h.guest.ReleaseSharedMemory(ctx, "m"))
 	assert.Equal(t, []string{"find", "release"}, a.sharedMemory)
+}
+
+func TestApplyPlugins_SendsWhenEachServiceIsStartedAgain(t *testing.T) {
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+	_, err := h.guest.ApplyPlugins(context.Background(), "m", []machine.GuestPlugin{{Name: "p", Services: []machine.PluginService{
+		{Name: "none"}, {Name: "failed", Restart: machine.RestartOnFailure}, {Name: "driver", Restart: machine.RestartAlways},
+	}}})
+	require.NoError(t, err)
+	require.Len(t, a.plugins, 1)
+	var got []guestv1alpha1.RestartPolicy
+	for _, s := range a.plugins[0].GetPlugins()[0].GetServices() {
+		got = append(got, s.GetRestart())
+	}
+	assert.Equal(t, []guestv1alpha1.RestartPolicy{
+		guestv1alpha1.RestartPolicy_RESTART_POLICY_NO, guestv1alpha1.RestartPolicy_RESTART_POLICY_ON_FAILURE, guestv1alpha1.RestartPolicy_RESTART_POLICY_ALWAYS,
+	}, got)
 }
 
 // GrowDisk sends the disk named and returns the size the agent reports, and a

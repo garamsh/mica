@@ -1095,11 +1095,23 @@ message PluginService {
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
-  // Start it again when it ends, under a new exec ID, until the container it
-  // runs in has ended: after 250 milliseconds, doubled for each end in a row up
-  // to 30 seconds, an end after a minute counting as the first. The record of
-  // the run before is let go. The feature "drivers/v1".
-  bool restart = 3;
+  // Whether it is started again when it ends, under a new exec ID, until the
+  // container it runs in has ended: after 250 milliseconds, doubled for each end
+  // in a row up to 30 seconds, an end after a minute counting as the first. The
+  // record of the run before is let go. The feature "drivers/v1".
+  RestartPolicy restart = 3;
+}
+
+// When a service that ended is started again. One the agent stopped is not.
+enum RestartPolicy {
+  // As NO.
+  RESTART_POLICY_UNSPECIFIED = 0;
+  // Never.
+  RESTART_POLICY_NO = 1;
+  // When it ended with an exit code other than 0 or by a signal.
+  RESTART_POLICY_ON_FAILURE = 2;
+  // Whenever it ended.
+  RESTART_POLICY_ALWAYS = 3;
 }
 
 message ApplyPluginsResponse {
