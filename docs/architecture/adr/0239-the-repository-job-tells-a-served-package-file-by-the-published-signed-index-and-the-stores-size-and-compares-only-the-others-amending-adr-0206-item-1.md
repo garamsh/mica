@@ -29,7 +29,7 @@ Candidates weighed:
 ## Consequences
 
 - A run reads from the public address only the package files the published index does not list as built, such as those of a release added since.
-- After the signing key changes, the published index does not verify with the new key, so a run compares every package file.
+- After the signing key changes, the published index does not verify with the new key, so the next run compares every package file. An rpm of an earlier release that another key signed is signed again on every run, with a new time, so every run from then on reads it and puts it again, at an address served as immutable.
 - A run that stops after putting a package file over and before putting its index leaves an index that lists the old bytes. If the next run builds those old bytes again and the size is the same, the file stays as the stopped run put it. It takes a signing key changed and changed back to meet this.
 
 ## Signs the decision was wrong

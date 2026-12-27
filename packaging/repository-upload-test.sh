@@ -149,7 +149,7 @@ served "$work/r3"
 repo "$work/r4" b a_1.deb=deb-one a-1.rpm=rpm-ONE a_2.deb=deb-two a-2.rpm=rpm-2nd
 upload "$work/r4"
 [ "$(put_packages)" = "rpm/a-1.rpm rpm/a-2.rpm " ] || fail "files signed with another key were not put again: $(put_packages)"
-[ "$(grep -c 'no published .* index of this key' "$work/log")" -eq 2 ] || fail "another key's indexes were taken"
+[ "$(grep -c 'the published .* index cannot be used' "$work/log")" -eq 2 ] || fail "another key's indexes were taken"
 served "$work/r4"
 
 # the store lost a file the index lists, or serves it cut short

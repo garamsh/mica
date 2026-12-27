@@ -9,7 +9,7 @@
 # published index lists its SHA-256, under the signature of the key in <dir>/mica.gpg, and the store
 # answers its size. Any other package file is read from the public address and compared, and put
 # unless it is the same (ADR 0239). The size alone does not tell: an rpm signed again with another
-# key keeps it. An index that cannot be read, or that another key signed, lists nothing.
+# key keeps it. An index that cannot be read or unpacked, or that another key signed, lists nothing.
 # The packages go first, then the indexes, and the signed file of each repository, which makes it
 # current, after the files it names.
 #
@@ -82,7 +82,7 @@ for repo in deb rpm; do
     cat "$work/$repo.listed" >>"$work/listed"
     echo "repository: the published $repo index lists $(wc -l <"$work/$repo.listed") package(s)"
   else
-    echo "repository: no published $repo index of this key can be read; its packages are compared"
+    echo "repository: the published $repo index cannot be used; its packages are compared"
   fi
 done
 
