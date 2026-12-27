@@ -2,7 +2,7 @@
 
 The target of MICA v0.5.0: the Computer and Driver contracts, the computers MICA makes, their speed and the order of the work.
 
-**Nothing in this document is built.** The owner accepted this design on 2026-12-22. Implementation starts after garam 0.1.0, codehub and the move to our own service. What MICA does today is in the other responsibility documents. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
+**Nothing in this document is built, but the definitions of the two contracts** ([computer.md](./computer.md), [device-driver.md](./device-driver.md)). The owner accepted this design on 2026-12-22. Implementation starts after garam 0.1.0, codehub and the move to our own service. What MICA does today is in the other responsibility documents. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
 
 ## Current decisions
 
@@ -87,7 +87,7 @@ A driver is a workspace plugin whose config also declares its devices: a kind, v
 | Where | Binding |
 |---|---|
 | Same host | a Unix socket; MICA hands its frame slots as sealed, read-only descriptors and takes a slot back when the client releases it |
-| Over a network | WebSocket, which browsers and today's terminal call already use, one connection for control and one for media so video never delays a stop; video is H.264 |
+| Over a network | WebSocket, which browsers and today's terminal call already use, one connection for control and one for media so video never delays a stop; video is H.264, made on the host once for a computer's screen. A browser's page goes through a program of its own server |
 | Later, for poor networks | WebRTC can join as a third binding |
 
 On a cluster, garam asks for a body on its computer's node as a preference, not a condition.
@@ -166,7 +166,7 @@ What the measurements decided for MICA, with the numbers in [evidence/drivers.md
 
 ### Compatibility and conformance
 
-- Protobuf with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking. An unknown field is refused in an action and in a request, and ignored in an observation and in an answer. Unknown names are ignored in observations and answers. The present v1 capabilities keep today's rules: the node API already refuses an unknown field in an exec request and a file patch.
+- Protobuf with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking: `make breaking`, against the commit a branch left. An unknown field is refused in an action and in a request, and ignored in an observation and in an answer. Unknown names are ignored in observations and answers. The present v1 capabilities keep today's rules: the node API already refuses an unknown field in an exec request and a file patch.
 - Each capability has its own version, and its name carries its stage: a new contract or capability begins as `v1alpha1`, becomes `v1beta1` in MICA v0.5.0 and `v1` in 1.0.0. The session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.5.0, and the protobuf packages of the Driver and Computer contracts are named the same way ([ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md)).
 
 | Name | What may change |
@@ -228,9 +228,6 @@ The reasons and the options each decision rejected are in ADRs 0213 to 0219, and
 ## Open questions
 
 - p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
-- The exact fields of each contract are settled in step 1, against the fakes.
 - How an element tree and a screen are joined under one observation is settled with the `elements` driver.
-- How the cluster's RBAC or the built-in rule grants the roles person and agent when there is no policy server: the role is asked for as a resource of its own at `acquire`, so RBAC can grant it without looking at the actor ([ADR 0204](./adr/0204-the-node-api-passes-the-callers-actor-to-the-decision-server-in-context-actor-and-caches-a-decision-per-actor-amending-adr-0125-items-6-and-8.md) item 3). The exact names are settled in step 1 ([#1371](https://github.com/garamsh/mica/issues/1371)).
-- Shared frames are open for step 1 ([#1371](https://github.com/garamsh/mica/issues/1371), [#1372](https://github.com/garamsh/mica/issues/1372)): a client states at `acquire` how many readers will hold slots, so that the pool is large enough; when a reader is removed, a new pool is made, since an old mapping still shows new frames.
 - What Adam's connection adds to the path is expected to be about 10 µs each way and is measured in step 4.
 - This repository carries no open-source licence ([ADR 0085](./adr/0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); step 1 chooses one.

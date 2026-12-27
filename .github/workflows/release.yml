@@ -12,10 +12,11 @@ name: release
 # The boot tests are `make test-firecracker`, `make test-cloud-hypervisor` and `make test-e2e`,
 # which ci.yml runs on a pull request; this workflow runs `make ci` on the tag, as naru's does.
 #
-# The release carries the runtime API library's tag too: lib/runtimeapi is a Go module in a
-# subdirectory, and Go resolves its version from the tag lib/runtimeapi/<tag>. The build fails
-# unless that tag exists and names the same commit as <tag>, so a release never goes out beside a
-# library version a client cannot fetch. The two tags are pushed together.
+# The release carries the tags of the libraries other repositories require too: lib/runtimeapi and
+# lib/computerapi are Go modules in subdirectories, and Go resolves their versions from the tags
+# lib/runtimeapi/<tag> and lib/computerapi/<tag>. The build fails unless both exist and name the same
+# commit as <tag>, so a release never goes out beside a library version a client cannot fetch. The
+# three tags are pushed together.
 #
 # A tag with "-" in its name (v0.1.0-dev.1 or v0.1.0-rc.1) is a pre-release, which the index says.
 #
@@ -38,7 +39,8 @@ name: release
 #
 # The repository job builds the signed apt and dnf repositories (packaging/repository.sh) of every
 # release that is not a pre-release, read back from the store, and puts them under <prefix>/apt/
-# (ADR 0116). A pre-release changes none.
+# (ADR 0116). The packages it read are kept as an artifact for the next run, which downloads the
+# ones it does not hold (ADR 0238). A pre-release changes none.
 #
 # The release also carries the install bundle (ADR 0120 item 4, ADR 0178), all at the tag's one
 # version: the Helm chart as mica-chart-<tag>.tgz, the same objects rendered as
@@ -147,6 +149,8 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
+          # breaking compares with the commit the tag's is made on.
+          fetch-depth: 2
 
       - name: Record the commit built
         id: commit
@@ -155,26 +159,27 @@ jobs:
           echo "release: $TAG is commit $commit"
           echo "commit=$commit" >>"$GITHUB_OUTPUT"
 
-      # The library's tag is read from the repository and not from the checkout, which holds one
+      # The libraries' tags are read from the repository and not from the checkout, which holds one
       # tag. An annotated tag is followed to the commit it names.
-      - name: Check the library's tag names the same commit
+      - name: Check the libraries' tags name the same commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ steps.commit.outputs.commit }}
         run: |
-          lib="lib/runtimeapi/$TAG"
-          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$lib" --jq '.object.type + " " + .object.sha') \
-            || { echo "release: the tag $lib does not exist; push it with $TAG" >&2; exit 1; }
-          set -- $ref
-          if [ "$1" = tag ]; then
-            set -- commit "$(gh api "repos/$GH_REPO/git/tags/$2" --jq .object.sha)"
-          fi
-          if [ "$2" != "$COMMIT" ]; then
-            echo "release: $lib is $2 and $TAG is $COMMIT; they name one commit" >&2
-            exit 1
-          fi
-          echo "release: $lib and $TAG both name $COMMIT"
+          for lib in "lib/runtimeapi/$TAG" "lib/computerapi/$TAG"; do
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$lib" --jq '.object.type + " " + .object.sha') \
+              || { echo "release: the tag $lib does not exist; push it with $TAG" >&2; exit 1; }
+            set -- $ref
+            if [ "$1" = tag ]; then
+              set -- commit "$(gh api "repos/$GH_REPO/git/tags/$2" --jq .object.sha)"
+            fi
+            if [ "$2" != "$COMMIT" ]; then
+              echo "release: $lib is $2 and $TAG is $COMMIT; they name one commit" >&2
+              exit 1
+            fi
+            echo "release: $lib and $TAG both name $COMMIT"
+          done
 
       # The Go and Rust toolchains, set up as .github/actions/setup describes.
       - uses: ./.github/actions/setup
@@ -188,6 +193,8 @@ jobs:
       - name: Check the tree
         env:
           TEST_TIMEOUT: 20m
+          # As ci.yml's: the checkout holds no origin/dev, the Makefile's default.
+          BREAKING_BASE: HEAD^1
         run: make ci
 
       # The runner image's helm packages the chart and renders the manifests (make manifests).
@@ -707,16 +714,19 @@ jobs:
           curl -fsS --retry 3 -o published.json "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json"
           jq -e --arg v "$TAG" '.releases | map(.version) | index($v) != null' published.json
 
-  # The repositories hold the packages of every release that is not a pre-release, so each run reads
-  # them back from the store, as a user does, and checks them against the SHA256SUMS of their release
-  # (packaging/repository-inputs.sh). The key only writes, so a package file is skipped when the
-  # public address already serves its bytes; the indexes are put over, with a short cache, and the
-  # file that makes a repository current last.
+  # The repositories hold the packages of every release that is not a pre-release. Each run takes
+  # them from the artifact the last run kept, downloads from the store, as a user does, those it does
+  # not hold, and checks each against the signed SHA256SUMS of its release
+  # (packaging/repository-inputs.sh). An artifact and no cache, since a run of one tag reads no cache
+  # another tag saved. The key only writes, so a package file is skipped when the published index
+  # lists it and the public address answers its size, or serves its bytes (ADR 0239); the indexes are
+  # put over, with a short cache, and the file that makes a repository current last.
   repository:
     if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
     needs: [build, index]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # A run that finds nothing kept downloads every package: 22 minutes for eight releases.
+    timeout-minutes: 90
     environment: releases
     concurrency:
       group: release-repository
@@ -737,8 +747,31 @@ jobs:
           sudo apt-get install -y --no-install-recommends dpkg-dev rpm createrepo-c
           createrepo_c --version
 
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: "v3.1.6"
+
+      # A run that finds none, or a damaged one, downloads what is missing.
+      - name: Fetch the packages an earlier run kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/repository-kept.sh kept
+
       - name: Read the packages of the releases
-        run: packaging/repository-inputs.sh "$STORE" packages
+        env:
+          RELEASE_IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml
+        run: packaging/repository-inputs.sh "$STORE" packages kept
+
+      # Before the repositories are built from them, so a run that fails later has kept them too.
+      - name: Keep the packages for the next run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repository-packages
+          path: packages
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
 
       - name: Build the repositories
         env:
@@ -746,44 +779,12 @@ jobs:
           PACKAGES_SIGNING_PASSPHRASE: ${{ secrets.PACKAGES_SIGNING_PASSPHRASE }}
         run: make repository PACKAGES_DIR="$PWD/packages" REPOSITORY_DIR="$PWD/repository" REPOSITORY_URL="$STORE/apt"
 
+      # packaging/repository-upload.sh puts the packages the store does not serve, then the indexes.
       - name: Upload the repositories
-        working-directory: repository
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
-        run: |
-          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY" \
-            || { echo "repository: the environment releases lacks the secrets RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY" >&2; exit 1; }
-          aws configure set default.s3.addressing_style path
-          aws configure set default.s3.max_concurrent_requests 4
-          aws configure set default.s3.multipart_threshold 64MB
-          aws configure set default.s3.multipart_chunksize 64MB
-          # put <file> <cache-control>: the file at <prefix>/apt/<file>.
-          put() {
-            aws s3 cp --endpoint-url "$RELEASES_ENDPOINT" --only-show-errors --cache-control "$2" \
-              "$1" "s3://$RELEASES_BUCKET/$RELEASES_PREFIX/apt/$1"
-            echo "repository: uploaded $RELEASES_PREFIX/apt/$1"
-            echo "$STORE/apt/$1" >>"$RUNNER_TEMP/purge-urls"
-          }
-          # package <file>: a package file is put when the store does not serve these bytes. Size does
-          # not tell: an rpm signed again with another key keeps its size, and repodata/ lists the
-          # digest of the file built here (ADR 0206). A file the store does not serve differs too.
-          package() {
-            if curl -fs --retry 3 "$STORE/apt/$1" | cmp -s - "$1"; then
-              echo "repository: $1 is served already"
-            else
-              put "$1" 'public, max-age=31536000, immutable'
-            fi
-          }
-          short='public, max-age=60'
-          for f in deb/*.deb rpm/*.rpm; do package "$f"; done
-          # An index names the files above it, so it is put after them; the signed file of each
-          # repository, which makes it current, is last.
-          for f in mica.asc mica.gpg mica.repo mica.sources deb/Packages deb/Packages.gz deb/Release deb/Release.gpg; do put "$f" "$short"; done
-          put deb/InRelease "$short"
-          find rpm/repodata -type f ! -name 'repomd.xml*' | sort | while read -r f; do put "$f" 'public, max-age=31536000, immutable'; done
-          put rpm/repodata/repomd.xml "$short"
-          put rpm/repodata/repomd.xml.asc "$short"
+        run: packaging/repository-upload.sh repository "$RUNNER_TEMP/purge-urls"
 
       # The URLs the step above put, and the index, are purged from the CDN's cache; a package it
       # found served already is not among them.

@@ -173,6 +173,9 @@ type BootSpec struct {
 	// a Driver that serves memory lazily records the pages such a guest
 	// touches when its snapshot carries no page list (ADR 0181).
 	NewIdentity bool
+	// SharedDir is the host directory the Machine's shared memory is put in,
+	// which its VMM sees at InSharedDir; empty where the node has none.
+	SharedDir string
 }
 
 // HostDirectorySocket is the name in the run directory of the socket of the
@@ -237,7 +240,14 @@ const (
 	// of the snapshot are bound, read-only. A Driver names its own files under
 	// it, as it names its sockets under InRunDir.
 	InSnapshotDir = "/snapshot"
+	// InSharedDir is the directory micad puts the memory the guest shares with
+	// the host in, under SharedMemoryFile, while the VMM runs. The VMM can open
+	// the file and can add none.
+	InSharedDir = "/shared"
 )
+
+// SharedMemoryFile is the name of a Machine's shared memory in its SharedDir.
+const SharedMemoryFile = "memory"
 
 // InDisk is the path of the block device at a position of BootSpec.Devices.
 // For a Machine the positions are its image (0), its root disk (1) and its
@@ -256,6 +266,9 @@ type File struct {
 	// pinned. The supervisor checks it against the file it opens and mounts
 	// that file, so the file checked is the file the VMM is given (ADR 0019).
 	SHA256 string
+	// FixedSize keeps the VMM from cutting the file, or each file of a
+	// directory, shorter, or from opening one truncated; it can still write.
+	FixedSize bool
 }
 
 // DeviceFiles are the devices of a boot description as files at their fixed
@@ -370,6 +383,9 @@ func (p ProcessDescription) For(boot BootSpec) ProcessDescription {
 	p.Tap, p.Guest, p.RunDir = boot.Network.Tap, boot.Ceiling.OrElse(boot.Resources), boot.RunDir
 	p.HostDirectory, p.Virtiofsd, p.HostDirectoryRoot = boot.HostDirectory, boot.Virtiofsd, boot.HostDirectoryRoot
 	p.Cgroup = boot.Cgroup
+	if boot.SharedDir != "" {
+		p.BootFiles = append(slices.Clip(p.BootFiles), File{Host: boot.SharedDir, In: InSharedDir, FixedSize: true})
+	}
 	return p
 }
 
@@ -446,6 +462,16 @@ type Driver interface {
 	ResizeDisk(ctx context.Context, id MachineID, disk DiskID, sizeBytes uint64) error
 	// Resize needs the capability of each resource the target changes.
 	Resize(ctx context.Context, id MachineID, target Resources) error
+	// AttachSharedMemory has the running VMM map the file at SharedMemoryFile of
+	// the Machine's SharedDir as a device of its guest, and DetachSharedMemory
+	// has it let go, once the guest has released the device. A restore of a
+	// snapshot whose Machine had it opens the file at the same path, so a new one
+	// of the same size is there before the VMM starts.
+	AttachSharedMemory(ctx context.Context, id MachineID) error
+	DetachSharedMemory(ctx context.Context, id MachineID) error
+	// HasSharedMemory reads the VMM and changes nothing. It answers true until the
+	// VMM has let the file go, so also while a detach waits for the guest.
+	HasSharedMemory(ctx context.Context, id MachineID) (bool, error)
 	// Snapshot, DescribeRestore and Restore need CapabilitySnapshot.
 	//
 	// Snapshot writes the paused Machine's memory and device state to files

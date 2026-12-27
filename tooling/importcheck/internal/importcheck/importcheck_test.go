@@ -119,7 +119,7 @@ func TestCheck_ImportsAlongTheProgramsDirectionPass(t *testing.T) {
 	res := check(t, "layers")
 	assert.Empty(t, res.LayerViolations)
 	assert.Empty(t, res.Violations)
-	assert.Equal(t, 7, res.Modules)
+	assert.Equal(t, 8, res.Modules)
 }
 
 // Each case is the layers tree with one file more, which makes one import against the direction.
@@ -133,6 +133,8 @@ func TestCheck_ImportOfAnAPIAgainstTheProgramsDirectionFails(t *testing.T) {
 		{"the runtime API imports another API", "lib/runtimeapi", "runtimeapi", "lib/shimapi", "lib/runtimeapi"},
 		{"the shim API imports the runtime API", "lib/shimapi", "shimapi", "lib/runtimeapi", "lib/shimapi"},
 		{"the node API imports the shim API", "lib/nodeapi", "nodeapi", "lib/shimapi", "lib/nodeapi"},
+		{"the runtime imports the Computer contract", "daemon", "daemon", "lib/computerapi", "daemon"},
+		{"the Computer contract imports the node API", "lib/computerapi", "computerapi", "lib/nodeapi", "lib/computerapi"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

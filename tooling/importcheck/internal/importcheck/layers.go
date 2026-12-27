@@ -7,7 +7,7 @@ import (
 )
 
 // apis are the folders of the API modules: the contract one program serves another.
-var apis = []string{"lib/runtimeapi", "lib/shimapi", "lib/nodeapi"}
+var apis = []string{"lib/runtimeapi", "lib/shimapi", "lib/nodeapi", "lib/computerapi"}
 
 // layers holds the direction the programs call each other in (ADR 0186), runtime ← mica-node ← the containerd
 // shim. Each key is a unit or a module folder whose imports of the APIs are bounded, and its value
@@ -16,15 +16,16 @@ var apis = []string{"lib/runtimeapi", "lib/shimapi", "lib/nodeapi"}
 //
 // The runtime does not know its clients (ADR 0001): daemon/ takes only the runtime API, which
 // imports no other API. The node agent, mica-node in host/, serves the shim API and the node API over
-// the runtime API (ADR 0155). The containerd shim takes only the shim API (ADR 0126), which imports
+// the runtime API (ADR 0155), and the Computer contract beside the node API (ADR 0232). The containerd shim takes only the shim API (ADR 0126), which imports
 // no other API, so it stays thin and changes rarely with micad.
 var layers = map[string][]string{
-	"daemon":         {"lib/runtimeapi"},
-	"host":           {"lib/runtimeapi", "lib/shimapi", "lib/nodeapi"},
-	"shim":           {"lib/shimapi"},
-	"lib/runtimeapi": {},
-	"lib/shimapi":    {},
-	"lib/nodeapi":    {},
+	"daemon":          {"lib/runtimeapi"},
+	"host":            {"lib/runtimeapi", "lib/shimapi", "lib/nodeapi", "lib/computerapi"},
+	"shim":            {"lib/shimapi"},
+	"lib/runtimeapi":  {},
+	"lib/shimapi":     {},
+	"lib/nodeapi":     {},
+	"lib/computerapi": {},
 }
 
 // LayerViolation is one import of an API that the importing module's layer may not make.
