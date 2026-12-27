@@ -36,7 +36,10 @@ type Session struct {
 	ready    chan struct{}
 
 	// What follows is guarded by c.mu.
-	ended     bool
+	ended bool
+	// reason is why it ended, and drop closes the control connection of its binding.
+	reason    computerv1alpha1.SessionEndReason
+	drop      func()
 	principal Principal
 	nonce     string
 	until     time.Time
@@ -119,6 +122,10 @@ func (c *Computer) end(s *Session, reason computerv1alpha1.SessionEndReason) {
 	s.ended = true
 	delete(c.sessions, s)
 	s.cancel()
+	s.reason = reason
+	if s.drop != nil {
+		c.linger(s)
+	}
 	// The media connection has no last message to take, and one that stayed to be flushed would be
 	// counted by no bound.
 	if s.media != nil && s.media.drop != nil {
