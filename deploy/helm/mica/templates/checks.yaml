@@ -14,6 +14,25 @@ or the render with the reason; none makes an object.
 {{- if and .Values.node.imageStore.rehashOnBoot (ne .Values.node.imageStore.integrity "digest-at-pull") -}}
 {{- fail "node.imageStore.rehashOnBoot is for node.imageStore.integrity digest-at-pull" -}}
 {{- end -}}
+{{- with .Values.node.devices -}}
+{{- if or (kindIs "string" .sharedMemoryBytes) (lt (float64 .sharedMemoryBytes) 0.0) (ne (float64 .sharedMemoryBytes) (floor .sharedMemoryBytes)) -}}
+{{- fail (printf "node.devices.sharedMemoryBytes must be a whole number of bytes, not %q" (toString .sharedMemoryBytes)) -}}
+{{- end -}}
+{{- if and .enabled (not .sharedMemoryBytes) -}}
+{{- fail "node.devices.enabled needs node.devices.sharedMemoryBytes, the memory the VMs share with the node for their devices" -}}
+{{- end -}}
+{{- if .enabled -}}
+{{- $first := int64 .users.first -}}
+{{- $end := add $first (int64 .users.count) -}}
+{{- range $h, $handler := $.Values.node.handlers -}}
+{{- with ($handler.config | default dict).vmm_uid_range -}}
+{{- if and (lt $first (add (int64 .first) (int64 .count))) (lt (int64 .first) $end) -}}
+{{- fail (printf "node.devices.users and the vmm_uid_range of node.handlers.%s overlap: a VM's VMM and a process that reads what a VM sends never run as one user" $h) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.gateway.enabled (not .Values.gateway.keySecretName) -}}
 {{- fail "gateway.keySecretName must name the Secret of the gateway's keys" -}}
 {{- end -}}

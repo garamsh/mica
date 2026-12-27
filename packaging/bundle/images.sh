@@ -48,6 +48,7 @@ build_program() {
 }
 mkdir -p "$work/node/debs" "$work/controller"
 build_program host "$work/node/mica-node" mica-node
+build_program host "$work/node/mica-device-reader" mica-device-reader
 build_program controller "$work/controller/mica-controller" mica-controller
 for p in micad mica mica-guest mica-vmm-firecracker mica-vmm-cloud-hypervisor; do
   set -- "$packages/${p}_"*.deb
