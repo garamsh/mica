@@ -149,6 +149,8 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
+          # breaking compares with the commit the tag's is made on.
+          fetch-depth: 2
 
       - name: Record the commit built
         id: commit
@@ -191,6 +193,8 @@ jobs:
       - name: Check the tree
         env:
           TEST_TIMEOUT: 20m
+          # As ci.yml's: the checkout holds no origin/dev, the Makefile's default.
+          BREAKING_BASE: HEAD^1
         run: make ci
 
       # The runner image's helm packages the chart and renders the manifests (make manifests).
