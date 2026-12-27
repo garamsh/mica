@@ -133,6 +133,33 @@ func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
 		assert.LessOrEqual(t, c.events.Load(), int64(94))
 		require.NoError(t, link.Err())
 	})
+	t.Run("the bytes of frames", func(t *testing.T) {
+		t.Parallel()
+		link, c, g := counting(t, monitor)
+		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+		g.listen()
+		go func() {
+			for link.Err() == nil {
+				link.Release(2)
+				time.Sleep(100 * time.Microsecond)
+			}
+		}()
+		go func() {
+			e := stuffed(frame(nil), 1<<20-1000)
+			for g.actions.Send(says(e)) == nil {
+				e.Sequence++
+				for m := range g.heard {
+					if m.GetReleaseSlot() != nil {
+						break
+					}
+				}
+			}
+		}()
+		time.Sleep(during)
+		assert.LessOrEqual(t, c.events.Load(), int64(12))
+		assert.Greater(t, c.events.Load(), int64(5))
+		require.NoError(t, link.Err())
+	})
 }
 
 func TestLink_AnActionDidNoMoreThanWasAsked(t *testing.T) {

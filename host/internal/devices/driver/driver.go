@@ -34,7 +34,9 @@ const (
 	// maxQueuedActions and maxQueuedSound bound the bytes that wait to be sent, above which a client's
 	// actions and watches, and its sound, are refused. What is never refused adds little to them: the
 	// return of each slot, a Cancel for each action that runs, one SendWhole and one KeepAlive.
+	// A watch has more room than the actions, so that a burst of them ends no driver that reads.
 	maxQueuedActions = 6 << 20
+	maxQueuedWatches = 7 << 20
 	maxQueuedSound   = 4 << 20
 	// messageCost is what a message that waits is counted as besides its bytes: more than the memory a
 	// small one takes.
@@ -92,8 +94,10 @@ type Link struct {
 	silence       time.Duration
 
 	stops sync.Mutex
-	over  chan struct{}
-	done  chan struct{}
+	// telling is held while the Listener is told, and taken before mu.
+	telling sync.Mutex
+	over    chan struct{}
+	done    chan struct{}
 
 	mu       sync.Mutex
 	check    checker
@@ -109,6 +113,7 @@ type Link struct {
 	whole *driverv1alpha1.SendWhole
 	wake  chan struct{}
 	pace  pace
+	lost  lost
 	// hurry tells the wait for the pace that a stop came.
 	hurry chan struct{}
 	// returns are the slots that wait to go back, the next one at nextReturn, and returning says that a
@@ -168,7 +173,7 @@ func Open(ctx context.Context, actions, stop net.Conn, cfg Config) (_ *Link, err
 		}
 	}
 	first := &driverv1alpha1.DriverMessage{}
-	if err := receive(l.actions, first); err != nil {
+	if _, err := receive(l.actions, first); err != nil {
 		return nil, fmt.Errorf("open the device: %w", err)
 	}
 	if f := first.GetFault(); f != nil {
@@ -189,16 +194,18 @@ func Open(ctx context.Context, actions, stop net.Conn, cfg Config) (_ *Link, err
 	return l, nil
 }
 
-// receive reads a message. The drivers' connections carry no descriptor, so one that comes is closed.
-func receive(c *wire.Conn, m proto.Message) error {
-	files, err := c.Receive(m)
+// receive reads a message without the fields the host does not know, which it ignores (DC-16) and
+// mica-node is not to pay for, and answers how long it was. The drivers' connections carry no
+// descriptor, so one that comes is closed.
+func receive(c *wire.Conn, m proto.Message) (size int, err error) {
+	size, files, err := c.ReceiveKnown(m)
 	for _, f := range files {
 		_ = f.Close()
 	}
 	if errors.Is(err, wire.ErrProtocol) {
-		return fmt.Errorf("%w: %w", ErrProtocol, err)
+		err = fmt.Errorf("%w: %w", ErrProtocol, err)
 	}
-	return err
+	return size, err
 }
 
 // Ready is what the device offers.
@@ -316,7 +323,7 @@ func (l *Link) Watch(w *driverv1alpha1.Watch) error {
 		return ErrEnded
 	}
 	m := &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: w}}
-	if err := l.room(m, maxQueuedActions); err != nil {
+	if err := l.room(m, maxQueuedWatches); err != nil {
 		return err
 	}
 	if err := l.check.watch(w); err != nil {
@@ -336,14 +343,23 @@ func (l *Link) SendWhole() error {
 	if l.err != nil {
 		return ErrEnded
 	}
-	l.check.asked++
-	if l.whole != nil {
-		l.whole.Id = l.check.asked
-		return nil
-	}
-	l.whole = &driverv1alpha1.SendWhole{Id: l.check.asked}
-	l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: l.whole}})
+	l.ask((l.check.asked>>ownBits + 1) << ownBits)
 	return nil
+}
+
+// ownBits are the low bits of a SendWhole's number, which count those the link asks for by itself after
+// the client's latest. The bits above count the client's.
+const ownBits = 32
+
+// ask sends a SendWhole of that number, or gives it to the one that waits. l.mu is held.
+func (l *Link) ask(number uint64) {
+	l.check.asked = number
+	if l.whole != nil {
+		l.whole.Id = number
+		return
+	}
+	l.whole = &driverv1alpha1.SendWhole{Id: number}
+	l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: l.whole}})
 }
 
 // Release gives a slot of a frame back to the driver. One the driver has already does nothing.
@@ -432,12 +448,27 @@ func (l *Link) Stop() error {
 			return ErrEnded
 		}
 	}
+	l.telling.Lock()
+	defer l.telling.Unlock()
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.err != nil {
+		l.mu.Unlock()
 		return ErrEnded
 	}
 	l.stopping = false
+	if l.lost.whole && l.check.watching {
+		l.ask(l.check.asked + 1)
+	}
+	l.lost.whole = false
+	state, before := l.lost.state, uint64(0)
+	if state != nil {
+		state.After = nil // They are among those of the events left out.
+		before = l.lost.into(state, 0)
+	}
+	l.mu.Unlock()
+	if state != nil {
+		l.cfg.Listener.Observed(state, before)
+	}
 	return nil
 }
 
@@ -452,7 +483,7 @@ func (l *Link) settle() {
 func (l *Link) receiveStops() {
 	for {
 		a := &driverv1alpha1.StopAnswer{}
-		if err := receive(l.stop, a); err != nil {
+		if _, err := receive(l.stop, a); err != nil {
 			l.fail(fmt.Errorf("the stop connection: %w", err))
 			return
 		}
@@ -482,7 +513,7 @@ func (l *Link) receive() {
 	defer close(l.done)
 	for {
 		m := &driverv1alpha1.DriverMessage{}
-		err := receive(l.actions, m)
+		size, err := receive(l.actions, m)
 		if err != nil {
 			l.fail(fmt.Errorf("the actions connection: %w", err))
 			break
@@ -490,11 +521,13 @@ func (l *Link) receive() {
 		if paced(m) {
 			l.rest()
 		}
-		if err := l.take(m); err != nil {
+		if err := l.take(m, size); err != nil {
 			l.fail(err)
 			break
 		}
 	}
+	l.telling.Lock()
+	defer l.telling.Unlock()
 	l.mu.Lock()
 	left := l.check.left()
 	l.mu.Unlock()
@@ -503,27 +536,38 @@ func (l *Link) receive() {
 	}
 }
 
-// take checks a message and tells the Listener.
-func (l *Link) take(m *driverv1alpha1.DriverMessage) error {
+// take checks a message of size bytes and tells the Listener.
+func (l *Link) take(m *driverv1alpha1.DriverMessage, size int) error {
+	l.telling.Lock()
+	defer l.telling.Unlock()
 	l.mu.Lock()
 	if l.err != nil {
 		l.mu.Unlock()
 		return l.err
 	}
 	tell, err := l.check.message(m)
-	before := l.check.before
-	if frame := m.GetEvent().GetFrame(); err == nil && !tell && frame != nil {
-		l.release(frame.GetSlot().GetSlot())
-	}
+	before, e, out := l.check.before, m.GetEvent(), false
 	switch {
 	case m.GetActionEnd() != nil:
 		l.pace.ended()
 	case !paced(m):
-	case l.stopping && l.pace.wait(time.Now()) > 0:
+	case l.hurries() && l.pace.wait(time.Now()) > 0:
 		// A stop waits for what comes behind, and mica-node is not to pay for that.
-		tell = false
+		out = true
 	default:
-		l.pace.spend(m)
+		l.pace.spend(m, size)
+	}
+	if err == nil && tell && e != nil {
+		e.Answers >>= ownBits
+		if out {
+			l.lost.add(e, before)
+		} else {
+			before = l.lost.into(e, before)
+		}
+	}
+	tell = tell && !out
+	if f := e.GetFrame(); err == nil && !tell && f != nil {
+		l.release(f.GetSlot().GetSlot())
 	}
 	l.mu.Unlock()
 	if err != nil || !tell {
