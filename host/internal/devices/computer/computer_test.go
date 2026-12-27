@@ -849,6 +849,24 @@ func TestWatch_IsToldNothingAfterItsClose(t *testing.T) {
 	assert.Equal(t, o.OpenPool.GetPool(), c.ClosePool.GetPool(), "the pool goes with its watch")
 }
 
+// The process asks for a tree by itself after a stop, whose answer names the client's latest SendWhole again.
+func TestWatch_TakesTwoAnswersToOneSendWhole(t *testing.T) {
+	x, k := started(t, elements)
+	var w devices.Watch
+	settled(t, func() (err error) { w, err = x.WatchElements(x.tree); return err })
+	w.Whole()
+	asked[*readerapi.ToReader_SendWhole](k)
+	for n := range uint64(2) {
+		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: 2*n + 1, Answers: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: uint32(n + 1)}}}}})})
+		assert.EqualValues(t, n+1, next[devices.Tree](x.told).Message.GetNodes()[0].GetId())
+	}
+	select {
+	case <-k.done:
+		require.Fail(t, "the process was ended")
+	default:
+	}
+}
+
 func TestWatch_OneFormatOfTheSpeakerAtATime(t *testing.T) {
 	x, _ := started(t, speaker)
 	settled(t, func() error {
