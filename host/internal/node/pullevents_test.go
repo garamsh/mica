@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -94,6 +95,37 @@ func TestAnAttemptThatGivesUpSaysThePullGoesOn(t *testing.T) {
 	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
 	assert.Equal(t, want, status.Convert(err).Message())
 	assert.Equal(t, []pullRecord{{"team-a/ws-1/uid-1", "PullingImage", want, true}}, events.events())
+}
+
+// endedRuntime answers each pull that time ran out.
+type endedRuntime struct{ v1alpha2.RuntimeServiceClient }
+
+func (endedRuntime) PullImage(context.Context, *v1alpha2.PullImageRequest, ...grpc.CallOption) (*v1alpha2.PullImageResponse, error) {
+	return nil, status.Error(codes.DeadlineExceeded, "stream terminated by RST_STREAM")
+}
+
+// The runtime keeps the attempt's deadline, and its answer can come before the
+// attempt's context has ended.
+func TestARuntimeThatSaysTimeRanOutAtTheDeadlineIsTheAttemptGivingUp(t *testing.T) {
+	for name, c := range map[string]struct {
+		left     time.Duration
+		reported int
+	}{
+		"at the deadline":                         {500 * time.Millisecond, 1},
+		"the runtime's own bound, long before it": {time.Hour, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, shim, _, events, _ := pullFixture(t, pullProgressRelease)
+			shim.pullReportAfter = time.Hour
+			ctx, cancel := context.WithTimeout(t.Context(), c.left)
+			defer cancel()
+
+			err := shim.pullImage(ctx, endedRuntime{}, pullingPod, pulledRef)
+
+			assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
+			assert.Len(t, events.events(), c.reported)
+		})
+	}
 }
 
 func TestARunningPullIsReportedAgainWithHowFarItIsUntilItEnds(t *testing.T) {

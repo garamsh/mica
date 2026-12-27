@@ -105,8 +105,8 @@ func (s *Shim) pullImage(ctx context.Context, runtime v1alpha2.RuntimeServiceCli
 	_, err = runtime.PullImage(ctx, req)
 	stop()
 	if err != nil {
-		if ctx.Err() != nil {
-			return s.gaveUp(ctx, p, ref)
+		if code, gave := gaveUpWith(ctx, err); gave {
+			return s.gaveUp(ctx, p, ref, code)
 		}
 		return runtimeError("pull image "+ref.GetRepository()+"@"+ref.GetDigest(), err)
 	}
