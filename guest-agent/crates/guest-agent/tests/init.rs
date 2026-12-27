@@ -4879,10 +4879,42 @@ async fn stop_signals_the_process_and_kills_the_container_once_the_grace_has_pas
         calls.contains(&"sandbox stubborn kill".to_owned()),
         "{calls:?}"
     );
+    // What a process that ended on its signal left in its cgroup is killed too.
     assert!(
-        !calls.contains(&"sandbox polite kill".to_owned()),
+        calls.contains(&"sandbox polite kill".to_owned()),
         "{calls:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sigkill_kills_the_cgroup_of_an_exited_container_of_a_shared_pid_namespace() -> Result {
+    let mut agent = Agent::start().await?;
+    let mut request = agent.pod_request();
+    if let Some(pod) = request.pod.as_mut() {
+        pod.share_process_namespace = true;
+    }
+    agent.client.boot(request).await?;
+    agent.run_container("code", IMAGE_A, "exit 0").await?;
+    agent.container_output("code").await?;
+    let stop = |signal| StopContainerRequest {
+        name: "code".into(),
+        signal,
+        grace: None,
+    };
+    let kills = |agent: &Agent| {
+        agent
+            .pod_calls()
+            .iter()
+            .filter(|call| *call == "sandbox code kill")
+            .count()
+    };
+
+    agent.client.stop_container(stop(15)).await?;
+    assert_eq!(kills(&agent), 0);
+
+    agent.client.stop_container(stop(9)).await?;
+    assert_eq!(kills(&agent), 1);
     Ok(())
 }
 
