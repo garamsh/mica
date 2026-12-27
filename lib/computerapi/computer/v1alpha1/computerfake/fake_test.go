@@ -194,7 +194,7 @@ var scenariosThatFail = map[string]string{
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
 	for name, fault := range computerfake.Faults() {
 		require.Contains(t, scenariosThatFail, name, "no scenario is named for the fault")
-		for _, scenario := range strings.Fields(scenariosThatFail[name]) {
+		for scenario := range strings.FieldsSeq(scenariosThatFail[name]) {
 			t.Run(name+"/"+scenario, func(t *testing.T) {
 				t.Parallel()
 				i := slices.IndexFunc(scenarios(), func(s computertest.Scenario) bool {
