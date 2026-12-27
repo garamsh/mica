@@ -48,6 +48,8 @@ type reader struct {
 	// of shown, and there is none when that is nil.
 	newest screen
 	shown  *driver.Link
+	// watched is the monitor's while its pictures are asked for.
+	watched *driver.Link
 }
 
 // Serve serves one computer, once the process gave up its rights, until its connection to mica-node ends, and closes it.
@@ -264,6 +266,9 @@ func (r *reader) run(l *listener, conns [2]net.Conn, cfg driver.Config) error {
 	<-link.Done()
 	r.screen.Lock()
 	r.forget(link)
+	if r.watched == link {
+		r.watched = nil
+	}
 	r.screen.Unlock()
 	return link.Err()
 }
@@ -289,14 +294,25 @@ func (r *reader) observe(device string, w *driverv1alpha1.Watch) error {
 	if link == nil {
 		return nil
 	}
-	// The picture from before is not what a new watch is to begin with.
 	r.screen.Lock()
-	r.forget(link)
-	r.screen.Unlock()
-	if err := link.Watch(w); err != nil && !errors.Is(err, driver.ErrEnded) {
-		return err
+	defer r.screen.Unlock()
+	if w.GetMonitor() != nil {
+		r.watched = link
+	} else if r.watched == link {
+		r.watched = nil
 	}
-	return nil
+	err := link.Watch(w)
+	// The picture from before is not what a new watch is to begin with.
+	r.forget(link)
+	switch {
+	case errors.Is(err, driver.ErrEnded):
+		return nil
+	case errors.Is(err, driver.ErrBusy):
+		// The driver does not read, and would go on with what it observed before.
+		r.all.Go(link.Close)
+		return nil
+	}
+	return err
 }
 
 // forget lets the newest picture go when it is the link's. r.screen is held.
@@ -428,6 +444,10 @@ func (l *listener) Observed(e *driverv1alpha1.DriverEvent, _ uint64) {
 	r := l.r
 	r.screen.Lock()
 	defer r.screen.Unlock()
+	if r.watched != l.link {
+		l.link.Release(frame.GetSlot().GetSlot())
+		return // The watch was turned off after the link looked.
+	}
 	// What the driver says of it is left out.
 	changed, same, err := r.newest.take(l.memory, frame)
 	l.link.Release(frame.GetSlot().GetSlot())

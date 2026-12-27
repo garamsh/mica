@@ -930,6 +930,14 @@ func TestLink_AskingAgainPilesNothingUp(t *testing.T) {
 	}
 	assert.True(t, watched, "what is asked for after a watch comes after it")
 	assert.Equal(t, 2, wholes, "one on each side of the watch")
+	require.NoError(t, link.SendWhole())
+	for m := range g.heard {
+		if m.GetSendWhole() != nil {
+			assert.EqualValues(t, asked+1, m.GetSendWhole().GetId(), "one that was sent takes no other in")
+			return
+		}
+	}
+	require.Fail(t, "the connection ended")
 	assert.Equal(t, 1, cancels)
 }
 

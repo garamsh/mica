@@ -83,7 +83,9 @@ The guest may be hostile, since the user of a computer may be root in it. These 
 - It checks that a frame's slot exists, its stride holds its width, and its rows fit the slot, copies it, and only then hands out a reference. A frame that fails ends the connection.
 - It bounds what it reads and what waits to be sent, and a driver that breaks the contract, or has not read within 5 seconds what was sent to it, is treated as one that ended.
 - It reads the shared memory by `pread` and maps none of it, since a map ends the process where the file was cut short. The guest may write a slot while it is copied, so a picture may be torn and is never more than its bytes.
+- **It bounds how much a guest says in a second**, for each device, since `mica-node` serves every computer of the node (`host/internal/devices/driver/pace.go`). A monitor gets at most 60 slots back a second, so it sends no more frames. The other messages have a bound on their number and their bytes, several times what a driver says in use. What is above is read late, and a stop does not wait for it: while one waits, what is above is left out, and the ends of the actions are read at once.
 - It decodes nothing from a guest outside a confined process.
+- It believes nothing of `happened_ns`, which it passes on as the guest's word.
 - It keeps the action's expiry, the holder of a device and the person's precedence itself.
 
 ## Rationale

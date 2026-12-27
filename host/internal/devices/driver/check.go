@@ -10,6 +10,7 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 )
@@ -37,6 +38,14 @@ const (
 	pixel = 4
 )
 
+// running is an action that has not ended.
+type running struct {
+	cancelled bool
+	// text is the bytes of a Type's text, and samples how far the sound of a Speak that was given goes,
+	// for one of its channels.
+	text, samples, channels uint64
+}
+
 // checker holds what the host knows of a driver and checks what it says against it. It has no lock and
 // touches no connection.
 type checker struct {
@@ -49,8 +58,8 @@ type checker struct {
 	nodes uint32
 	// epoch is the device's, as the latest stop set it.
 	epoch uint64
-	// running are the actions whose end nobody was told of yet, and whether each was cancelled.
-	running map[uint64]bool
+	// running are the actions whose end nobody was told of yet.
+	running map[uint64]*running
 	last    uint64
 	// done are the actions no event has named yet, the oldest first.
 	done []uint64
@@ -68,7 +77,7 @@ type checker struct {
 }
 
 func newChecker(kind string, memory *Memory) checker {
-	return checker{kind: kind, memory: memory, epoch: 1, running: map[uint64]bool{}, slots: map[uint32]bool{}}
+	return checker{kind: kind, memory: memory, epoch: 1, running: map[uint64]*running{}, slots: map[uint32]bool{}}
 }
 
 func broken(format string, args ...any) error {
@@ -141,12 +150,22 @@ func (c *checker) perform(p *driverv1alpha1.Perform) error {
 		return fmt.Errorf("an action of %q is given to %s", of, c.kind)
 	}
 	c.last = p.GetId()
-	c.running[p.GetId()] = false
+	c.running[p.GetId()] = &running{
+		text:     uint64(len(p.GetKeyboard().GetType().GetText())),
+		channels: uint64(max(p.GetMicrophone().GetSpeak().GetFormat().GetChannels(), 1)),
+	}
 	c.done = append(c.done, p.GetId())
 	if len(c.done) > maxDone {
 		c.done = slices.Delete(c.done, 0, len(c.done)-maxDone)
 	}
 	return nil
+}
+
+// sound notes samples that are given to a Speak.
+func (c *checker) sound(id uint64, s *microphonev1alpha1.Sound) {
+	if a := c.running[id]; a != nil {
+		a.samples = max(a.samples, s.GetPosition()+uint64(len(s.GetSamples()))/2/a.channels)
+	}
 }
 
 func actionOf(p *driverv1alpha1.Perform) string {
@@ -222,8 +241,10 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 		} else if epoch < c.epoch {
 			return false, nil // A stop came after it.
 		}
+		// Saying it again says nothing.
+		again := c.neutral
 		c.neutral = true
-		return true, nil
+		return !again, nil
 	case nil:
 		return false, nil // One the host does not know (DC-16).
 	}
@@ -232,7 +253,8 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 
 // applied checks what an action did, which is of its device, and that the action runs.
 func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
-	if _, running := c.running[id]; !running {
+	action := c.running[id]
+	if action == nil {
 		return broken("it says how action %d went, which does not run", id)
 	}
 	of := ""
@@ -251,8 +273,14 @@ func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
 		}
 	case *driverv1alpha1.Applied_Keyboard:
 		of = computerapi.CapabilityKeyboard
+		if n := uint64(a.Keyboard.GetTextBytes()); n > action.text {
+			return broken("it entered %d bytes of a text of %d", n, action.text)
+		}
 	case *driverv1alpha1.Applied_Microphone:
 		of = computerapi.CapabilityMicrophone
+		if n := a.Microphone.GetHeard(); n > action.samples {
+			return broken("%d samples were heard of %d", n, action.samples)
+		}
 	case *driverv1alpha1.Applied_Elements:
 		of = computerapi.CapabilityElements
 	}
