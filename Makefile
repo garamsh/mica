@@ -359,7 +359,7 @@ E2E_TIMEOUT ?= 30m
 # before did, and restores under this tree (ADR 0234). tooling/*/fetch.sh pins each; a VMM bump
 # moves its line to the version it leaves.
 E2E_PREVIOUS_FIRECRACKER := v1.16.2
-E2E_PREVIOUS_CLOUD_HYPERVISOR := v53.1
+E2E_PREVIOUS_CLOUD_HYPERVISOR := v54.0
 .PHONY: converter-initrd test-e2e
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")

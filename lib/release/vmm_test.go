@@ -19,7 +19,10 @@ func TestShippedVMMs_AnswersOnlyForThisProgramsRelease(t *testing.T) {
 	for _, tag := range []string{"v0.2.0", "0.2.0"} {
 		vmms, err := ShippedVMMs(tag)
 		require.NoError(t, err)
-		assert.Equal(t, map[string][]string{"firecracker": {FirecrackerVersion}, "cloud-hypervisor": {CloudHypervisorVersion}}, vmms)
+		assert.Equal(t, map[string][]string{
+			Firecracker:     append([]string{FirecrackerVersion}, restored[Firecracker]...),
+			CloudHypervisor: append([]string{CloudHypervisorVersion}, restored[CloudHypervisor]...),
+		}, vmms)
 	}
 	_, err := ShippedVMMs("v0.2.1")
 	require.ErrorContains(t, err, "is of v0.2.0")

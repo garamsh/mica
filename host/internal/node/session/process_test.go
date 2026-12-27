@@ -50,6 +50,8 @@ type command struct {
 	closed bool
 	// holds keeps a write from answering until all of it was taken.
 	holds bool
+	// broken fails every write of input, which takes nothing.
+	broken bool
 }
 
 func newCommands() *commands {
@@ -122,6 +124,10 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 	for {
 		f.mu.Lock()
 		c, changed := f.run[ref.ID], f.changed
+		if c.broken {
+			f.mu.Unlock()
+			return uint64(len(c.input)), errors.New("the guest does not answer")
+		}
 		if int(offset) > len(c.input) {
 			f.mu.Unlock()
 			return 0, errors.New("a gap")
@@ -793,6 +799,28 @@ func TestAStoppedWriteCountsWhatWasTaken(t *testing.T) {
 		status := person.must(attach(person.l, "terminal")).GetProcess()
 		assert.Equal(t, uint64(2), status.GetInputTaken())
 		assert.Equal(t, uint64(2), status.GetInputOffset())
+	})
+}
+
+// Between a failed write and the next, input a halt drops is counted no longer.
+func TestInputDroppedAfterAFailedWriteIsNotCounted(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		person, script, id := sharedTerminal(t, c)
+		f := commandsOf(c)
+		pm, sm := person.media(), script.media()
+		f.set(func() { f.order[0].broken = true })
+		pm.write(person.l, id, 0, "per", false)
+		sm.write(script.l, id, 3, "agent", false)
+		synctest.Wait()
+
+		script.must(halt(sessionScope, 0))
+
+		status := person.must(attach(person.l, "terminal")).GetProcess()
+		assert.Equal(t, uint64(3), status.GetInputOffset())
+		f.set(func() { f.order[0].broken = false })
+		time.Sleep(retry)
+		synctest.Wait()
+		assert.Equal(t, "per", string(f.order[0].input))
 	})
 }
 

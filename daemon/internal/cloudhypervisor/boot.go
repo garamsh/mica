@@ -42,7 +42,7 @@ func (d *Driver) awaitState(ctx context.Context, id machine.MachineID, version, 
 	if err := c.do(ctx, "GET", "/vmm.ping", nil, &ping); err != nil {
 		return err
 	}
-	// v54.0 reports "54.0.0": the release with its patch number.
+	// A release such as v54.0 reports "54.0.0": with a patch number.
 	if v := strings.TrimPrefix(ping.Version, "v"); v != version && !strings.HasPrefix(v, version+".") {
 		return fmt.Errorf("the VMM is Cloud Hypervisor %s, not %s", ping.Version, version)
 	}
