@@ -79,6 +79,8 @@ service RuntimeService {
 
   // Images.
   rpc PullImage(PullImageRequest) returns (PullImageResponse);
+  // Release 21 (runtime-api.md, RA-205).
+  rpc GetImagePull(GetImagePullRequest) returns (GetImagePullResponse);
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
   rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse);
 
@@ -1687,6 +1689,15 @@ message ExecRequest {
   // does not serve it the command runs as without the field. Part of the
   // request's repeat key.
   bool hold_output = 12;
+  // Optional (release 20, runtime-api.md, RA-204). Run the command in a process
+  // group of its own, which SignalExec then signals as a whole, also after the
+  // command has ended while a process of the group lives. A command on a
+  // terminal leads its group already. Such commands are counted apart: at most
+  // 192 run at once, and they take none of the 16 places of the others. It
+  // needs the feature "process-group/v1" of the Machine's Guest Agent, and is
+  // PRECONDITION_FAILED on a Machine whose agent does not serve it. Part of the
+  // request's repeat key.
+  bool process_group = 13;
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -2025,6 +2036,26 @@ message RegistryCredential {
 }
 
 message PullImageResponse {}
+
+message GetImagePullRequest {
+  // The digest of the image, as ImageRef.digest has it.
+  string digest = 1;
+}
+
+message GetImagePullResponse {
+  // The pull of the digest the node is running; unset when it runs none.
+  ImagePull pull = 1;
+}
+
+// ImagePull is how far a running pull is.
+message ImagePull {
+  // The bytes of the image's layers, as the registry holds them, that the pull
+  // has read.
+  uint64 layer_bytes_read = 1;
+  // The bytes of the image's layers, by its manifest; zero until the node has
+  // read the manifest. With every byte read the pull is converting the image.
+  uint64 layer_bytes_total = 2;
+}
 
 // Image is what the node holds of one image, for a client to decide whether to
 // keep it.

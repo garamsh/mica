@@ -126,7 +126,7 @@ func NewGuest(retention int) *Guest {
 		retention:     retention,
 		containers:    make(map[machine.MachineID]map[string]*guestContainer),
 		created:       make(map[machine.MachineID][]machine.GuestContainer),
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureDrivers}},
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup, machine.FeatureDrivers}},
 	}
 }
 

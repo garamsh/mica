@@ -108,6 +108,7 @@ func run() error {
 		kubeletDir = flag.String("kubelet-root", node.DefaultKubeletRoot, "the kubelet's root directory on the node, its --root-dir, below which a Pod's claims are mounted")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
+	criSocket := flag.String("cri-socket", "", "the CRI socket of the node's containerd, such as /run/containerd/containerd.sock, through which prepare fetches an image for the kubelet; empty refuses prepare")
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the micad that runs the VMs of a containerd runtime handler, such as mica-light=/run/mica/light/micad.sock; repeated, one per handler")
 	flag.Parse()
 	if len(runtimes) == 0 {
@@ -184,12 +185,21 @@ func run() error {
 		pods = api
 	}
 	shim.SetPullSecrets(pullSecretReader(*kubeletCfg, log))
+	if *criSocket != "" {
+		images, err := node.DialCRIImages(*criSocket)
+		if err != nil {
+			return fmt.Errorf("--cri-socket: %w", err)
+		}
+		defer images.Close()
+		shim.SetImageStore(images)
+	}
 	if err := shim.SetMachineSizing(defaults, pods); err != nil {
 		return err
 	}
 	var claims node.ClaimReader
 	if api != nil {
 		claims = api
+		shim.SetPullEvents(api)
 	}
 	if err := shim.SetClaims(claims, *kubeletDir, *hostRoot); err != nil {
 		return err

@@ -21,6 +21,8 @@ import (
 // terminalFeature is the Guest Agent feature a command on a terminal needs.
 const terminalFeature = "terminal/v1"
 
+const processGroupFeature = "process-group/v1"
+
 // Exec checks exec and its companions on a Running Machine, with the programs Config.ExecPrefix
 // reaches: a command's output is read apart from its start, by offset and by tail_bytes, with its
 // final record once it ends; a repeated request ID runs nothing twice; an input is written by
@@ -180,6 +182,22 @@ func Exec(t *testing.T, cfg Config) {
 		require.NoError(t, <-written, "write the input")
 		assert.True(t, bytes.Equal(want, out), "every byte in order: %d of %d", len(out), len(want))
 		assert.Zero(t, record.GetExitCode())
+	})
+
+	t.Run("process group", func(t *testing.T) {
+		require.GreaterOrEqual(t, r.info().GetRelease(), uint32(20), "process_group is release 20")
+		req := r.execRequest(id, r.name("group"), r.program("wait"))
+		req.ProcessGroup = true
+		_, err := r.c.Exec(r.ctx(), req)
+		if !slices.Contains(running.GetGuestAgent().GetFeatures(), processGroupFeature) {
+			r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a process group from an agent without process-group/v1")
+			return
+		}
+		require.NoError(t, err)
+		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: req.GetExecId(), Signal: 15})
+		require.NoError(t, err, "SIGTERM")
+		_, _, record := r.readExec(id, req.GetExecId())
+		assert.Equal(t, int32(15), record.GetTermSignal(), "the command ended by the signal")
 	})
 
 	t.Run("time limit", func(t *testing.T) {

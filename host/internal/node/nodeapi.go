@@ -155,6 +155,7 @@ func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReade
 		nodeapi.CallPortList:   {serve: a.listPorts},
 		nodeapi.CallPortClose:  {port: true, serve: a.closePort},
 		nodeapi.CallPortProxy:  {port: true, serve: a.proxyPort},
+		nodeapi.CallPrepare:    {serve: a.prepare},
 	}
 	for _, call := range nodeapi.Calls() {
 		pattern := call.Pattern

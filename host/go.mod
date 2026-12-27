@@ -14,6 +14,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
+	k8s.io/cri-api v0.37.4
 )
 
 require golang.org/x/crypto v0.62.0 // indirect

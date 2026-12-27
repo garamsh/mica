@@ -639,6 +639,7 @@ fn start(
             terminal: None,
             container: String::new(),
             hold_output: false,
+            process_group: false,
         },
         prefix: format!("{SERVICE_PREFIX}{plugin}/{}/", service.name),
         starts: starts.clone(),
