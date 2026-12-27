@@ -991,9 +991,11 @@ type CreateContainerRequest struct {
 	// Start the process with no_new_privs set.
 	NoNewPrivileges bool `protobuf:"varint,19,opt,name=no_new_privileges,json=noNewPrivileges,proto3" json:"no_new_privileges,omitempty"`
 	// Mount the container's root read-only; its volumes keep their own flag.
-	ReadOnlyRoot  bool `protobuf:"varint,20,opt,name=read_only_root,json=readOnlyRoot,proto3" json:"read_only_root,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ReadOnlyRoot bool `protobuf:"varint,20,opt,name=read_only_root,json=readOnlyRoot,proto3" json:"read_only_root,omitempty"`
+	// Supplementary groups of the process beside those the user's name brings.
+	AdditionalGids []uint32 `protobuf:"varint,21,rep,packed,name=additional_gids,json=additionalGids,proto3" json:"additional_gids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CreateContainerRequest) Reset() {
@@ -1164,6 +1166,13 @@ func (x *CreateContainerRequest) GetReadOnlyRoot() bool {
 		return x.ReadOnlyRoot
 	}
 	return false
+}
+
+func (x *CreateContainerRequest) GetAdditionalGids() []uint32 {
+	if x != nil {
+		return x.AdditionalGids
+	}
+	return nil
 }
 
 // A container as the agent holds it.
@@ -3243,9 +3252,12 @@ type ExecRequest struct {
 	// and the output of the oldest ended beyond 128 is dropped. The time limit
 	// ends what is left in the group after the command ended too. Feature
 	// "process-group/v1".
-	ProcessGroup  bool `protobuf:"varint,11,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ProcessGroup bool `protobuf:"varint,11,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
+	// Supplementary groups of the command beside those the user's name brings.
+	// With an empty user and none, the command has the container's.
+	AdditionalGids []uint32 `protobuf:"varint,12,rep,packed,name=additional_gids,json=additionalGids,proto3" json:"additional_gids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ExecRequest) Reset() {
@@ -3353,6 +3365,13 @@ func (x *ExecRequest) GetProcessGroup() bool {
 		return x.ProcessGroup
 	}
 	return false
+}
+
+func (x *ExecRequest) GetAdditionalGids() []uint32 {
+	if x != nil {
+		return x.AdditionalGids
+	}
+	return nil
 }
 
 // The window size of a terminal, in character cells. Each is 1 to 65535.
@@ -6410,7 +6429,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\bsub_path\x18\x03 \x01(\tR\asubPath\x12\x1b\n" +
 	"\tread_only\x18\x04 \x01(\bR\breadOnly\"$\n" +
 	"\fCapabilities\x12\x14\n" +
-	"\x05names\x18\x01 \x03(\tR\x05names\"\xfb\x06\n" +
+	"\x05names\x18\x01 \x03(\tR\x05names\"\xa4\a\n" +
 	"\x16CreateContainerRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fkubernetes_name\x18\x02 \x01(\tR\x0ekubernetesName\x12\x1d\n" +
@@ -6435,7 +6454,8 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x05stdin\x18\x11 \x01(\bR\x05stdin\x128\n" +
 	"\x06mounts\x18\x12 \x03(\v2 .mica.guest.v1alpha1.VolumeMountR\x06mounts\x12*\n" +
 	"\x11no_new_privileges\x18\x13 \x01(\bR\x0fnoNewPrivileges\x12$\n" +
-	"\x0eread_only_root\x18\x14 \x01(\bR\freadOnlyRoot\x1a6\n" +
+	"\x0eread_only_root\x18\x14 \x01(\bR\freadOnlyRoot\x12'\n" +
+	"\x0fadditional_gids\x18\x15 \x03(\rR\x0eadditionalGids\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8f\x02\n" +
@@ -6563,7 +6583,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"termSignal\x12'\n" +
 	"\x0fearliest_offset\x18\x06 \x01(\x04R\x0eearliestOffset\x125\n" +
 	"\bended_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1b\n" +
-	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\xc6\x03\n" +
+	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\xef\x03\n" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\x12;\n" +
@@ -6578,7 +6598,8 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\vhold_output\x18\n" +
 	" \x01(\bR\n" +
 	"holdOutput\x12#\n" +
-	"\rprocess_group\x18\v \x01(\bR\fprocessGroup\x1a6\n" +
+	"\rprocess_group\x18\v \x01(\bR\fprocessGroup\x12'\n" +
+	"\x0fadditional_gids\x18\f \x03(\rR\x0eadditionalGids\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +

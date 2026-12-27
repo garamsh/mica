@@ -36,7 +36,7 @@ func TestContainerSpecOf_CarriesEveryFieldOfTheRequest(t *testing.T) {
 	spec := containerSpecOf(&v1alpha2.CreateContainerRequest{
 		Name: "web", KubernetesName: "k-web", ImageDigest: "sha256:abc",
 		Command: []string{"serve"}, Args: []string{"--x"}, Env: []*v1alpha2.EnvVar{{Name: "A", Value: "b"}},
-		User: "1000", WorkingDir: "/srv", Capabilities: []string{"NET_BIND_SERVICE"},
+		User: "1000", AdditionalGids: []uint32{0, 2000}, WorkingDir: "/srv", Capabilities: []string{"NET_BIND_SERVICE"},
 		CpuLimitMillis: 500, MemoryLimitBytes: 1 << 20, WritableLayerBytes: 2 << 20,
 		Terminal: &v1alpha2.TerminalSize{Rows: 24, Columns: 80}, Stdin: true,
 		Mounts:          []*v1alpha2.ContainerMount{{Volume: "v", Path: "/data", SubPath: "web", ReadOnly: true}},
@@ -45,7 +45,7 @@ func TestContainerSpecOf_CarriesEveryFieldOfTheRequest(t *testing.T) {
 	assert.Equal(t, machine.ContainerSpec{
 		Name: "web", KubernetesName: "k-web", Image: "sha256:abc",
 		Command: []string{"serve"}, Args: []string{"--x"}, Env: []machine.EnvVar{{Name: "A", Value: "b"}},
-		User: "1000", WorkingDir: "/srv", Capabilities: []string{"NET_BIND_SERVICE"}, CapabilitiesSet: true,
+		User: "1000", AdditionalGIDs: []uint32{0, 2000}, WorkingDir: "/srv", Capabilities: []string{"NET_BIND_SERVICE"}, CapabilitiesSet: true,
 		CPUMillis: 500, MemoryBytes: 1 << 20, WritableLayerBytes: 2 << 20,
 		Terminal: &machine.TerminalSize{Rows: 24, Columns: 80}, Stdin: true,
 		Mounts:          []machine.ContainerMount{{Volume: "v", Path: "/data", SubPath: "web", ReadOnly: true}},

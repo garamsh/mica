@@ -946,6 +946,10 @@ message CreateContainerRequest {
   // guest's default; a non-empty `capabilities` is the set whatever this is.
   // Release 12 (runtime-api.md, RA-194).
   bool capabilities_set = 22;
+  // The process's supplementary groups beside those its user's name brings, as
+  // an OCI process's user.additionalGids: at most 65536, none 4294967295.
+  // Release 25 (runtime-api.md, RA-211).
+  repeated uint32 additional_gids = 23;
 }
 
 message CreateContainerResponse {
@@ -1645,6 +1649,10 @@ message ExecRequest {
   // PRECONDITION_FAILED on a Machine whose agent does not serve it. Part of the
   // request's repeat key.
   bool process_group = 13;
+  // The command's supplementary groups, as CreateContainerRequest's. With an
+  // empty user and none, the command has the entrypoint's. Part of the
+  // request's repeat key. Release 25 (runtime-api.md, RA-211).
+  repeated uint32 additional_gids = 14;
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to

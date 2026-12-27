@@ -2,9 +2,11 @@ package v1alpha2
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -188,6 +190,9 @@ func (r *CreateContainerRequest) Validate() error {
 	if err := ValidateProbes(r.GetProbes()); err != nil {
 		return err
 	}
+	if err := checkAdditionalGIDs(r.GetAdditionalGids()); err != nil {
+		return err
+	}
 	if len(r.GetCapabilities()) > MaxCapabilities {
 		return fmt.Errorf("capabilities: %d, at most %d", len(r.GetCapabilities()), MaxCapabilities)
 	}
@@ -346,8 +351,27 @@ func (r *ExecRequest) Validate() error {
 	if err := requireIDs(map[string]string{"exec_id": r.GetExecId(), "request_id": r.GetRequestId()}); err != nil {
 		return err
 	}
+	if err := checkAdditionalGIDs(r.GetAdditionalGids()); err != nil {
+		return err
+	}
 	if t := r.GetTerminal(); t != nil {
 		return t.Validate()
+	}
+	return nil
+}
+
+// maxAdditionalGIDs is the most supplementary groups Linux gives a process
+// (NGROUPS_MAX).
+const maxAdditionalGIDs = 65536
+
+// checkAdditionalGIDs refuses more groups than a process takes and the id that
+// stands for none.
+func checkAdditionalGIDs(gids []uint32) error {
+	if len(gids) > maxAdditionalGIDs {
+		return fmt.Errorf("additional_gids: %d, at most %d", len(gids), maxAdditionalGIDs)
+	}
+	if slices.Contains(gids, math.MaxUint32) {
+		return fmt.Errorf("additional_gids: %d is not a group", uint32(math.MaxUint32))
 	}
 	return nil
 }

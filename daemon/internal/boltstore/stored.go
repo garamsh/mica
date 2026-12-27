@@ -302,7 +302,8 @@ type storedExecSpec struct {
 	HoldOutput bool `json:"HoldOutput,omitempty"`
 	// ProcessGroup is absent from an entry written before it existed, and from
 	// one of a command without one.
-	ProcessGroup bool `json:"ProcessGroup,omitempty"`
+	ProcessGroup   bool     `json:"ProcessGroup,omitempty"`
+	AdditionalGIDs []uint32 `json:"AdditionalGIDs,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -766,7 +767,7 @@ func storeExec(e machine.ExecEntry) (storedExec, error) {
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput, ProcessGroup: e.Spec.ProcessGroup},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, AdditionalGIDs: e.Spec.AdditionalGIDs, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput, ProcessGroup: e.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }
@@ -778,7 +779,7 @@ func (s storedExec) load() (machine.ExecEntry, error) {
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput, ProcessGroup: s.Spec.ProcessGroup},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, AdditionalGIDs: s.Spec.AdditionalGIDs, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput, ProcessGroup: s.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }

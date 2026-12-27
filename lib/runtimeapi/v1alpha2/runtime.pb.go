@@ -4371,8 +4371,12 @@ type CreateContainerRequest struct {
 	// guest's default; a non-empty `capabilities` is the set whatever this is.
 	// Release 12 (runtime-api.md, RA-194).
 	CapabilitiesSet bool `protobuf:"varint,22,opt,name=capabilities_set,json=capabilitiesSet,proto3" json:"capabilities_set,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The process's supplementary groups beside those its user's name brings, as
+	// an OCI process's user.additionalGids: at most 65536, none 4294967295.
+	// Release 25 (runtime-api.md, RA-211).
+	AdditionalGids []uint32 `protobuf:"varint,23,rep,packed,name=additional_gids,json=additionalGids,proto3" json:"additional_gids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CreateContainerRequest) Reset() {
@@ -4557,6 +4561,13 @@ func (x *CreateContainerRequest) GetCapabilitiesSet() bool {
 		return x.CapabilitiesSet
 	}
 	return false
+}
+
+func (x *CreateContainerRequest) GetAdditionalGids() []uint32 {
+	if x != nil {
+		return x.AdditionalGids
+	}
+	return nil
 }
 
 type CreateContainerResponse struct {
@@ -9006,9 +9017,13 @@ type ExecRequest struct {
 	// needs the feature "process-group/v1" of the Machine's Guest Agent, and is
 	// PRECONDITION_FAILED on a Machine whose agent does not serve it. Part of the
 	// request's repeat key.
-	ProcessGroup  bool `protobuf:"varint,13,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ProcessGroup bool `protobuf:"varint,13,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
+	// The command's supplementary groups, as CreateContainerRequest's. With an
+	// empty user and none, the command has the entrypoint's. Part of the
+	// request's repeat key. Release 25 (runtime-api.md, RA-211).
+	AdditionalGids []uint32 `protobuf:"varint,14,rep,packed,name=additional_gids,json=additionalGids,proto3" json:"additional_gids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ExecRequest) Reset() {
@@ -9130,6 +9145,13 @@ func (x *ExecRequest) GetProcessGroup() bool {
 		return x.ProcessGroup
 	}
 	return false
+}
+
+func (x *ExecRequest) GetAdditionalGids() []uint32 {
+	if x != nil {
+		return x.AdditionalGids
+	}
+	return nil
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -12441,7 +12463,7 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x06volume\x18\x01 \x01(\tR\x06volume\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
 	"\bsub_path\x18\x03 \x01(\tR\asubPath\x12\x1b\n" +
-	"\tread_only\x18\x04 \x01(\bR\breadOnly\"\xf4\x06\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnly\"\x9d\a\n" +
 	"\x16CreateContainerRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1d\n" +
@@ -12468,7 +12490,8 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x06mounts\x18\x13 \x03(\v2%.mica.runtime.v1alpha2.ContainerMountR\x06mounts\x12*\n" +
 	"\x11no_new_privileges\x18\x14 \x01(\bR\x0fnoNewPrivileges\x12$\n" +
 	"\x0eread_only_root\x18\x15 \x01(\bR\freadOnlyRoot\x12)\n" +
-	"\x10capabilities_set\x18\x16 \x01(\bR\x0fcapabilitiesSet\"S\n" +
+	"\x10capabilities_set\x18\x16 \x01(\bR\x0fcapabilitiesSet\x12'\n" +
+	"\x0fadditional_gids\x18\x17 \x03(\rR\x0eadditionalGids\"S\n" +
 	"\x17CreateContainerResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mica.runtime.v1alpha2.MachineR\amachine\"J\n" +
 	"\x15StartContainerRequest\x12\x1d\n" +
@@ -12753,7 +12776,7 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\vterm_signal\x18\x05 \x01(\x05R\n" +
 	"termSignal\x125\n" +
 	"\bended_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1b\n" +
-	"\ttimed_out\x18\a \x01(\bR\btimedOut\"\x8e\x04\n" +
+	"\ttimed_out\x18\a \x01(\bR\btimedOut\"\xb7\x04\n" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x1d\n" +
 	"\n" +
@@ -12772,7 +12795,8 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\tcontainer\x18\v \x01(\tR\tcontainer\x12\x1f\n" +
 	"\vhold_output\x18\f \x01(\bR\n" +
 	"holdOutput\x12#\n" +
-	"\rprocess_group\x18\r \x01(\bR\fprocessGroup\x1a6\n" +
+	"\rprocess_group\x18\r \x01(\bR\fprocessGroup\x12'\n" +
+	"\x0fadditional_gids\x18\x0e \x03(\rR\x0eadditionalGids\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +

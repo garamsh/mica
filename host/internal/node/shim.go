@@ -718,6 +718,7 @@ func (s *Shim) containerRequest(c *container, spec *ociSpec, env map[string]stri
 		Command:          proc.Args,
 		Env:              envVars,
 		User:             proc.user(),
+		AdditionalGids:   proc.User.AdditionalGids,
 		WorkingDir:       proc.Cwd,
 		Capabilities:     proc.capabilities(),
 		CapabilitiesSet:  true,
@@ -1141,7 +1142,9 @@ func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *pr
 		Env:        env,
 		WorkingDir: proc.Cwd,
 		User:       proc.user(),
-		Stdin:      p.Stdio.Stdin != "",
+		// containerd copies the container's into each exec's process.
+		AdditionalGids: proc.User.AdditionalGids,
+		Stdin:          p.Stdio.Stdin != "",
 	}
 	if proc.Terminal {
 		size := &v1alpha2.TerminalSize{Rows: 24, Columns: 80}

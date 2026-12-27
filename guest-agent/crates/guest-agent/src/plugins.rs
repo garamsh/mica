@@ -419,6 +419,7 @@ impl Applied {
                 container: String::new(),
                 hold_output: false,
                 process_group: false,
+                additional_gids: Vec::new(),
             },
             None,
         )?;
