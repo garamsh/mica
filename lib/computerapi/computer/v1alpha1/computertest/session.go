@@ -41,6 +41,7 @@ func sessionScenarios() []Scenario {
 		{Name: "RenewalNamesTheCaller", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkRenewalCaller},
 		{Name: "SessionNotRenewed", Part: PartSession, Covers: []string{"CC-44"}, run: checkNotRenewed},
 		{Name: "SessionRightRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkSessionRevoked},
+		{Name: "NamedRoleRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkNamedRevoked},
 		{Name: "CredentialExpired", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsKeyboard, run: checkCredentialExpired},
 		{Name: "CredentialExpiredOnMedia", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsProcess, run: checkMediaExpired},
 		{Name: "OneRole", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkOneRole},
@@ -147,6 +148,15 @@ func checkSessionRevoked(s *suite) {
 	c := s.open(s.Agent)
 	c.renew()
 	defer s.Revoke(Right{Action: computerapi.ActionDescribe})()
+	c.send(c.renewal())
+	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
+}
+
+func checkNamedRevoked(s *suite) {
+	s.need(s.Revoke != nil, "Revoke")
+	c := s.openAt(s.Agent, computerapi.PathControl+"?"+computerapi.QueryRole+"="+computerapi.RoleAgent)
+	c.renew()
+	defer s.Revoke(Right{Action: computerapi.ActionRoleAssume, Role: agent})()
 	c.send(c.renewal())
 	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
 }

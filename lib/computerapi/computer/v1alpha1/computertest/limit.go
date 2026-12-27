@@ -28,6 +28,9 @@ func limitScenarios() []Scenario {
 		{Name: "ProcessLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkProcessLimit},
 		{Name: "PoolLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkPoolLimit},
 		{Name: "PoolsThatClosed", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkClosedPools},
+		{Name: "PoolOfAnExpiredLease", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkExpiredPools},
+		{Name: "KeptPoolsHaveABound", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkKeptPools},
+		{Name: "RequestLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkRequestLimit},
 		{Name: "ClientThatDoesNotRead", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkUnread},
 		{Name: "KeyLength", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsKeyboard, run: checkKeyLength},
 	}
@@ -60,6 +63,11 @@ func checkRoom(s *suite) {
 	header.Set("Origin", "https://page.example")
 	_, err := s.Endpoint.Dial(s.Context(), asPerson, header, wire.MaxControl)
 	s.isRefusal(err, http.StatusForbidden, "/"+computerapi.ProblemOrigin)
+	s.need(s.Revoke != nil, "Revoke")
+	restore := s.Revoke(Right{Action: computerapi.ActionRoleAssume, Role: person, Person: true})
+	_, err = s.dial(s.Person, asPerson, wire.MaxControl)
+	s.isRefusal(err, http.StatusForbidden, "")
+	restore()
 	lost.renew()
 	p := s.openAt(s.Person, asPerson)
 	lost.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_REPLACED)
@@ -109,6 +117,11 @@ func checkProcessLimit(s *suite) {
 	first := c.start(lease, script.Wait(), withLease).GetProcess()
 	more := func() *computerv1alpha1.ControlRequest { return c.starting(lease, script.Wait(), withLease) }
 	assert.GreaterOrEqual(s, 1+c.until(unbounded, more), 64)
+	// One caller takes no room from another, and agents together none from a person.
+	o, others := s.runs(s.OtherAgent, agent)
+	assert.GreaterOrEqual(s, o.until(unbounded, func() *computerv1alpha1.ControlRequest { return o.starting(others, script.Wait(), withLease) }), 64)
+	p, persons := s.runs(s.Person, person)
+	p.start(persons, script.Wait(), withLease)
 	c.must(signalling(lease, first, 9))
 	c.exit(first)
 	c.must(more())
@@ -119,7 +132,10 @@ func checkPoolLimit(s *suite) {
 	first := s.open(s.Agent)
 	first.openMedia()
 	kept := first.acquire(computerapi.CapabilityMonitor, agent, watching).GetLease()
-	first.acquire(computerapi.CapabilityMonitor, agent, watching)
+	for range 3 {
+		// Four pools for one reader each are the least a caller may have.
+		first.acquire(computerapi.CapabilityMonitor, agent, watching)
+	}
 
 	// A session may have 16 leases and a caller 8 sessions, so neither bound is met before the pools'.
 	full := false
@@ -190,6 +206,68 @@ func checkClosedPools(s *suite) {
 	require.Fail(s, "sessions that end let a caller open pools without a bound")
 }
 
+func checkExpiredPools(s *suite) {
+	c := s.open(s.Agent)
+	var leases []string
+	for {
+		got := c.ask(acquire(computerapi.CapabilityMonitor, agent, watching, ttl(time.Second)))
+		if got.GetRefusal() != nil {
+			require.Equal(s, reasonLimit.String(), got.GetRefusal().GetReason().String())
+			break
+		}
+		leases = append(leases, got.GetAcquired().GetLease())
+		require.Less(s, len(leases), 64, "a computer bounds the memory of its pools")
+	}
+	for _, lease := range leases {
+		c.event("the lease to end", 0, lost(lease))
+	}
+	c.refused(reasonLimit, acquire(computerapi.CapabilityMonitor, agent, watching))
+}
+
+func checkKeptPools(s *suite) {
+	// A person's own scripts use up their share, and keep it.
+	s.open(s.Person).until(64, func() *computerv1alpha1.ControlRequest {
+		return acquire(computerapi.CapabilityMonitor, agent, watching)
+	})
+	for n := range 64 {
+		took := false
+		// The session before may be there for a moment, and its pool count.
+		for range 2 {
+			p := s.openAt(s.Person, asPerson)
+			took = p.ask(acquire(computerapi.CapabilityMonitor, person, watching)).GetRefusal() == nil
+			require.NoError(s, p.conn.Close())
+			if took {
+				break
+			}
+			s.sleep(200 * time.Millisecond)
+		}
+		if !took {
+			assert.GreaterOrEqual(s, n, 8)
+			return
+		}
+	}
+	require.Fail(s, "the room that is kept gives new pools without a bound")
+}
+
+func checkRequestLimit(s *suite) {
+	s.need(s.Delayed != nil, "Delayed")
+	c := s.open(s.Agent)
+	answers := s.Delayed(Right{Action: computerapi.ActionProcess})
+	s.Cleanup(answers)
+	waits := c.send(acquire(computerapi.CapabilityProcess, agent, 0))
+	var asked []uint64
+	for range unbounded {
+		asked = append(asked, c.send(listing("none")))
+	}
+	assert.Equal(s, reasonLimit.String(), c.answer(asked[len(asked)-1]).GetRefusal().GetReason().String())
+	c.halt(ofSession, 0)
+	answers()
+	assert.Nil(s, c.answer(waits).GetRefusal())
+	for _, id := range asked[:31] {
+		assert.Equal(s, reasonGone.String(), c.answer(id).GetRefusal().GetReason().String(), "32 requests may wait")
+	}
+}
+
 func checkUnread(s *suite) {
 	c, lease := s.runs(s.Agent, agent)
 	for range 60 {
@@ -214,10 +292,10 @@ func checkUnread(s *suite) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		for id := uint64(2); id < 4100; id++ {
-			if id >= 4000 {
-				// All was sent; the end of the connection may be seen a little later.
-				time.Sleep(10 * time.Millisecond)
+		for id := uint64(2); ; id++ {
+			if id%16 == 0 {
+				// Faster than they are done, most would be refused, and refusals are small.
+				time.Sleep(5 * time.Millisecond)
 			}
 			r := listing(mine)
 			r.Id = id
@@ -225,7 +303,6 @@ func checkUnread(s *suite) {
 				return
 			}
 		}
-		assert.Fail(s, "the connection of a client that does not read goes on")
 	}()
 	s.eventually("the connection to end", func() bool {
 		select {

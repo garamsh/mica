@@ -36,6 +36,8 @@ type Right struct {
 	Device string
 	// Role is set for ActionRoleAssume.
 	Role computerv1alpha1.Role
+	// Person says that the right is of Person; it is of Agent otherwise.
+	Person bool
 }
 
 // Config is the computer under test and what the suite may do to it. Its commands are sh, echo,
@@ -54,11 +56,12 @@ type Config struct {
 	// Wait is how long the suite waits for what has to happen; 10 seconds when it is 0.
 	Wait time.Duration
 
-	// Revoke takes a right from Agent, and from no other, until restore.
+	// Revoke takes a right from the caller it is of, and from no other, until restore.
 	Revoke func(Right) (restore func())
-	// Undecided makes the policy give no decision about a right of Agent, and answer the rest, until
-	// restore.
+	// Undecided makes the policy give no decision about a right, and answer the rest, until restore.
 	Undecided func(Right) (restore func())
+	// Delayed makes the policy keep its answer about a right back until restore.
+	Delayed func(Right) (restore func())
 	// PolicyDown makes the policy give no decision until restore.
 	PolicyDown func() (restore func())
 	// Expire makes Agent's token one that has expired, until restore.

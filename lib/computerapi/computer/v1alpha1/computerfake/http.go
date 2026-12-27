@@ -180,6 +180,13 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 	if c.refuseUpgrade(w, r) {
 		return
 	}
+	if r.URL.Query().Get(computerapi.QueryRole) == computerapi.RolePerson {
+		c.mu.Lock()
+		if c.faults[faultReplacesBeforeTheRole] {
+			c.endKept(caller)
+		}
+		c.mu.Unlock()
+	}
 	named, ok := c.namedRole(w, r, caller)
 	if !ok {
 		return
@@ -217,13 +224,73 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 		c.mu.Unlock()
 	}()
 	go s.sendControl()
+	requests := make(chan queued, maxWaiting)
+	defer close(requests)
+	go func() {
+		for q := range requests {
+			c.control(s, q)
+		}
+	}()
 	for {
 		req := &computerv1alpha1.ControlRequest{}
-		if _, err := conn.Receive(req); err != nil {
+		if _, err := conn.Receive(req); err != nil || req.GetId() == 0 {
 			return
 		}
-		if !c.control(s, req) {
-			return
+		c.arrive(s, req, requests)
+	}
+}
+
+// queued is a request that waits for its turn, and what had arrived before it.
+type queued struct {
+	req *computerv1alpha1.ControlRequest
+	// halts are those of the session, and arrivals those of the computer.
+	halts, arrivals uint64
+	// after is closed once the session's halts of the computer before it were carried out.
+	after chan struct{}
+}
+
+// arrive takes a request in the order they come. A halt does not wait for those before it: one of the
+// session is done here, and one of the computer once the policy answered.
+func (c *Computer) arrive(s *session, req *computerv1alpha1.ControlRequest, requests chan queued) {
+	c.mu.Lock()
+	ofComputer := req.GetHalt().GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER
+	halts := req.GetHalt() != nil && !c.faults[faultHaltWaitsItsTurn]
+	switch {
+	case ofComputer:
+		c.arrivals++
+	case req.GetHalt() != nil:
+		s.arrived++
+	}
+	q := queued{req: req, halts: s.arrived, arrivals: c.arrivals, after: s.halting}
+	if halts && ofComputer {
+		s.halting = make(chan struct{})
+	}
+	done := s.halting
+	c.mu.Unlock()
+	switch {
+	case halts && ofComputer:
+		go func() {
+			c.control(s, q)
+			if q.after != nil {
+				<-q.after
+			}
+			close(done)
+		}()
+	case halts:
+		c.control(s, q)
+	default:
+		select {
+		case requests <- q:
+		default:
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.faults[faultBoundsNothing] {
+				c.mu.Unlock()
+				requests <- q
+				c.mu.Lock()
+				return
+			}
+			s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many requests wait")
 		}
 	}
 }
