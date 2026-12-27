@@ -407,6 +407,14 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		g.say(says(&driverv1alpha1.WentNeutral{}))
 		require.ErrorContains(t, ended(t, link), "takes no action")
 	})
+	t.Run("a part of a frame for a whole one", func(t *testing.T) {
+		link, _, g := opened(t, monitor)
+		require.NoError(t, link.SendWhole())
+		part := frame(func(f *monitorv1alpha1.Frame) { f.Whole = false })
+		part.Answers = 1
+		g.say(says(part))
+		require.ErrorContains(t, ended(t, link), "not whole")
+	})
 	t.Run("the answer to another stop", func(t *testing.T) {
 		link, _, g := opened(t, keyboard)
 		require.NoError(t, g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 1}))

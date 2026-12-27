@@ -54,7 +54,7 @@ func FuzzChecker(f *testing.F) {
 		c := newChecker(kinds[int(kind)%len(kinds)], memory)
 		c.watching, c.asked, c.last, c.largest = true, 1, 3, &monitorv1alpha1.Size{Width: 64, Height: 16}
 		for id := range uint64(3) {
-			c.running[id+1] = false
+			c.running[id+1] = struct{}{}
 			c.done = append(c.done, id+1)
 		}
 		ends, dst := map[uint64]bool{}, make([]byte, slotBytes)
@@ -81,6 +81,7 @@ func FuzzChecker(f *testing.F) {
 					t.Fatalf("action %d ended", e.GetId())
 				}
 				ends[e.GetId()] = true
+				delete(c.running, e.GetId()) // As a Link does once the Listener was told.
 			}
 			if fr := m.GetEvent().GetFrame(); fr != nil {
 				if PictureBytes(fr.GetSize()) > slotBytes {

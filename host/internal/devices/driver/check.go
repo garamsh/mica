@@ -2,6 +2,7 @@ package driver
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -32,8 +33,8 @@ type checker struct {
 
 	// largest is the size no picture is above, in either direction.
 	largest *monitorv1alpha1.Size
-	// running are the actions that have not ended, and true once their end came.
-	running map[uint64]bool
+	// running are the actions whose end nobody was told of yet.
+	running map[uint64]struct{}
 	last    uint64
 	// done are the actions no event has named yet, the oldest first.
 	done []uint64
@@ -47,7 +48,7 @@ type checker struct {
 }
 
 func newChecker(kind string, memory *Memory) checker {
-	return checker{kind: kind, memory: memory, running: map[uint64]bool{}, slots: map[uint32]bool{}}
+	return checker{kind: kind, memory: memory, running: map[uint64]struct{}{}, slots: map[uint32]bool{}}
 }
 
 func broken(format string, args ...any) error {
@@ -115,7 +116,7 @@ func (c *checker) perform(p *driverv1alpha1.Perform) error {
 		return fmt.Errorf("an action of %q is given to %s", of, c.kind)
 	}
 	c.last = p.GetId()
-	c.running[p.GetId()] = false
+	c.running[p.GetId()] = struct{}{}
 	c.done = append(c.done, p.GetId())
 	if len(c.done) > maxDone {
 		c.done = slices.Delete(c.done, 0, len(c.done)-maxDone)
@@ -161,13 +162,7 @@ func (c *checker) watch(w *driverv1alpha1.Watch) error {
 
 // left answers the actions the driver never ended, the oldest first.
 func (c *checker) left() []uint64 {
-	var ids []uint64
-	for id, ended := range c.running {
-		if !ended {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
+	ids := slices.Sorted(maps.Keys(c.running))
 	clear(c.running)
 	return ids
 }
@@ -188,7 +183,6 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 		if e.GetOutcome() < driverv1alpha1.Outcome_OUTCOME_DONE || e.GetOutcome() > driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH {
 			return false, broken("action %d ended as %d", e.GetId(), e.GetOutcome())
 		}
-		c.running[e.GetId()] = true
 		e.Detail = short(e.GetDetail())
 		return true, nil
 	case *driverv1alpha1.DriverMessage_WentNeutral:
@@ -205,7 +199,7 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 
 // applied checks what an action did, which is of its device, and that the action runs.
 func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
-	if ended, running := c.running[id]; !running || ended {
+	if _, running := c.running[id]; !running {
 		return broken("it says how action %d went, which does not run", id)
 	}
 	of := ""
