@@ -3,6 +3,7 @@
 set -eu
 # shellcheck source=/dev/null
 . "${MICA_DISPLAY_ROOT:-}/etc/mica-display.conf"
+# Without -noreset Xvfb starts over when its last client leaves, and cuts off who connects meanwhile.
 # Only this service starts :1. A lock file left by a killed Xvfb would keep the next one from starting
 # while another process has the number written in it.
-exec Xvfb :1 -screen 0 "${RESOLUTION}x${DEPTH}" -nolisten tcp -nolock
+exec Xvfb :1 -screen 0 "${RESOLUTION}x${DEPTH}" -nolisten tcp -noreset -nolock
