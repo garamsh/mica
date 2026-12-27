@@ -38,7 +38,11 @@ type fakeRuntime struct {
 	created  map[string]*v1alpha2.CreateMachineRequest
 	machines map[string]v1alpha2.MachineState
 	inspect  map[string]*v1alpha2.Machine
-	execs    map[string]*fakeExec
+	// inspectErr fails InspectMachine while it is set.
+	inspectErr error
+	// inspectFails fails InspectMachine of the machines it names.
+	inspectFails map[string]error
+	execs        map[string]*fakeExec
 	// onExecRead, when set, runs at each read of an exec's output, and its
 	// error is what the read answers. chunkBytes, when set, is the most bytes
 	// of output one chunk carries.
@@ -429,6 +433,12 @@ func (f *fakeRuntime) runIn(id, version string) {
 func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.inspectErr != nil {
+		return nil, f.inspectErr
+	}
+	if err := f.inspectFails[req.GetMachineId()]; err != nil {
+		return nil, err
+	}
 	s, ok := f.machines[req.GetMachineId()]
 	if !ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())

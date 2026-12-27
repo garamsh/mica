@@ -83,7 +83,7 @@ func TestDiskSleeperOptions(t *testing.T) {
 }
 
 func TestEgressOptions(t *testing.T) {
-	opts, err := egressOptions("/run/sluice/control.sock", "10.77.0.1", "192.168.0.0/16, 10.0.0.5/8", "sluice")
+	opts, err := egressOptions("/run/sluice/control.sock", "10.77.0.1", "192.168.0.0/16, 10.0.0.5/8", "git.corp.test:22, api.corp.test:443", "sluice")
 	if err != nil {
 		t.Fatalf("egressOptions: %v", err)
 	}
@@ -91,18 +91,26 @@ func TestEgressOptions(t *testing.T) {
 	if opts.Listen != netip.MustParseAddr("10.77.0.1") || !slices.Equal(opts.Forbidden, want) || opts.SecretNamespace != "sluice" {
 		t.Errorf("egressOptions = %+v; want 10.77.0.1, %v and the namespace sluice", opts, want)
 	}
-	if opts, err := egressOptions("", "", "not a prefix", "Not A Namespace"); err != nil || opts.Listen.IsValid() {
+	if internal := []string{"git.corp.test:22", "api.corp.test:443"}; !slices.Equal(opts.Internal, internal) {
+		t.Errorf("egressOptions internal = %v; want %v", opts.Internal, internal)
+	}
+	if opts, err := egressOptions("", "", "not a prefix", "no port", "Not A Namespace"); err != nil || opts.Listen.IsValid() {
 		t.Errorf("egressOptions with no control socket = %+v, %v; want nothing read", opts, err)
 	}
-	for _, tc := range []struct{ control, listen, forbidden, namespace string }{
-		{"sluice.sock", "10.77.0.1", "", ""},
-		{"/run/sluice/control.sock", "", "", ""},
-		{"/run/sluice/control.sock", "fd77::1", "", ""},
-		{"/run/sluice/control.sock", "10.77.0.1", "192.168.0.0", ""},
-		{"/run/sluice/control.sock", "10.77.0.1", "", "Not_A_Namespace"},
+	for _, tc := range []struct{ control, listen, forbidden, internal, namespace string }{
+		{"sluice.sock", "10.77.0.1", "", "", ""},
+		{"/run/sluice/control.sock", "", "", "", ""},
+		{"/run/sluice/control.sock", "fd77::1", "", "", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "192.168.0.0", "", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "::ffff:10.0.0.0/104", "", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "", "git.corp.test", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "", "*.corp.test:443", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "", "git.corp.test:0", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "", "git.corp.test:22, git.corp.test:22", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "", "", "Not_A_Namespace"},
 	} {
-		if _, err := egressOptions(tc.control, tc.listen, tc.forbidden, tc.namespace); err == nil {
-			t.Errorf("egressOptions(%q, %q, %q, %q) took them; want an error", tc.control, tc.listen, tc.forbidden, tc.namespace)
+		if _, err := egressOptions(tc.control, tc.listen, tc.forbidden, tc.internal, tc.namespace); err == nil {
+			t.Errorf("egressOptions(%q, %q, %q, %q, %q) took them; want an error", tc.control, tc.listen, tc.forbidden, tc.internal, tc.namespace)
 		}
 	}
 }

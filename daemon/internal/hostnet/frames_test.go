@@ -85,6 +85,18 @@ func syn4(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) [
 	return ethernet(dst, src, 0x0800, ipv4Packet(from, to, 6, t))
 }
 
+// syn6 is syn4 in an IPv6 packet.
+func syn6(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) []byte {
+	t := make([]byte, 20)
+	binary.BigEndian.PutUint16(t, sport)
+	binary.BigEndian.PutUint16(t[2:], dport)
+	binary.BigEndian.PutUint32(t[4:], 1)
+	t[12], t[13] = 5<<4, 0x02
+	binary.BigEndian.PutUint16(t[14:], 65535)
+	binary.BigEndian.PutUint16(t[16:], pseudoChecksum(from, to, 6, t))
+	return ethernet(dst, src, 0x86dd, ipv6Packet(from, to, 6, 64, t))
+}
+
 // udp6 is an Ethernet frame holding an IPv6 UDP datagram.
 func udp6(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) []byte {
 	d := udpDatagram(sport, dport, []byte("mcad"))
@@ -167,6 +179,8 @@ type seen struct {
 	dport     uint16
 	icmpType  byte
 	hop       byte
+	// flags are a TCP segment's, of IPv4.
+	flags byte
 	// arpOp is the operation of an ARP message, whose src and dst are its
 	// sender and target protocol addresses.
 	arpOp uint16
@@ -195,6 +209,9 @@ func parse(f []byte) (seen, bool) {
 		s.proto, s.hop = p[9], p[8]
 		if t := p[int(p[0]&0x0f)*4:]; (s.proto == 17 || s.proto == 6) && len(t) >= 4 {
 			s.sport, s.dport = binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:])
+			if s.proto == 6 && len(t) >= 14 {
+				s.flags = t[13]
+			}
 		}
 	case 0x86dd:
 		if len(p) < 40 {

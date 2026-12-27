@@ -597,6 +597,9 @@ type GatewayConfig struct {
 	// Ports are the gateway's other TCP ports a Machine reaches at Address:
 	// its proxy and its LLM listener.
 	Ports []uint16 `json:"ports"`
+	// TCPPort is the gateway's listener the rest of a Machine's TCP but port
+	// 25 is sent to; 0 sends none there.
+	TCPPort uint16 `json:"tcp_port"`
 }
 
 // toHostnet parses the node's network into the adapter's configuration.
@@ -645,6 +648,7 @@ func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error)
 		}
 		out.Gateway.HTTPPort, out.Gateway.TLSPort, out.Gateway.DNSPort = g.HTTPPort, g.TLSPort, g.DNSPort
 		out.Gateway.Ports = g.Ports
+		out.Gateway.TCPPort = g.TCPPort
 	}
 	return out, out.Validate()
 }

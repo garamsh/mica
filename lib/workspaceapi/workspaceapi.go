@@ -13,7 +13,7 @@ var GroupVersion = schema.GroupVersion{Group: "sandbox.garam.sh", Version: "v1al
 
 // AddToScheme registers this package's resources in a scheme, as a client of the API server needs.
 func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &TrustPolicy{}, &TrustPolicyList{}, &SandboxSnapshot{}, &SandboxSnapshotList{}, &EgressPolicy{}, &EgressPolicyList{}, &EgressRoute{}, &EgressRouteList{})
+	s.AddKnownTypes(GroupVersion, &TrustPolicy{}, &TrustPolicyList{}, &SandboxSnapshot{}, &SandboxSnapshotList{}, &EgressPolicy{}, &EgressPolicyList{}, &ModelProvider{}, &ModelProviderList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }

@@ -1,6 +1,6 @@
 # Drivers spike: screen, input and sound
 
-The measurements behind the drivers of MICA v0.4.0 ([target.md](../target.md), [ADR 0214](../adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)), made on 2026-12-22.
+The measurements behind the drivers of MICA v0.5.0 ([target.md](../target.md), [ADR 0214](../adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)), made on 2026-12-22.
 
 **Provisional, and nothing here is built.** Measuring stopped early because the PC was needed. Screen, input, the whole loop and the path from guest to host have three rounds each. The copies of one snapshot, the accessibility tree, the microphone and the camera have no usable result.
 
@@ -19,7 +19,7 @@ Marks: **[M]** measured here, **[R]** read in the source or documents of this re
 - [7. Sound: one short check](#7-sound-one-short-check)
 - [8. Suspend, wake and copy](#8-suspend-wake-and-copy)
 - [9. The driver contract](#9-the-driver-contract)
-- [10. Targets for v0.4.0](#10-targets-for-v040)
+- [10. Targets for v0.5.0](#10-targets-for-v050)
 - [11. Risks](#11-risks)
 - [12. Still missing, and how to resume](#12-still-missing-and-how-to-resume)
 
@@ -27,7 +27,7 @@ Marks: **[M]** measured here, **[R]** read in the source or documents of this re
 
 **Pixels go through memory both sides map (a virtio-pmem device), and everything else goes over vsock.** Both work the same on Firecracker and on Cloud Hypervisor, so one design serves both.
 
-| Driver | v0.4.0 | Firecracker 1.17 | Cloud Hypervisor 54 | Basis |
+| Driver | v0.5.0 | Firecracker 1.17 | Cloud Hypervisor 54 | Basis |
 |---|---|---|---|---|
 | Monitor, capture | Xvfb, with a capture program on XDamage and MIT-SHM that pushes on change. x11vnc goes | same | same | [M] |
 | Monitor, transport | Ring of frame slots in virtio-pmem; a small "frame ready" message on vsock | works | works | [M] |
@@ -45,7 +45,7 @@ Why this and not something else:
 - Neither VMM has a virtio-gpu, sound or input device of its own [R]. Cloud Hypervisor can take sound or input from a vhost-user program, but Firecracker cannot snapshot a VM with vhost-user, and on Cloud Hypervisor it needs shared guest memory, which rules out the fast copy-on-write restore [R].
 - A headless Wayland compositor (sway) gives whole frames without tearing, but its loop is tied to its refresh: 17 ms at 60 Hz, 6 ms at 240 Hz [M]. Keep it as a second implementation of the same driver contract.
 
-**Before MICA v0.4.0 can use it**, this repository must add virtio-pmem and device DAX to the guest kernel, a shared-memory device to its Driver port, and driver fields to the plugin format (section 9).
+**Before MICA v0.5.0 can use it**, this repository must add virtio-pmem and device DAX to the guest kernel, a shared-memory device to its Driver port, and driver fields to the plugin format (section 9).
 
 ## 2. Guest to host path
 
@@ -233,7 +233,7 @@ Rules the contract should fix from the first version:
 
 With all drivers off nothing is started and no shared memory is made, so the computer behaves as today.
 
-## 10. Targets for v0.4.0
+## 10. Targets for v0.5.0
 
 Same host, 1080p, idle machine. [I]
 

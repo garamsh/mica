@@ -1,6 +1,6 @@
 # ADR 0175: A cluster's administrator registers a model or API route as a cluster-scoped EgressRoute whose key is a Secret of the gateway's namespace, which the node agent seals to its gateway's key, and the caller sees only its name
 
-> Status: proposed
+> Status: superseded by [ADR 0229](./0229-a-model-api-is-a-cluster-scoped-modelprovider-which-takes-egressroutes-place-and-adds-no-host-to-the-workspaces-that-name-it.md)
 > Date: 2026-12-18
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
