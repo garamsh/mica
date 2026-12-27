@@ -6,9 +6,11 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,12 +51,23 @@ func main() {
 	}
 }
 
+// mine is the descriptor of the connection.
+var mine = 3
+
 // connection makes one file of the descriptor: two would close it under each other.
-func connection() (*os.File, error) {
+func connection() (io.ReadWriter, error) {
 	if strings.Contains(filepath.Base(os.Args[0]), "nofilter") {
 		return os.NewFile(3, "mica-node"), nil
 	}
-	return confine.Enter()
+	conn, err := confine.Enter()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	return conn, raw.Control(func(fd uintptr) { mine = int(fd) })
 }
 
 func call(nr uintptr, args ...uintptr) string {
@@ -211,10 +224,20 @@ var tries = map[string]func(string) string{
 	},
 	// giveaway sends the program's standard error to mica-node, where it stays open.
 	"giveaway": func(string) string {
-		if err := unix.Sendmsg(3, []byte("ok\n"), unix.UnixRights(2), nil, 0); err != nil {
+		if err := unix.Sendmsg(mine, []byte("ok\n"), unix.UnixRights(2), nil, 0); err != nil {
 			return err.Error()
 		}
 		return "sent"
+	},
+	// flood sends descriptors nobody receives until the kernel refuses more.
+	"flood": func(string) string {
+		rights := unix.UnixRights(slices.Repeat([]int{2}, 250)...)
+		for range 8 {
+			if err := unix.Sendmsg(mine, []byte("x"), rights, nil, 0); err != nil {
+				return strings.Repeat("x", 100) + err.Error()
+			}
+		}
+		return "it takes any number"
 	},
 	"threads": func(string) string {
 		for range 1000 {

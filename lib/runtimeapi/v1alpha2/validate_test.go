@@ -373,6 +373,8 @@ func TestApplyPluginsRequest_Validate(t *testing.T) {
 		{"no usr layer", []*v1alpha2.Plugin{{Name: "go"}}, false},
 		{"an etc layer not a digest", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, EtcLayer: "latest"}}, false},
 		{"a service with no program", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, Services: []*v1alpha2.PluginService{{Name: "s"}}}}, false},
+		{"a service restarted on failure", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, Services: []*v1alpha2.PluginService{{Name: "s", Argv: []string{"a"}, Restart: v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE}}}}, true},
+		{"an unknown restart policy", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, Services: []*v1alpha2.PluginService{{Name: "s", Argv: []string{"a"}, Restart: 4}}}}, false},
 		{"a service named twice", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, Services: []*v1alpha2.PluginService{{Name: "s", Argv: []string{"a"}}, {Name: "s", Argv: []string{"b"}}}}}, false},
 	}
 	for _, tc := range tests {

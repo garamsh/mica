@@ -194,9 +194,10 @@ service GuestService {
   // keeps the files it has open, detaches the layers no plugin names, and
   // starts the services of the plugins that arrive. Writes under the three
   // trees stay in the root disk whatever is merged. A repeat of the list
-  // applied changes nothing; an empty list unmerges every plugin. It is refused
-  // until Boot has succeeded, and the calls are serialised. Feature
-  // "plugins/v1".
+  // applied starts the services that never ran, and changes nothing else; an
+  // empty list unmerges every plugin. A change that has begun runs to its end
+  // when its caller leaves. It is refused until Boot has succeeded, and the
+  // calls are serialised. Feature "plugins/v1".
   rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
 
   // Write out what the guest holds of its claim volumes, however long that
@@ -1032,7 +1033,8 @@ message GrowDiskResponse {
 message FindSharedMemoryRequest {}
 
 message FindSharedMemoryResponse {
-  // The device's name, for example dax0.0; its node is /dev/<device>.
+  // The device's name, for example dax0.0; its node is /dev/<device>, and
+  // with "drivers/v1" /dev/mica/memory too, in each container as well.
   string device = 1;
   // How many bytes of it a program can map.
   uint64 size_bytes = 2;
@@ -1092,17 +1094,34 @@ message PluginBase {
 // A command the agent starts as root, after the plugin's layers are merged,
 // with the run configuration's environment and working directory, and stops
 // with SIGTERM, then SIGKILL after ten seconds, before they are unmerged. It
-// runs as an exec record, read with the exec calls; the agent does not restart
-// it when it ends.
+// runs as an exec record, read with the exec calls. A service that a new list
+// names as it is, of a plugin whose layers stay, goes on running.
 message PluginService {
   // 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
+  // Whether it is started again when it ends, under a new exec ID, until the
+  // container it runs in has ended: after 250 milliseconds, doubled for each end
+  // in a row up to 30 seconds, an end after a minute counting as the first. The
+  // record of the run before is let go. The feature "drivers/v1".
+  RestartPolicy restart = 3;
+}
+
+// When a service that ended is started again. One the agent stopped is not.
+enum RestartPolicy {
+  // As NO.
+  RESTART_POLICY_UNSPECIFIED = 0;
+  // Never.
+  RESTART_POLICY_NO = 1;
+  // When it ended with an exit code other than 0 or by a signal.
+  RESTART_POLICY_ON_FAILURE = 2;
+  // Whenever it ended.
+  RESTART_POLICY_ALWAYS = 3;
 }
 
 message ApplyPluginsResponse {
-  // The service of each merged plugin and the exec ID it runs under, in the
+  // The service of each merged plugin and the exec ID it runs under now, in the
   // order of the request: "service/<plugin>/<service>/<n>", n counting the
   // starts. The agent refuses an Exec whose ID starts with "service/".
   repeated RunningService services = 1;
@@ -1139,7 +1158,9 @@ message HelloResponse {
   // "containers/v1": BootRequest.pod, the container calls and the container
   // field of the guest access calls; "hold-output/v1":
   // ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
-  // ReleaseSharedMemory; and "process-group/v1": ExecRequest.process_group.
+  // ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group; and
+  // "drivers/v1": PluginService.restart and the shared memory at
+  // /dev/mica/memory.
   repeated string features = 3;
 }
 

@@ -651,7 +651,7 @@ func (r *DetachLayerRequest) Validate() error { return validateLayerDigest(r.Get
 
 // Validate refuses more than MaxPlugins plugins, a name given twice or not of the guest's form, a
 // layer that is not a sha256 digest, and more than MaxPluginServices services, a service name
-// given twice or not of the form, or a service with no program.
+// given twice or not of the form, a service with no program, or a restart policy it does not know.
 func (r *ApplyPluginsRequest) Validate() error {
 	if len(r.GetPlugins()) > MaxPlugins {
 		return fmt.Errorf("%d plugins, above %d", len(r.GetPlugins()), MaxPlugins)
@@ -687,6 +687,9 @@ func (r *ApplyPluginsRequest) Validate() error {
 			services[sv.GetName()] = true
 			if len(sv.GetArgv()) == 0 || sv.GetArgv()[0] == "" {
 				return fmt.Errorf("plugin %q: service %q names no program", p.GetName(), sv.GetName())
+			}
+			if _, known := RestartPolicy_name[int32(sv.GetRestart())]; !known {
+				return fmt.Errorf("plugin %q: service %q has the unknown restart policy %d", p.GetName(), sv.GetName(), sv.GetRestart())
 			}
 		}
 	}

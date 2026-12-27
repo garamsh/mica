@@ -102,6 +102,36 @@ func TestApplyPlugins_RefusedOnAnAgentWithoutTheFeature(t *testing.T) {
 	assert.Equal(t, []machine.GuestPlugin{{Name: "p", UsrUUID: usrUUID, Services: []machine.PluginService{{Name: "s", Argv: []string{"wait"}}}}}, e.guest.Plugins("m"), "the guest takes the layer by its filesystem UUID")
 }
 
+// A service is asked to be started again only of a Guest Agent that does it.
+func TestApplyPlugins_AsksForARestartOfAnAgentThatServesIt(t *testing.T) {
+	for name, serves := range map[string]bool{"served": true, "not served": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e := newEnvWith(hotplugAndResize, machine.WithLayers(layerDir{}))
+			e.guest.Layer(machine.DiskID("layer/"+usrLayer), usrUUID)
+			agent := machine.GuestAgent{Version: "memory", Features: []string{machine.FeaturePlugins}}
+			if serves {
+				agent.Features = append(agent.Features, machine.FeatureDrivers)
+			}
+			e.guest.SetAgent(agent)
+			e.inState(t, "m", machine.StateRunning)
+			require.NoError(t, e.svc.AttachLayer(ctx, "m", usrLayer))
+			asked := plugin("")
+			asked[0].Services[0].Restart = machine.RestartOnFailure
+
+			_, err := e.svc.ApplyPlugins(ctx, "m", asked)
+			require.NoError(t, err)
+
+			want := machine.RestartNo
+			if serves {
+				want = machine.RestartOnFailure
+			}
+			assert.Equal(t, want, e.guest.Plugins("m")[0].Services[0].Restart)
+			assert.Equal(t, machine.RestartOnFailure, asked[0].Services[0].Restart, "the caller's list stays as it was")
+		})
+	}
+}
+
 // A plugin the guest refuses for its base is precondition failed naming the plugin and the
 // guest's reason, and the guest merged nothing.
 func TestApplyPlugins_APluginTheGuestRefusesIsPreconditionFailed(t *testing.T) {

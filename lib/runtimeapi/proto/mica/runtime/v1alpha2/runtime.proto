@@ -1327,10 +1327,28 @@ message PluginService {
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
+  // Optional (release 23, runtime-api.md, RA-209). Whether it is started again
+  // when it ends, each time under a new exec ID. It needs the feature
+  // "drivers/v1" of the Machine's Guest Agent; with an agent that does not
+  // serve it the service runs as without the field.
+  RestartPolicy restart = 3;
+}
+
+// RestartPolicy is when a service that ended is started again, as Docker and
+// Compose name it. One that was stopped, since a list left it out, is not.
+enum RestartPolicy {
+  // As NO.
+  RESTART_POLICY_UNSPECIFIED = 0;
+  // Never.
+  RESTART_POLICY_NO = 1;
+  // When it ended with an exit code other than 0 or by a signal.
+  RESTART_POLICY_ON_FAILURE = 2;
+  // Whenever it ended.
+  RESTART_POLICY_ALWAYS = 3;
 }
 
 message ApplyPluginsResponse {
-  // Each merged plugin's service and the exec ID it runs under, which the
+  // Each merged plugin's service and the exec ID it runs under now, which the
   // exec calls read.
   repeated PluginServiceExec services = 1;
 }

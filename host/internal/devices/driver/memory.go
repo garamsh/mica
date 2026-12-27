@@ -33,19 +33,18 @@ func PictureBytes(s *monitorv1alpha1.Size) uint64 {
 	return uint64(s.GetWidth()) * uint64(s.GetHeight()) * pixel
 }
 
-// Copy copies the picture of a frame the Listener was given to dst, in rows with nothing between them.
-// dst holds PictureBytes of its size.
-func (m *Memory) Copy(dst []byte, f *monitorv1alpha1.Frame) error {
+// Copy copies rows of the picture of a frame the Listener was given to dst, from one on and with nothing
+// between them. dst holds them, and the frame has them.
+func (m *Memory) Copy(dst []byte, f *monitorv1alpha1.Frame, from, rows int) error {
 	row, stride := int(f.GetSize().GetWidth())*pixel, int64(f.GetStride())
-	need := PictureBytes(f.GetSize())
-	if uint64(len(dst)) < need {
-		return fmt.Errorf("a picture of %d bytes is copied to %d", need, len(dst))
+	if from < 0 || rows < 0 || from+rows > int(f.GetSize().GetHeight()) || len(dst) < rows*row {
+		return fmt.Errorf("%d rows from %d of a picture of %d are copied to %d bytes", rows, from, f.GetSize().GetHeight(), len(dst))
 	}
-	at := int64(f.GetSlot().GetSlot()) * int64(m.SlotBytes)
+	at := int64(f.GetSlot().GetSlot())*int64(m.SlotBytes) + int64(from)*stride
 	if stride == int64(row) {
-		return m.read(dst[:need], at)
+		return m.read(dst[:rows*row], at)
 	}
-	for y := range int(f.GetSize().GetHeight()) {
+	for y := range rows {
 		if err := m.read(dst[y*row:(y+1)*row], at+int64(y)*stride); err != nil {
 			return err
 		}
