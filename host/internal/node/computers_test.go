@@ -417,6 +417,26 @@ func TestDevices_ComeAgainWhenTheVMWakesFromTheDisk(t *testing.T) {
 	require.Eventually(t, func() bool { return f.plugins.computers.states(target.key)[aPointer].Up }, 10*time.Second, time.Millisecond, "it is up again without a pass")
 }
 
+func TestDevices_AreNotTurnedOnInAVMThatSleeps(t *testing.T) {
+	f := newDevices(t)
+	h := f.plugins.shim.heldVMs()[ws1]
+	declared, _, err := declarations(plugin.Config{Drivers: json.RawMessage("[" + pointerd + "]")})
+	require.NoError(t, err)
+	target, _ := f.plugins.shim.vmOf(ws1)
+	_, err = pauseVM(t.Context(), target, "a test")
+	require.NoError(t, err)
+	// As a pass does that read the VM before it was paused.
+	on := []deviceOn{{Declaration: declared[0], settings: "{}"}}
+	f.plugins.computers.set(h, on)
+	assert.Empty(t, f.plugins.computers.states(h.key))
+
+	NewDiskSleeper(f.plugins.shim, DiskSleeperOptions{After: time.Nanosecond, Interval: time.Hour}, testLog()).pass(t.Context())
+	// A node agent that was started again knows from its records alone that the VM is on the disk.
+	f.plugins.shim.sleep.woke(h.key)
+	f.plugins.computers.set(h, on)
+	assert.Empty(t, f.plugins.computers.states(h.key))
+}
+
 func TestDevices_ATemplateSnapshotHasNoDriver(t *testing.T) {
 	c := plugin.Config{Services: []string{"/bin/pointerd", "/bin/camerad", "/bin/sshd"}, Drivers: json.RawMessage("[" + pointerd + "," + camerad + "]")}
 	baked := guestPlugins([]readyPlugin{{pulled: pulledPlugin{config: c}}})
