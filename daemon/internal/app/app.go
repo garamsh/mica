@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mica/daemon/internal/api"
+	"github.com/garamsh/mica/daemon/internal/api/handover"
 	"github.com/garamsh/mica/daemon/internal/boltstore"
 	"github.com/garamsh/mica/daemon/internal/bootclock"
 	"github.com/garamsh/mica/daemon/internal/bootsetstore"
@@ -49,6 +50,7 @@ import (
 	"github.com/garamsh/mica/daemon/internal/supervision"
 	"github.com/garamsh/mica/daemon/internal/vmmboot"
 	"github.com/garamsh/mica/lib/metrics"
+	handoverclient "github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/telemetry"
 )
 
@@ -99,6 +101,8 @@ type App struct {
 	supervisors fencing.Supervisors
 	images      images
 	server      *api.Server
+	// desk gives the descriptors on the second socket.
+	desk *handover.Desk
 	// registry is what the metrics address serves, and telemetry the
 	// providers that feed it and export to OTLP when the environment says so.
 	registry    *prometheus.Registry
@@ -307,6 +311,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		all, err := machines.List(context.Background())
 		return uint32(len(all)), err
 	}
+	desk := handover.New()
 	built = true
 	return &App{
 		cfg:          cfg,
@@ -315,7 +320,8 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		deadline:     deadline,
 		supervisors:  supervisors,
 		images:       imgs,
-		server:       api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
+		server:       api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...), api.WithDesk(desk)),
+		desk:         desk,
 		registry:     registry,
 		telemetry:    tel,
 		Substitutes:  sub,
@@ -389,6 +395,14 @@ func (a *App) Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	beside := a.cfg.Socket
+	beside.Path = handoverclient.Socket(beside.Path)
+	descriptors, err := listen(beside)
+	if err != nil {
+		_ = l.Close()
+		return err
+	}
+	defer a.desk.Close()
 
 	g := grpc.NewServer(
 		grpc.UnaryInterceptor(api.Interceptor),
@@ -414,6 +428,8 @@ func (a *App) Serve(ctx context.Context) error {
 		})
 	}
 	wg.Go(func() { a.images.service.Watch(ctx) })
+	context.AfterFunc(ctx, func() { _ = descriptors.Close() })
+	wg.Go(func() { a.desk.Serve(descriptors) })
 	wg.Add(3)
 	go func() {
 		defer wg.Done()

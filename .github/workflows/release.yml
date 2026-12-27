@@ -10,7 +10,9 @@ name: release
 # kernel's source, .config and build scripts; the guest kernel is built in BuildKit, which the
 # hosted runner's Docker daemon runs.
 # The boot tests are `make test-firecracker`, `make test-cloud-hypervisor` and `make test-e2e`,
-# which ci.yml runs on a pull request; this workflow runs `make ci` on the tag, as naru's does.
+# which ci.yml runs on a pull request. This workflow runs neither them nor the checks of the tree: it
+# refuses a tag whose commit no full run of ci.yml has passed (.github/scripts/release-ci-run.py),
+# before anything is built from it.
 #
 # The release carries the tags of the libraries other repositories require too: lib/runtimeapi and
 # lib/computerapi are Go modules in subdirectories, and Go resolves their versions from the tags
@@ -149,8 +151,6 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
-          # breaking compares with the commit the tag's is made on.
-          fetch-depth: 2
 
       - name: Record the commit built
         id: commit
@@ -158,6 +158,15 @@ jobs:
           commit=$(git rev-parse HEAD)
           echo "release: $TAG is commit $commit"
           echo "commit=$commit" >>"$GITHUB_OUTPUT"
+
+      # The checks of the tree are the ones ci.yml already ran on this commit: every job of a full
+      # run passed, the end-to-end and Kubernetes ones included, none skipped. read-all grants
+      # actions: read, which reading the runs needs.
+      - name: Require a passing full ci run of the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: python3 -I .github/scripts/release-ci-run.py "$GITHUB_REPOSITORY" "$COMMIT"
 
       # The libraries' tags are read from the repository and not from the checkout, which holds one
       # tag. An annotated tag is followed to the commit it names.
@@ -187,15 +196,8 @@ jobs:
           cache-dependency-path: |
             **/go.sum
 
-      # The checks of a contributor's tree, before any asset is built from it, on a runner prepared
-      # as ci.yml's.
+      # make release checks the package files it builds with rpm, which this installs.
       - uses: ./.github/actions/check-host
-      - name: Check the tree
-        env:
-          TEST_TIMEOUT: 20m
-          # As ci.yml's: the checkout holds no origin/dev, the Makefile's default.
-          BREAKING_BASE: HEAD^1
-        run: make ci
 
       # The runner image's helm packages the chart and renders the manifests (make manifests).
       - name: Build the release assets

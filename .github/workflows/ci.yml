@@ -46,6 +46,7 @@ jobs:
       firecracker: ${{ steps.select.outputs.firecracker }}
       cloud-hypervisor: ${{ steps.select.outputs.cloud-hypervisor }}
       e2e: ${{ steps.select.outputs.e2e }}
+      devices: ${{ steps.select.outputs.devices }}
       kubernetes: ${{ steps.select.outputs.kubernetes }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
@@ -135,6 +136,7 @@ jobs:
               - e2e/**
               - packaging/containerd/20-mica.toml
               - packaging/systemd/micad.service
+              - *lib-computerapi
               - *lib-runtimeapi
               - *check-host
             go-host:
@@ -159,6 +161,7 @@ jobs:
               - docs/**
               - packaging/micad.json.tmpl
               - *lib-atomicfile
+              - *lib-computerapi
               - *lib-plugin
               - *lib-release
               - *lib-runtimeapi
@@ -197,6 +200,10 @@ jobs:
             rust-converter:
               - *converter
               - *check-host
+            rust-drivers:
+              - drivers/**
+              - lib/computerapi/proto/**
+              - *check-host
             rust-lib-initrd:
               - *lib-initrd
               - *check-host
@@ -205,6 +212,7 @@ jobs:
               - packaging/**
               - tooling/nfpm/**
             scripts:
+              - .github/scripts/**
               - packaging/**
               - plugins/**
               - *check-host
@@ -245,6 +253,7 @@ jobs:
               - *guest-agent
               - *converter
               - e2e/**
+              - '!e2e/devices/**'
               - '!e2e/kubernetes/**'
               - mica/**
               - tooling/firecracker/**
@@ -262,6 +271,10 @@ jobs:
               - image/pkgs/docker-bake.hcl
               - image/build.env
               - *kvm
+            devices:
+              - drivers/**
+              - e2e/devices/**
+              - *lib-computerapi
             kubernetes:
               - e2e/kubernetes/**
               - tooling/k3s/**
@@ -282,6 +295,7 @@ jobs:
               - '!daemon/**'
               - '!deploy/**'
               - '!docs/**'
+              - '!drivers/**'
               - '!e2e/**'
               - '!guest-agent/**'
               - '!host/**'
@@ -337,6 +351,7 @@ jobs:
           rust_groups='[
             {"name":"guest-agent","ws":"guest-agent","prep":"","initrd":"guest-initrd"},
             {"name":"converter","ws":"converter","prep":"erofs-utils","initrd":"rebuild-erofs-utils converter-initrd"},
+            {"name":"drivers","ws":"drivers","prep":"","initrd":""},
             {"name":"lib-initrd","ws":"lib/initrd","prep":"","initrd":""}
           ]'
           go=$(jq -c --argjson all "$all" --argjson m "$matched" \
@@ -367,6 +382,7 @@ jobs:
             echo "firecracker=$(on firecracker)"
             echo "cloud-hypervisor=$(on cloud-hypervisor)"
             echo "e2e=$(on e2e)"
+            echo "devices=$(on devices)"
             echo "kubernetes=$kubernetes"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -720,6 +736,31 @@ jobs:
           E2E_DRIVER: ${{ matrix.driver }}
         run: make test-e2e "E2E_DRIVER=$E2E_DRIVER"
 
+  # The drivers of a computer's devices on real X screens, which Xvfb of the runner's archive makes.
+  devices:
+    needs: changes
+    if: ${{ needs.changes.outputs.devices == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: |
+            e2e/go.sum
+            go.work.sum
+          rust-cache: "true"
+          rust-cache-workspaces: drivers
+      - uses: ./.github/actions/check-host
+      - name: Install Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+      - name: Test the device drivers
+        run: make test-devices
+
   # MICA on one real Kubernetes node, installed from this tree.
   kubernetes:
     needs: changes
@@ -732,7 +773,7 @@ jobs:
   gate:
     name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
     if: ${{ always() && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
-    needs: [changes, go, repo, rust, initrd, scripts, builder, firecracker, cloud-hypervisor, controller, e2e, kubernetes]
+    needs: [changes, go, repo, rust, initrd, scripts, builder, firecracker, cloud-hypervisor, controller, e2e, devices, kubernetes]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -595,6 +595,21 @@ func validateLayerDigest(digest string) error {
 	return nil
 }
 
+// MinGuestPort and MaxGuestPort bound the ports ConnectGuestPort reaches: above the Guest Agent's
+// and below VMADDR_PORT_ANY.
+const (
+	MinGuestPort = 1025
+	MaxGuestPort = 1<<32 - 2
+)
+
+// Validate refuses a port that is not the guest's programs' to listen on.
+func (r *ConnectGuestPortRequest) Validate() error {
+	if p := r.GetPort(); p < MinGuestPort || p > MaxGuestPort {
+		return fmt.Errorf("port %d is not %d to %d", p, MinGuestPort, uint32(MaxGuestPort))
+	}
+	return nil
+}
+
 // Validate refuses a layer digest that is not a sha256 digest.
 func (r *AttachLayerRequest) Validate() error { return validateLayerDigest(r.GetDigest()) }
 
