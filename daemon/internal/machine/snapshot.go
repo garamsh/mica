@@ -135,13 +135,14 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 	}
 	record := Snapshot{
 		ID: snapshot, Machine: m.ID, Request: request, Spec: spec, RootDiskUUID: m.RootDiskUUID, MAC: m.Network.MAC, Entrypoint: m.Entrypoint, Agent: m.Agent.clone(),
-		Compat:     SnapshotCompat{Driver: info.Name, Version: m.runningVMM(info), CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
-		Disks:      disks,
-		Layers:     slices.Clone(m.Layers),
-		Images:     slices.Clone(m.Images),
-		Containers: cloneContainers(m.Containers),
-		Claims:     claims,
-		CreatedAt:  s.clock.Now(),
+		Compat:            SnapshotCompat{Driver: info.Name, Version: m.runningVMM(info), CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
+		Disks:             disks,
+		Layers:            slices.Clone(m.Layers),
+		SharedMemoryBytes: m.SharedMemoryBytes,
+		Images:            slices.Clone(m.Images),
+		Containers:        cloneContainers(m.Containers),
+		Claims:            claims,
+		CreatedAt:         s.clock.Now(),
 	}
 	switch err := s.snapshots.Put(ctx, record, SnapshotFiles{State: taken.Files, RootDisk: disk}); {
 	case errors.Is(err, ErrSnapshotExists):
@@ -295,6 +296,9 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return err
 	}
 	layers = append(layers, images...)
+	if held.SharedMemoryBytes != 0 && s.sharedMemory == nil {
+		return fail(ErrPreconditionFailed, "snapshot %q recorded shared memory and the node's configuration has no shared_memory section", snapshot)
+	}
 
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "restoring is not permitted: %v", err)
@@ -355,8 +359,10 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	}
 	t.slots = append(t.slots, RootDiskID(id))
 	spec.Disks = attachments(held.Disks)
-	m := Machine{ID: id, State: StateRunning, Run: rand.Text(), Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: RootDiskID(id), RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: info.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
+	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: RootDiskID(id), RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: info.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
 	m.Layers = slices.Clone(held.Layers)
+	m.SharedMemoryBytes = held.SharedMemoryBytes
+	m.beginRun()
 	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	if err := s.recordRestoring(ctx, m, asked); err != nil {
 		return fail(err.Kind, "%s", s.giveUp(ctx, t, err.Reason))

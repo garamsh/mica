@@ -82,7 +82,7 @@ func (d *Driver) Info() machine.DriverInfo {
 	if resizeCapable(d.goarch) {
 		caps = append(caps, machine.CapabilityCPUResize, machine.CapabilityMemoryResize)
 	}
-	return machine.DriverInfo{Name: release.CloudHypervisor, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256, Capabilities: caps,
+	return machine.DriverInfo{Name: release.CloudHypervisor, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, SharedMemoryFrom: sharedMemoryFrom, GuestAgentDigest: d.cfg.InitrdSHA256, Capabilities: caps,
 		Limits: machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(osParams(d.goarch))}}
 }
 

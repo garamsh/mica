@@ -27,11 +27,13 @@ const virtiofsd = "/usr/libexec/virtiofsd"
 // scenarios send to be refused reaches the daemon. The image's /bin/entry (testdata/entry) is the
 // programs the exec scenarios run, and its config sets one variable. A Cloud Hypervisor node has a
 // host_directory section whose root holds the directory the host directory scenario shares; a
-// Firecracker node has none, and the scenario checks the refusal. `make test-e2e` runs it once
-// per Driver.
+// Firecracker node has none, and the scenario checks the refusal. Each shares memory with its
+// guests, where its VMM is of a version that is given any. `make test-e2e` runs it once per Driver.
 func TestE2E_RuntimeAPIConformance(t *testing.T) {
 	var share string
-	var options []nodeOption
+	options := []nodeOption{func(n *node, config map[string]any) {
+		config["shared_memory"] = map[string]any{"directory": filepath.Join(n.work, "shared-memory"), "max_bytes": 256 << 20}
+	}}
 	if driver.driver == "cloud-hypervisor" {
 		require.FileExists(t, virtiofsd, "a Cloud Hypervisor node shares a host directory through the host's virtiofsd")
 		options = append(options, func(n *node, config map[string]any) {

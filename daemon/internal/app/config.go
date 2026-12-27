@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -108,6 +109,9 @@ type Config struct {
 	// attach plugin layers by digest (ADR 0180). Without it the layer calls
 	// and Apply plugins are refused.
 	Layers *LayersConfig `json:"layers,omitempty"`
+	// SharedMemory, when set, lets a Machine's guest share memory with the host.
+	// Without it no VMM is started with a directory for one.
+	SharedMemory *SharedMemoryConfig `json:"shared_memory,omitempty"`
 	// Supervision, when set, starts a real micad-supervisor per Machine in place
 	// of the in-memory substitute.
 	Supervision *SupervisionConfig `json:"supervision,omitempty"`
@@ -682,6 +686,18 @@ type HostDirectoryConfig struct {
 	Virtiofsd string `json:"virtiofsd"`
 }
 
+// SharedMemoryConfig is where the memory guests share with the host is and how
+// much of it the node gives.
+type SharedMemoryConfig struct {
+	// Directory is the absolute, clean path of a directory micad makes, on which
+	// each Machine gets a tmpfs of its own. A micad in a container needs it on a
+	// mount that propagates to the host, or the next one finds none of them.
+	Directory string `json:"directory"`
+	// MaxBytes is the most memory all Machines share together. The memory runtime
+	// info reports for the node is less by it.
+	MaxBytes uint64 `json:"max_bytes"`
+}
+
 // LayersConfig is the node's layer directory (ADR 0180 item 1).
 type LayersConfig struct {
 	// Directory is the absolute, clean path of the directory where the layer
@@ -793,6 +809,10 @@ func (c Config) check() error {
 		return fmt.Errorf("host_directory.virtiofsd %q is not an absolute path", c.HostDirectory.Virtiofsd)
 	case c.Layers != nil && (!filepath.IsAbs(c.Layers.Directory) || filepath.Clean(c.Layers.Directory) != c.Layers.Directory):
 		return fmt.Errorf("layers.directory %q is not an absolute, clean path", c.Layers.Directory)
+	case c.SharedMemory != nil && (!filepath.IsAbs(c.SharedMemory.Directory) || filepath.Clean(c.SharedMemory.Directory) != c.SharedMemory.Directory || c.SharedMemory.Directory == "/"):
+		return fmt.Errorf("shared_memory.directory %q is not an absolute, clean path other than /", c.SharedMemory.Directory)
+	case c.SharedMemory != nil && c.SharedMemory.MaxBytes == 0:
+		return errors.New("shared_memory.max_bytes is 0: a node that shares no memory has no shared_memory section")
 	case c.Driver == DriverMemory && c.Registry != nil:
 		return fmt.Errorf("the registry section is for a real driver, not %q", c.Driver)
 	case c.Driver == DriverMemory && c.ImageStore != nil:

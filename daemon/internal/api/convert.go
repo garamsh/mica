@@ -243,6 +243,7 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 	if m.Hardware.NestedVirtualization {
 		out.Hardware = &v1alpha2.Hardware{NestedVirtualization: true}
 	}
+	out.SharedMemoryBytes = m.SharedMemoryBytes
 	for _, l := range m.Layers {
 		out.Layers = append(out.Layers, &v1alpha2.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, FilesystemUuid: l.UUID})
 	}

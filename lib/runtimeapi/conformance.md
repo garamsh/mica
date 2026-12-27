@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 19, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 22, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -207,6 +207,9 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-199 | Pod-form Machines and containers: A claim's disk has one writer and is written out when the Machine stops running | `Claims` (a second Machine refused on the claim of a Running one and started once that is stopped; a snapshot of a Running Machine refused, of the Paused one taken) | That the containers' writes are in the disk after a pause and a stop, and that a pause that cannot write them out fails |
 | RA-200 | Pod-form Machines and containers: A restore takes a claim only as its snapshot recorded it | `Claims`, with the snapshot capability (a restore on the claim taken once; a second, and one naming a volume the snapshot has not, refused naming the volume) | A disk that is another claim's |
 | RA-201 | Guest access: A command may be held for the client that follows its output | `Exec` (a held command's 40 MiB read whole by a client that comes 2 seconds late) | A Guest Agent without the feature, a read cut by a reset, and the 4 hours without a read |
+| RA-206 | Shared memory: Attach and Detach shared memory | `SharedMemory`, or unsupported without the capability | An older Guest Agent or VMM, the node's limit and the host's memory, a program that maps the memory at a detach |
+| RA-207 | Shared memory: Open shared memory | `SharedMemory` (a ticket and an offset; the run and the memory, before and after a detach and an attach; refused for a Created Machine and one with none) | The descriptor, which the tests of the daemon check, and a micad that lost the directory |
+| RA-208 | Shared memory: The memory is new and empty at each start and each restore | `SharedMemory` (the size after a start and a restore) | That it is empty and freed; a restore on a node without the capability |
 
 ## What an implementation supplies
 

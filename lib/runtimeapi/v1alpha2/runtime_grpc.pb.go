@@ -49,6 +49,9 @@ const (
 	RuntimeService_AttachLayer_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/AttachLayer"
 	RuntimeService_DetachLayer_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/DetachLayer"
 	RuntimeService_ApplyPlugins_FullMethodName         = "/mica.runtime.v1alpha2.RuntimeService/ApplyPlugins"
+	RuntimeService_AttachSharedMemory_FullMethodName   = "/mica.runtime.v1alpha2.RuntimeService/AttachSharedMemory"
+	RuntimeService_DetachSharedMemory_FullMethodName   = "/mica.runtime.v1alpha2.RuntimeService/DetachSharedMemory"
+	RuntimeService_OpenSharedMemory_FullMethodName     = "/mica.runtime.v1alpha2.RuntimeService/OpenSharedMemory"
 	RuntimeService_SetNetworkPolicy_FullMethodName     = "/mica.runtime.v1alpha2.RuntimeService/SetNetworkPolicy"
 	RuntimeService_GetRuntimeInfo_FullMethodName       = "/mica.runtime.v1alpha2.RuntimeService/GetRuntimeInfo"
 	RuntimeService_InspectMachine_FullMethodName       = "/mica.runtime.v1alpha2.RuntimeService/InspectMachine"
@@ -117,6 +120,10 @@ type RuntimeServiceClient interface {
 	AttachLayer(ctx context.Context, in *AttachLayerRequest, opts ...grpc.CallOption) (*AttachLayerResponse, error)
 	DetachLayer(ctx context.Context, in *DetachLayerRequest, opts ...grpc.CallOption) (*DetachLayerResponse, error)
 	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
+	// Memory a guest shares with the host.
+	AttachSharedMemory(ctx context.Context, in *AttachSharedMemoryRequest, opts ...grpc.CallOption) (*AttachSharedMemoryResponse, error)
+	DetachSharedMemory(ctx context.Context, in *DetachSharedMemoryRequest, opts ...grpc.CallOption) (*DetachSharedMemoryResponse, error)
+	OpenSharedMemory(ctx context.Context, in *OpenSharedMemoryRequest, opts ...grpc.CallOption) (*OpenSharedMemoryResponse, error)
 	// Network policy (release 3).
 	SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
@@ -437,6 +444,36 @@ func (c *runtimeServiceClient) ApplyPlugins(ctx context.Context, in *ApplyPlugin
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ApplyPluginsResponse)
 	err := c.cc.Invoke(ctx, RuntimeService_ApplyPlugins_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) AttachSharedMemory(ctx context.Context, in *AttachSharedMemoryRequest, opts ...grpc.CallOption) (*AttachSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AttachSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_AttachSharedMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) DetachSharedMemory(ctx context.Context, in *DetachSharedMemoryRequest, opts ...grpc.CallOption) (*DetachSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DetachSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_DetachSharedMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) OpenSharedMemory(ctx context.Context, in *OpenSharedMemoryRequest, opts ...grpc.CallOption) (*OpenSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_OpenSharedMemory_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -806,6 +843,10 @@ type RuntimeServiceServer interface {
 	AttachLayer(context.Context, *AttachLayerRequest) (*AttachLayerResponse, error)
 	DetachLayer(context.Context, *DetachLayerRequest) (*DetachLayerResponse, error)
 	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
+	// Memory a guest shares with the host.
+	AttachSharedMemory(context.Context, *AttachSharedMemoryRequest) (*AttachSharedMemoryResponse, error)
+	DetachSharedMemory(context.Context, *DetachSharedMemoryRequest) (*DetachSharedMemoryResponse, error)
+	OpenSharedMemory(context.Context, *OpenSharedMemoryRequest) (*OpenSharedMemoryResponse, error)
 	// Network policy (release 3).
 	SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
@@ -930,6 +971,15 @@ func (UnimplementedRuntimeServiceServer) DetachLayer(context.Context, *DetachLay
 }
 func (UnimplementedRuntimeServiceServer) ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplyPlugins not implemented")
+}
+func (UnimplementedRuntimeServiceServer) AttachSharedMemory(context.Context, *AttachSharedMemoryRequest) (*AttachSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AttachSharedMemory not implemented")
+}
+func (UnimplementedRuntimeServiceServer) DetachSharedMemory(context.Context, *DetachSharedMemoryRequest) (*DetachSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DetachSharedMemory not implemented")
+}
+func (UnimplementedRuntimeServiceServer) OpenSharedMemory(context.Context, *OpenSharedMemoryRequest) (*OpenSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenSharedMemory not implemented")
 }
 func (UnimplementedRuntimeServiceServer) SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetNetworkPolicy not implemented")
@@ -1501,6 +1551,60 @@ func _RuntimeService_ApplyPlugins_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_AttachSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AttachSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).AttachSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_AttachSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).AttachSharedMemory(ctx, req.(*AttachSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_DetachSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DetachSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).DetachSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_DetachSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).DetachSharedMemory(ctx, req.(*DetachSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_OpenSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).OpenSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_OpenSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).OpenSharedMemory(ctx, req.(*OpenSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_SetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetNetworkPolicyRequest)
 	if err := dec(in); err != nil {
@@ -2025,6 +2129,18 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApplyPlugins",
 			Handler:    _RuntimeService_ApplyPlugins_Handler,
+		},
+		{
+			MethodName: "AttachSharedMemory",
+			Handler:    _RuntimeService_AttachSharedMemory_Handler,
+		},
+		{
+			MethodName: "DetachSharedMemory",
+			Handler:    _RuntimeService_DetachSharedMemory_Handler,
+		},
+		{
+			MethodName: "OpenSharedMemory",
+			Handler:    _RuntimeService_OpenSharedMemory_Handler,
 		},
 		{
 			MethodName: "SetNetworkPolicy",

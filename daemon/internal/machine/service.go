@@ -108,6 +108,13 @@ type Service interface {
 	// ErrNotFound.
 	AttachLayer(ctx context.Context, id MachineID, digest string) error
 	DetachLayer(ctx context.Context, id MachineID, digest string) error
+
+	// AttachSharedMemory gives the Machine memory its guest shares with the host,
+	// and DetachSharedMemory takes it back. OpenSharedMemory opens a Running
+	// Machine's for reading; the caller closes the file.
+	AttachSharedMemory(ctx context.Context, id MachineID, sizeBytes uint64) error
+	DetachSharedMemory(ctx context.Context, id MachineID) error
+	OpenSharedMemory(ctx context.Context, id MachineID) (OpenedMemory, error)
 	// ApplyPlugins has the Running Machine's guest merge the plugins, the
 	// whole list, and returns each service's exec. A layer the Machine has not
 	// attached, a guest that did not name FeaturePlugins at its boot and a
@@ -264,6 +271,8 @@ type machineLock struct {
 type service struct {
 	// layers is nil where the node has no layer directory (ADR 0180).
 	layers Layers
+	// sharedMemory is nil where the node shares no memory with guests.
+	sharedMemory SharedMemory
 	// claims is nil where the node carries no claim volumes (ADR 0221).
 	claims Claims
 	// freezeBound and monotonic bound a pause over frozen claims.
