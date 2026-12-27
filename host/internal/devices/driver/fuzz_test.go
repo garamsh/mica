@@ -62,7 +62,7 @@ func FuzzChecker(f *testing.F) {
 		c := newChecker(kinds[int(kind)%len(kinds)], memory)
 		c.watching, c.asked, c.last, c.nodes, c.largest = true, 1, 3, 2, &monitorv1alpha1.Size{Width: 64, Height: 16}
 		for id := range uint64(3) {
-			c.running[id+1] = struct{}{}
+			c.running[id+1] = &running{channels: 1}
 			c.done = append(c.done, id+1)
 		}
 		ends, dst := map[uint64]bool{}, make([]byte, slotBytes)
