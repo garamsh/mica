@@ -77,7 +77,8 @@ type host struct {
 	events []*driverv1alpha1.DriverEvent
 }
 
-func (d *driver) open(t *testing.T, kind string) *host {
+// connect opens the two connections of a host.
+func (d *driver) connect(t *testing.T, kind string) *host {
 	t.Helper()
 	h := &host{t: t, kind: kind}
 	pair := uint64(time.Now().UnixNano())
@@ -91,6 +92,12 @@ func (d *driver) open(t *testing.T, kind string) *host {
 		return conn
 	}
 	h.actions, h.stop = connect(driverv1alpha1.Channel_CHANNEL_ACTIONS), connect(driverv1alpha1.Channel_CHANNEL_STOP)
+	return h
+}
+
+func (d *driver) open(t *testing.T, kind string) *host {
+	t.Helper()
+	h := d.connect(t, kind)
 	open := &driverv1alpha1.Open{Settings: "{}", Epoch: 1}
 	if kind == monitor {
 		open.Memory, h.file = memory(t, 1)
@@ -228,6 +235,25 @@ func TestNothingStaysDownWhenTheDriverOrItsGuardDies(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestAMonitorThatCannotMapItsMemorySaysWhyToItsHostAndInItsLog(t *testing.T) {
+	t.Parallel()
+	d := startScreen(t).drive(monitor)
+	h := d.connect(t, monitor)
+	// It opens and does not map.
+	refused := &driverv1alpha1.SharedMemory{Pool: 1, Path: "/dev/null", Slots: 2, SlotBytes: 4 * screenWidth * screenHeight}
+	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: &driverv1alpha1.Open{Settings: "{}", Epoch: 1, Memory: refused}}})
+	why := h.receive().GetFault().GetDetail()
+	require.Contains(t, why, "map /dev/null: ")
+	said, err := os.ReadFile(d.log)
+	require.NoError(t, err)
+	assert.Contains(t, string(said), why)
+	// The control: the same driver opens with memory that maps, and says nothing more.
+	d.open(t, monitor)
+	after, err := os.ReadFile(d.log)
+	require.NoError(t, err)
+	assert.Equal(t, string(said), string(after))
 }
 
 func TestADriverThatStartsLetsGoWhatTheOneBeforeLeft(t *testing.T) {
