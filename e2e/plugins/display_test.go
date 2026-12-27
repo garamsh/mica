@@ -485,7 +485,8 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 			require.NoError(t, err, "display/v1 goes on beside the drivers")
 			assert.Equal(t, "RFB 003", out)
 
-			running, err := m.run("cat /proc/[0-9]*/comm")
+			// A process may end between the listing and its read, which cat fails for.
+			running, err := m.run("cat /proc/[0-9]*/comm 2>/dev/null || true")
 			require.NoError(t, err)
 			for _, program := range []string{"Xvfb", "openbox", "x11vnc", "websockify"} {
 				assert.Contains(t, strings.Fields(running), program)
