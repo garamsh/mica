@@ -407,6 +407,7 @@ impl Driver {
         let description = match self.device.open(open)? {
             Ok(description) => description,
             Err(detail) => {
+                eprintln!("the device does not open: {detail}");
                 self.say(driver_message::Message::Fault(Fault { detail }))?;
                 // Dropping the sender alone lets the fault go out before the connection ends.
                 if let Some(pair) = self.pair.take() {

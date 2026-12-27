@@ -43,11 +43,32 @@ struct Picture {
     bytes: usize,
 }
 
+/// A redraw that is not taken yet: when its first and its last part came.
+#[derive(Clone, Copy)]
+struct Redraw {
+    first: Instant,
+    last: Instant,
+}
+
+impl Redraw {
+    /// The redraw with one more part, which came now.
+    fn with(before: Option<Self>, now: Instant) -> Self {
+        Self {
+            first: before.map_or(now, |redraw| redraw.first),
+            last: now,
+        }
+    }
+
+    /// When it is taken, if no other part comes.
+    fn over(self) -> Instant {
+        (self.last + QUIET).min(self.first + LONGEST)
+    }
+}
+
 /// What is on while the host watches.
 struct Watching {
     damage: Damage,
-    /// When the first and the last part of a redraw came that is not taken yet.
-    redraw: Option<(Instant, Instant)>,
+    redraw: Option<Redraw>,
     /// What changed since the last frame.
     rects: Vec<Rect>,
     /// The redraws taken since the last frame.
@@ -493,8 +514,8 @@ impl Device for Monitor {
     }
 
     fn observe(&mut self, now: Instant) -> Result<(Option<Observed>, Option<Instant>), Lost> {
-        if let Some((first, last)) = self.watching.as_ref().and_then(|w| w.redraw) {
-            let over = (last + QUIET).min(first + LONGEST);
+        if let Some(redraw) = self.watching.as_ref().and_then(|w| w.redraw) {
+            let over = redraw.over();
             if now < over {
                 return Ok((None, Some(over)));
             }
@@ -506,8 +527,7 @@ impl Device for Monitor {
     fn event(&mut self, event: &ScreenEvent, now: Instant) -> Result<(), Lost> {
         match (event, &mut self.watching) {
             (ScreenEvent::DamageNotify(part), Some(watching)) if part.damage == watching.damage => {
-                let first = watching.redraw.map_or(now, |(first, _)| first);
-                watching.redraw = Some((first, now));
+                watching.redraw = Some(Redraw::with(watching.redraw, now));
                 Ok(())
             }
             (ScreenEvent::RandrScreenChangeNotify(_), _) => self.measure(),
@@ -521,6 +541,21 @@ mod tests {
     use x11rb::protocol::xproto::Rectangle;
 
     use super::*;
+
+    #[test]
+    fn parts_that_come_close_together_are_one_redraw_and_no_longer_than_its_bound() {
+        let start = Instant::now();
+        let at = |micros| start + Duration::from_micros(micros);
+        let mut redraw = Redraw::with(None, start);
+        assert_eq!(redraw.over(), at(1000));
+        for part in [900, 1800, 2700, 3600] {
+            assert!(redraw.over() > at(part), "the part at {part} us is of it");
+            redraw = Redraw::with(Some(redraw), at(part));
+            assert_eq!(redraw.over(), at(part + 1000));
+        }
+        redraw = Redraw::with(Some(redraw), at(4500));
+        assert_eq!(redraw.over(), at(5000));
+    }
 
     #[test]
     fn a_damaged_part_is_cut_at_the_screens_edges() {
