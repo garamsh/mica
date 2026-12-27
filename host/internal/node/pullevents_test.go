@@ -47,8 +47,8 @@ func pullFixture(t *testing.T, release uint32) (*fakeRuntime, *Shim, v1alpha2.Ru
 	t.Helper()
 	rt := newFakeRuntime()
 	held := make(chan struct{})
-	rt.holdPull, rt.release = held, release
-	rt.imagePull = &v1alpha2.ImagePull{LayerBytesRead: 40 << 20, LayerBytesTotal: 176 << 20}
+	rt.set(func() { rt.holdPull, rt.release = held, release })
+	rt.set(func() { rt.imagePull = &v1alpha2.ImagePull{LayerBytesRead: 40 << 20, LayerBytesTotal: 176 << 20} })
 	runtime := rt.serve(t)
 	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, runtime)
 	events := &fakePullEvents{}
