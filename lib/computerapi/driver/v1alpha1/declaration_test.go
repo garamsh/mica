@@ -40,6 +40,7 @@ func TestParseDeclarations(t *testing.T) {
 		"settings too long":       {"settings": map[string]any{"title": strings.Repeat("a", 64<<10)}},
 		"settings from elsewhere": {"settings": map[string]any{"anyOf": []any{map[string]any{"$ref": "https://example.com/a.json"}}}},
 		"settings of an old form": {"settings": map[string]any{"$schema": "http://json-schema.org/draft-07/schema#"}},
+		"an old form deep inside": {"settings": map[string]any{"$defs": map[string]any{"a": map[string]any{"$schema": "http://json-schema.org/draft-07/schema#"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := map[string]any{}

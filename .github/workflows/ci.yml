@@ -83,6 +83,8 @@ jobs:
               - lib/plugin/**
             lib-podpolicy: &lib-podpolicy
               - lib/podpolicy/**
+            lib-computerapi: &lib-computerapi
+              - lib/computerapi/**
             lib-release: &lib-release
               - lib/release/**
             lib-runtimeapi: &lib-runtimeapi
@@ -139,6 +141,7 @@ jobs:
               - host/**
               - docs/architecture/workspace.md
               - *lib-atomicfile
+              - *lib-computerapi
               - *lib-metrics
               - *lib-nodeapi
               - *lib-plugin
