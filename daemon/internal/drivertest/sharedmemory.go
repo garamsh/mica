@@ -16,8 +16,7 @@ import (
 
 // AMachineGetsSharedMemoryAndItsSnapshotRestoresOverANewFile gives a booted Machine shared memory,
 // snapshots it, ends it and removes its file, and restores the snapshot as a new Machine over a new,
-// empty one, which is then taken away again. The Guest Agent answers after each step. A Driver that
-// reports no shared-memory capability is held to refusing the operations instead.
+// empty one, which is then taken away again. The Guest Agent answers after each step.
 //
 // What the guest does with the device is not seen here: the Guest Agent has no call for it yet.
 func AMachineGetsSharedMemoryAndItsSnapshotRestoresOverANewFile(t *testing.T, s Subject) {
@@ -59,13 +58,6 @@ func AMachineGetsSharedMemoryAndItsSnapshotRestoresOverANewFile(t *testing.T, s 
 	}
 	require.Eventually(t, answers("m1"), time.Minute, 200*time.Millisecond, "the Guest Agent never answered on the first Machine")
 
-	if !has(d, machine.CapabilitySharedMemory) {
-		assert.ErrorIs(t, d.AttachSharedMemory(ctx, "m1"), machine.ErrUnsupported, "AttachSharedMemory")
-		assert.ErrorIs(t, d.DetachSharedMemory(ctx, "m1"), machine.ErrUnsupported, "DetachSharedMemory")
-		_, err := d.HasSharedMemory(ctx, "m1")
-		assert.ErrorIs(t, err, machine.ErrUnsupported, "HasSharedMemory")
-		return
-	}
 	holds := func(id machine.MachineID) bool {
 		held, err := d.HasSharedMemory(ctx, id)
 		require.NoError(t, err)

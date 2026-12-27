@@ -50,9 +50,6 @@ const (
 	// CapabilityNestedVirtualization gives a Machine's guest nested
 	// virtualization when a start asks for it (ADR 0180 item 7).
 	CapabilityNestedVirtualization Capability = "nested-virtualization"
-	// CapabilitySharedMemory gives a Running or Paused Machine memory that its
-	// guest and the host both map, and restores a snapshot of one that has it.
-	CapabilitySharedMemory Capability = "shared-memory"
 )
 
 // DriverInfo names the Driver in service and what it supports.
@@ -408,8 +405,6 @@ type ProcessOverhead struct {
 // AttachDisk, DetachDisk and Drive (CapabilityDiskHotplug), ResizeDisk
 // (CapabilityDiskResize), Resize
 // (CapabilityCPUResize for the vCPUs, CapabilityMemoryResize for the memory),
-// AttachSharedMemory, DetachSharedMemory and HasSharedMemory
-// (CapabilitySharedMemory),
 // and Snapshot, DescribeRestore and Restore
 // (CapabilitySnapshot).
 type Driver interface {
@@ -464,12 +459,11 @@ type Driver interface {
 	ResizeDisk(ctx context.Context, id MachineID, disk DiskID, sizeBytes uint64) error
 	// Resize needs the capability of each resource the target changes.
 	Resize(ctx context.Context, id MachineID, target Resources) error
-	// AttachSharedMemory, DetachSharedMemory and HasSharedMemory need
-	// CapabilitySharedMemory. Attach has the running VMM map the file at
-	// SharedMemoryFile of the Machine's SharedDir as a device of its guest, and
-	// Detach has it let go, once the guest has released the device. A restore of
-	// a snapshot whose Machine had it opens the file at the same path, so a new
-	// one is there before the VMM starts.
+	// AttachSharedMemory has the running VMM map the file at SharedMemoryFile of
+	// the Machine's SharedDir as a device of its guest, and DetachSharedMemory
+	// has it let go, once the guest has released the device. A restore of a
+	// snapshot whose Machine had it opens the file at the same path, so a new one
+	// is there before the VMM starts.
 	AttachSharedMemory(ctx context.Context, id MachineID) error
 	DetachSharedMemory(ctx context.Context, id MachineID) error
 	// HasSharedMemory reads the VMM and changes nothing.
