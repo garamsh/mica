@@ -90,6 +90,9 @@ func (c *Computer) run() {
 		if !ok {
 			c.mu.Lock()
 			c.awake = false // Until Wake.
+			for _, d := range c.devs {
+				d.over, d.detail = true, "the process that reads the computer's devices ended again and again"
+			}
 			c.mu.Unlock()
 			continue
 		}
@@ -178,6 +181,10 @@ func (c *Computer) keep(ctx context.Context, p *process, d *device) {
 		}
 		c.mu.Lock()
 		wait, ok := d.retry.after(up)
+		d.over = !ok
+		if d.detail == "" {
+			d.detail = err.Error()
+		}
 		c.mu.Unlock()
 		c.cfg.Log.Warn("the driver of a device ended", "device", d.Capability, "error", err, "again", ok, "wait", wait)
 		if !ok {
@@ -189,11 +196,14 @@ func (c *Computer) keep(ctx context.Context, p *process, d *device) {
 
 // attach opens a device and returns once its driver ended, with how long it was up.
 func (c *Computer) attach(ctx context.Context, p *process, d *device) (up time.Duration, err error) {
+	c.mu.Lock()
+	d.detail = ""
+	c.mu.Unlock()
 	conns, err := c.cfg.Guest.Open(ctx, d.Capability)
 	if err != nil {
 		return 0, fmt.Errorf("reach the driver: %w", err)
 	}
-	a, files := &readerapi.Attach{Device: d.Capability, Settings: d.Settings}, []*os.File{conns.Actions, conns.Stop}
+	a, files := &readerapi.Attach{Device: d.Capability, Settings: d.Settings, SettingsSchema: d.SettingsSchema}, []*os.File{conns.Actions, conns.Stop}
 	var memory *driver.Memory
 	if m := conns.Memory; m != nil {
 		c.mu.Lock()
@@ -297,7 +307,8 @@ func (c *Computer) take(p *process, m *readerapi.FromReader, files []*os.File) e
 		return nil
 	}
 	if down := m.GetDown(); down != nil {
-		c.cfg.Log.Info("a device went down", "device", name, "detail", cut(down.GetDetail()))
+		d.detail = cut(down.GetDetail())
+		c.cfg.Log.Info("a device went down", "device", name, "detail", d.detail)
 		c.wentDown(d)
 		return nil
 	}

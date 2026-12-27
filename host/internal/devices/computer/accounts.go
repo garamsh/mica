@@ -19,6 +19,17 @@ const (
 // slotsOf is how many slots a pool for so many readers has: one more is written and one waits.
 func slotsOf(readers uint32) uint32 { return readers + 2 }
 
+// processBytes is what the process needs beside its pictures.
+const processBytes = 512 << 20
+
+// MemoryLimit is the limit of a computer's process whose monitor has slots of a size, 0 without one:
+// the pools of the callers and of a person, whose slots count for it while a client keeps them, and
+// the copies of the newest picture.
+func MemoryLimit(slotBytes uint64) uint64 {
+	const pools, copies = allPools + 1, 3
+	return processBytes + (pools*uint64(slotsOf(1))+copies)*slotBytes
+}
+
 // share is a pool that counts: one that is open, or that a client closed and may still hold.
 type share struct {
 	caller, session string

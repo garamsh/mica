@@ -91,8 +91,10 @@ type Process interface {
 // Device is a device that is turned on.
 type Device struct {
 	Capability string
-	// Settings is a JSON object the declaration's schema accepts.
-	Settings string
+	// Settings is a JSON object, and SettingsSchema the declaration's schema that the process checks it
+	// against, empty for one that declares no settings.
+	Settings       string
+	SettingsSchema []byte
 }
 
 // Config is what a computer is made with.
@@ -155,6 +157,10 @@ type device struct {
 	trees, lastTree uint64
 	neutrals        map[uint64]chan bool
 	retry           retry
+	// over is one that was given up, and detail why the last attempt ended, which may be the guest's
+	// word.
+	over   bool
+	detail string
 }
 
 // New makes the devices of a computer that is awake. The caller closes it.
@@ -201,7 +207,7 @@ func (c *Computer) Wake() {
 	defer c.mu.Unlock()
 	c.awake = true
 	for _, d := range c.devs {
-		d.retry = retry{}
+		d.retry, d.over, d.detail = retry{}, false, ""
 	}
 	c.changed.Broadcast()
 }
@@ -272,6 +278,27 @@ func (c *Computer) Capabilities() []*computerv1alpha1.Capability {
 	var all []*computerv1alpha1.Capability
 	for _, name := range slices.Sorted(maps.Keys(c.devs)) {
 		all = append(all, proto.CloneOf(c.devs[name].desc))
+	}
+	return all
+}
+
+// State is how a device is.
+type State struct {
+	Up bool
+	// GivenUp is one that is not opened again until a wake.
+	GivenUp bool
+	// Detail is why the latest attempt to open it ended, and empty where none did. A guest may have
+	// written it.
+	Detail string
+}
+
+// States answers how each device is, by its capability.
+func (c *Computer) States() map[string]State {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	all := map[string]State{}
+	for name, d := range c.devs {
+		all[name] = State{Up: d.up, GivenUp: d.over, Detail: d.detail}
 	}
 	return all
 }

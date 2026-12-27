@@ -51,6 +51,9 @@ message Attach {
   string settings = 2;
   // A monitor's.
   Memory memory = 3;
+  // The JSON schema of the declaration that the settings have to fit; empty when it has none, and
+  // then there are no settings. A plugin wrote it, so it is read here and not in mica-node.
+  bytes settings_schema = 4;
 }
 
 // Memory is the shared memory of a monitor.

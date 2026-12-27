@@ -221,6 +221,7 @@ func (r *reader) attach(a *readerapi.Attach, files []*os.File) error {
 	}
 	l := &listener{r: r, device: device}
 	cfg := driver.Config{Kind: device, Settings: a.GetSettings(), Listener: l}
+	schema := a.GetSettingsSchema()
 	if m := a.GetMemory(); m != nil {
 		l.memory = &driver.Memory{
 			Pool: m.GetPool(), Path: m.GetPath(), Slots: m.GetSlots(), SlotBytes: m.GetSlotBytes(),
@@ -229,7 +230,12 @@ func (r *reader) attach(a *readerapi.Attach, files []*os.File) error {
 		cfg.Memory = l.memory
 	}
 	r.all.Go(func() {
-		err := r.run(l, conns, cfg)
+		err := checkSettings(schema, cfg.Settings)
+		if err == nil {
+			err = r.run(l, conns, cfg)
+		} else {
+			_ = errors.Join(conns[0].Close(), conns[1].Close())
+		}
 		if want == 3 {
 			_ = files[2].Close()
 		}

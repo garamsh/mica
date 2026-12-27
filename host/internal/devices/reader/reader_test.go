@@ -3,6 +3,7 @@ package reader_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -196,7 +197,11 @@ func decoded[T proto.Message](t *testing.T, b []byte, m T) T {
 // begin at an offset in the host's file.
 func (n *node) attach(device string, offset uint64) []net.Conn {
 	n.t.Helper()
-	a := &readerapi.Attach{Device: device, Settings: "{}"}
+	return n.attachWith(&readerapi.Attach{Device: device, Settings: "{}"}, offset)
+}
+
+func (n *node) attachWith(a *readerapi.Attach, offset uint64) []net.Conn {
+	n.t.Helper()
 	var files []*os.File
 	var guest []net.Conn
 	for range 2 {
@@ -206,7 +211,7 @@ func (n *node) attach(device string, offset uint64) []net.Conn {
 		require.NoError(n.t, ours.Close())
 		files, guest = append(files, f), append(guest, theirs)
 	}
-	if device == monitor {
+	if a.GetDevice() == monitor {
 		host, err := os.Create(n.memory)
 		require.NoError(n.t, err)
 		require.NoError(n.t, host.Truncate(int64(offset)+slots*slotBytes))
@@ -480,6 +485,36 @@ func TestReader_ADriverThatBreaksTheContractEndsAloneAndCanComeAgain(t *testing.
 			}
 		}
 		n.up(monitor)
+	})
+}
+
+func TestReader_OpensADeviceWithSettingsItsDeclarationTakes(t *testing.T) {
+	const schema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"dpi":{"$ref":"#/$defs/dpi"}},"additionalProperties":false,"$defs":{"dpi":{"type":"integer","minimum":72,"pattern":"^a"}}}`
+	each(t, func(t *testing.T, n *node) {
+		for _, c := range []struct{ name, schema, settings, why string }{
+			{"another type", schema, `{"dpi":"96"}`, "do not fit"},
+			{"below the least", schema, `{"dpi":71}`, "do not fit"},
+			{"one that is not declared", schema, `{"size":1}`, "do not fit"},
+			{"some for a device that has none", "", `{"dpi":96}`, "declares no settings"},
+			{"no object", schema, `[]`, "not a JSON object"},
+			{"no JSON", schema, `{`, "not JSON"},
+			{"a schema on the network", `{"$ref":"http://127.0.0.1/a"}`, `{}`, "outside the declaration"},
+			{"a schema in a file", `{"$ref":"file:///etc/passwd"}`, `{}`, "outside the declaration"},
+			{"no schema", `{"type":3}`, `{}`, "are no schema"},
+		} {
+			guest := n.attachWith(&readerapi.Attach{Device: keyboard, Settings: c.settings, SettingsSchema: []byte(c.schema)}, 0)
+			down, _ := next[*readerapi.FromReader_Down](n)
+			assert.Contains(t, down.Down.GetDetail(), c.why, c.name)
+			_, err := guest[0].Read(make([]byte, 1))
+			assert.ErrorIs(t, err, io.EOF, "%s: the driver was told something", c.name)
+		}
+		fake := driverfake.New(driverfake.Options{Kind: keyboard})
+		t.Cleanup(fake.Close)
+		for _, conn := range n.attachWith(&readerapi.Attach{Device: keyboard, Settings: `{"dpi":96}`, SettingsSchema: []byte(schema)}, 0) {
+			go fake.Handle(conn)
+		}
+		up, _ := next[*readerapi.FromReader_Up](n)
+		assert.Equal(t, keyboard, up.Up.GetDevice())
 	})
 }
 
