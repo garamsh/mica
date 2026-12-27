@@ -34,6 +34,10 @@ func Build(ctx context.Context, b Builder, steps []Step, o Options) ([]ocispec.D
 	if err != nil {
 		return nil, err
 	}
+	restart, err := Restart(root.Feature.Metadata, o.Services)
+	if err != nil {
+		return nil, err
+	}
 	var records []libplugin.Feature
 	for _, s := range steps {
 		records = append(records, s.Record())
@@ -45,7 +49,7 @@ func Build(ctx context.Context, b Builder, steps []Step, o Options) ([]ocispec.D
 		if err != nil {
 			return out, err
 		}
-		desc, err := buildOn(ctx, b, steps, o, image, tmp, env, records, root, drivers)
+		desc, err := buildOn(ctx, b, steps, o, image, tmp, env, records, root, drivers, restart)
 		_ = os.RemoveAll(tmp)
 		if err != nil {
 			return out, fmt.Errorf("%s: %w", image, err)
@@ -56,7 +60,7 @@ func Build(ctx context.Context, b Builder, steps []Step, o Options) ([]ocispec.D
 }
 
 func buildOn(ctx context.Context, b Builder, steps []Step, o Options, image, tmp string, env map[string]string,
-	records []libplugin.Feature, root Step, drivers json.RawMessage) (ocispec.Descriptor, error) {
+	records []libplugin.Feature, root Step, drivers json.RawMessage, restart map[string]libplugin.RestartPolicy) (ocispec.Descriptor, error) {
 	built, err := b.Run(ctx, image, steps, filepath.Join(tmp, "layer.tar"))
 	if err != nil {
 		return ocispec.Descriptor{}, err
@@ -94,7 +98,7 @@ func buildOn(ctx context.Context, b Builder, steps []Step, o Options, image, tmp
 	}
 	cfg := libplugin.Config{
 		Name: root.Feature.Metadata.ID, Version: root.Feature.Metadata.Version, Base: built.Base,
-		Env: env, Drivers: drivers, Services: o.Services, Listens: o.Listens, Requires: o.Requires, Feature: root.Record(), Installed: records,
+		Env: env, Drivers: drivers, Services: o.Services, Restart: restart, Listens: o.Listens, Requires: o.Requires, Feature: root.Record(), Installed: records,
 	}
 	return AddToLayout(ctx, o.Layout, cfg, layers)
 }
