@@ -60,7 +60,8 @@ type Computer interface {
 	Sound(id uint64, sound *microphonev1alpha1.Sound) error
 	// Neutral has the device let everything go. It returns when every action given to it before has
 	// ended, by a driver's answer or, after a second without one, by taking the driver as ended.
-	// Actions given after it returns are taken as before. confirmed is false when no driver answered.
+	// An action for the device that comes while it runs is refused with ErrDown, and those given after
+	// it returns are taken as before. confirmed is false when no driver answered.
 	// The process takes a silent driver as ended. mica-node's side measures too, and ends the process
 	// itself when that has not answered after a second and a half, so one that hangs or was broken
 	// into cannot hold up the answer.
@@ -80,7 +81,8 @@ type Computer interface {
 	Unchanged(picture uint64, area *monitorv1alpha1.Rect) (same, known bool)
 
 	// SessionEnded says that a session is over, so the pools it closed count against its Caller no
-	// longer.
+	// longer. It is called once, after every watch of the session was closed; a WatchMonitor for that
+	// session that comes later is refused.
 	SessionEnded(session string)
 
 	// Close ends every watch and the computer's process, and returns when the process is gone. The
@@ -152,11 +154,13 @@ type MonitorOptions struct {
 	Readers uint32
 	// Caller is the subject and actor whose share of the memory a pool counts against, and Session
 	// the session the watch is of. A pool that Close or SetReaders closed counts until SessionEnded,
-	// and a caller gets only so many new ones in a minute; past either is ErrLimit.
+	// however the lease of the watch ended, and a caller gets only so many new ones in a minute; past
+	// either is ErrLimit.
 	Caller  string
 	Session string
 	// ForPerson says that the session named the role person at its upgrade, which gets the pool that
-	// is kept for one when the shares are used up.
+	// is kept for one when the shares are used up. Such pools have a bound for each minute of their
+	// own.
 	ForPerson bool
 }
 

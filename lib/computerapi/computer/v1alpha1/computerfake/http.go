@@ -135,37 +135,162 @@ func (c *Computer) refuseUpgrade(w http.ResponseWriter, r *http.Request) bool {
 	return !allowed
 }
 
+// namedRole answers the role the upgrade names, 0 when it names none, or refuses the upgrade.
+func (c *Computer) namedRole(w http.ResponseWriter, r *http.Request, caller Caller) (computerv1alpha1.Role, bool) {
+	var role computerv1alpha1.Role
+	switch name := r.URL.Query().Get(computerapi.QueryRole); name {
+	case "":
+		return 0, true
+	case computerapi.RolePerson:
+		role = person
+	case computerapi.RoleAgent:
+		role = agent
+	default:
+		refuseHTTP(w, http.StatusBadRequest, "invalid-request", "no such role")
+		return 0, false
+	}
+	switch c.ask(Ask{Caller: caller, Action: computerapi.ActionRoleAssume, Role: role}) {
+	case Refuse:
+		refuseHTTP(w, http.StatusForbidden, "forbidden", "")
+		return 0, false
+	case Unavailable:
+		refuseHTTP(w, http.StatusServiceUnavailable, "authorization-unavailable", "")
+		return 0, false
+	}
+	return role, true
+}
+
+// sessionFits answers whether caller may have one more session within the bounds.
+func (c *Computer) sessionFits(caller Caller) bool {
+	mine := 0
+	for _, s := range c.sessions {
+		if s.caller.same(caller) {
+			mine++
+		}
+	}
+	return mine < maxSessions && len(c.sessions) < maxAllSessions
+}
+
 func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller Caller) {
+	if c.faults[faultReplacesBeforeItAsks] {
+		c.mu.Lock()
+		c.endKept(caller)
+		c.mu.Unlock()
+	}
 	if c.refuseUpgrade(w, r) {
 		return
 	}
+	if r.URL.Query().Get(computerapi.QueryRole) == computerapi.RolePerson {
+		c.mu.Lock()
+		if c.faults[faultReplacesBeforeTheRole] {
+			c.endKept(caller)
+		}
+		c.mu.Unlock()
+	}
+	named, ok := c.namedRole(w, r, caller)
+	if !ok {
+		return
+	}
 	c.mu.Lock()
-	full := len(c.sessions) >= maxSessions && !c.faults[faultBoundsNothing]
+	// A person is let in beyond the bounds, in place of the session they had there.
+	room := named == person && !c.faults[faultKeepsNoRoomForAPerson]
+	if c.faults[faultKeptPlaceIsNotGivenAnew] {
+		for _, s := range c.sessions {
+			room = room && !(s.kept && s.caller.same(caller))
+		}
+	}
+	full := !room && !c.sessionFits(caller) && !c.faults[faultBoundsNothing]
 	c.mu.Unlock()
 	if full {
 		refuseHTTP(w, http.StatusTooManyRequests, computerapi.ProblemLimit, "too many sessions")
 		return
 	}
-	conn, err := wire.Accept(w, r, wire.MaxControl, r.Header.Get("Origin"))
+	limit := wire.MaxControl
+	c.mu.Lock()
+	if c.faults[faultTakesAnyLength] {
+		limit *= 2
+	}
+	c.mu.Unlock()
+	conn, err := wire.Accept(w, r, limit, r.Header.Get("Origin"))
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	s := c.openSession(conn, caller, requestURL(r), token)
+	s := c.openSession(conn, caller, requestURL(r), token, named)
 	defer func() {
 		c.mu.Lock()
-		c.endSession(s)
+		c.endSession(s, 0)
 		c.mu.Unlock()
 	}()
 	go s.sendControl()
+	requests := make(chan queued, maxWaiting)
+	defer close(requests)
+	go func() {
+		for q := range requests {
+			c.control(s, q)
+		}
+	}()
 	for {
 		req := &computerv1alpha1.ControlRequest{}
-		if _, err := conn.Receive(req); err != nil {
+		if _, err := conn.Receive(req); err != nil || req.GetId() == 0 {
 			return
 		}
-		if !c.control(s, req) {
-			return
+		c.arrive(s, req, requests)
+	}
+}
+
+// queued is a request that waits for its turn, and what had arrived before it.
+type queued struct {
+	req *computerv1alpha1.ControlRequest
+	// halts are those of the session, and arrivals those of the computer.
+	halts, arrivals uint64
+	// after is closed once the session's halts of the computer before it were carried out.
+	after chan struct{}
+}
+
+// arrive takes a request in the order they come. A halt does not wait for those before it: one of the
+// session is done here, and one of the computer once the policy answered.
+func (c *Computer) arrive(s *session, req *computerv1alpha1.ControlRequest, requests chan queued) {
+	c.mu.Lock()
+	ofComputer := req.GetHalt().GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER
+	halts := req.GetHalt() != nil && !c.faults[faultHaltWaitsItsTurn]
+	switch {
+	case ofComputer:
+		c.arrivals++
+	case req.GetHalt() != nil:
+		s.arrived++
+	}
+	q := queued{req: req, halts: s.arrived, arrivals: c.arrivals, after: s.halting}
+	if halts && ofComputer {
+		s.halting = make(chan struct{})
+	}
+	done := s.halting
+	c.mu.Unlock()
+	switch {
+	case halts && ofComputer:
+		go func() {
+			c.control(s, q)
+			if q.after != nil {
+				<-q.after
+			}
+			close(done)
+		}()
+	case halts:
+		c.control(s, q)
+	default:
+		select {
+		case requests <- q:
+		default:
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.faults[faultBoundsNothing] {
+				c.mu.Unlock()
+				requests <- q
+				c.mu.Lock()
+				return
+			}
+			s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many requests wait")
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
@@ -32,12 +34,22 @@ import (
 // policy is what the suite's callers may do: an outsider nothing, and a caller with an actor all but
 // take the role person.
 type policy struct {
-	mu      sync.Mutex
-	down    bool
-	revoked string
+	mu   sync.Mutex
+	down bool
+	// revoked and undecided are what the agent "alice" with the actor "bot", or the person "alice", may
+	// not do and is given no answer for; delayed is what the answer waits for.
+	revoked, undecided []computertest.Right
+	delayed            map[computertest.Right]chan struct{}
 }
 
 func (p *policy) decide(a computerfake.Ask) computerfake.Decision {
+	asked := computertest.Right{Action: a.Action, Device: a.Device, Role: a.Role, Person: a.Caller.Actor == ""}
+	p.mu.Lock()
+	wait := p.delayed[asked]
+	p.mu.Unlock()
+	if wait != nil && (a.Caller.Actor == "" || a.Caller.Actor == "bot") {
+		<-wait
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -47,18 +59,43 @@ func (p *policy) decide(a computerfake.Ask) computerfake.Decision {
 		return computerfake.Refuse
 	case a.Action == computerapi.ActionRoleAssume && a.Role == computerv1alpha1.Role_ROLE_PERSON && a.Caller.Actor != "":
 		return computerfake.Refuse
-	case a.Action == computerapi.ActionDescribe && p.revoked == computerapi.CapabilitySession && a.Caller.Actor != "":
+	case a.Caller.Actor != "" && a.Caller.Actor != "bot":
+		return computerfake.Allow
+	}
+	switch {
+	case slices.Contains(p.revoked, asked):
 		return computerfake.Refuse
-	case a.Device != "" && strings.HasPrefix(p.revoked, a.Device+"/") && a.Caller.Actor != "":
-		return computerfake.Refuse
+	case slices.Contains(p.undecided, asked):
+		return computerfake.Unavailable
 	}
 	return computerfake.Allow
 }
 
-func (p *policy) set(down bool, revoked string) {
+// delay keeps the answer about a right back until what it answers is called.
+func (p *policy) delay(r computertest.Right) func() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.down, p.revoked = down, revoked
+	wait := make(chan struct{})
+	p.delayed = map[computertest.Right]chan struct{}{r: wait}
+	return sync.OnceFunc(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.delayed = nil
+		close(wait)
+	})
+}
+
+// change changes the policy, and answers what puts it back.
+func (p *policy) change(to func()) func() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	down, revoked, undecided := p.down, p.revoked, p.undecided
+	to()
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.down, p.revoked, p.undecided = down, revoked, undecided
+	}
 }
 
 // serve makes a fake computer of its own and what the suite needs to know of it.
@@ -92,11 +129,18 @@ func serve(t *testing.T, onSocket bool, s computertest.Scenario, broken ...compu
 	cfg := computertest.Config{
 		Agent: computertest.Credential{Token: "agent"}, OtherAgent: computertest.Credential{Token: "other"},
 		Person: computertest.Credential{Token: "person"}, Outsider: computertest.Credential{Token: "outsider"},
-		Bound:       computertest.Credential{Token: "bound", Key: key},
-		Revoke:      func(capability string) func() { p.set(false, capability); return func() { p.set(false, "") } },
-		PolicyDown:  func() func() { p.set(true, ""); return func() { p.set(false, "") } },
+		Bound: computertest.Credential{Token: "bound", Key: key},
+		Revoke: func(r computertest.Right) func() {
+			return p.change(func() { p.revoked = append(slices.Clone(p.revoked), r) })
+		},
+		Undecided: func(r computertest.Right) func() {
+			return p.change(func() { p.undecided = append(slices.Clone(p.undecided), r) })
+		},
+		Delayed:     p.delay,
+		PolicyDown:  func() func() { return p.change(func() { p.down = true }) },
 		Expire:      func() func() { c.SetExpired("agent", true); return func() { c.SetExpired("agent", false) } },
 		EndDevice:   c.EndDevice,
+		StallDevice: c.StallDevice,
 		ClickAt:     &pointerv1alpha1.Position{X: 20, Y: 40},
 		KnowsCauses: true,
 	}
@@ -180,15 +224,64 @@ var scenariosThatFail = map[string]string{
 	"the guest's word is told as the host's": "OneEnd",
 	"a bound token needs no proof":           "BoundToken",
 
-	"the end of a device keeps the generation": "DeviceEnds",
-	"a halt leaves a detached process":         "ComputerHaltOfDetachedProcesses",
-	"an old observation is forgotten":          "ObservationHolds",
-	"a session needs no renewal":               "SessionNotRenewed",
-	"an expired credential is taken":           "CredentialExpired",
-	"a session takes both roles":               "OneRole",
-	"nothing is bounded":                       "SessionLimit LeaseLimit ProcessLimit PoolLimit ClientThatDoesNotRead",
-	"a browser's page is let in":               "Origin",
-	"new media begins anywhere":                "MediaAgain",
+	"the end of a device keeps the generation":                "DeviceEnds",
+	"a halt leaves a detached process":                        "ComputerHaltOfDetachedProcesses",
+	"an old observation is forgotten":                         "ObservationHolds",
+	"a session needs no renewal":                              "SessionNotRenewed",
+	"an expired credential is taken":                          "CredentialExpired",
+	"a session takes both roles":                              "OneRole",
+	"nothing is bounded":                                      "RequestLimit SessionLimit LeaseLimit ProcessLimit PoolLimit ClientThatDoesNotRead",
+	"a browser's page is let in":                              "Origin",
+	"new media begins anywhere":                               "MediaAgain",
+	"no room is kept for a person":                            "RoomForAPerson PoolLimit",
+	"the end of any lease lets go":                            "LeaseOfTheOtherRole",
+	"a silent device's action is cancelled":                   "HaltOfASilentDevice",
+	"a session is ended untold":                               "SessionNotRenewed",
+	"what a still person holds stays held":                    "PersonIsStill",
+	"a session's halt stops other sessions":                   "HaltOfAnotherSession",
+	"the kept place is not given anew":                        "RoomForAPerson",
+	"closed pools are free":                                   "PoolsThatClosed",
+	"a refused upgrade ends the kept session":                 "RoomForAPerson",
+	"a resume asks for no role":                               "ComputerHaltByAPerson",
+	"a person's later halt is not theirs":                     "ComputerHaltByAPerson",
+	"a halted computer starts processes":                      "ComputerHaltOfDetachedProcesses",
+	"a start from before a halt is done":                      "SessionHalt",
+	"input is taken under a halt":                             "SessionHalt HaltOfAPersonsProcess",
+	"signals are taken under a halt":                          "SessionHalt HaltOfAPersonsProcess",
+	"a halt ends a person's process":                          "HaltOfAPersonsProcess",
+	"the computer's resume ends a session's halt":             "ComputerHalt",
+	"a sleep ends a halt":                                     "HaltOutlivesSleep",
+	"a halt is not asked for":                                 "RightOfEachRequest",
+	"a resume is not asked for":                               "RightOfEachRequest",
+	"processes are not asked for":                             "RightOfEachRequest",
+	"a renewal asks for no role":                              "RoleRevoked",
+	"no answer hides a refusal":                               "RefusalBesideNoAnswer",
+	"another caller's output is read":                         "ProcessOfAnotherCaller",
+	"another caller's process takes input":                    "ProcessOfAnotherCaller",
+	"an expired lease leaves its process":                     "ProcessEndOfLife",
+	"media goes on with an expired credential":                "CredentialExpiredOnMedia",
+	"a signal needs no lease":                                 "ProcessSignal",
+	"a message has no bound":                                  "Bounds",
+	"one caller's processes fill the computer":                "ProcessLimit",
+	"agents' processes take a person's room":                  "ProcessLimit",
+	"a renewal forgets the role the upgrade named":            "NamedRoleRevoked",
+	"input from before a halt is taken":                       "SessionHalt",
+	"output is read with no lease":                            "ProcessesNeedALease",
+	"input needs no lease":                                    "ProcessesNeedALease",
+	"processes are listed with no lease":                      "ProcessesNeedALease",
+	"a wake forgets whom a halt ends":                         "HaltOfASleepingComputer",
+	"a sleeping computer's process ends at once":              "HaltOfASleepingComputer",
+	"the kept session ends before the role is allowed":        "RoomForAPerson",
+	"a pool of an expired lease is free":                      "PoolOfAnExpiredLease",
+	"a caller has three pools":                                "PoolLimit",
+	"kept pools have no bound in a minute":                    "KeptPoolsHaveABound",
+	"a halt waits for the request before it":                  "HaltPastAWaitingRequest",
+	"a resume undoes a later halt":                            "ResumeBeforeAnotherHalt",
+	"a halt ends what a session only attached to":             "SessionHaltOfAttachedProcesses",
+	"a halt leaves what a session took over":                  "SessionHaltOfAttachedProcesses",
+	"a caller's processes of both roles are counted together": "ProcessLimitOfEachRole",
+	"a session's resume undoes a later halt":                  "SessionResumeBeforeAnotherHalt",
+	"a resume overtakes the halt before it":                   "ResumeAfterItsHalt",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
@@ -249,4 +342,50 @@ func TestAComputerWithoutDevicesPassesTheSuite(t *testing.T) {
 			s.Check(t, cfg)
 		}
 	}
+}
+
+func TestAHaltOutlivesItsSession(t *testing.T) {
+	asked, answer := make(chan struct{}), make(chan struct{})
+	c := computerfake.New(computerfake.Options{
+		Callers:    map[string]computerfake.Caller{"person": {Name: "alice"}},
+		SessionTTL: 100 * time.Millisecond,
+		Policy: func(a computerfake.Ask) computerfake.Decision {
+			if a.Action == computerapi.ActionHalt {
+				close(asked)
+				<-answer
+			}
+			return computerfake.Allow
+		},
+	})
+	defer c.Close()
+	srv := httptest.NewServer(c)
+	defer srv.Close()
+	at := wire.Endpoint{URL: srv.URL}
+	conn, err := at.Dial(t.Context(), computerapi.PathControl, http.Header{"Authorization": {"Bearer person"}}, wire.MaxControl)
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.Send(&computerv1alpha1.ControlRequest{Id: 1, Request: &computerv1alpha1.ControlRequest_Halt{Halt: &computerv1alpha1.Halt{
+		Scope: computerv1alpha1.Scope_SCOPE_COMPUTER, Role: computerv1alpha1.Role_ROLE_PERSON,
+	}}}))
+	<-asked
+	for ended := false; !ended; {
+		m := &computerv1alpha1.ControlMessage{}
+		_, err := conn.Receive(m)
+		require.NoError(t, err)
+		ended = m.GetEvent().GetSessionEnded() != nil
+	}
+	close(answer)
+	require.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, at.Path(computerapi.PathDescribe), nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer person")
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		d := &computerv1alpha1.Description{}
+		require.NoError(t, protojson.Unmarshal(body, d))
+		return d.GetState().GetHaltedBy() == computerv1alpha1.Role_ROLE_PERSON
+	}, 5*time.Second, 20*time.Millisecond)
 }

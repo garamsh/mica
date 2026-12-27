@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
@@ -64,6 +65,15 @@ func (s *suite) connect(channel driverv1alpha1.Channel, pair uint64) *wire.Conn 
 	return conn
 }
 
+// receive reads the next message of conn into m. A driver that sends none in time has its connection
+// closed, so that the scenario fails and does not wait for ever.
+func (s *suite) receive(conn *wire.Conn, m proto.Message) error {
+	late := time.AfterFunc(s.wait(), func() { _ = conn.Close() })
+	defer late.Stop()
+	_, err := conn.Receive(m)
+	return err
+}
+
 // open starts the device as a host does.
 func (s *suite) open() *host {
 	s.Helper()
@@ -81,15 +91,14 @@ func (s *suite) open() *host {
 	}
 	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: o}})
 	first := &driverv1alpha1.DriverMessage{}
-	_, err := h.actions.Receive(first)
-	require.NoError(s, err)
+	require.NoError(s, s.receive(h.actions, first))
 	require.NotNil(s, first.GetReady(), "the driver answered Open with %v", first)
 	h.ready = first.GetReady()
-	go h.receive()
+	go h.listen()
 	return h
 }
 
-func (h *host) receive() {
+func (h *host) listen() {
 	last := uint64(0)
 	for {
 		m := &driverv1alpha1.DriverMessage{}
@@ -235,8 +244,7 @@ func (h *host) halt() {
 	h.Helper()
 	require.NoError(h, h.stop.Send(&driverv1alpha1.StopRequest{Epoch: h.epoch + 1}))
 	a := &driverv1alpha1.StopAnswer{}
-	_, err := h.stop.Receive(a)
-	require.NoError(h, err)
+	require.NoError(h, h.suite.receive(h.stop, a))
 	require.Equal(h, h.epoch+1, a.GetEpoch())
 	h.epoch++
 }
@@ -320,8 +328,16 @@ func (h *host) sound(id, position, samples uint64, last bool) {
 // begun is a Speak that began to be heard and has half a second of sound.
 func (h *host) begun() uint64 {
 	h.Helper()
+	return h.begunWith(time.Second / 2)
+}
+
+// begunWith is a Speak that began to be heard and has sound for long, or for as long as the driver
+// takes ahead.
+func (h *host) begunWith(long time.Duration) uint64 {
+	h.Helper()
 	id := h.perform(h.speaking())
-	h.sound(id, 0, uint64(h.ready.GetMicrophone().GetFormats()[0].GetRate()/2), false)
+	rate := uint64(h.ready.GetMicrophone().GetFormats()[0].GetRate())
+	h.sound(id, 0, min(uint64(long.Seconds()*float64(rate)), uint64(h.ready.GetMicrophone().GetMaxAhead())), false)
 	h.message("a Speak's progress", 0, func(m *driverv1alpha1.DriverMessage) bool {
 		return m.GetActionProgress().GetId() == id && m.GetActionProgress().GetApplied().GetMicrophone().GetHeard() > 0
 	})

@@ -39,6 +39,9 @@ type device struct {
 	running *action
 	// restarts is when the device's program, which ended, is there again; zero while it runs.
 	restarts time.Time
+	// stalled says that the program answers nothing, and unanswered is when it was asked to stop.
+	stalled    bool
+	unanswered time.Time
 }
 
 // action is one accepted Act.
@@ -277,6 +280,9 @@ func (c *Computer) checkPointer(s *session, l *lease, r *computerv1alpha1.Act, a
 
 // pump does the queued actions of d whose turn it is.
 func (c *Computer) pump(d *device, now time.Time) {
+	if d.stalled {
+		return
+	}
 	for {
 		if a := d.running; a != nil {
 			c.hear(a, now)

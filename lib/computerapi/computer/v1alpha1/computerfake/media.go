@@ -97,7 +97,7 @@ func (c *Computer) newWatch(s *session, l *lease, r *computerv1alpha1.Acquire) (
 		w.format = offered
 		if offered == monitorv1alpha1.Format_FORMAT_XRGB8888 {
 			readers := int(max(r.GetMonitor().GetReaders(), 1))
-			if !c.poolFits(readers, nil) {
+			if !c.takePool(s, readers) {
 				return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too much memory for pools"
 			}
 			p, err := c.newPool(readers)
@@ -122,17 +122,44 @@ func (c *Computer) newWatch(s *session, l *lease, r *computerv1alpha1.Acquire) (
 	return w, 0, ""
 }
 
-// poolFits answers whether one more pool is within what the computer allows, in place of instead.
-func (c *Computer) poolFits(readers int, instead *pool) bool {
-	slots := readers + 2
-	for _, s := range c.sessions {
-		for _, l := range s.leases {
-			if l.watch != nil && l.watch.pool != nil && l.watch.pool != instead {
+// takePool notes one more pool of s, or answers false when it may have none. One that closed still
+// counts, since a client may have kept it. A session that named the role person at its upgrade may
+// have one of one reader beyond the bounds.
+func (c *Computer) takePool(s *session, readers int) bool {
+	c.newPools = slices.DeleteFunc(c.newPools, func(p newPool) bool { return time.Since(p.at) > time.Minute })
+	lately := map[bool]int{}
+	for _, p := range c.newPools {
+		if p.caller.same(s.caller) {
+			lately[p.kept]++
+		}
+	}
+	share := maxPoolSlots
+	if c.faults[faultGivesThreePools] {
+		share = 9
+	}
+	mine, all := readers+2, readers+2
+	for _, other := range c.sessions {
+		slots := other.closedSlots
+		if c.faults[faultClosedPoolsAreFree] {
+			slots, lately = 0, nil
+		}
+		for _, l := range other.leases {
+			if l.watch != nil && l.watch.pool != nil {
 				slots += l.watch.pool.slots
 			}
 		}
+		all += slots
+		if other.caller.same(s.caller) {
+			mine += slots
+		}
 	}
-	return slots <= maxPoolSlots || c.faults[faultBoundsNothing]
+	fits := (mine <= share && all <= maxAllPoolSlots && lately[false] < maxNewPools) || c.faults[faultBoundsNothing]
+	kept := !fits && s.named == person && readers == 1 && !c.faults[faultKeepsNoRoomForAPerson] &&
+		mine <= share+readers+2 && (lately[true] < maxNewPools || c.faults[faultKeptPoolsWithoutEnd])
+	if fits || kept {
+		c.newPools = append(c.newPools, newPool{caller: s.caller, at: time.Now(), kept: kept})
+	}
+	return fits || kept
 }
 
 func (c *Computer) setReaders(s *session, id uint64, r *computerv1alpha1.SetReaders) {
@@ -144,10 +171,11 @@ func (c *Computer) setReaders(s *session, id uint64, r *computerv1alpha1.SetRead
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the lease has no pool")
 	case r.GetReaders() > maxReaders:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "too many readers")
-	case !c.poolFits(int(max(r.GetReaders(), 1)), l.watch.pool):
+	case !c.takePool(s, int(max(r.GetReaders(), 1))):
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too much memory for pools")
 	default:
 		if !c.faults[faultKeepsPoolForNewReaders] {
+			s.closedSlots += l.watch.pool.slots
 			c.replacePool(s, l, int(max(r.GetReaders(), 1)))
 		}
 		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_ReadersSet{ReadersSet: &computerv1alpha1.ReadersSet{Pool: l.watch.pool.id}}})
@@ -343,7 +371,7 @@ func (c *Computer) media(s *session, conn *wire.Conn, req *computerv1alpha1.Medi
 	if s.media != conn || s.ended {
 		return
 	}
-	if _, slot := req.GetRequest().(*computerv1alpha1.MediaRequest_ReleaseSlot); !slot && s.lapsed() {
+	if _, slot := req.GetRequest().(*computerv1alpha1.MediaRequest_ReleaseSlot); !slot && s.lapsed() && !c.faults[faultMediaOutlivesTheCredential] {
 		s.mediaRefused(req.GetId(), refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, ""))
 		return
 	}

@@ -12,9 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/internal/script"
 	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
@@ -32,12 +34,19 @@ func sessionScenarios() []Scenario {
 		{Name: "MediaConnection", Part: PartSession, Covers: []string{"CC-6"}, Needs: needsKeyboard, run: checkMediaConnection},
 		{Name: "Roles", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsKeyboard, run: checkRoles},
 		{Name: "RightRevoked", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsPointer, run: checkRevoked},
+		{Name: "RoleRevoked", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkRoleRevoked},
+		{Name: "RefusalBesideNoAnswer", Part: PartSession, Covers: []string{"CC-10", "CC-44"}, Needs: needsPointer, run: checkRefusalFirst},
+		{Name: "RightOfEachRequest", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsProcess, run: checkRights},
 		{Name: "PolicyDown", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkPolicyDown},
 		{Name: "RenewalNamesTheCaller", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkRenewalCaller},
 		{Name: "SessionNotRenewed", Part: PartSession, Covers: []string{"CC-44"}, run: checkNotRenewed},
 		{Name: "SessionRightRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkSessionRevoked},
+		{Name: "NamedRoleRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkNamedRevoked},
 		{Name: "CredentialExpired", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsKeyboard, run: checkCredentialExpired},
+		{Name: "CredentialExpiredOnMedia", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsProcess, run: checkMediaExpired},
 		{Name: "OneRole", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkOneRole},
+		{Name: "RoleAtTheUpgrade", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkNamedRole},
+		{Name: "LeaseOfTheOtherRole", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkOtherLease},
 		{Name: "SessionEnd", Part: PartSession, Covers: []string{"CC-11"}, Needs: needsKeyboard, run: checkSessionEnd},
 		{Name: "LeaseExpiry", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseExpiry},
 		{Name: "LeaseRelease", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseRelease},
@@ -131,16 +140,71 @@ func checkNotRenewed(s *suite) {
 	}
 	require.False(s, c.isOver(), "a session that is renewed goes on, with no lease too")
 	s.sleep(ttl)
-	c.eventually("the session to end", c.isOver)
+	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED)
 }
 
 func checkSessionRevoked(s *suite) {
 	s.need(s.Revoke != nil, "Revoke")
 	c := s.open(s.Agent)
 	c.renew()
-	defer s.Revoke(computerapi.CapabilitySession)()
+	defer s.Revoke(Right{Action: computerapi.ActionDescribe})()
 	c.send(c.renewal())
+	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
+}
+
+func checkNamedRevoked(s *suite) {
+	s.need(s.Revoke != nil, "Revoke")
+	c := s.openAt(s.Agent, computerapi.PathControl+"?"+computerapi.QueryRole+"="+computerapi.RoleAgent)
+	c.renew()
+	defer s.Revoke(Right{Action: computerapi.ActionRoleAssume, Role: agent})()
+	c.send(c.renewal())
+	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
+}
+
+// toldWhy waits for the end of the session, whose last message has to say why.
+func (c *session) toldWhy(want computerv1alpha1.SessionEndReason) {
+	c.Helper()
 	c.eventually("the session to end", c.isOver)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	require.NotEmpty(c, c.events, "nothing said why the session ended")
+	require.Equal(c, want.String(), c.events[len(c.events)-1].GetSessionEnded().GetReason().String())
+}
+
+const asPerson = computerapi.PathControl + "?" + computerapi.QueryRole + "=" + computerapi.RolePerson
+
+func checkNamedRole(s *suite) {
+	_, err := s.dial(s.Agent, asPerson, wire.MaxControl)
+	s.isRefusal(err, http.StatusForbidden, "")
+	c := s.openAt(s.Person, asPerson)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, acquire(computerapi.CapabilityKeyboard, agent, controlling))
+	c.acquire(computerapi.CapabilityKeyboard, person, controlling)
+	c.renew()
+}
+
+// holdsBoth presses the second key and sees that the first is held still.
+func (c *session) holdsBoth(lease string) {
+	c.Helper()
+	from := c.mark()
+	c.done(c.act(lease, pressingKey(keyB)))
+	c.event("both keys to be held", from, func(e *computerv1alpha1.ControlEvent) bool {
+		held := e.GetKeyboard().GetHeld()
+		return slices.Contains(held, keyA) && slices.Contains(held, keyB)
+	})
+}
+
+func checkOtherLease(s *suite) {
+	// Each holds the first key, sees the other's lease end, and still holds it with the second.
+	c, p := s.open(s.Agent), s.open(s.Person)
+	agents := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	c.done(c.act(agents, pressing()))
+	p.release(p.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease())
+	c.holdsBoth(agents)
+
+	persons := p.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease()
+	p.done(p.act(persons, pressing()))
+	c.release(agents)
+	p.holdsBoth(persons)
 }
 
 func checkCredentialExpired(s *suite) {
@@ -162,6 +226,22 @@ func checkCredentialExpired(s *suite) {
 	c.renew()
 	c.resume(computerv1alpha1.Scope_SCOPE_SESSION, 0)
 	c.done(c.act(c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease(), typing("a")))
+}
+
+func checkMediaExpired(s *suite) {
+	expired := computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED.String()
+	s.need(s.Expire != nil, "Expire")
+	c, lease := s.runs(s.Agent, agent)
+	id := c.start(lease, script.Copy(), withLease).GetProcess()
+	restore := s.Expire()
+	c.read(70, lease, id, 0)
+	assert.Equal(s, expired, c.refusal(70).GetReason().String())
+	c.input(71, lease, id, 0, []byte("no"), false)
+	assert.Equal(s, expired, c.refusal(71).GetReason().String())
+	restore()
+	c.renew()
+	c.input(72, lease, id, 0, []byte("yes"), false)
+	c.printed(lease, id, 0, "yes")
 }
 
 func checkOneRole(s *suite) {
@@ -232,7 +312,12 @@ func checkUnknownFields(s *suite) {
 }
 
 func checkBounds(s *suite) {
-	for what, data := range map[string][]byte{"a message above the bound": make([]byte, wire.MaxControl+1), "bytes that are no message": {0xff, 0xff}} {
+	// But for its length it would be refused as the one at the end is.
+	ask := acquire(strings.Repeat("a", wire.MaxControl), agent, controlling)
+	ask.Id = 1
+	long, err := proto.Marshal(ask)
+	require.NoError(s, err)
+	for what, data := range map[string][]byte{"a message above the bound": long, "bytes that are no message": {0xff, 0xff}} {
 		c := s.open(s.Agent)
 		// The computer may end the connection before it took all of it.
 		_ = c.conn.SendBytes(data)
@@ -304,11 +389,70 @@ func checkRevoked(s *suite) {
 	pointer := c.acquire(computerapi.CapabilityPointer, agent, controlling).GetLease()
 	kept := c.acquire(computerapi.CapabilityMonitor, agent, watching).GetLease()
 	assert.ElementsMatch(s, []string{pointer, kept}, c.renew().GetLeases())
-	defer s.Revoke(computerapi.CapabilityPointer)()
+	defer s.Revoke(controlsPointer)()
 	assert.Equal(s, []string{kept}, c.renew().GetLeases())
-	e := c.event("the lease to be lost", 0, lost(pointer))
-	assert.Equal(s, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN.String(), e.GetLeaseLost().GetReason().String())
+	c.lostToThePolicy(pointer)
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, acquire(computerapi.CapabilityPointer, agent, controlling))
+}
+
+var controlsPointer = Right{Action: computerapi.ActionDeviceControl, Device: "pointer"}
+
+// lostToThePolicy waits for the end of a lease the policy refused.
+func (c *session) lostToThePolicy(lease string) {
+	c.Helper()
+	e := c.event("the lease to be lost", 0, lost(lease))
+	assert.Equal(c, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN.String(), e.GetLeaseLost().GetReason().String())
+}
+
+func checkRoleRevoked(s *suite) {
+	s.need(s.Revoke != nil, "Revoke")
+	c := s.open(s.Agent)
+	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	defer s.Revoke(Right{Action: computerapi.ActionRoleAssume, Role: agent})()
+	assert.Empty(s, c.renew().GetLeases(), "the role is asked for again, and not only the device")
+	c.lostToThePolicy(lease)
+}
+
+func checkRefusalFirst(s *suite) {
+	s.need(s.Revoke != nil, "Revoke")
+	s.need(s.Undecided != nil, "Undecided")
+	const unavailable = computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE
+	c := s.open(s.Agent)
+	pointer := c.acquire(computerapi.CapabilityPointer, agent, controlling).GetLease()
+	kept := c.acquire(computerapi.CapabilityMonitor, agent, watching).GetLease()
+	answers := s.Undecided(Right{Action: computerapi.ActionDeviceWatch, Device: "monitor"})
+	restore := s.Revoke(controlsPointer)
+	c.refused(unavailable, c.renewal())
+	c.lostToThePolicy(pointer)
+	restore()
+	answers()
+	assert.Equal(s, []string{kept}, c.renew().GetLeases(), "what got no answer keeps its time")
+
+	defer s.Undecided(Right{Action: computerapi.ActionDeviceWatch, Device: "monitor"})()
+	defer s.Revoke(Right{Action: computerapi.ActionDescribe})()
+	c.send(c.renewal())
+	c.toldWhy(computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
+}
+
+func checkRights(s *suite) {
+	s.need(s.Revoke != nil, "Revoke")
+	const forbidden = computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN
+	c := s.open(s.Agent)
+	restore := s.Revoke(Right{Action: computerapi.ActionProcess})
+	c.refused(forbidden, acquire(computerapi.CapabilityProcess, agent, 0))
+	restore()
+	restore = s.Revoke(Right{Action: computerapi.ActionHalt})
+	c.refused(forbidden, halting(ofComputer, agent))
+	assert.Zero(s, s.describe(s.Agent).GetState().GetHaltedBy())
+	c.halt(ofSession, 0)
+	c.resume(ofSession, 0)
+	restore()
+	c.halt(ofComputer, agent)
+	restore = s.Revoke(Right{Action: computerapi.ActionResume})
+	c.refused(forbidden, resuming(ofComputer, agent))
+	assert.Equal(s, agent.String(), s.describe(s.Agent).GetState().GetHaltedBy().String())
+	restore()
+	c.resume(ofComputer, agent)
 }
 
 func checkPolicyDown(s *suite) {

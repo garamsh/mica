@@ -40,7 +40,10 @@ func Record(ctx context.Context, f func(T)) []string {
 		f(r)
 	}()
 	<-done
-	return r.failures
+	// What f started may go on and fail after it.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.failures)
 }
 
 func (r *Recorder) cleanup() {

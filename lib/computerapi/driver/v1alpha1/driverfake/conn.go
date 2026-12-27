@@ -2,6 +2,7 @@ package driverfake
 
 import (
 	"net"
+	"slices"
 	"time"
 
 	"github.com/garamsh/mica/lib/computerapi"
@@ -11,7 +12,13 @@ import (
 
 // Handle serves one connection until it ends.
 func (d *Driver) Handle(raw net.Conn) {
-	conn := wire.NewConn(raw, wire.MaxDriver)
+	limit := wire.MaxDriver
+	d.mu.Lock()
+	if d.faults[faultTakesAnyLength] {
+		limit *= 2
+	}
+	d.mu.Unlock()
+	conn := wire.NewConn(raw, limit)
 	defer conn.Close()
 	d.mu.Lock()
 	d.conns[conn] = struct{}{}
@@ -35,12 +42,23 @@ func (d *Driver) Handle(raw net.Conn) {
 	if pair == nil {
 		return
 	}
-	defer d.leave(pair)
+	defer func() {
+		if p.GetChannel() == driverv1alpha1.Channel_CHANNEL_STOP && d.broken(faultOutlivesItsStop) {
+			return
+		}
+		d.leave(pair)
+	}()
 	if p.GetChannel() == driverv1alpha1.Channel_CHANNEL_ACTIONS {
 		d.serveActions(pair)
 	} else {
 		d.serveStop(pair)
 	}
+}
+
+func (d *Driver) broken(f fault) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.faults[f]
 }
 
 // pair is the two connections of one host.
@@ -57,7 +75,7 @@ func (p *pair) complete() bool { return p.actions != nil && p.stop != nil }
 func (d *Driver) join(conn *wire.Conn, m *driverv1alpha1.Preamble) *pair {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if m.GetPair() == 0 || d.closed || d.ended[m.GetPair()] {
+	if m.GetPair() == 0 || d.closed || slices.Contains(d.ended, m.GetPair()) {
 		return nil
 	}
 	p := d.pair
@@ -67,6 +85,9 @@ func (d *Driver) join(conn *wire.Conn, m *driverv1alpha1.Preamble) *pair {
 		}
 		// The host that was there may be gone without the driver having seen it.
 		d.drop(p)
+		if d.faults[faultLetsGoForTheNextHost] {
+			d.neutral()
+		}
 		p = &pair{id: m.GetPair(), born: time.Now()}
 		d.pair, d.open, d.outbox, d.watching, d.sequence, d.after, d.asked = p, false, nil, false, 0, nil, 0
 	}
@@ -97,14 +118,17 @@ func (d *Driver) drop(p *pair) {
 	if p == nil || d.pair != p {
 		return
 	}
-	d.ended[p.id] = true
+	if !d.faults[faultForgetsOldPairs] {
+		d.ended = append(d.ended, p.id)
+		d.ended = d.ended[max(0, len(d.ended)-keptPairs):]
+	}
 	for _, conn := range []*wire.Conn{p.actions, p.stop} {
 		if conn != nil {
 			_ = conn.Close()
 		}
 	}
 	d.pair, d.open, d.watching = nil, false, false
-	if !d.faults[faultKeepsHeldWithoutHost] {
+	if !d.faults[faultKeepsHeldWithoutHost] && !d.faults[faultLetsGoForTheNextHost] {
 		d.neutral()
 	}
 	d.changed.Broadcast()

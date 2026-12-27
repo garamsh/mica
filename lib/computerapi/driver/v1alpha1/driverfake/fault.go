@@ -24,4 +24,11 @@ const (
 	faultNamesNoAnswer
 	faultForgetsTrees
 	faultCutsNoTree
+	faultForgetsOldPairs
+	faultLetsGoForTheNextHost
+	faultSaysNeutralAndHolds
+	faultSaysNeutralFirst
+	faultOutlivesItsStop
+	faultTakesAnyLength
+	faultStartsWithoutMemory
 )

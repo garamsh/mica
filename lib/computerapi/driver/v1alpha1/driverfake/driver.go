@@ -39,7 +39,9 @@ const (
 	partnerWait = 5 * time.Second
 	// maxTreeBytes and treeMemory are the most a tree has and how long its nodes can be named.
 	maxTreeBytes = 1_000_000
-	treeMemory   = time.Minute
+	treeMemory   = 2 * time.Minute
+	// keptPairs is how many pairs that ended a driver keeps the numbers of.
+	keptPairs = 8
 )
 
 // Kinds are the devices the fake can be the driver of.
@@ -70,7 +72,7 @@ type Driver struct {
 
 	// pair is the connections of the host the driver has now, and ended the numbers of those before.
 	pair  *pair
-	ended map[uint64]bool
+	ended []uint64
 	open  bool
 	epoch uint64
 	// deaf says that the device went neutral by itself, and takes no action until a stop.
@@ -110,7 +112,7 @@ func New(opts Options) *Driver {
 	}
 	d := &Driver{
 		kind: opts.Kind, silence: opts.MaxSilence, made: time.Now(), stopping: make(chan struct{}),
-		conns: map[*wire.Conn]struct{}{}, ended: map[uint64]bool{}, faults: map[fault]bool{},
+		conns: map[*wire.Conn]struct{}{}, faults: map[fault]bool{},
 	}
 	d.changed = sync.NewCond(&d.mu)
 	d.screen.resize(320, 200)
@@ -163,6 +165,13 @@ func (d *Driver) Change() {
 	d.observe()
 }
 
+// Held answers the codes of the buttons or keys that are down.
+func (d *Driver) Held() []uint32 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Concat(d.device.buttons, d.device.keys)
+}
+
 // Fill has the elements show more than one tree holds.
 func (d *Driver) Fill() {
 	d.mu.Lock()
@@ -195,9 +204,19 @@ func (d *Driver) tick(now time.Time) {
 		return
 	}
 	if d.takesActions() && !d.deaf && d.busy() && now.Sub(d.heard) > d.silence && !d.faults[faultIgnoresSilence] {
+		went := &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_WentNeutral{WentNeutral: &driverv1alpha1.WentNeutral{}}}
+		if d.faults[faultSaysNeutralFirst] {
+			d.send(went)
+		}
+		held := d.device
 		d.neutral()
+		if d.faults[faultSaysNeutralAndHolds] {
+			d.device = held
+		}
 		d.deaf = true
-		d.send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_WentNeutral{WentNeutral: &driverv1alpha1.WentNeutral{}}})
+		if !d.faults[faultSaysNeutralFirst] {
+			d.send(went)
+		}
 	}
 	d.pump(now)
 	if d.watching && d.kind == computerapi.CapabilitySpeaker {
@@ -305,6 +324,9 @@ func (d *Driver) mapMemory(m *driverv1alpha1.SharedMemory) error {
 		return nil
 	}
 	if m.GetSlots() == 0 || m.GetSlotBytes() < maxWidth*maxHeight*4 {
+		if d.faults[faultStartsWithoutMemory] {
+			return nil
+		}
 		return errors.New("the monitor needs shared memory with slots of its largest picture")
 	}
 	file, err := os.OpenFile(m.GetPath(), os.O_RDWR, 0)

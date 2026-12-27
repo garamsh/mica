@@ -51,13 +51,25 @@ const (
 	maxAhead        = soundRate
 	tickEvery       = 5 * time.Millisecond
 	restartDelay    = 200 * time.Millisecond
-	maxSessions     = 16
-	maxLeases       = 32
-	maxProcesses    = 64
-	maxKeyBytes     = 128
-	maxUnread       = 4 << 20
-	// maxPoolSlots is the most slots the pools of all sessions have.
-	maxPoolSlots = 32
+	// maxSessions is how many a caller may have, and maxAllSessions how many all callers.
+	maxSessions    = 16
+	maxAllSessions = 32
+	maxLeases      = 32
+	// maxProcesses is how many a caller may run in each role, and maxRoleProcesses how many all callers of a role.
+	maxProcesses     = 64
+	maxRoleProcesses = 128
+	// maxWaiting is how many requests of a session wait for their turn.
+	maxWaiting  = 32
+	maxKeyBytes = 128
+	maxUnread   = 4 << 20
+	// maxPoolSlots is the most slots the pools of a caller have, and maxAllPoolSlots those of all.
+	maxPoolSlots    = 32
+	maxAllPoolSlots = 64
+	// maxNewPools is how many pools a caller's requests may open in a minute, and how many
+	// more in the room that is kept for a person.
+	maxNewPools = 16
+	// stopWait is how long a device may take to answer a stop.
+	stopWait = time.Second
 )
 
 // Caller is who a credential speaks for.
@@ -70,6 +82,14 @@ type Caller struct {
 }
 
 func (c Caller) same(o Caller) bool { return c.Name == o.Name && c.Actor == o.Actor }
+
+// newPool is when a request of caller opened a pool.
+type newPool struct {
+	caller Caller
+	at     time.Time
+	// kept says that it is in the room that is kept for a person.
+	kept bool
+}
 
 // Ask is one question to the policy.
 type Ask struct {
@@ -130,6 +150,8 @@ type Computer struct {
 	haltedBy computerv1alpha1.Role
 	// personSince is when the person who has the devices last did something; zero is nobody.
 	personSince time.Time
+	// newPools are the pools requests opened within the last minute.
+	newPools []newPool
 
 	sessions map[string]*session
 	devices  map[string]*device
@@ -142,6 +164,8 @@ type Computer struct {
 	// expired are the bearer tokens that no longer hold.
 	expired map[string]bool
 	faults  map[fault]bool
+	// arrivals numbers the halts of the computer as they arrive, and lastHalt is the latest carried out.
+	arrivals, lastHalt uint64
 }
 
 // New makes a running computer. The caller closes it.
@@ -180,7 +204,7 @@ func (c *Computer) Close() {
 	c.closed = true
 	close(c.stop)
 	for _, s := range slices.Collect(maps.Values(c.sessions)) {
-		c.endSession(s)
+		c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE)
 	}
 	for call := range c.calls {
 		call.prog.signal(sigKill)
@@ -193,10 +217,22 @@ func (c *Computer) Close() {
 func (c *Computer) EndDevice(capability string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d := c.devices[capability]
-	if d == nil {
-		return
+	if d := c.devices[capability]; d != nil {
+		c.endDevice(d)
 	}
+}
+
+// StallDevice makes the program of a device answer nothing any more, until it is started again.
+func (c *Computer) StallDevice(capability string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if d := c.devices[capability]; d != nil {
+		d.stalled = true
+	}
+}
+
+func (c *Computer) endDevice(d *device) {
+	d.stalled, d.unanswered = false, time.Time{}
 	c.endActions(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	c.desk.letGo(d.name)
 	d.restarts = time.Now().Add(restartDelay)
@@ -256,7 +292,7 @@ func (c *Computer) run() {
 func (c *Computer) tick(now time.Time) {
 	for _, s := range slices.Collect(maps.Values(c.sessions)) {
 		if now.After(s.until) && !c.faults[faultSessionNeedsNoRenewal] {
-			c.endSession(s)
+			c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED)
 			continue
 		}
 		for _, l := range slices.Collect(maps.Values(s.leases)) {
@@ -270,10 +306,13 @@ func (c *Computer) tick(now time.Time) {
 		if !d.restarts.IsZero() && now.After(d.restarts) {
 			c.startAgain(d)
 		}
+		if !d.unanswered.IsZero() && now.Sub(d.unanswered) > stopWait {
+			c.endDevice(d)
+		}
 		c.pump(d, now)
 	}
 	for id, p := range c.procs {
-		if !p.killAt.IsZero() && now.After(p.killAt) {
+		if !p.killAt.IsZero() && now.After(p.killAt) && c.power == computerv1alpha1.Power_POWER_RUNNING {
 			p.killAt = time.Time{}
 			p.prog.signal(sigKill)
 		}
@@ -330,6 +369,9 @@ func (c *Computer) sleep() {
 		c.endActions(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	}
 	c.power = computerv1alpha1.Power_POWER_ASLEEP
+	if c.faults[faultSleepEndsAHalt] {
+		c.haltedBy = 0
+	}
 	c.tellState()
 }
 
@@ -338,6 +380,11 @@ func (c *Computer) wake() {
 		return
 	}
 	c.power = computerv1alpha1.Power_POWER_RUNNING
+	for _, p := range c.procs {
+		if p.stopsAtWake && !c.faults[faultWakeForgetsAHalt] {
+			p.stop()
+		}
+	}
 	if !c.faults[faultWakeKeepsGeneration] {
 		c.raise(true)
 	}
