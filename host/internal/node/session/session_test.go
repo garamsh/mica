@@ -73,6 +73,8 @@ func (p *policy) Renew(_ context.Context, who Principal, r Renewal) (Principal, 
 		return Principal{Name: "other"}, nil
 	case "bad":
 		return Principal{}, errors.New("no token")
+	case "another actor":
+		return Principal{Name: who.Name, Actor: "another"}, nil
 	}
 	who.Expires = time.Now().Add(time.Hour)
 	return who, nil
@@ -100,7 +102,7 @@ func run(t *testing.T, test func(t *testing.T, c *Computer, p *policy)) {
 
 func open(t *testing.T, c *Computer, who Principal) *client {
 	t.Helper()
-	s, err := c.Open(t.Context(), who)
+	s, err := c.Open(t.Context(), who, 0)
 	require.NoError(t, err)
 	cl := &client{t: t, s: s, role: roleAgent}
 	if who.caller() == aPerson.caller() {
@@ -112,7 +114,7 @@ func open(t *testing.T, c *Computer, who Principal) *client {
 
 func (c *client) receive() *computerv1alpha1.ControlMessage {
 	c.t.Helper()
-	ctx, cancel := context.WithTimeout(c.t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.t.Context(), 30*time.Second)
 	defer cancel()
 	m, err := c.s.Receive(ctx)
 	require.NoError(c.t, err)
@@ -234,7 +236,7 @@ func TestAnAgentCannotKeepAPersonFromHalting(t *testing.T) {
 		// Agents of many actors take every session they can, and fill each with leases and requests.
 		var agents []*client
 		for n := 0; ; n++ {
-			s, err := c.Open(t.Context(), Principal{Name: "tool", Actor: strconv.Itoa(n / sessionsPerCaller)})
+			s, err := c.Open(t.Context(), Principal{Name: "tool", Actor: strconv.Itoa(n / sessionsPerCaller)}, 0)
 			if err != nil {
 				require.ErrorIs(t, err, ErrLimit)
 				break
@@ -247,7 +249,7 @@ func TestAnAgentCannotKeepAPersonFromHalting(t *testing.T) {
 			a.refused(reasonLimit, acquire(roleAgent))
 			agents = append(agents, a)
 		}
-		require.Len(t, agents, sharedSessions)
+		require.Len(t, agents, allSessions)
 		p.set(hang(Principal{Name: "tool", Actor: "0"}))
 		busy := agents[0]
 		for range waitingRequests + 1 {
@@ -256,7 +258,7 @@ func TestAnAgentCannotKeepAPersonFromHalting(t *testing.T) {
 		busy.refused(reasonLimit, acquire(roleAgent))
 
 		start := time.Now()
-		person := open(t, c, aPerson)
+		person := openAs(t, c, aPerson, rolePerson)
 		person.must(halt(ofComputer, rolePerson))
 		assert.Zero(t, time.Since(start), "a person's halt waits for nothing of an agent's")
 		agents[1].next(raised)
@@ -274,7 +276,7 @@ func TestSessionsAreCountedByCaller(t *testing.T) {
 				first = s
 			}
 		}
-		_, err := c.Open(t.Context(), anAgent)
+		_, err := c.Open(t.Context(), anAgent, 0)
 		require.ErrorIs(t, err, ErrLimit)
 		open(t, c, Principal{Name: "tool"})
 		first.s.Close()
@@ -282,21 +284,252 @@ func TestSessionsAreCountedByCaller(t *testing.T) {
 	})
 }
 
-// The places for persons go to a caller nobody acts for whom the policy makes a person, and no other.
-func TestPlacesForPersons(t *testing.T) {
+func openAs(t *testing.T, c *Computer, who Principal, role computerv1alpha1.Role) *client {
+	t.Helper()
+	s, err := c.Open(t.Context(), who, role)
+	require.NoError(t, err)
+	cl := &client{t: t, s: s, role: role}
+	require.NotNil(t, cl.receive().GetWelcome())
+	return cl
+}
+
+func endedFor(c *client) computerv1alpha1.SessionEndReason {
+	c.t.Helper()
+	return c.next(func(e *computerv1alpha1.ControlEvent) bool { return e.GetSessionEnded() != nil }).GetSessionEnded().GetReason()
+}
+
+// A program under the person's own credential that takes every session the person may have does
+// not keep the person from a session that halts.
+func TestARoomIsKeptForAPersonWhoNamesTheRole(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, p *policy) {
-		for n := range sharedSessions {
+		for range sessionsPerCaller {
+			openAs(t, c, aPerson, roleAgent)
+		}
+		_, err := c.Open(t.Context(), aPerson, 0)
+		require.ErrorIs(t, err, ErrLimit)
+		_, err = c.Open(t.Context(), aPerson, roleAgent)
+		require.ErrorIs(t, err, ErrLimit)
+
+		kept := openAs(t, c, aPerson, rolePerson)
+		kept.must(halt(ofComputer, rolePerson))
+		// The newest gets the place.
+		again := openAs(t, c, aPerson, rolePerson)
+		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_REPLACED, endedFor(kept))
+		again.must(resume(ofComputer, rolePerson))
+	})
+}
+
+// Every place of every caller is taken, and a person still comes in; one the policy does not make a
+// person gets no place.
+func TestTheRoomThatIsKeptIsBeyondEveryBound(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		for n := range allSessions {
 			open(t, c, Principal{Name: strconv.Itoa(n)})
 		}
-		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) {
-			return Allow, a.Action == computerapi.ActionRoleAssume
-		})
-		_, err := c.Open(t.Context(), anAgent)
-		require.ErrorIs(t, err, ErrLimit, "an actor is an agent whatever the policy grants")
-		p.set(nil)
-		_, err = c.Open(t.Context(), Principal{Name: "script"})
+		_, err := c.Open(t.Context(), Principal{Name: "script"}, 0)
 		require.ErrorIs(t, err, ErrLimit)
-		open(t, c, aPerson)
+		_, err = c.Open(t.Context(), anAgent, rolePerson)
+		require.ErrorIs(t, err, ErrForbidden)
+		openAs(t, c, aPerson, rolePerson).must(halt(ofComputer, rolePerson))
+	})
+}
+
+func TestTheRoleOfTheUpgradeIsTheSessions(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := openAs(t, c, aPerson, rolePerson)
+		s.refused(reasonInvalid, acquire(roleAgent))
+		_, err := c.Open(t.Context(), aPerson, 9)
+		require.ErrorIs(t, err, ErrRole)
+
+		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) {
+			return Refuse, a.Action == computerapi.ActionRoleAssume
+		})
+		s.send(renew(""))
+		synctest.Wait()
+		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN, endedFor(s))
+		_, err = s.s.Receive(t.Context())
+		require.ErrorIs(t, err, ErrEnded)
+	})
+}
+
+func TestASessionIsToldWhyItEnded(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s := open(t, c, anAgent)
+		time.Sleep(sessionTTL)
+		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED, endedFor(s))
+		other := open(t, c, anAgent)
+		c.Close()
+		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE, endedFor(other))
+	})
+}
+
+// What was refused ends at once, also while another question has no answer (CC-10, CC-44).
+func TestARefusalIsNotHiddenByAQuestionWithNoAnswer(t *testing.T) {
+	for name, refused := range map[string]computerapi.Action{"the session": computerapi.ActionDescribe, "a lease": computerapi.ActionProcess} {
+		t.Run(name, func(t *testing.T) {
+			run(t, func(t *testing.T, c *Computer, p *policy) {
+				s := open(t, c, anAgent)
+				lease := s.lease(time.Minute)
+				p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) {
+					if a.Action == refused {
+						return Refuse, true
+					}
+					return Unavailable, a.Action == computerapi.ActionDescribe || a.Action == computerapi.ActionProcess
+				})
+				if refused == computerapi.ActionDescribe {
+					s.send(renew(""))
+					synctest.Wait()
+					assert.True(t, s.ended())
+					return
+				}
+				s.refused(reasonUnavailable, renew(""))
+				assert.Equal(t, lease, s.next(lost).GetLeaseLost().GetLease())
+			})
+		})
+	}
+}
+
+// A computer's Resume does not undo a halt another session sent after it.
+func TestAResumeDoesNotUndoAnotherSessionsLaterHalt(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		a, b := open(t, c, aPerson), open(t, c, aPerson)
+		a.must(halt(ofComputer, rolePerson))
+		gate := make(chan struct{})
+		p.set(func(_ context.Context, _ Principal, k Ask) (Decision, bool) {
+			if k.Action == computerapi.ActionResume {
+				<-gate
+			}
+			return Allow, true
+		})
+		id := a.send(resume(ofComputer, rolePerson))
+		synctest.Wait()
+		b.must(halt(ofComputer, rolePerson))
+		close(gate)
+		assert.Equal(t, reasonHalted, a.answer(id).GetRefusal().GetReason())
+		assert.Equal(t, rolePerson, c.state().GetHaltedBy())
+	})
+}
+
+// A halt that was sent is done, also when its session ends before the policy answers.
+func TestAHaltOfASessionThatEndsIsDone(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := open(t, c, aPerson)
+		p.set(func(ctx context.Context, _ Principal, _ Ask) (Decision, bool) {
+			select {
+			case <-time.After(time.Second):
+				return Allow, true
+			case <-ctx.Done():
+				return Unavailable, true
+			}
+		})
+		s.send(halt(ofComputer, rolePerson))
+		s.s.Close()
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, rolePerson, c.state().GetHaltedBy())
+	})
+}
+
+// A halt of the computer that the policy does not answer keeps no halt of the session waiting.
+func TestAHaltThatWaitsForThePolicyKeepsNoOtherWaiting(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := open(t, c, aPerson)
+		p.set(hang(aPerson))
+		start := time.Now()
+		computer := s.send(halt(ofComputer, rolePerson))
+		s.must(halt(ofSession, 0))
+		assert.Zero(t, time.Since(start))
+		assert.Equal(t, reasonUnavailable, s.answer(computer).GetRefusal().GetReason())
+		assert.Equal(t, haltAskTimeout, time.Since(start))
+	})
+}
+
+// A Resume sent right after a halt of the computer is done after it, and is not refused for it.
+func TestAResumeFollowsTheHaltSentBeforeIt(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := open(t, c, aPerson)
+		p.set(func(_ context.Context, _ Principal, k Ask) (Decision, bool) {
+			if k.Action == computerapi.ActionHalt {
+				time.Sleep(time.Second)
+			}
+			return Allow, true
+		})
+		s.send(halt(ofComputer, rolePerson))
+		s.must(resume(ofComputer, rolePerson))
+		assert.Zero(t, c.state().GetHaltedBy())
+	})
+}
+
+// A halt and a resume of the computer need the role and the action, and a role that is refused
+// stays refused (CC-9, CC-28).
+func TestAHaltAndAResumeNeedBothRights(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		person, agent := open(t, c, aPerson), open(t, c, anAgent)
+		person.must(halt(ofComputer, rolePerson))
+		agent.refused(reasonForbidden, resume(ofComputer, rolePerson))
+		agent.refused(reasonForbidden, halt(ofComputer, rolePerson))
+		for _, action := range []computerapi.Action{computerapi.ActionHalt, computerapi.ActionResume} {
+			p.set(func(_ context.Context, _ Principal, k Ask) (Decision, bool) { return Refuse, k.Action == action })
+			r := halt(ofComputer, rolePerson)
+			if action == computerapi.ActionResume {
+				r = resume(ofComputer, rolePerson)
+			}
+			person.refused(reasonForbidden, r)
+		}
+		assert.Equal(t, rolePerson, c.state().GetHaltedBy())
+	})
+}
+
+func TestAPersonsHaltAfterAnAgentsIsAPersons(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		person, agent := open(t, c, aPerson), open(t, c, anAgent)
+		agent.must(halt(ofComputer, roleAgent))
+		person.must(halt(ofComputer, rolePerson))
+		agent.refused(reasonForbidden, resume(ofComputer, roleAgent))
+		assert.Equal(t, rolePerson, c.state().GetHaltedBy())
+	})
+}
+
+// A halt of the computer says the session's role (CC-46).
+func TestAHaltSetsTheSessionsRole(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s := open(t, c, aPerson)
+		s.must(halt(ofComputer, roleAgent))
+		s.refused(reasonInvalid, acquire(rolePerson))
+	})
+}
+
+func TestARenewalKeepsTheActorAndChangesTheNonce(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s := open(t, c, anAgent)
+		first := s.must(renew("")).GetRenewed().GetNonce()
+		assert.NotEqual(t, first, s.must(renew("")).GetRenewed().GetNonce())
+		s.refused(reasonForbidden, renew("another actor"))
+	})
+}
+
+func TestACredentialThatExpiredWhileARequestWaitedIsRefused(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		who := anAgent
+		who.Expires = time.Now().Add(10 * time.Second)
+		s := open(t, c, who)
+		gate := make(chan struct{})
+		p.set(func(context.Context, Principal, Ask) (Decision, bool) { <-gate; return Allow, true })
+		s.send(acquire(roleAgent))
+		waiting := s.send(acquire(roleAgent))
+		time.Sleep(10 * time.Second)
+		close(gate)
+		assert.Equal(t, reasonExpired, s.answer(waiting).GetRefusal().GetReason())
+	})
+}
+
+func TestAnIDThatStillWaitsIsRefused(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := open(t, c, anAgent)
+		p.set(hang(anAgent))
+		id := s.send(acquire(roleAgent))
+		require.True(t, s.s.Handle(&computerv1alpha1.ControlRequest{Id: id}))
+		assert.Equal(t, reasonInvalid, s.answer(id).GetRefusal().GetReason())
 	})
 }
 
@@ -304,7 +537,7 @@ func TestOpenAsksThePolicy(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, p *policy) {
 		for decision, want := range map[Decision]error{Refuse: ErrForbidden, Unavailable: ErrPolicyUnavailable} {
 			p.set(func(context.Context, Principal, Ask) (Decision, bool) { return decision, true })
-			_, err := c.Open(t.Context(), aPerson)
+			_, err := c.Open(t.Context(), aPerson, 0)
 			require.ErrorIs(t, err, want)
 		}
 	})
@@ -400,6 +633,7 @@ func TestASessionThatIsNotRenewedEnds(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		synctest.Wait()
 		require.True(t, s.ended())
+		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED, endedFor(s))
 		_, err := s.s.Receive(t.Context())
 		require.ErrorIs(t, err, ErrEnded)
 		assert.False(t, s.s.Handle(renew("")))

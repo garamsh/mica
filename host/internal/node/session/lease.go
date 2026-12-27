@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -11,21 +12,6 @@ import (
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 )
-
-// decide answers the worst of the policy's decisions.
-func (s *Session) decide(p Principal, asks ...Ask) Decision {
-	worst := Allow
-	for _, a := range asks {
-		switch s.c.authority.Decide(s.ctx, p, a) {
-		case Refuse:
-			return Refuse
-		case Unavailable:
-			worst = Unavailable
-		case Allow:
-		}
-	}
-	return worst
-}
 
 // refuseDecision refuses the request unless d allows it, and answers whether it did.
 func (s *Session) refuseDecision(id uint64, d Decision) bool {
@@ -78,7 +64,7 @@ func (s *Session) acquire(id uint64, r *computerv1alpha1.Acquire) {
 	}
 	decision := Allow
 	if reason == 0 {
-		decision = s.decide(s.principalNow(), leaseAsks(r.GetRole(), false)...)
+		decision = s.c.decide(s.ctx, s.principalNow(), leaseAsks(r.GetRole(), false)...)
 	}
 
 	s.c.mu.Lock()
@@ -159,10 +145,14 @@ func (s *Session) renew(id uint64, r *computerv1alpha1.Renew) {
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, "the credential does not renew the session")
 		return
 	}
-	describe := s.decide(now, Ask{Action: computerapi.ActionDescribe, Fresh: true})
-	decisions, unavailable := map[*lease]Decision{}, describe == Unavailable
+	asks := []Ask{{Action: computerapi.ActionDescribe, Fresh: true}}
+	if s.named != computerv1alpha1.Role_ROLE_UNSPECIFIED {
+		asks = append(asks, Ask{Action: computerapi.ActionRoleAssume, Role: s.named, Fresh: true})
+	}
+	session := s.c.decide(s.ctx, now, asks...)
+	decisions, unavailable := map[*lease]Decision{}, session == Unavailable
 	for _, l := range leases {
-		decisions[l] = s.decide(now, leaseAsks(l.role, true)...)
+		decisions[l] = s.c.decide(s.ctx, now, leaseAsks(l.role, true)...)
 		unavailable = unavailable || decisions[l] == Unavailable
 	}
 
@@ -171,29 +161,33 @@ func (s *Session) renew(id uint64, r *computerv1alpha1.Renew) {
 	switch {
 	case s.ended:
 		return
-	case unavailable:
-		s.refuseDecision(id, Unavailable)
-		return
-	case describe == Refuse:
-		s.c.end(s)
+	case session == Refuse:
+		s.c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
 		return
 	}
-	at := time.Now()
-	s.principal, s.nonce, s.until = now, rand.Text(), at.Add(sessionTTL)
-	got := &computerv1alpha1.Renewed{NowNs: s.c.nowNS(), Nonce: s.nonce}
+	// What was refused ends now, whether or not the rest could be decided.
 	var lost []*lease
 	for l, d := range decisions {
-		switch {
-		case s.leases[l.id] != l:
-		case d == Refuse:
+		if d == Refuse && s.leases[l.id] == l {
 			lost = append(lost, l)
-		default:
-			l.until = at.Add(l.ttl)
-			got.Leases = append(got.Leases, l.id)
 		}
 	}
-	slices.Sort(got.Leases)
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Renewed{Renewed: got}})
+	slices.SortFunc(lost, func(a, b *lease) int { return strings.Compare(a.id, b.id) })
+	if unavailable {
+		s.refuseDecision(id, Unavailable)
+	} else {
+		at := time.Now()
+		s.principal, s.nonce, s.until = now, rand.Text(), at.Add(sessionTTL)
+		got := &computerv1alpha1.Renewed{NowNs: s.c.nowNS(), Nonce: s.nonce}
+		for l, d := range decisions {
+			if d == Allow && s.leases[l.id] == l {
+				l.until = at.Add(l.ttl)
+				got.Leases = append(got.Leases, l.id)
+			}
+		}
+		slices.Sort(got.Leases)
+		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Renewed{Renewed: got}})
+	}
 	for _, l := range lost {
 		s.loseLease(l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN)
 	}

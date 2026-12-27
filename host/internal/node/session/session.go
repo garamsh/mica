@@ -21,8 +21,12 @@ type Session struct {
 	c          *Computer
 	id         string
 	mediaToken string
-	// asPerson says the session takes one of the places for persons.
-	asPerson bool
+	// kept says the session has the place that is kept for its caller as a person.
+	kept bool
+	// named is the role the upgrade named, if it named one.
+	named computerv1alpha1.Role
+	// halting holds a place for each halt of the computer that asks the policy.
+	halting chan struct{}
 	// ctx ends with the session, and bounds what is asked for it.
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -40,7 +44,11 @@ type Session struct {
 	epoch  uint64
 	halted bool
 	// halts counts the halts this session asked, so that a Resume sent before one does not undo it.
-	halts     uint64
+	halts uint64
+	// haltsDone is closed once every halt of the computer the session has sent so far is done.
+	haltsDone <-chan struct{}
+	// waiting holds the ids of the requests that wait for their answer.
+	waiting   map[uint64]bool
 	leases    map[string]*lease
 	outbox    []outgoing
 	unread    int
@@ -51,6 +59,10 @@ type Session struct {
 type queued struct {
 	req   *computerv1alpha1.ControlRequest
 	halts uint64
+	// arrivals and after are of a Resume: the computer's halts that had arrived by then, and the
+	// end of the session's own among them.
+	arrivals uint64
+	after    <-chan struct{}
 }
 
 // outgoing is a message that waits to be received. A later one with the same latest takes its place.
@@ -75,19 +87,25 @@ func (s *Session) MediaToken() string { return s.mediaToken }
 func (s *Session) Close() {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	s.c.end(s)
+	s.c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
 }
 
-func (c *Computer) end(s *Session) {
+// end ends s. With a reason the client is told it, as the last message.
+func (c *Computer) end(s *Session, reason computerv1alpha1.SessionEndReason) {
 	if s.ended {
 		return
 	}
-	s.ended = true
 	s.timer.Stop()
 	for _, l := range s.leases {
 		s.endLease(l)
 	}
-	s.outbox = nil
+	s.outbox, s.unread = nil, 0
+	if reason != computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED {
+		s.event(&computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_SessionEnded{
+			SessionEnded: &computerv1alpha1.SessionEnded{Reason: reason},
+		}}, "")
+	}
+	s.ended = true
 	delete(c.sessions, s)
 	s.cancel()
 }
@@ -100,7 +118,7 @@ func (s *Session) expire() {
 	case left > 0:
 		s.timer.Reset(left)
 	default:
-		s.c.end(s)
+		s.c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED)
 	}
 }
 
@@ -108,7 +126,7 @@ func (s *Session) expire() {
 func (s *Session) Receive(ctx context.Context) (*computerv1alpha1.ControlMessage, error) {
 	for {
 		s.c.mu.Lock()
-		if s.ended {
+		if s.ended && len(s.outbox) == 0 {
 			s.c.mu.Unlock()
 			return nil, ErrEnded
 		}
@@ -146,7 +164,7 @@ func (s *Session) push(m *computerv1alpha1.ControlMessage, latest string) {
 	s.outbox = append(s.outbox, outgoing{msg: m, latest: latest})
 	s.unread += proto.Size(m)
 	if s.unread > unreadBytes {
-		s.c.end(s)
+		s.c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
 		return
 	}
 	select {
@@ -178,6 +196,7 @@ func (s *Session) answer(id uint64, a *computerv1alpha1.Answer) {
 	if s.ended {
 		return
 	}
+	delete(s.waiting, id)
 	a.Id = id
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Answer{Answer: a}}, "")
 }
@@ -204,29 +223,41 @@ func (s *Session) lapsed(req *computerv1alpha1.ControlRequest) bool {
 	return needsCredential(req) && !s.principal.Expires.IsZero() && !time.Now().Before(s.principal.Expires)
 }
 
-// Handle takes one request. A halt is done before Handle returns, whatever waits; anything else
-// waits its turn. It answers false when the connection is to be closed.
+// Handle takes one request. A halt of the session is done before Handle returns, and one of the
+// computer as soon as the policy answers, whatever waits; anything else waits its turn. It answers
+// false when the connection is to be closed.
 func (s *Session) Handle(req *computerv1alpha1.ControlRequest) bool {
 	id := req.GetId()
 	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
 	if s.ended || id == 0 {
-		s.c.mu.Unlock()
 		return false
+	}
+	if s.waiting[id] {
+		s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Answer{Answer: &computerv1alpha1.Answer{
+			Id: id, Answer: &computerv1alpha1.Answer_Refusal{Refusal: &computerv1alpha1.Refusal{
+				Reason: computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, Detail: "a request that waits has this id",
+			}},
+		}}}, "")
+		return true
 	}
 	if s.lapsed(req) {
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
-		s.c.mu.Unlock()
 		return true
 	}
 	if halt := req.GetHalt(); halt != nil {
 		s.halts++
-		s.c.mu.Unlock()
+		s.waiting[id] = true
 		s.halt(id, halt)
 		return true
 	}
-	defer s.c.mu.Unlock()
+	q := queued{req: req, halts: s.halts}
+	if req.GetResume() != nil {
+		q.arrivals, q.after = s.c.arrivals, s.haltsDone
+	}
 	select {
-	case s.requests <- queued{req: req, halts: s.halts}:
+	case s.requests <- q:
+		s.waiting[id] = true
 	default:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many requests wait")
 	}
@@ -263,7 +294,7 @@ func (s *Session) do(q queued) {
 	case *computerv1alpha1.ControlRequest_ReleaseLease:
 		s.release(id, r.ReleaseLease.GetLease())
 	case *computerv1alpha1.ControlRequest_Resume:
-		s.resume(id, r.Resume, q.halts)
+		s.resume(r.Resume, q)
 	default:
 		s.c.mu.Lock()
 		defer s.c.mu.Unlock()
