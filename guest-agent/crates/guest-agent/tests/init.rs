@@ -19,22 +19,22 @@ use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     ApplyPluginsRequest, BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest,
     Container, ContainerState, CreateContainerRequest, DeleteContainerRequest, DiskInUse,
-    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, FreezeClaimsRequest,
-    GrowDiskRequest, GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config,
-    Ipv6Config, ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted,
-    OnlineVcpusRequest, PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService,
-    PodForm, ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig,
-    SearchFilesRequest, SignalRequest, StartContainerRequest, StopContainerRequest,
-    StopContainerResponse, SyncClaimsRequest, TerminateRequest, ThawClaimsRequest,
-    UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount, WatchProbesRequest,
-    WatchProbesResponse, WriteFileRequest, WriteFileStart, read_exec_output_response,
-    write_file_request,
+    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest,
+    FindSharedMemoryRequest, FreezeClaimsRequest, GrowDiskRequest, GuestIdentity as WireIdentity,
+    HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
+    NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest, Plugin,
+    PluginBase, PluginRefused, PluginService, PodForm, ReadExecOutputRequest, ReadFileRequest,
+    ReleaseDiskRequest, ReleaseSharedMemoryRequest, RunConfig, SearchFilesRequest, SignalRequest,
+    StartContainerRequest, StopContainerRequest, StopContainerResponse, SyncClaimsRequest,
+    TerminateRequest, ThawClaimsRequest, UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount,
+    WatchProbesRequest, WatchProbesResponse, WriteFileRequest, WriteFileStart,
+    read_exec_output_response, write_file_request,
 };
 use guest_agent::{
     Accounts, BootFile, BootStep, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount,
     Disks, Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity,
-    Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, System, Users, Uuid,
-    VolumeSpec,
+    Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, SharedMemory,
+    SharedMemoryDevice, System, Users, Uuid, VolumeSpec,
 };
 use hyper_util::rt::TokioIo;
 use nix::sys::signal::Signal;
@@ -374,6 +374,36 @@ impl TestDisks {
         ));
         lock(&self.mounted).push((disk_id.to_owned(), mount));
         Ok(())
+    }
+}
+
+/// Shared memory that logs each call, and fails while a test says so.
+struct TestSharedMemory {
+    log: Log,
+    fail: AtomicBool,
+}
+
+impl TestSharedMemory {
+    fn call(&self, what: &str) -> io::Result<()> {
+        self.log.push(format!("shared memory {what}"));
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(io::Error::other("injected failure"));
+        }
+        Ok(())
+    }
+}
+
+impl SharedMemory for TestSharedMemory {
+    fn find(&self) -> io::Result<SharedMemoryDevice> {
+        self.call("find")?;
+        Ok(SharedMemoryDevice {
+            name: "dax0.0".into(),
+            size_bytes: 14 << 20,
+        })
+    }
+
+    fn release(&self) -> io::Result<()> {
+        self.call("release")
     }
 }
 
@@ -721,6 +751,7 @@ struct Agent {
     clock: Arc<TestClock>,
     identity: Arc<TestIdentity>,
     disks: Arc<TestDisks>,
+    shared_memory: Arc<TestSharedMemory>,
     resources: Arc<TestResources>,
     mounts: Arc<TestMounts>,
     users: Arc<TestUsers>,
@@ -779,6 +810,10 @@ impl Agent {
             fail_mount: AtomicBool::new(false),
             fail_owner: AtomicBool::new(false),
         });
+        let shared_memory = Arc::new(TestSharedMemory {
+            log: log.clone(),
+            fail: AtomicBool::new(false),
+        });
         let resources = Arc::new(TestResources {
             log: log.clone(),
             failing: AtomicBool::new(false),
@@ -826,6 +861,7 @@ impl Agent {
             clock: clock.clone(),
             identity: identity.clone(),
             disks: setup.disks.unwrap_or_else(|| disks.clone()),
+            shared_memory: shared_memory.clone(),
             resources: resources.clone(),
             layers: layers.clone(),
             command_line: Arc::new(TestCommandLine(
@@ -866,6 +902,7 @@ impl Agent {
             clock,
             identity,
             disks,
+            shared_memory,
             resources,
             mounts,
             users,
@@ -2325,6 +2362,45 @@ async fn a_disk_is_found_and_released_before_the_guest_has_booted() -> Result {
     );
     assert_eq!(agent.log.count("disk find data"), 1);
     assert_eq!(agent.log.count("disk release data"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_shared_memory_is_found_and_released_before_the_guest_has_booted() -> Result {
+    let mut agent = Agent::start().await?;
+
+    let found = agent
+        .client
+        .find_shared_memory(FindSharedMemoryRequest {})
+        .await?
+        .into_inner();
+    agent
+        .client
+        .release_shared_memory(ReleaseSharedMemoryRequest {})
+        .await?;
+
+    assert_eq!(
+        (found.device.as_str(), found.size_bytes),
+        ("dax0.0", 14 << 20)
+    );
+    assert_eq!(agent.log.count("shared memory find"), 1);
+    assert_eq!(agent.log.count("shared memory release"), 1);
+
+    agent.shared_memory.fail.store(true, Ordering::SeqCst);
+    let find = agent
+        .client
+        .find_shared_memory(FindSharedMemoryRequest {})
+        .await
+        .unwrap_err();
+    let release = agent
+        .client
+        .release_shared_memory(ReleaseSharedMemoryRequest {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (find.code(), release.code()),
+        (Code::Internal, Code::Internal)
+    );
     Ok(())
 }
 

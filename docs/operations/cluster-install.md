@@ -109,6 +109,7 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 |---|---|
 | `nodeSelector`, `tolerations` | the nodes micad runs on, and a taint the operator keeps them for workspaces with |
 | `node.stateDir`, `node.imageStore` | the state directory on the node, mounted at the same path in the Pod, and the image cache's integrity mode |
+| `node.registryMirrors` | the mirrors each handler's micad asks for an image before its registry, by registry host, such as `{"registry.example.com": ["http://mirror.example.svc:5000"]}`; each is `http://host[:port]` or `https://host[:port]`, tried in order, with the registry as the `ns` query containerd sends. The registry still says whether a pull may read the image and whether its repository holds each blob, and serves what no mirror does. A mirror gets no Pod's pull secret, and an `http://` one no credential at all. An HTTPS mirror with a private authority needs it in the handler's `registry.ca_file` |
 | `node.handlers.<handler>.config` | each handler's micad configuration over the chart's defaults: the defaults name the image's VMM, kernel and initrds, whose paths and digests the handler's init container reads from the image's `guest.json` and `vmm.json` at each start of the Pod, so a value here only overrides; `vmm_uid_range` and `network` are each handler's own |
 | `node.nodeAPI` | the node API's serving pair, authentication, authorization (an AuthZEN decision server in `authorization.authzen.url`, optional) and preview URL template |
 | `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table and each handler's micad sends its workspaces there, to the ports of `gateway.transparent` |
@@ -279,6 +280,25 @@ kubectl -n mica-gateway rollout status daemonset/sluice
 A workspace whose `EgressPolicy` sets `internet: true` then reaches public addresses. Upgrade in the order of §Moving from EgressRoute to ModelProvider when you come from a release that reads `EgressRoute`.
 
 **Going back** to a chart before internet egress, empty `node.egressForbidden` first and apply that: the capability is no longer announced and no workspace is on the internet. Then apply the previous chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back). Its `EgressPolicy` CRD has no `internet` and no `connections`, so the API server drops both from every policy written after it.
+
+**Limiting a name to its ports.** Set `gateway.limitedNames` for an installation behind one public address, so that that address reaches only the ports it publishes:
+
+```
+gateway:
+  limitedNames:
+    - name: www.example.com
+      ports: [80, 443]
+```
+
+A workspace then reaches the addresses of each name listed only on that name's ports, and every other port of them is refused. The chart passes each to the gateway as `--limited-name`, which a gateway knows from v0.1.0-dev.10: with a list that is not empty, a `gateway.image.tag` not read as that release or later, a digest alone among them, fails the render. The chart also refuses a name that is not a lowercase DNS name, a name given twice, and a name without a port from 1 to 65535.
+
+How sluice v0.1.0-dev.10 applies the list is in its ADR 0026 (garamsh/sluice):
+
+- Leave the address a name leads to out of `node.egressForbidden`, though the paragraph above asks for the installation's own ranges there: a range that holds it closes every port of it, the listed ones too.
+- While the gateway finds no public address for a name, a workspace reaches no public destination its `EgressPolicy`'s `hosts` do not name. So it is until the first lookup finds one, and again once 10 minutes pass without one that does: a misspelled name, a name answered with private addresses only, or a failing IPv4 or IPv6 lookup does this on every node while the render succeeds. The gateway looks up through the cluster's DNS (`ClusterFirstWithHostNet`), so the name must resolve there to its public address. The gateway logs `egress limited name` when a name is found, fails or is not known.
+- A new address of a name is open on every port until a lookup finds it, so keep the record's TTL short.
+
+**Going back** with a list that is not empty, empty it and apply that first. A chart without this value passes no flag, so the limit ends and every port of those addresses is open to a workspace again; a gateway before v0.1.0-dev.10 does not start with the flag.
 
 ## What the gateway holds open
 

@@ -40,6 +40,9 @@ message BlockDevice {
   // supervisor hashes the file it opens and mounts the file it hashed, and
   // refuses the start when the digest differs.
   string sha256 = 5;
+  // Whether the process, which may write the file, is kept from truncating it,
+  // or any file in it when it is a directory.
+  bool fixed_size = 6;
 }
 
 // Process is the Driver's description of the VMM process, in full.

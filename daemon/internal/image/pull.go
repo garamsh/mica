@@ -285,6 +285,9 @@ func (s *service) fetchLayers(ctx context.Context, ref Reference, staging Stagin
 	staged := make([]StagedLayer, 0, len(layers))
 	for i, l := range layers {
 		path, err := s.fetchLayer(ctx, ref, staging, i, l)
+		if errors.Is(err, ErrMirrored) {
+			path, err = s.fetchLayer(WithoutMirrors(ctx), ref, staging, i, l)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", i, l.Digest, err)
 		}

@@ -195,9 +195,14 @@ type fakeLayer struct {
 // serve serves f in-process and answers a client of it.
 func (f *fakeRuntime) serve(t *testing.T) v1alpha2.RuntimeServiceClient {
 	t.Helper()
+	return serveRuntime(t, f)
+}
+
+func serveRuntime(t *testing.T, server v1alpha2.RuntimeServiceServer) v1alpha2.RuntimeServiceClient {
+	t.Helper()
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
-	v1alpha2.RegisterRuntimeServiceServer(srv, f)
+	v1alpha2.RegisterRuntimeServiceServer(srv, server)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 	conn, err := grpc.NewClient("passthrough:///fake", grpc.WithTransportCredentials(insecure.NewCredentials()),

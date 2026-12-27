@@ -51,6 +51,16 @@ one empty string.
 {{- if ne (len (.Values.node.egressInternal | default list)) (len (uniq (.Values.node.egressInternal | default list))) -}}
 {{- fail "node.egressInternal names a destination twice" -}}
 {{- end -}}
+{{- $_ := include "mica.limitedNameArgs" . -}}
+{{- /* A gateway before the flag does not start with it. */ -}}
+{{- if and .Values.gateway.enabled .Values.gateway.limitedNames -}}
+{{- $version := include "mica.gatewayVersion" . -}}
+{{- $served := false -}}
+{{- if $version -}}{{- $served = semverCompare ">=0.1.0-dev.10" $version -}}{{- end -}}
+{{- if not $served -}}
+{{- fail (printf "gateway.limitedNames needs gateway.image.tag to be read as v0.1.0-dev.10 or later, and %q is not; a gateway before it does not start with --limited-name, so use such a tag, with or without @sha256:<digest> after it, or empty gateway.limitedNames" (toString .Values.gateway.image.tag)) -}}
+{{- end -}}
+{{- end -}}
 {{- with .Values.gateway.transparent -}}
 {{- if and (not (kindIs "invalid" .tcpPort)) (or (kindIs "string" .tcpPort) (lt (float64 .tcpPort) 0.0) (gt (float64 .tcpPort) 65535.0) (ne (float64 .tcpPort) (floor .tcpPort))) -}}
 {{- fail (printf "gateway.transparent.tcpPort must be a port number, or 0 for none, not %q" (toString .tcpPort)) -}}
