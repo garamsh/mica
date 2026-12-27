@@ -33,6 +33,12 @@ func TellingTimeBy(now func() time.Time) Option {
 	return func(s *service) { s.monotonic = now }
 }
 
+// AskingAboutSharedMemoryFor bounds each wait for the guest about its shared
+// memory by d.
+func AskingAboutSharedMemoryFor(d time.Duration) Option {
+	return func(s *service) { s.sharedMemoryAnswer = d }
+}
+
 // LockCount returns how many per-Machine locks the service holds.
 func LockCount(s Service) int {
 	svc := s.(*service)

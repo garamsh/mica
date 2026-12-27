@@ -263,7 +263,7 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 	}
 	obj.ResourceVersion = rv
 	if !ok {
-		if len(p.inUse[h.machineID]) > 0 || p.computers.leftMemory(h.key) {
+		if len(p.inUse[h.machineID]) > 0 || p.computers.gaveMemory(h.key) {
 			// The list was taken off: the guest unmerges every plugin and
 			// the layers are detached.
 			p.applyPlugins(ctx, h, nil, nil, nil)

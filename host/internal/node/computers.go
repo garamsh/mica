@@ -30,7 +30,7 @@ const (
 	// reachTime bounds all that is asked of micad for one opening of a device.
 	reachTime = 30 * time.Second
 	// detachTime bounds the wait for a VM's shared memory to be taken out, which holds up the other VMs.
-	// micad goes on with it by itself.
+	// The call goes on by itself.
 	detachTime = 2 * time.Second
 )
 
@@ -55,8 +55,10 @@ type Computers struct {
 	mu sync.Mutex
 	// held are by the VM's key, which a wake from the disk keeps.
 	held map[string]*heldComputer
-	// left names the VMs whose shared memory could not be taken out.
-	left map[string]bool
+	// gave names the VMs that may have shared memory a device was given.
+	gave map[string]bool
+	// asking names the VMs whose shared memory micad is asked about.
+	asking map[string]bool
 }
 
 type heldComputer struct {
@@ -70,7 +72,7 @@ type heldComputer struct {
 // NewComputers answers the Computers of shim's VMs, which shim tells of each sleep and wake. It is
 // called before the shim serves anything.
 func NewComputers(shim *Shim, opts ComputerOptions, log *slog.Logger) *Computers {
-	c := &Computers{shim: shim, opts: opts, log: log, held: map[string]*heldComputer{}, left: map[string]bool{}}
+	c := &Computers{shim: shim, opts: opts, log: log, held: map[string]*heldComputer{}, gave: map[string]bool{}, asking: map[string]bool{}}
 	shim.computers = c
 	return c
 }
@@ -100,7 +102,7 @@ func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared boo
 	if !same && have != nil {
 		have.Close()
 	}
-	if shared && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.SharedMemory != nil }) {
+	if (shared || c.gaveMemory(h.key)) && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.SharedMemory != nil }) {
 		c.detach(ctx, h)
 	}
 	if same {
@@ -131,27 +133,60 @@ func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared boo
 func (c *Computers) detach(ctx context.Context, h heldVM) {
 	ctx, cancel := context.WithTimeout(ctx, detachTime)
 	defer cancel()
-	_, err := h.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: h.machineID})
-	if err != nil {
+	err := c.askAlone(ctx, h.key, func(ctx context.Context) error {
+		_, err := h.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: h.machineID})
+		return err
+	})
+	if err != nil && !errors.Is(err, errAsking) {
 		c.log.Warn("take the shared memory of a device that was turned off", "vm", h.key, "error", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
-		c.left[h.key] = true
+		c.gave[h.key] = true
 	} else {
-		delete(c.left, h.key)
+		delete(c.gave, h.key)
 	}
 }
 
-// leftMemory says whether a VM may have shared memory that could not be taken out.
-func (c *Computers) leftMemory(key string) bool {
+// errAsking is a VM whose shared memory micad is still asked about.
+var errAsking = errors.New("micad has not answered yet about the VM's shared memory")
+
+// askAlone has ask call micad about the shared memory of a VM, and waits until ctx ends. micad goes on
+// with a call its client gave up, holding the VM, and each more would wait behind it, a stop of the VM
+// last. So ask goes on too, and no other is made before it has its answer.
+func (c *Computers) askAlone(ctx context.Context, key string, ask func(context.Context) error) error {
+	c.mu.Lock()
+	if c.asking[key] {
+		c.mu.Unlock()
+		return errAsking
+	}
+	c.asking[key] = true
+	c.mu.Unlock()
+	answer := make(chan error, 1)
+	go func() {
+		err := ask(context.WithoutCancel(ctx))
+		c.mu.Lock()
+		delete(c.asking, key)
+		c.mu.Unlock()
+		answer <- err
+	}()
+	select {
+	case err := <-answer:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// gaveMemory says whether a VM may have shared memory that was not taken out.
+func (c *Computers) gaveMemory(key string) bool {
 	if c == nil {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.left[key]
+	return c.gave[key]
 }
 
 // states answers how the devices of a VM are, by their kind.
@@ -212,7 +247,7 @@ func (c *Computers) keep(running map[string]bool) {
 		gone = append(gone, h)
 		return true
 	})
-	maps.DeleteFunc(c.left, func(key string, _ bool) bool { _, there := running[key]; return !there })
+	maps.DeleteFunc(c.gave, func(key string, _ bool) bool { _, there := running[key]; return !there })
 	c.mu.Unlock()
 	for _, h := range gone {
 		h.Close()
@@ -242,7 +277,7 @@ func (g *deviceGuest) Open(ctx context.Context, kind string) (*computer.Connecti
 	conns := &computer.Connections{}
 	open := func() error {
 		if d.SharedMemory != nil {
-			if conns.Memory, err = m.memory(ctx, d); err != nil {
+			if conns.Memory, err = g.memory(ctx, m, d); err != nil {
 				return fmt.Errorf("give the guest shared memory: %w", err)
 			}
 		}
@@ -297,11 +332,17 @@ func (m *reached) take(ctx context.Context, run string, ticket []byte) (*os.File
 }
 
 // memory gives the VM new and empty memory of the device's slots.
-func (m *reached) memory(ctx context.Context, d deviceOn) (*computer.Memory, error) {
-	if _, err := m.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: m.id}); err != nil {
-		return nil, err
-	}
-	if _, err := m.runtime.AttachSharedMemory(ctx, &v1alpha2.AttachSharedMemoryRequest{MachineId: m.id, SizeBytes: d.memoryBytes()}); err != nil {
+func (g *deviceGuest) memory(ctx context.Context, m *reached, d deviceOn) (*computer.Memory, error) {
+	g.of.mu.Lock()
+	g.of.gave[g.key] = true
+	g.of.mu.Unlock()
+	if err := g.of.askAlone(ctx, g.key, func(ctx context.Context) error {
+		if _, err := m.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: m.id}); err != nil {
+			return err
+		}
+		_, err := m.runtime.AttachSharedMemory(ctx, &v1alpha2.AttachSharedMemoryRequest{MachineId: m.id, SizeBytes: d.memoryBytes()})
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	is, err := m.runtime.OpenSharedMemory(ctx, &v1alpha2.OpenSharedMemoryRequest{MachineId: m.id})

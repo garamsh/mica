@@ -29,6 +29,7 @@ type Guest struct {
 	Failures
 
 	mu         sync.Mutex
+	silent     map[string]bool
 	files      map[machine.MachineID]map[string][]byte
 	owners     map[machine.MachineID]map[string]machine.IDs
 	special    map[machine.MachineID]map[string]bool
@@ -939,7 +940,7 @@ func (g *Guest) FindSharedMemory(ctx context.Context, _ machine.MachineID) error
 	if err := g.enter("find-shared-memory"); err != nil {
 		return err
 	}
-	return unreachable(ctx)
+	return g.answer(ctx, "find-shared-memory")
 }
 
 // ReleaseSharedMemory implements machine.Guest.
@@ -947,10 +948,31 @@ func (g *Guest) ReleaseSharedMemory(ctx context.Context, _ machine.MachineID) er
 	if err := g.enter("release-shared-memory"); err != nil {
 		return err
 	}
-	return unreachable(ctx)
+	return g.answer(ctx, "release-shared-memory")
 }
 
 // unreachable is the failure of a call whose context has ended.
+// Silence has the guest never answer a step about its shared memory, or answer
+// it again.
+func (g *Guest) Silence(step string, silent bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.silent == nil {
+		g.silent = map[string]bool{}
+	}
+	g.silent[step] = silent
+}
+
+func (g *Guest) answer(ctx context.Context, step string) error {
+	g.mu.Lock()
+	silent := g.silent[step]
+	g.mu.Unlock()
+	if silent {
+		<-ctx.Done()
+	}
+	return unreachable(ctx)
+}
+
 func unreachable(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return errors.Join(machine.ErrGuestUnreachable, err)

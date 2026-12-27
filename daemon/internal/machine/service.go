@@ -280,17 +280,19 @@ type service struct {
 	claims Claims
 	// freezeBound and monotonic bound a pause over frozen claims.
 	freezeBound time.Duration
-	monotonic   func() time.Time
-	driver      Driver
-	supervisor  Supervision
-	network     Network
-	disks       Disk
-	images      ImageStore
-	snapshots   SnapshotStore
-	guest       Guest
-	clock       WallClock
-	store       StateStore
-	permitter   StartPermitter
+	// sharedMemoryAnswer bounds each wait for the guest about its shared memory.
+	sharedMemoryAnswer time.Duration
+	monotonic          func() time.Time
+	driver             Driver
+	supervisor         Supervision
+	network            Network
+	disks              Disk
+	images             ImageStore
+	snapshots          SnapshotStore
+	guest              Guest
+	clock              WallClock
+	store              StateStore
+	permitter          StartPermitter
 	// failedKept is how many failed attempts that left no Machine the node
 	// remembers under their request IDs (ADR 0164).
 	failedKept int
@@ -513,6 +515,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		resizeTimeout:      DefaultResizeTimeout,
 		catalog:            noCatalog{},
 		freezeBound:        freezeBound,
+		sharedMemoryAnswer: sharedMemoryAnswer,
 		monotonic:          time.Now,
 		callContext:        detached,
 		compensate:         detached,

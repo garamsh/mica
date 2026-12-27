@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -145,6 +146,48 @@ func TestAttachSharedMemory_AFailureLeavesNothing(t *testing.T) {
 			require.ErrorIs(t, e.svc.AttachSharedMemory(ctx, "m", sharedBytes), machine.ErrFailed)
 			assert.Zero(t, e.requireState(t, "m", machine.StateRunning).SharedMemoryBytes)
 			assert.False(t, e.vmmShares(t, "m"))
+			assert.Zero(t, shared.Size("m"))
+		})
+	}
+}
+
+// A guest that says nothing about its shared memory holds up a stop, a pause or a
+// delete no longer than the bound of its answers, however many calls wait for it.
+func TestSharedMemory_ASilentGuestHoldsUpNoStop(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		silent, name string
+		has          bool
+		call         func(machine.Service) error
+	}{
+		{"release-shared-memory", "a detach", true, func(s machine.Service) error { return s.DetachSharedMemory(ctx, "m") }},
+		{"find-shared-memory", "an attach", false, func(s machine.Service) error { return s.AttachSharedMemory(ctx, "m", sharedBytes) }},
+		{"find-shared-memory", "a repeated attach", true, func(s machine.Service) error { return s.AttachSharedMemory(ctx, "m", sharedBytes) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, shared := sharingEnv()
+			e.inState(t, "m", machine.StateRunning)
+			svc := e.reopenedWith(t, machine.WithSharedMemory(shared), machine.AskingAboutSharedMemoryFor(50*time.Millisecond))
+			if c.has {
+				require.NoError(t, svc.AttachSharedMemory(ctx, "m", sharedBytes))
+			}
+			before := e.guest.Calls(c.silent)
+			e.guest.Silence(c.silent, true)
+			called := make(chan error, 3)
+			for range cap(called) {
+				go func() { called <- c.call(svc) }()
+			}
+			require.Eventually(t, func() bool { return e.guest.Calls(c.silent) > before }, 10*time.Second, time.Millisecond)
+
+			ended := make(chan error, 1)
+			go func() { ended <- errors.Join(svc.Stop(ctx, "m", 0), svc.Delete(ctx, "m")) }()
+			select {
+			case err := <-ended:
+				require.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				require.Fail(t, "the stop waits for the guest")
+			}
+			require.ErrorIs(t, <-called, machine.ErrFailed)
 			assert.Zero(t, shared.Size("m"))
 		})
 	}

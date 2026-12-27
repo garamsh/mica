@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -106,20 +107,37 @@ func (s *service) AttachSharedMemory(ctx context.Context, id MachineID, sizeByte
 	return s.plugSharedMemory(ctx, rec, m)
 }
 
+// sharedMemoryAnswer is how long a guest may take to find its shared memory or
+// to let go of it. The Machine's lock is held meanwhile and a stop waits for it,
+// so it is far shorter than the bound of a call.
+const sharedMemoryAnswer = 10 * time.Second
+
+func (s *service) guestFindsSharedMemory(ctx context.Context, id MachineID) error {
+	ctx, cancel := context.WithTimeout(ctx, s.sharedMemoryAnswer)
+	defer cancel()
+	return s.guest.FindSharedMemory(ctx, id)
+}
+
+func (s *service) guestReleasesSharedMemory(ctx context.Context, id MachineID) error {
+	ctx, cancel := context.WithTimeout(ctx, s.sharedMemoryAnswer)
+	defer cancel()
+	return s.guest.ReleaseSharedMemory(ctx, id)
+}
+
 // plugSharedMemory gives the memory that was made to the running VMM and has the
 // guest find it. A step that fails is undone and the record set back to without.
 func (s *service) plugSharedMemory(ctx context.Context, rec *Record, without Machine) error {
 	id := rec.ID
 	err := s.driver.AttachSharedMemory(ctx, id)
 	if err == nil {
-		if err = s.guest.FindSharedMemory(ctx, id); err == nil {
+		if err = s.guestFindsSharedMemory(ctx, id); err == nil {
 			return nil
 		}
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		// The guest may have the device and have failed after it, and Firecracker
 		// takes back only what the guest let go of.
-		_ = s.guest.ReleaseSharedMemory(ctx, id)
+		_ = s.guestReleasesSharedMemory(ctx, id)
 		if derr := s.driver.DetachSharedMemory(ctx, id); derr != nil {
 			return s.diverged(rec, "the shared memory is on the VMM, the guest could not find it (%v) and the Driver could not detach it: %v", err, derr)
 		}
@@ -142,7 +160,7 @@ func (s *service) convergeSharedMemory(ctx context.Context, rec *Record) error {
 		return fail(ErrFailed, "read the shared memory of the VMM of Machine %q: %v", m.ID, err)
 	}
 	if has {
-		if err := s.guest.FindSharedMemory(ctx, m.ID); err != nil {
+		if err := s.guestFindsSharedMemory(ctx, m.ID); err != nil {
 			return fail(ErrFailed, "the guest of Machine %q could not find its shared memory, which the VMM has: %v", m.ID, err)
 		}
 		return nil
@@ -176,13 +194,13 @@ func (s *service) DetachSharedMemory(ctx context.Context, id MachineID) error {
 		return nil
 	}
 	if m.State == StateRunning {
-		if err := s.guest.ReleaseSharedMemory(ctx, id); err != nil {
+		if err := s.guestReleasesSharedMemory(ctx, id); err != nil {
 			return fail(ErrFailed, "the guest could not release the shared memory: %v", err)
 		}
 		if err := s.driver.DetachSharedMemory(ctx, id); err != nil {
 			ctx, cancel := s.compensating(ctx)
 			defer cancel()
-			_ = s.guest.FindSharedMemory(ctx, id)
+			_ = s.guestFindsSharedMemory(ctx, id)
 			return fail(ErrFailed, "detach the shared memory: %v", err)
 		}
 	}
@@ -395,7 +413,7 @@ func (s *service) settleSharedMemory(ctx context.Context, rec *Record) error {
 		return s.faultRestored(ctx, rec, "the shared memory of the VMM could not be read after micad restarted: %v", err)
 	}
 	if has {
-		if err := s.guest.FindSharedMemory(ctx, rec.ID); err != nil {
+		if err := s.guestFindsSharedMemory(ctx, rec.ID); err != nil {
 			return s.faultRestored(ctx, rec, "the shared memory is on the VMM and the guest could not find it after micad restarted: %v", err)
 		}
 		return nil
