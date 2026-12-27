@@ -55,25 +55,22 @@ http:
 EOF
 # A unit, so that it serves the tests after node.sh has returned. It exports no trace.
 systemd-run --quiet --unit=mica-e2e-registry --setenv=OTEL_TRACES_EXPORTER=none "$run/registry" serve "$run/config.yml"
-timeout 30 sh -c "until curl --fail --silent https://$address/v2/ >/dev/null; do sleep 1; done"
+curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused "https://$address/v2/" >/dev/null
 
 # holds <repository@digest> answers whether the registry here has the manifest; it takes an index
 # only with all the manifests the index names.
 holds() { skopeo inspect --raw "docker://$address/$1" >/dev/null 2>&1; }
 
-copy() { skopeo copy --quiet --all --preserve-digests "docker://$1" "docker://$address/$2"; }
+copy() { skopeo copy --quiet --retry-times 5 --all --preserve-digests "docker://$1" "docker://$address/$2"; }
 
 # seed <name@digest> copies the image from the first source that gives it.
 seed() {
   local source
-  for _ in 1 2 3; do
-    for source in mirror.gcr.io/library public.ecr.aws/docker/library docker.io/library; do
-      if copy "$source/$1" "library/${1%@*}:pinned"; then
-        echo "registry.sh: $1 copied from $source"
-        return
-      fi
-    done
-    sleep 20
+  for source in mirror.gcr.io/library public.ecr.aws/docker/library docker.io/library; do
+    if copy "$source/$1" "library/${1%@*}:pinned"; then
+      echo "registry.sh: $1 copied from $source"
+      return
+    fi
   done
   echo "registry.sh: no source gave $1" >&2
   return 1
