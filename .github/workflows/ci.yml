@@ -159,6 +159,7 @@ jobs:
               - docs/**
               - packaging/micad.json.tmpl
               - *lib-atomicfile
+              - *lib-computerapi
               - *lib-plugin
               - *lib-release
               - *lib-runtimeapi
