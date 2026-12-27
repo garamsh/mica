@@ -77,7 +77,7 @@ func Upgradable(r *http.Request) bool {
 func tokens(h http.Header, name string) []string {
 	var all []string
 	for _, value := range h.Values(name) {
-		for _, t := range strings.Split(value, ",") {
+		for t := range strings.SplitSeq(value, ",") {
 			all = append(all, strings.TrimSpace(t))
 		}
 	}
