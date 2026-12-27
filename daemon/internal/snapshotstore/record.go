@@ -50,6 +50,9 @@ type record struct {
 	// Layers is absent from a record written before layers were recorded, and
 	// from one whose Machine attached none (ADR 0184).
 	Layers []recordLayer `json:"layers,omitempty"`
+	// SharedMemoryBytes is absent from a record written before it existed, and
+	// from one whose Machine shared no memory with the host.
+	SharedMemoryBytes uint64 `json:"shared_memory_bytes,omitempty"`
 	// Pod, Images and Containers are absent from a record written before the
 	// Pod form existed (ADR 0193), and from one of any other Machine: its
 	// volumes, the images it attached, and its containers as they stood.
@@ -265,6 +268,7 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 		State:              state,
 		Disks:              disks,
 		Layers:             layers,
+		SharedMemoryBytes:  s.SharedMemoryBytes,
 		Pod:                pod,
 		Images:             images,
 		Containers:         containers,
@@ -390,9 +394,10 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 		Compat: machine.SnapshotCompat{
 			Driver: r.Driver, Version: r.DriverVersion, CPUModel: r.CPUModel, KernelDigest: r.KernelDigest, KernelName: r.KernelName,
 		},
-		Disks:  disks,
-		Layers: layers,
-		Images: images, Containers: containers, Claims: claims,
+		Disks:             disks,
+		Layers:            layers,
+		SharedMemoryBytes: r.SharedMemoryBytes,
+		Images:            images, Containers: containers, Claims: claims,
 	}, r, nil
 }
 

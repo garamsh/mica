@@ -119,6 +119,12 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 		return stopped(fail(ErrPreconditionFailed, "the network policy was not applied: %v", err))
 	}
 	up.network = true
+	// After the network, whose removal the unwind goes by.
+	if dir, failure := s.readySharedMemory(m); failure != nil {
+		return stopped(failure)
+	} else {
+		boot.SharedDir = dir
+	}
 	boot.Network = NetworkDevice{Tap: tap, MAC: m.Network.MAC}
 	process, err := p.describe(ctx, boot)
 	if errors.Is(err, ErrUnsupported) {
@@ -247,6 +253,7 @@ func (s *service) unwind(ctx context.Context, id MachineID, up begun, failure *E
 			return res
 		}
 	}
+	s.dropSharedMemory(id)
 	res.withdrawErr = s.network.Withdraw(ctx, id)
 	return res
 }

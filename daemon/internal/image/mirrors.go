@@ -5,20 +5,23 @@ import (
 	"errors"
 )
 
-// ErrMirrored is the failure of a blob that does not verify and holds bytes a
-// mirror served. A Registry asked again with WithoutMirrors takes every byte
-// from the registry itself.
-var ErrMirrored = errors.New("a registry mirror served bytes of the blob")
+// ErrNotFromRegistry is the failure of a blob that does not verify and holds
+// bytes from somewhere other than its registry: a mirror, or a directory of the
+// node's. A Registry asked again under FromRegistryAlone takes every byte from
+// the registry itself.
+var ErrNotFromRegistry = errors.New("bytes of the blob did not come from its registry")
 
-type withoutMirrorsKey struct{}
+type fromRegistryAloneKey struct{}
 
-// WithoutMirrors returns a context under which a Registry asks no mirror.
-func WithoutMirrors(ctx context.Context) context.Context {
-	return context.WithValue(ctx, withoutMirrorsKey{}, true)
+// FromRegistryAlone returns a context under which a Registry reads from no
+// source but the registry itself.
+func FromRegistryAlone(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fromRegistryAloneKey{}, true)
 }
 
-// MirrorsAllowed reports whether a Registry may ask a mirror under the context.
-func MirrorsAllowed(ctx context.Context) bool {
-	without, _ := ctx.Value(withoutMirrorsKey{}).(bool)
-	return !without
+// OtherSourcesAllowed reports whether a Registry may read from another source
+// under the context.
+func OtherSourcesAllowed(ctx context.Context) bool {
+	alone, _ := ctx.Value(fromRegistryAloneKey{}).(bool)
+	return !alone
 }

@@ -8,11 +8,13 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, fcntl};
-use nix::sys::signal::{Signal, kill};
+use nix::sys::signal::{Signal, kill, killpg};
 use nix::sys::wait::{WaitPidFlag, waitpid};
 use nix::unistd::Pid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -22,6 +24,8 @@ use tokio::sync::watch;
 
 use crate::boot::ENTRYPOINT;
 use crate::error::Error;
+use crate::group::{self, Group};
+use crate::limits;
 use crate::plugins::SERVICE_PREFIX;
 use crate::reap::zombie_children;
 use crate::system::Sandbox;
@@ -82,11 +86,29 @@ struct Exec {
     /// The pseudo-terminal of a command that runs on one, from its start until its record is
     /// final, when the agent lets the terminal go.
     terminal: Mutex<Option<Arc<Terminal>>>,
+    /// Whether the command was started with a process group of its own
+    /// (`ExecRequest.process_group`).
+    grouped: bool,
 }
 
 /// The most commands that run at once, with an input or without. The Machine's entrypoint and the
 /// plugins' services are not among them: only the commands an exec started count.
 pub(crate) const MAX_RUNNING: usize = 16;
+
+/// The most commands with a process group of their own that run at once. They are counted apart
+/// from `MAX_RUNNING`, so however many run, the other commands, a probe's among them, have their
+/// places.
+const MAX_RUNNING_GROUPS: usize = 192;
+
+/// What is kept of the output of a command with a process group of its own, where the agent keeps
+/// more for others: there are many of them, and they share the guest's memory.
+const GROUP_RETENTION: u64 = 256 * 1024;
+
+/// How many ended commands with a process group of their own keep their output.
+const KEPT_ENDED_GROUPS: usize = 128;
+
+/// The order commands ended in.
+static ENDED: AtomicU64 = AtomicU64::new(0);
 
 /// The standard input of a command started with one.
 #[derive(Default)]
@@ -136,6 +158,30 @@ struct State {
     len: u64,
     /// The agent ended the command at its time limit.
     timed_out: bool,
+    /// The process group of a command started with one of its own, while a process may be in it.
+    group: Option<Group>,
+    /// Where the command comes in the order of the ends, once its record is final.
+    ended_at: u64,
+}
+
+impl State {
+    /// Forget the group once no process is in it: its ID may then be another's.
+    fn check_group(&mut self) {
+        if self.pid.is_none()
+            && let Some(group) = &self.group
+            && group.signal(None) == Err(Errno::ESRCH)
+        {
+            self.group = None;
+        }
+    }
+
+    /// End every process of the group, if one may be left.
+    fn kill_group(&self) {
+        if let Some(group) = &self.group {
+            // It may be empty already.
+            let _ = group.signal(Some(Signal::SIGKILL));
+        }
+    }
 }
 
 enum Ended {
@@ -167,6 +213,51 @@ pub(crate) struct Follower {
 /// services do not, since the client starts neither.
 fn counted(exec_id: &str) -> bool {
     exec_id != ENTRYPOINT && !exec_id.starts_with(SERVICE_PREFIX)
+}
+
+fn as_pid(pid: u32) -> Result<Pid, Error> {
+    i32::try_from(pid)
+        .map(Pid::from_raw)
+        .map_err(|_| Error::Invalid(format!("process ID {pid} does not fit a signal target")))
+}
+
+/// Signal a command's process group, and the command itself where it runs and left the group.
+fn signal_group(group: &Group, command: Option<Pid>, signal: Signal) -> Result<(), Errno> {
+    let sent = group.signal(Some(signal));
+    match command {
+        Some(command) if !group.holds(command) => kill(command, signal),
+        _ => sent,
+    }
+}
+
+/// Let go of the groups that have emptied since their commands ended, and of the descriptor each
+/// holds.
+fn close_empty_groups(table: &HashMap<String, Arc<Exec>>) {
+    for exec in table.values().filter(|exec| exec.grouped) {
+        lock(&exec.state).check_group();
+    }
+}
+
+/// Drop the output of the oldest of the ended commands with a process group of their own, beyond
+/// those that keep it.
+fn drop_ended_output(table: &HashMap<String, Arc<Exec>>) {
+    let mut ended: Vec<(u64, &Arc<Exec>)> = table
+        .values()
+        .filter(|exec| exec.grouped)
+        .filter_map(|exec| {
+            let at = lock(&exec.state).ended_at;
+            (at != 0).then_some((at, exec))
+        })
+        .collect();
+    let Some(excess) = ended.len().checked_sub(KEPT_ENDED_GROUPS) else {
+        return;
+    };
+    ended.sort_unstable_by_key(|(at, _)| *at);
+    for (_, exec) in &ended[..excess] {
+        let mut state = lock(&exec.state);
+        state.chunks = VecDeque::new();
+        state.record.earliest_offset = state.len;
+    }
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -249,6 +340,7 @@ impl Execs {
     ) -> Command {
         let mut command = Command::new(program);
         command.args(args).env_clear().envs(env);
+        limits::give_back(command.as_std_mut());
         // The container's working directory is entered within its root, after the namespace.
         match &self.sandbox {
             Some(sandbox) => sandbox.enter(command.as_std_mut(), working_dir, process),
@@ -286,23 +378,44 @@ impl Execs {
             .map(terminal::window)
             .transpose()?;
 
+        if request.process_group && !group::supported() {
+            return Err(Error::PreconditionFailed(
+                "the guest's kernel cannot signal a process group by handle".into(),
+            ));
+        }
+
         // The table stays locked across the spawn, so two starts of one ID cannot both run.
         let mut table = lock(&self.table);
         if !table.contains_key(&request.exec_id) {
             let running = table
                 .iter()
-                .filter(|(id, exec)| counted(id) && lock(&exec.state).pid.is_some())
+                .filter(|(id, exec)| {
+                    counted(id)
+                        && exec.grouped == request.process_group
+                        && lock(&exec.state).pid.is_some()
+                })
                 .count();
-            if running >= MAX_RUNNING {
+            let most = if request.process_group {
+                close_empty_groups(&table);
+                drop_ended_output(&table);
+                MAX_RUNNING_GROUPS
+            } else {
+                MAX_RUNNING
+            };
+            if running >= most {
                 return Err(Error::Exhausted(format!(
-                    "{running} commands are running; the most is {MAX_RUNNING}"
+                    "{running} commands are running; the most is {most}"
                 )));
             }
         }
         let exec = match table.entry(request.exec_id.clone()) {
             Entry::Occupied(known) => return Ok(lock(&known.get().state).record.clone()),
             Entry::Vacant(slot) => slot
-                .insert(Arc::new(Exec::new(&request.exec_id, request.hold_output)))
+                .insert(Arc::new(Exec::new(
+                    &request.exec_id,
+                    request.hold_output,
+                    request.process_group,
+                )))
                 .clone(),
         };
 
@@ -331,6 +444,10 @@ impl Execs {
                     })
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
+                // A command on a terminal leads a session, and so a group, of its own.
+                if request.process_group {
+                    command.process_group(0);
+                }
                 Ok(None)
             }
         };
@@ -380,9 +497,30 @@ impl Execs {
                     let mut state = lock(&exec.state);
                     state.record.status = ExecStatus::Started.into();
                     state.pid = child.id();
+                    if let (true, Some(pid)) = (exec.grouped, state.pid) {
+                        match as_pid(pid).and_then(|pid| {
+                            Group::of(pid).map_err(|errno| Error::Io {
+                                context: "hold the command's process group".into(),
+                                source: errno.into(),
+                            })
+                        }) {
+                            Ok(group) => state.group = Some(group),
+                            // A group that cannot be held could not be ended later, so the
+                            // command ends now, while its ID is still its own.
+                            Err(error) => {
+                                if let Ok(pid) = as_pid(pid) {
+                                    let _ = killpg(pid, Signal::SIGKILL);
+                                    let _ = kill(pid, Signal::SIGKILL);
+                                }
+                                state.record.status = ExecStatus::CutShort.into();
+                                state.record.reason = error.to_string();
+                            }
+                        }
+                    }
                     state.record.clone()
                 };
-                tokio::spawn(supervise(exec, self.retention, timeout, child, sources));
+                let retention = exec.retention(self.retention);
+                tokio::spawn(supervise(exec, retention, timeout, child, sources));
                 Ok(record)
             }
             Err(error) => {
@@ -422,7 +560,7 @@ impl Execs {
                 check_held(&state, after)?;
                 state.taken = state.taken.max(after);
                 state.reads += 1;
-                let window = (self.retention / 2).max(1);
+                let window = (exec.retention(self.retention) / 2).max(1);
                 (after, state.held.then(|| after + window))
             }
         };
@@ -435,6 +573,17 @@ impl Execs {
             end,
             done: false,
         })
+    }
+
+    /// Whether the exec's command runs.
+    pub(crate) fn running(&self, exec_id: &str) -> bool {
+        self.record(exec_id)
+            .is_some_and(|record| record.status() == ExecStatus::Started)
+    }
+
+    /// Let go of the record of an exec that ended, and of its output.
+    pub(crate) fn forget(&self, exec_id: &str) {
+        lock(&self.table).remove(exec_id);
     }
 
     /// The final record of an exec, once the command has ended or failed to start.
@@ -462,19 +611,27 @@ impl Execs {
         let exec = self.find(exec_id)?;
         // The lock is held while signalling: the command's end is recorded under it, so a
         // process ID is only signalled while the record still says it is running.
-        let state = lock(&exec.state);
-        let Some(pid) = state.pid else {
-            return Err(Error::PreconditionFailed(format!(
-                "exec {exec_id} is not running"
-            )));
+        let mut state = lock(&exec.state);
+        let pid = state.pid.map(as_pid).transpose()?;
+        let sent = match (&state.group, pid) {
+            (Some(group), pid) => signal_group(group, pid, signal),
+            (None, Some(pid)) => kill(pid, signal),
+            (None, None) => Err(Errno::ESRCH),
         };
-        let pid = Pid::from_raw(i32::try_from(pid).map_err(|_| {
-            Error::Invalid(format!("process ID {pid} does not fit a signal target"))
-        })?);
-        kill(pid, signal).map_err(|errno| Error::Io {
-            context: format!("signal exec {exec_id}"),
-            source: errno.into(),
-        })
+        match sent {
+            Ok(()) => Ok(()),
+            // Nothing is left of the command, or of its group.
+            Err(Errno::ESRCH) if pid.is_none() => {
+                state.group = None;
+                Err(Error::PreconditionFailed(format!(
+                    "exec {exec_id} is not running"
+                )))
+            }
+            Err(errno) => Err(Error::Io {
+                context: format!("signal exec {exec_id}"),
+                source: errno.into(),
+            }),
+        }
     }
 
     /// Set the window size of a running command's terminal.
@@ -581,10 +738,16 @@ impl Execs {
         let execs: Vec<Arc<Exec>> = lock(&self.table).values().cloned().collect();
         for exec in execs {
             let mut state = lock(&exec.state);
-            if let Some(pid) = state.pid.take() {
-                if let Ok(pid) = i32::try_from(pid) {
+            let group = state.group.take();
+            let pid = state.pid.take();
+            if let Some(group) = &group {
+                // The group may be empty already.
+                let _ = signal_group(group, pid.and_then(|pid| as_pid(pid).ok()), Signal::SIGKILL);
+            }
+            if let Some(pid) = pid {
+                if let (None, Ok(pid)) = (&group, as_pid(pid)) {
                     // The command may have ended already; the record decides what is reported.
-                    let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+                    let _ = kill(pid, Signal::SIGKILL);
                 }
                 state.record.status = ExecStatus::CutShort.into();
                 state.record.reason = CUT_SHORT_REASON.into();
@@ -603,7 +766,7 @@ impl Execs {
 }
 
 impl Exec {
-    fn new(exec_id: &str, held: bool) -> Self {
+    fn new(exec_id: &str, held: bool, grouped: bool) -> Self {
         Self {
             state: Mutex::new(State {
                 record: ExecRecord {
@@ -618,10 +781,22 @@ impl Exec {
                 chunks: VecDeque::new(),
                 len: 0,
                 timed_out: false,
+                group: None,
+                ended_at: 0,
             }),
             changed: watch::Sender::new(()),
             input: tokio::sync::Mutex::default(),
             terminal: Mutex::default(),
+            grouped,
+        }
+    }
+
+    /// What is kept of this command's output, of the `most` kept of any.
+    fn retention(&self, most: u64) -> u64 {
+        if self.grouped {
+            most.min(GROUP_RETENTION)
+        } else {
+            most
         }
     }
 
@@ -707,12 +882,14 @@ impl Exec {
         if state.pid.take().is_some() {
             state.ended = Some(ended);
         }
+        state.check_group();
     }
 
     /// The output is drained: the record becomes final, unless the agent ending already did that.
     fn finish(&self) {
         let mut state = lock(&self.state);
         if state.record.status() == ExecStatus::Started {
+            state.ended_at = ENDED.fetch_add(1, Ordering::Relaxed) + 1;
             match state.ended.take() {
                 Some(Ended::Exit(status, at)) => {
                     state.record.status = ExecStatus::Exited.into();
@@ -900,13 +1077,18 @@ async fn supervise(
         ));
     }
     // The process ID is out of reach of a signal from here on, whatever the pipes still hold.
-    let waited = match timeout {
-        Some(limit) => match tokio::time::timeout(limit, child.wait()).await {
+    let deadline = timeout.map(|limit| tokio::time::Instant::now() + limit);
+    let waited = match deadline {
+        Some(deadline) => match tokio::time::timeout_at(deadline, child.wait()).await {
             Ok(waited) => waited,
             Err(_) => {
                 // The limit passed with the command still running: end it, and say so in the
                 // record. A command that ended on its own at the same moment is not marked.
-                lock(&exec.state).timed_out = true;
+                {
+                    let mut state = lock(&exec.state);
+                    state.timed_out = true;
+                    state.kill_group();
+                }
                 // The command may have ended already; the record decides what is reported.
                 let _ = child.start_kill();
                 child.wait().await
@@ -931,6 +1113,13 @@ async fn supervise(
     // record that is final; its input then answers as closed.
     if lock(&exec.terminal).take().is_some() {
         exec.input.lock().await.pipe = None;
+    }
+    // The time limit holds for what the command left in its group too.
+    if let Some(deadline) = deadline
+        && lock(&exec.state).group.is_some()
+    {
+        tokio::time::sleep_until(deadline).await;
+        lock(&exec.state).kill_group();
     }
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/daemon/internal/nstest"
@@ -27,46 +28,208 @@ func available(bytes uint64) func() (uint64, error) {
 func newDirectory(t *testing.T, limit uint64) (*sharedmemory.Directory, string) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "shared")
-	d, err := sharedmemory.New(root, limit, available(plenty))
+	d, err := sharedmemory.New(root, "/state", limit, available(plenty))
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		entries, err := os.ReadDir(root)
+		ids, err := d.List()
 		require.NoError(t, err)
-		for _, e := range entries {
-			assert.NoError(t, d.Release(machine.MachineID(e.Name())))
+		for _, id := range ids {
+			assert.NoError(t, d.Release(id))
 		}
+		for _, held := range aside(t, root) {
+			assert.NoError(t, unix.Unmount(held, unix.MNT_DETACH))
+		}
+		_ = d.Close() // A test may have closed it.
 	})
 	return d, root
 }
 
+// aside is where what readers hold of earlier runs is mounted.
+func aside(t *testing.T, root string) []string {
+	t.Helper()
+	held, err := filepath.Glob(filepath.Join(root, ".held", "*"))
+	require.NoError(t, err)
+	return held
+}
+
+// Everything in the directory is micad's to unmount and remove at a start, so it must be its own.
+func TestNew_RefusesADirectoryOfAnotherMicadOrOfNone(t *testing.T) {
+	nstest.Run(t, func(t *testing.T) {
+		d, root := newDirectory(t, 16<<20)
+		dirs(t, d, "m1")
+		require.NoError(t, d.Make("m1", guest, 1<<20))
+		_, err := sharedmemory.New(root, "/state", plenty, available(plenty))
+		require.ErrorContains(t, err, "another micad runs with it", "whatever its state directory is")
+		require.NoError(t, d.Close())
+		_, err = sharedmemory.New(root, "/other", plenty, available(plenty))
+		require.ErrorContains(t, err, `whose state_dir is "/state", not "/other"`)
+		assert.FileExists(t, filepath.Join(root, "m1", "memory"))
+		again, err := sharedmemory.New(root, "/state", plenty, available(plenty))
+		require.NoError(t, err, "control: its own micad has it again")
+		require.NoError(t, again.Close())
+
+		used := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(used, "service"), 0o755))
+		_, err = sharedmemory.New(used, "/state", plenty, available(plenty))
+		require.ErrorContains(t, err, `holds "service"`)
+		entries, err := os.ReadDir(used)
+		require.NoError(t, err)
+		require.Len(t, entries, 1, "and nothing is put in it")
+		// A mark with no owner in it, as a micad leaves that ended while it made it, says nothing.
+		require.NoError(t, os.WriteFile(filepath.Join(used, ".owner"), nil, 0o600))
+		_, err = sharedmemory.New(used, "/state", plenty, available(plenty))
+		require.ErrorContains(t, err, "is empty")
+		require.NoError(t, os.Remove(filepath.Join(used, "service")))
+		empty, err := sharedmemory.New(used, "/state", plenty, available(plenty))
+		require.NoError(t, err)
+		require.NoError(t, empty.Close())
+	})
+}
+
 func TestNew_RefusesADirectoryAnotherUserMayChange(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
-		_, err := sharedmemory.New("relative", plenty, available(plenty))
+		_, err := sharedmemory.New("relative", "/state", plenty, available(plenty))
 		require.ErrorContains(t, err, "not an absolute")
 
 		dir := t.TempDir()
 		open := filepath.Join(dir, "open")
 		require.NoError(t, os.Mkdir(open, 0o700))
-		_, err = sharedmemory.New(open, plenty, available(plenty))
+		d, err := sharedmemory.New(open, "/state", plenty, available(plenty))
 		require.NoError(t, err, "control: one that is there and is micad's alone")
+		require.NoError(t, d.Close())
 		require.NoError(t, os.Chmod(open, 0o777))
-		_, err = sharedmemory.New(open, plenty, available(plenty))
+		_, err = sharedmemory.New(open, "/state", plenty, available(plenty))
 		require.ErrorContains(t, err, "only micad's user")
 
 		require.NoError(t, os.Chmod(open, 0o700))
 		link := filepath.Join(dir, "link")
 		require.NoError(t, os.Symlink(open, link))
-		_, err = sharedmemory.New(link, plenty, available(plenty))
+		_, err = sharedmemory.New(link, "/state", plenty, available(plenty))
 		require.ErrorContains(t, err, "not a directory")
 		require.NoError(t, os.Chown(open, 1000, 1000))
-		_, err = sharedmemory.New(open, plenty, available(plenty))
+		_, err = sharedmemory.New(open, "/state", plenty, available(plenty))
 		require.ErrorContains(t, err, "only micad's user")
+	})
+}
+
+// dirs makes the Machines' directories, as their starts do.
+func dirs(t *testing.T, d *sharedmemory.Directory, ids ...machine.MachineID) {
+	t.Helper()
+	for _, id := range ids {
+		_, err := d.Dir(id)
+		require.NoError(t, err)
+	}
+}
+
+// A micad that lost the mounts must not make a file the VMM does not see.
+func TestDirectory_AMachineWithoutItsMountIsLost(t *testing.T) {
+	nstest.Run(t, func(t *testing.T) {
+		d, root := newDirectory(t, 1<<30)
+		_, err := d.Open("m1")
+		require.ErrorIs(t, err, machine.ErrSharedMemoryLost)
+		require.ErrorIs(t, d.Make("m1", guest, 1<<20), machine.ErrSharedMemoryLost, "none was made")
+		require.NoError(t, os.Mkdir(filepath.Join(root, "m1"), 0o711))
+		require.ErrorIs(t, d.Make("m1", guest, 1<<20), machine.ErrSharedMemoryLost, "the directory is there and its mount is not")
+		entries, err := os.ReadDir(filepath.Join(root, "m1"))
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+		ids, err := d.List()
+		require.NoError(t, err)
+		assert.Equal(t, []machine.MachineID{"m1"}, ids)
+
+		dirs(t, d, "m1")
+		_, err = d.Open("m1")
+		require.ErrorIs(t, err, machine.ErrSharedMemoryLost, "no memory was made yet")
+		require.NoError(t, d.Make("m1", guest, 1<<20), "control: the next start makes the mount")
+	})
+}
+
+func TestOpen_IsForReadingAloneAndDoesNotHoldUpTheNextStart(t *testing.T) {
+	nstest.Run(t, func(t *testing.T) {
+		d, root := newDirectory(t, 32<<20)
+		dirs(t, d, "m1")
+		require.NoError(t, d.Make("m1", guest, 1<<20))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "m1", "memory"), []byte("a frame"), 0o600))
+		f, err := d.Open("m1")
+		require.NoError(t, err)
+		defer f.Close()
+		b := make([]byte, 7)
+		_, err = f.ReadAt(b, 0)
+		require.NoError(t, err)
+		assert.Equal(t, "a frame", string(b))
+		_, err = f.WriteAt(b, 0)
+		require.ErrorIs(t, err, syscall.EBADF)
+		require.Error(t, f.Truncate(0))
+
+		require.NoError(t, d.Remove("m1"))
+		dirs(t, d, "m1")
+		require.NoError(t, d.Make("m1", guest, 1<<20), "a reader still has the file of the run before")
+		_, err = f.ReadAt(b, 0)
+		require.NoError(t, err)
+		assert.Equal(t, "a frame", string(b), "and keeps it")
+	})
+}
+
+// Each start mounts another tmpfs. What a reader has of those before still takes the host's memory.
+func TestMake_MemoryAReaderHasOfEarlierRunsCounts(t *testing.T) {
+	nstest.Run(t, func(t *testing.T) {
+		d, root := newDirectory(t, 48<<20)
+		var held []*os.File
+		for range 2 {
+			dirs(t, d, "m1")
+			require.NoError(t, d.Make("m1", guest, 1<<20))
+			f, err := d.Open("m1")
+			require.NoError(t, err)
+			defer f.Close()
+			held = append(held, f)
+		}
+		require.NoError(t, d.Release("m1"))
+		assert.NoDirExists(t, filepath.Join(root, "m1"))
+		ids, err := d.List()
+		require.NoError(t, err)
+		assert.Empty(t, ids, "what is held is no Machine")
+		dirs(t, d, "m1", "m2")
+		require.NoError(t, d.Make("m1", guest, 1<<20), "control: up to the limit")
+		require.ErrorIs(t, d.Make("m2", guest, 1<<20), sharedmemory.ErrLimit)
+
+		require.NoError(t, d.Close())
+		again, err := sharedmemory.New(root, "/state", 48<<20, available(plenty))
+		require.NoError(t, err)
+		require.ErrorIs(t, again.Make("m2", guest, 1<<20), sharedmemory.ErrLimit, "also after a restart of micad")
+		require.Len(t, aside(t, root), 2)
+		require.NoError(t, held[0].Close())
+		require.NoError(t, again.Make("m2", guest, 1<<20), "a reader let one go")
+		assert.Len(t, aside(t, root), 1)
+		require.NoError(t, again.Close())
+	})
+}
+
+// A reader closes its descriptor when it likes, also after the Machine was given other memory.
+func TestMake_MemoryAReaderStillHasCountsAndDoesNotHoldUpTheNext(t *testing.T) {
+	nstest.Run(t, func(t *testing.T) {
+		d, _ := newDirectory(t, 64<<20)
+		dirs(t, d, "m1", "m2", "m3")
+		require.NoError(t, d.Make("m1", guest, 1<<20))
+		f, err := d.Open("m1")
+		require.NoError(t, err)
+		require.NoError(t, d.Remove("m1"))
+
+		require.ErrorIs(t, d.Make("m1", guest, 49<<20), sharedmemory.ErrLimit, "64 MiB, and 16 of the Machine's own a reader has")
+		require.NoError(t, d.Make("m1", guest, 17<<20), "the VMM still runs, so the mount is the same")
+		require.NoError(t, d.Make("m2", guest, 1<<20))
+		require.ErrorIs(t, d.Make("m3", guest, 1<<20), sharedmemory.ErrLimit, "16 MiB a reader has, 32 and 16")
+
+		require.NoError(t, d.Remove("m1"))
+		require.ErrorIs(t, d.Make("m3", guest, 33<<20), sharedmemory.ErrLimit, "48 MiB, and the reader has its 16 yet")
+		require.NoError(t, f.Close())
+		require.NoError(t, d.Make("m3", guest, 33<<20))
 	})
 }
 
 func TestMake_IsANewEmptyFileWhoseMemoryIsAlreadyTaken(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
 		d, root := newDirectory(t, 1<<30)
+		dirs(t, d, "m1", "m2")
 		require.NoError(t, d.Make("m1", guest, 20<<20))
 
 		path := filepath.Join(root, "m1", "memory")
@@ -90,16 +253,18 @@ func TestMake_IsANewEmptyFileWhoseMemoryIsAlreadyTaken(t *testing.T) {
 func TestMake_AMachineTakesNoMemoryBeyondItsFile(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
 		d, root := newDirectory(t, 1<<30)
+		dirs(t, d, "m1", "m2")
 		require.NoError(t, d.Make("m1", guest, 1<<20))
 		f, err := os.OpenFile(filepath.Join(root, "m1", "memory"), os.O_WRONLY|os.O_APPEND, 0)
 		require.NoError(t, err)
 		_, err = f.Write([]byte("x"))
 		require.ErrorIs(t, err, syscall.ENOSPC)
 
-		require.Error(t, d.Make("m1", guest, 1<<20), "a VMM still has the old file")
-		require.NoError(t, d.Make("m2", guest, 1<<20), "another Machine is not touched")
+		require.NoError(t, d.Make("m1", guest, 1<<20))
+		require.NoError(t, d.Make("m2", guest, 1<<20))
+		_, err = f.Write([]byte("x"))
+		require.ErrorIs(t, err, syscall.ENOSPC, "nor through the file it had before")
 		require.NoError(t, f.Close())
-		require.NoError(t, d.Make("m1", guest, 1<<20), "control: once it has let go")
 	})
 }
 
@@ -117,6 +282,7 @@ func countNonZero(b []byte) (n int) {
 func TestMake_WritesTheHeaderTheGuestsKernelLooksFor(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
 		d, root := newDirectory(t, 1<<30)
+		dirs(t, d, "m1", "m2")
 		require.NoError(t, d.Make("m1", guest, 94<<20))
 		f, err := os.Open(filepath.Join(root, "m1", "memory"))
 		require.NoError(t, err)
@@ -151,6 +317,7 @@ func TestMake_WritesTheHeaderTheGuestsKernelLooksFor(t *testing.T) {
 func TestMake_RefusesWhatTheNodeHasNoRoomFor(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
 		d, root := newDirectory(t, 48<<20)
+		dirs(t, d, "m1", "m2", "m3", "m4")
 		require.NoError(t, d.Make("m1", guest, 1<<20))
 		require.NoError(t, d.Make("m2", guest, 1<<20))
 		before, err := os.Stat(filepath.Join(root, "m1", "memory"))
@@ -168,30 +335,35 @@ func TestMake_RefusesWhatTheNodeHasNoRoomFor(t *testing.T) {
 		require.NoError(t, d.Remove("m2"))
 		require.NoError(t, d.Make("m4", guest, 1<<20), "what was removed counts no more")
 
-		low, err := sharedmemory.New(root, 1<<30, available(16<<20-1))
+		require.NoError(t, d.Close())
+		low, err := sharedmemory.New(root, "/state", 1<<30, available(16<<20-1))
 		require.NoError(t, err)
 		require.ErrorIs(t, low.Make("m1", guest, 1<<20), sharedmemory.ErrNoMemory)
+		require.NoError(t, low.Close())
 	})
 }
 
-func TestDir_AfterARestartKeepsTheMachinesFile(t *testing.T) {
+func TestDirectory_AfterARestartOfMicadHasTheMachinesFile(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
 		d, root := newDirectory(t, 16<<20)
+		dirs(t, d, "m1", "m2")
 		require.NoError(t, d.Make("m1", guest, 1<<20))
 
-		again, err := sharedmemory.New(root, 16<<20, available(plenty))
+		require.NoError(t, d.Close())
+		again, err := sharedmemory.New(root, "/state", 16<<20, available(plenty))
 		require.NoError(t, err)
-		dir, err := again.Dir("m1")
+		f, err := again.Open("m1")
 		require.NoError(t, err)
-		assert.FileExists(t, filepath.Join(dir, "memory"))
+		require.NoError(t, f.Close())
 		require.ErrorIs(t, again.Make("m2", guest, 1<<20), sharedmemory.ErrLimit, "it still counts")
+		require.NoError(t, again.Close())
 	})
 }
 
 func TestDirectory_AMachineNamesNoOtherDirectory(t *testing.T) {
-	d, err := sharedmemory.New(filepath.Join(t.TempDir(), "shared"), plenty, available(plenty))
+	d, err := sharedmemory.New(filepath.Join(t.TempDir(), "shared"), "/state", plenty, available(plenty))
 	require.NoError(t, err)
-	for _, id := range []machine.MachineID{"", ".", "..", "../x", "a/b", "a\x00b"} {
+	for _, id := range []machine.MachineID{"", ".", "..", ".held", ".owner", "../x", "a/b", "a\x00b"} {
 		_, err := d.Dir(id)
 		assert.ErrorContains(t, err, "is not a directory name", "%q", id)
 		assert.ErrorContains(t, d.Make(id, guest, 1), "is not a directory name", "%q", id)
@@ -203,6 +375,7 @@ func TestDirectory_AMachineNamesNoOtherDirectory(t *testing.T) {
 func TestRemoveAndRelease_AreRepeatable(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
 		d, root := newDirectory(t, 1<<30)
+		dirs(t, d, "m1", "m2")
 		require.NoError(t, d.Make("m1", guest, 1))
 		for range 2 {
 			require.NoError(t, d.Remove("m1"))

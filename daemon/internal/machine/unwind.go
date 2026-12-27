@@ -52,6 +52,9 @@ func (s *service) giveUp(ctx context.Context, t *taken, reason string) string {
 			rootLeft = true
 		}
 	}
+	if err := s.releaseSharedMemory(t.id); err != nil {
+		reason += fmt.Sprintf("; the shared memory could not be removed: %v", err)
+	}
 	if t.network {
 		if err := s.network.Release(ctx, t.id); err != nil {
 			reason += fmt.Sprintf("; the network could not be released: %v", err)

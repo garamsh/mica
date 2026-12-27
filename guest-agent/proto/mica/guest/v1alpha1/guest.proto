@@ -739,6 +739,15 @@ message ExecRequest {
   // agent keeps the newest bytes and the command never waits. Feature
   // "hold-output/v1".
   bool hold_output = 10;
+  // Run the command in a process group of its own, which Signal then signals
+  // as a whole, also after the command itself has ended while a process of the
+  // group lives. A command on a terminal leads its group already. Such a
+  // command does not count towards the 16 that run at once: at most 192 of
+  // them run at once, the agent keeps at least 256 KiB of the output of each,
+  // and the output of the oldest ended beyond 128 is dropped. The time limit
+  // ends what is left in the group after the command ended too. Feature
+  // "process-group/v1".
+  bool process_group = 11;
 }
 
 // The window size of a terminal, in character cells. Each is 1 to 65535.
@@ -1018,7 +1027,8 @@ message GrowDiskResponse {
 message FindSharedMemoryRequest {}
 
 message FindSharedMemoryResponse {
-  // The device's name, for example dax0.0; its node is /dev/<device>.
+  // The device's name, for example dax0.0; its node is /dev/<device>, and
+  // with "drivers/v1" /dev/mica/memory too, in each container as well.
   string device = 1;
   // How many bytes of it a program can map.
   uint64 size_bytes = 2;
@@ -1078,17 +1088,22 @@ message PluginBase {
 // A command the agent starts as root, after the plugin's layers are merged,
 // with the run configuration's environment and working directory, and stops
 // with SIGTERM, then SIGKILL after ten seconds, before they are unmerged. It
-// runs as an exec record, read with the exec calls; the agent does not restart
-// it when it ends.
+// runs as an exec record, read with the exec calls. A service that a new list
+// names as it is, of a plugin whose layers stay, goes on running.
 message PluginService {
   // 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
+  // Start it again when it ends, under a new exec ID, until the container it
+  // runs in has ended: after 250 milliseconds, doubled for each end in a row up
+  // to 30 seconds, an end after a minute counting as the first. The record of
+  // the run before is let go. The feature "drivers/v1".
+  bool restart = 3;
 }
 
 message ApplyPluginsResponse {
-  // The service of each merged plugin and the exec ID it runs under, in the
+  // The service of each merged plugin and the exec ID it runs under now, in the
   // order of the request: "service/<plugin>/<service>/<n>", n counting the
   // starts. The agent refuses an Exec whose ID starts with "service/".
   repeated RunningService services = 1;
@@ -1124,8 +1139,10 @@ message HelloResponse {
   // "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
   // "containers/v1": BootRequest.pod, the container calls and the container
   // field of the guest access calls; "hold-output/v1":
-  // ExecRequest.hold_output; and "shared-memory/v1": FindSharedMemory and
-  // ReleaseSharedMemory.
+  // ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
+  // ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group; and
+  // "drivers/v1": PluginService.restart and the shared memory at
+  // /dev/mica/memory.
   repeated string features = 3;
 }
 

@@ -1,5 +1,6 @@
 //! The memory the guest shares with the host: a virtio-pmem device the kernel offers as device DAX,
-//! found by a PCI rescan and released by removing it from the PCI bus, as a disk is (ADR 0214).
+//! found by a PCI rescan and released by removing it from the PCI bus, as a disk is (ADR 0214). While
+//! it is there it is `/dev/mica/memory`, in the guest and in each of its containers.
 
 use std::fs;
 use std::io;
@@ -16,12 +17,18 @@ const WAIT: Duration = Duration::from_secs(5);
 /// How often the devices are listed while waiting.
 const POLL: Duration = Duration::from_millis(50);
 
+/// The directory below `/dev` that a container has the guest's of, and the name of the memory there.
+/// The kernel's own name of a device may be another each time.
+pub(crate) const DIRECTORY: &str = "mica";
+const MEMORY: &str = "memory";
+
 /// What a virtio device's `device` file reads for a virtio-pmem (`VIRTIO_ID_PMEM`).
 const VIRTIO_PMEM: &str = "0x001b";
 
-/// The shared memory of a Linux kernel, through `/sys`.
+/// The shared memory of a Linux kernel, through `/sys` and `/dev`.
 pub struct LinuxSharedMemory {
     sys: PathBuf,
+    dev: PathBuf,
     wait: Duration,
     /// Held for the whole of a call, so that a find does not take a device a release is removing.
     calls: Mutex<()>,
@@ -29,15 +36,16 @@ pub struct LinuxSharedMemory {
 
 impl Default for LinuxSharedMemory {
     fn default() -> Self {
-        Self::at("/sys", WAIT)
+        Self::at("/sys", "/dev", WAIT)
     }
 }
 
 impl LinuxSharedMemory {
-    /// The shared memory found under `sys`, each wait lasting up to `wait`.
-    fn at(sys: impl Into<PathBuf>, wait: Duration) -> Self {
+    /// The shared memory found under `sys` and `dev`, each wait lasting up to `wait`.
+    fn at(sys: impl Into<PathBuf>, dev: impl Into<PathBuf>, wait: Duration) -> Self {
         Self {
             sys: sys.into(),
+            dev: dev.into(),
             wait,
             calls: Mutex::default(),
         }
@@ -66,7 +74,8 @@ impl LinuxSharedMemory {
     fn wait_for_device(&self) -> io::Result<Option<String>> {
         let start = Instant::now();
         loop {
-            let device = self.device()?;
+            // The kernel makes the node a moment after the device.
+            let device = self.device()?.filter(|name| self.dev.join(name).exists());
             if device.is_some() || start.elapsed() >= self.wait {
                 return Ok(device);
             }
@@ -98,6 +107,21 @@ impl LinuxSharedMemory {
         Ok(found)
     }
 
+    /// Give the device of that name the memory's own name, in place of one before it.
+    fn place(&self, name: &str) -> io::Result<()> {
+        let dir = self.dev.join(DIRECTORY);
+        fs::create_dir_all(&dir)?;
+        self.displace()?;
+        fs::hard_link(self.dev.join(name), dir.join(MEMORY))
+    }
+
+    fn displace(&self) -> io::Result<()> {
+        match fs::remove_file(self.dev.join(DIRECTORY).join(MEMORY)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     fn lock(&self) -> io::Result<std::sync::MutexGuard<'_, ()>> {
         self.calls
             .lock()
@@ -117,11 +141,13 @@ impl SharedMemory for LinuxSharedMemory {
                 .trim()
                 .parse()
                 .map_err(io::Error::other)?;
+        self.place(&name)?;
         Ok(SharedMemoryDevice { name, size_bytes })
     }
 
     fn release(&self) -> io::Result<()> {
         let _calls = self.lock()?;
+        self.displace()?;
         let mut addresses = self.pmem_addresses()?;
         let Some(address) = addresses.pop() else {
             return Ok(());
@@ -162,6 +188,7 @@ mod tests {
     /// A fake `/sys` of a kernel with device DAX and no device.
     fn tree() -> io::Result<tempfile::TempDir> {
         let dir = tempfile::tempdir()?;
+        fs::create_dir_all(dir.path().join("dev"))?;
         fs::create_dir_all(dir.path().join("bus/dax/devices"))?;
         fs::create_dir_all(dir.path().join("bus/pci/devices"))?;
         fs::create_dir_all(dir.path().join("bus/virtio/devices"))?;
@@ -188,6 +215,7 @@ mod tests {
             .join(name);
         fs::create_dir_all(&real)?;
         fs::write(real.join("size"), "48234496\n")?;
+        fs::write(sys.join("dev").join(name), name)?;
         symlink(&real, sys.join("bus/dax/devices").join(name))
     }
 
@@ -212,7 +240,7 @@ mod tests {
         let kernel = when_asked(sys.join("bus/pci/rescan"), move || {
             device(&sys, "dax0.0", "virtio4", "0000:00:06.0")
         });
-        let memory = LinuxSharedMemory::at(dir.path(), SLOW_HOST);
+        let memory = LinuxSharedMemory::at(dir.path(), dir.path().join("dev"), SLOW_HOST);
 
         let found = memory.find()?;
         assert_eq!(
@@ -220,13 +248,19 @@ mod tests {
             ("dax0.0", 48_234_496)
         );
         assert_eq!(memory.find()?, found);
+        let placed = dir.path().join("dev/mica/memory");
+        assert_eq!(fs::read_to_string(placed)?, "dax0.0");
         kernel.join().unwrap()
     }
 
     #[test]
     fn find_fails_with_no_device_with_two_and_on_a_kernel_without_device_dax() -> io::Result<()> {
         let dir = tree()?;
-        let memory = LinuxSharedMemory::at(dir.path(), Duration::from_millis(100));
+        let memory = LinuxSharedMemory::at(
+            dir.path(),
+            dir.path().join("dev"),
+            Duration::from_millis(100),
+        );
 
         assert!(memory.find().is_err());
         device(dir.path(), "dax0.0", "virtio4", "0000:00:06.0")?;
@@ -253,7 +287,7 @@ mod tests {
                 fs::remove_file(sys.join("bus/virtio/devices/virtio4"))
             },
         );
-        let memory = LinuxSharedMemory::at(dir.path(), SLOW_HOST);
+        let memory = LinuxSharedMemory::at(dir.path(), dir.path().join("dev"), SLOW_HOST);
 
         memory.release()?;
         assert!(memory.pmem_addresses()?.is_empty());
@@ -273,7 +307,7 @@ mod tests {
             dir.path().join("bus/pci/devices/0000:00:06.0/remove"),
             move || fs::remove_file(link),
         );
-        let memory = LinuxSharedMemory::at(dir.path(), SLOW_HOST);
+        let memory = LinuxSharedMemory::at(dir.path(), dir.path().join("dev"), SLOW_HOST);
 
         memory.release()?;
         memory.release()?;
@@ -284,7 +318,11 @@ mod tests {
     fn release_fails_while_the_kernel_keeps_the_device() -> io::Result<()> {
         let dir = tree()?;
         device(dir.path(), "dax0.0", "virtio4", "0000:00:06.0")?;
-        let memory = LinuxSharedMemory::at(dir.path(), Duration::from_millis(100));
+        let memory = LinuxSharedMemory::at(
+            dir.path(),
+            dir.path().join("dev"),
+            Duration::from_millis(100),
+        );
 
         assert!(memory.release().is_err());
         Ok(())

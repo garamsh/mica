@@ -64,6 +64,10 @@ type storedMachine struct {
 	// Layers is absent from a record written before it existed (ADR 0180),
 	// and from one whose Machine has attached no layer.
 	Layers []storedLayer `json:"Layers,omitempty"`
+	// SharedMemoryBytes is absent from a record written before it existed, and
+	// from one whose Machine shares no memory with the host.
+	SharedMemoryBytes uint64 `json:"SharedMemoryBytes,omitempty"`
+	SharedMemoryID    string `json:"SharedMemoryID,omitempty"`
 	// NestedVirtualization is absent from a record written before it existed
 	// (ADR 0180 item 7), and from one whose Machine has none.
 	NestedVirtualization bool `json:"NestedVirtualization,omitempty"`
@@ -300,6 +304,9 @@ type storedExecSpec struct {
 	// HoldOutput is absent from an entry written before it existed, and from one
 	// of a command that does not wait for its reader.
 	HoldOutput bool `json:"HoldOutput,omitempty"`
+	// ProcessGroup is absent from an entry written before it existed, and from
+	// one of a command without one.
+	ProcessGroup bool `json:"ProcessGroup,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -634,6 +641,8 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		EntrypointEnd:        end,
 		Agent:                storeAgent(m.Agent),
 		Layers:               storeLayers(m.Layers),
+		SharedMemoryBytes:    m.SharedMemoryBytes,
+		SharedMemoryID:       m.SharedMemoryID,
 		NestedVirtualization: m.Hardware.NestedVirtualization,
 	}, nil
 }
@@ -739,12 +748,14 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		VMMVersion:    s.VMMVersion,
 		Run:           s.Run,
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending, EndPending: s.EndPending,
-		FenceLapsedAt: s.FenceLapsedAt,
-		Entrypoint:    s.Entrypoint.ids(),
-		EntrypointEnd: end,
-		Agent:         s.Agent.agent(),
-		Layers:        layersOf(s.Layers),
-		Hardware:      machine.Hardware{NestedVirtualization: s.NestedVirtualization},
+		FenceLapsedAt:     s.FenceLapsedAt,
+		Entrypoint:        s.Entrypoint.ids(),
+		EntrypointEnd:     end,
+		Agent:             s.Agent.agent(),
+		Layers:            layersOf(s.Layers),
+		SharedMemoryBytes: s.SharedMemoryBytes,
+		SharedMemoryID:    s.SharedMemoryID,
+		Hardware:          machine.Hardware{NestedVirtualization: s.NestedVirtualization},
 	}, nil
 }
 
@@ -763,7 +774,7 @@ func storeExec(e machine.ExecEntry) (storedExec, error) {
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput, ProcessGroup: e.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }
@@ -775,7 +786,7 @@ func (s storedExec) load() (machine.ExecEntry, error) {
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput, ProcessGroup: s.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }

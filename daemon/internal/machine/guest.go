@@ -40,6 +40,10 @@ type ExecSpec struct {
 	// fills what the guest keeps (OutputRead). A guest whose agent does not serve
 	// FeatureHoldOutput runs it without waiting.
 	HoldOutput bool
+	// ProcessGroup runs the command in a process group of its own, which
+	// Signal then signals as a whole. It needs a guest whose agent serves
+	// FeatureProcessGroup.
+	ProcessGroup bool
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -79,6 +83,16 @@ const FeatureHoldOutput = "hold-output/v1"
 // FeatureSharedMemory is the Guest Agent's feature of FindSharedMemory and
 // ReleaseSharedMemory (guest.md §Hello).
 const FeatureSharedMemory = "shared-memory/v1"
+
+// FeatureProcessGroup is the Guest Agent's feature of ExecSpec.ProcessGroup
+// (guest.md §Hello). An agent that does not serve it ignores the field and
+// signals the command's first process alone, so it is asked only of a guest
+// that named it at its boot.
+const FeatureProcessGroup = "process-group/v1"
+
+// FeatureDrivers is the Guest Agent's feature of what a device's driver needs:
+// PluginService.Restart, and the shared memory at one path (guest.md §Hello).
+const FeatureDrivers = "drivers/v1"
 
 // GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
 // boot: its version, and the features both it and the daemon serve.
@@ -511,7 +525,11 @@ type Guest interface {
 	// attached (Driver.AttachSharedMemory), and ReleaseSharedMemory to let it go
 	// so that the Driver may detach it; a program of the guest that still has it
 	// mapped is ended by its next access. Both are served before the guest has
-	// booted and are safe to repeat.
+	// booted and are safe to repeat. An agent serves them where it named
+	// FeatureSharedMemory, which the caller checks before it attaches: Firecracker
+	// takes the device back only from a guest that let it go. A find, and that of
+	// a disk too, scans the whole bus, so nothing may come between a release and
+	// its detach.
 	FindSharedMemory(ctx context.Context, id MachineID) error
 	ReleaseSharedMemory(ctx context.Context, id MachineID) error
 }

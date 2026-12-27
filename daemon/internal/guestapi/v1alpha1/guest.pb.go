@@ -3234,7 +3234,16 @@ type ExecRequest struct {
 	// hours while the command waits, the command is held no longer. Unset, the
 	// agent keeps the newest bytes and the command never waits. Feature
 	// "hold-output/v1".
-	HoldOutput    bool `protobuf:"varint,10,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
+	HoldOutput bool `protobuf:"varint,10,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
+	// Run the command in a process group of its own, which Signal then signals
+	// as a whole, also after the command itself has ended while a process of the
+	// group lives. A command on a terminal leads its group already. Such a
+	// command does not count towards the 16 that run at once: at most 192 of
+	// them run at once, the agent keeps at least 256 KiB of the output of each,
+	// and the output of the oldest ended beyond 128 is dropped. The time limit
+	// ends what is left in the group after the command ended too. Feature
+	// "process-group/v1".
+	ProcessGroup  bool `protobuf:"varint,11,opt,name=process_group,json=processGroup,proto3" json:"process_group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3335,6 +3344,13 @@ func (x *ExecRequest) GetContainer() string {
 func (x *ExecRequest) GetHoldOutput() bool {
 	if x != nil {
 		return x.HoldOutput
+	}
+	return false
+}
+
+func (x *ExecRequest) GetProcessGroup() bool {
+	if x != nil {
+		return x.ProcessGroup
 	}
 	return false
 }
@@ -5263,7 +5279,8 @@ func (*FindSharedMemoryRequest) Descriptor() ([]byte, []int) {
 
 type FindSharedMemoryResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The device's name, for example dax0.0; its node is /dev/<device>.
+	// The device's name, for example dax0.0; its node is /dev/<device>, and
+	// with "drivers/v1" /dev/mica/memory too, in each container as well.
 	Device string `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
 	// How many bytes of it a program can map.
 	SizeBytes     uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
@@ -5693,14 +5710,19 @@ func (x *PluginBase) GetArchitecture() string {
 // A command the agent starts as root, after the plugin's layers are merged,
 // with the run configuration's environment and working directory, and stops
 // with SIGTERM, then SIGKILL after ten seconds, before they are unmerged. It
-// runs as an exec record, read with the exec calls; the agent does not restart
-// it when it ends.
+// runs as an exec record, read with the exec calls. A service that a new list
+// names as it is, of a plugin whose layers stay, goes on running.
 type PluginService struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The program and its arguments; the first element is the program.
-	Argv          []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
+	Argv []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
+	// Start it again when it ends, under a new exec ID, until the container it
+	// runs in has ended: after 250 milliseconds, doubled for each end in a row up
+	// to 30 seconds, an end after a minute counting as the first. The record of
+	// the run before is let go. The feature "drivers/v1".
+	Restart       bool `protobuf:"varint,3,opt,name=restart,proto3" json:"restart,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5749,9 +5771,16 @@ func (x *PluginService) GetArgv() []string {
 	return nil
 }
 
+func (x *PluginService) GetRestart() bool {
+	if x != nil {
+		return x.Restart
+	}
+	return false
+}
+
 type ApplyPluginsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The service of each merged plugin and the exec ID it runs under, in the
+	// The service of each merged plugin and the exec ID it runs under now, in the
 	// order of the request: "service/<plugin>/<service>/<n>", n counting the
 	// starts. The agent refuses an Exec whose ID starts with "service/".
 	Services      []*RunningService `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
@@ -5996,8 +6025,10 @@ type HelloResponse struct {
 	// "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
 	// "containers/v1": BootRequest.pod, the container calls and the container
 	// field of the guest access calls; "hold-output/v1":
-	// ExecRequest.hold_output; and "shared-memory/v1": FindSharedMemory and
-	// ReleaseSharedMemory.
+	// ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
+	// ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group; and
+	// "drivers/v1": PluginService.restart and the shared memory at
+	// /dev/mica/memory.
 	Features      []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6547,7 +6578,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"termSignal\x12'\n" +
 	"\x0fearliest_offset\x18\x06 \x01(\x04R\x0eearliestOffset\x125\n" +
 	"\bended_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1b\n" +
-	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\xa1\x03\n" +
+	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\xc6\x03\n" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\x12;\n" +
@@ -6561,7 +6592,8 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\tcontainer\x18\t \x01(\tR\tcontainer\x12\x1f\n" +
 	"\vhold_output\x18\n" +
 	" \x01(\bR\n" +
-	"holdOutput\x1a6\n" +
+	"holdOutput\x12#\n" +
+	"\rprocess_group\x18\v \x01(\bR\fprocessGroup\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +
@@ -6694,10 +6726,11 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"PluginBase\x12\x13\n" +
 	"\x05os_id\x18\x01 \x01(\tR\x04osId\x12\"\n" +
 	"\ros_version_id\x18\x02 \x01(\tR\vosVersionId\x12\"\n" +
-	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"7\n" +
+	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"Q\n" +
 	"\rPluginService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04argv\x18\x02 \x03(\tR\x04argv\"W\n" +
+	"\x04argv\x18\x02 \x03(\tR\x04argv\x12\x18\n" +
+	"\arestart\x18\x03 \x01(\bR\arestart\"W\n" +
 	"\x14ApplyPluginsResponse\x12?\n" +
 	"\bservices\x18\x01 \x03(\v2#.mica.guest.v1alpha1.RunningServiceR\bservices\"[\n" +
 	"\x0eRunningService\x12\x16\n" +

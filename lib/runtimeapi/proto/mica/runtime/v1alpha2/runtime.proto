@@ -48,6 +48,11 @@ service RuntimeService {
   rpc DetachLayer(DetachLayerRequest) returns (DetachLayerResponse);
   rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
 
+  // Memory a guest shares with the host.
+  rpc AttachSharedMemory(AttachSharedMemoryRequest) returns (AttachSharedMemoryResponse);
+  rpc DetachSharedMemory(DetachSharedMemoryRequest) returns (DetachSharedMemoryResponse);
+  rpc OpenSharedMemory(OpenSharedMemoryRequest) returns (OpenSharedMemoryResponse);
+
   // Network policy (release 3).
   rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse);
 
@@ -74,6 +79,8 @@ service RuntimeService {
 
   // Images.
   rpc PullImage(PullImageRequest) returns (PullImageResponse);
+  // Release 21 (runtime-api.md, RA-205).
+  rpc GetImagePull(GetImagePullRequest) returns (GetImagePullResponse);
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
   rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse);
 
@@ -154,6 +161,8 @@ enum Capability {
   // The Driver gives a Machine's guest nested virtualization, which a start
   // asks for in Hardware (release 8, ADR 0180 item 7).
   CAPABILITY_NESTED_VIRTUALIZATION = 8;
+  // The node gives a Machine memory its guest shares with the host (release 22).
+  CAPABILITY_SHARED_MEMORY = 9;
 }
 
 // ImageRef locates an image to pull: the repository to fetch it from and the
@@ -343,6 +352,9 @@ message Machine {
   // starts and restores Machines with; a snapshot of the Machine then records
   // this one and the node refuses to restore it.
   string vmm_version = 34;
+  // The size of the memory the guest shares with the host (release 22), as
+  // Attach shared memory gave it; 0 for none.
+  uint64 shared_memory_bytes = 35;
 }
 
 // Hardware is what a start gives a Created or Stopped Machine beyond its
@@ -1232,6 +1244,44 @@ message DetachLayerResponse {
   Machine machine = 1;
 }
 
+// AttachSharedMemoryRequest gives a Machine memory its guest shares with the
+// host (release 22, RA-206).
+message AttachSharedMemoryRequest {
+  string machine_id = 1;
+  // How many bytes the guest and the host share. The guest's device may be
+  // larger.
+  uint64 size_bytes = 2;
+}
+
+message AttachSharedMemoryResponse {
+  Machine machine = 1;
+}
+
+message DetachSharedMemoryRequest {
+  string machine_id = 1;
+}
+
+message DetachSharedMemoryResponse {
+  Machine machine = 1;
+}
+
+message OpenSharedMemoryRequest {
+  string machine_id = 1;
+}
+
+// OpenSharedMemoryResponse is a ticket as Connect guest port's, for a
+// descriptor of the memory open for reading alone (release 22, RA-207).
+message OpenSharedMemoryResponse {
+  bytes ticket = 1;
+  // Where the shared bytes begin in the file.
+  uint64 offset_bytes = 2;
+  // The run of the Machine the memory is of, as in ConnectGuestPortResponse.
+  string run = 3;
+  // Which memory it is: one run has another after a detach and an attach, and
+  // two answers with the same value are of the same bytes.
+  string memory = 4;
+}
+
 message ApplyPluginsRequest {
   string machine_id = 1;
   // The plugins to have merged, at most 32, the first lowest; each name is
@@ -1273,10 +1323,15 @@ message PluginService {
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
+  // Optional (release 23, runtime-api.md, RA-209). Start it again when it ends,
+  // each time under a new exec ID. It needs the feature "drivers/v1" of
+  // the Machine's Guest Agent; with an agent that does not serve it the service
+  // runs as without the field.
+  bool restart = 3;
 }
 
 message ApplyPluginsResponse {
-  // Each merged plugin's service and the exec ID it runs under, which the
+  // Each merged plugin's service and the exec ID it runs under now, which the
   // exec calls read.
   repeated PluginServiceExec services = 1;
 }
@@ -1634,6 +1689,15 @@ message ExecRequest {
   // does not serve it the command runs as without the field. Part of the
   // request's repeat key.
   bool hold_output = 12;
+  // Optional (release 20, runtime-api.md, RA-204). Run the command in a process
+  // group of its own, which SignalExec then signals as a whole, also after the
+  // command has ended while a process of the group lives. A command on a
+  // terminal leads its group already. Such commands are counted apart: at most
+  // 192 run at once, and they take none of the 16 places of the others. It
+  // needs the feature "process-group/v1" of the Machine's Guest Agent, and is
+  // PRECONDITION_FAILED on a Machine whose agent does not serve it. Part of the
+  // request's repeat key.
+  bool process_group = 13;
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -1972,6 +2036,26 @@ message RegistryCredential {
 }
 
 message PullImageResponse {}
+
+message GetImagePullRequest {
+  // The digest of the image, as ImageRef.digest has it.
+  string digest = 1;
+}
+
+message GetImagePullResponse {
+  // The pull of the digest the node is running; unset when it runs none.
+  ImagePull pull = 1;
+}
+
+// ImagePull is how far a running pull is.
+message ImagePull {
+  // The bytes of the image's layers, as the registry holds them, that the pull
+  // has read.
+  uint64 layer_bytes_read = 1;
+  // The bytes of the image's layers, by its manifest; zero until the node has
+  // read the manifest. With every byte read the pull is converting the image.
+  uint64 layer_bytes_total = 2;
+}
 
 // Image is what the node holds of one image, for a client to decide whether to
 // keep it.

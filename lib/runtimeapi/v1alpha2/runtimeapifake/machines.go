@@ -22,6 +22,8 @@ type machine struct {
 	// console is closed when the Machine's VMM ends, which ends its console sessions; nil while
 	// no session has opened since the VMM started.
 	console chan struct{}
+	// run and memory name the run and its shared memory; empty until the memory is opened.
+	run, memory string
 	// guestScope is the guest's own root: for an image-form Machine its one root, for a Pod-form
 	// one what lies outside every container.
 	guestScope
@@ -71,13 +73,14 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 	switch state {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {
-			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins}}
+			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins, featureProcessGroup}}
 			if m.pb.GetPod() != nil {
 				m.pb.GuestAgent.Features = append(m.pb.GuestAgent.Features, featureContainers, featureClaims)
 			}
 		}
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 	default:
+		m.run, m.memory = "", ""
 		s.giveClaims(m.pb)
 		m.endContainers(s.now())
 		m.cutShort("the Machine left Running")

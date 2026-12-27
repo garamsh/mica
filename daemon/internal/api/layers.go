@@ -40,7 +40,7 @@ func (s *Server) ApplyPlugins(ctx context.Context, req *v1alpha2.ApplyPluginsReq
 	for _, p := range req.GetPlugins() {
 		services := make([]machine.PluginService, 0, len(p.GetServices()))
 		for _, svc := range p.GetServices() {
-			services = append(services, machine.PluginService{Name: svc.GetName(), Argv: svc.GetArgv()})
+			services = append(services, machine.PluginService{Name: svc.GetName(), Argv: svc.GetArgv(), Restart: svc.GetRestart()})
 		}
 		b := p.GetBase()
 		plugins = append(plugins, machine.Plugin{
