@@ -85,7 +85,7 @@ In micad the composition site is in the daemon, placed as `docs/convention/stack
 
 | Port | Kind | Counterpart | Basis |
 |---|---|---|---|
-| Runtime API | driving | the client, the node agent `mica-node` now, through `lib/runtimeapi/`; the adapter is `daemon/internal/api/` | #2 decision-change reply; [runtime.md](./runtime.md) |
+| Runtime API | driving | the client, the node agent `mica-node` now, through `lib/runtimeapi/`; the adapter is `daemon/internal/api/`, with `daemon/internal/api/handover/` for the second socket, which gives descriptors for tickets | #2 decision-change reply; [runtime.md](./runtime.md) |
 | VMM Driver | driven | Firecracker, Cloud Hypervisor; later an in-house VMM; the adapters are `daemon/internal/firecracker/` and `daemon/internal/cloudhypervisor/` | #2 §5, VMM Driver; [driver.md](./driver.md) |
 | Disk | driven | sparse raw files in the `disks/` directory of micad's state directory ([ADR 0021](./adr/0021-a-root-disk-is-a-file-in-the-disks-directory-of-micads-state-directory.md)); the interface is `daemon/internal/machine/disk.go`, the adapter `daemon/internal/diskfile/`, with an in-memory substitute under `daemon/internal/machine/memory/`; [ADR 0009](./adr/0009-a-machines-root-disk-is-a-sparse-raw-file-with-one-holder.md) | #2 §5, first implementation scope |
 | Claims | driven | the disk in the filesystem of each PersistentVolumeClaim the node has mounted; the interface is `daemon/internal/machine/claims.go`, the adapter `daemon/internal/claimfile/`, with an in-memory substitute in `daemon/internal/machine/memory/` | [ADR 0221](./adr/0221-a-claim-reaches-a-vm-as-one-disk-image-file-in-the-claims-filesystem-attached-at-boot-under-a-lock-with-a-generation-a-snapshot-must-match-amending-adr-0193-item-7-and-adr-0187.md) |

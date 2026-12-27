@@ -279,6 +279,32 @@ func Console(t *testing.T, cfg Config) {
 	r.state(id, v1alpha2.MachineState_MACHINE_STATE_RUNNING, "console sessions")
 }
 
+// GuestPort checks what Connect guest port refuses (RA-203): the Guest Agent's port and those
+// outside the range are invalid, an unknown Machine is not found, and a Created Machine, and a port
+// nothing in the guest listens on, a failed precondition.
+func GuestPort(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(18), "Connect guest port is release 18")
+	r.arm()
+	id := r.name("conf-guest-port")
+	r.create(id)
+	refused := func(machine string, port uint32, want v1alpha2.OutcomeKind, call string) {
+		t.Helper()
+		_, err := r.c.ConnectGuestPort(r.ctx(), &v1alpha2.ConnectGuestPortRequest{MachineId: machine, Port: port})
+		r.kind(err, want, call)
+	}
+	const port = 40417
+	refused(id, port, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a port of a Created Machine")
+	r.start(id)
+	for _, bad := range []uint32{0, 1024, 1<<32 - 1} {
+		refused(id, bad, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, fmt.Sprintf("port %d", bad))
+	}
+	refused("", port, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "a port of no Machine")
+	refused(r.name("conf-guest-port-none"), port, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a port of an unknown Machine")
+	refused(id, port, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a port nothing listens on")
+	r.state(id, v1alpha2.MachineState_MACHINE_STATE_RUNNING, "refused connections to its guest")
+}
+
 // PullImage checks Pull image (RA-126): a reference whose repository carries a tag or a digest,
 // or whose digest is a tag, is invalid (RA-131); a digest the registry does not hold fails the
 // pull and lists nothing (RA-132); a pull lists the image with its size and when it was stored, a
