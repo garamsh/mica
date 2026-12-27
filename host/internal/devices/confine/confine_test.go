@@ -163,15 +163,15 @@ func TestStart_WhatHoldsAProgramIsSeenFromTheHost(t *testing.T) {
 		assert.Contains(t, string(status), "\nNoNewPrivs:\t1\n")
 	}
 
+	limits, err := os.ReadFile(of(entered.PID(), "limits"))
+	require.NoError(t, err)
+	assert.Regexp(t, `Max open files +256 +256 `, string(limits))
+
 	// The kernel gives the files of a process that may be dumped to its user, and of another to root.
 	assert.NotEqual(t, uint32(readerUser), owner(t, of(entered.PID(), "environ")), "its user may read its memory")
 	dumpable := start(t, starter(t, "nofilter"), "dumpable")
 	require.Equal(t, "ok", dumpable.ask("nothing"))
 	assert.Equal(t, uint32(readerUser), owner(t, of(dumpable.PID(), "environ")))
-
-	limits, err := os.ReadFile(of(entered.PID(), "limits"))
-	require.NoError(t, err)
-	assert.Regexp(t, `Max open files +256 +256 `, string(limits))
 
 	for file, want := range map[string]int{"memory.max": limit, "memory.swap.max": 0} {
 		got, err := os.ReadFile(filepath.Join(os.Getenv(cgroupEnv), "dumpable", file))
