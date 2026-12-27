@@ -558,6 +558,7 @@ impl Boot {
                     terminal: None,
                     container: String::new(),
                     hold_output: false,
+                    process_group: false,
                 },
                 identity.as_ref(),
             )

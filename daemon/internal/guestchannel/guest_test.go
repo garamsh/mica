@@ -660,7 +660,7 @@ func TestExec_MapsEachStatus(t *testing.T) {
 			h := newHarness(t)
 			a := h.agentOf(t, "m")
 			a.execStatus = tt.sent
-			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", Stdin: true, TimeoutSeconds: 30, HoldOutput: true})
+			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", Stdin: true, TimeoutSeconds: 30, HoldOutput: true, ProcessGroup: true})
 			if tt.bad {
 				require.Error(t, err)
 				assert.NotErrorIs(t, err, machine.ErrGuestUnreachable)
@@ -671,6 +671,7 @@ func TestExec_MapsEachStatus(t *testing.T) {
 			assert.Equal(t, "x", a.exec.GetExecId())
 			assert.True(t, a.exec.GetStdin())
 			assert.True(t, a.exec.GetHoldOutput())
+			assert.True(t, a.exec.GetProcessGroup())
 			assert.Equal(t, uint32(30), a.exec.GetTimeoutSeconds())
 			assert.Equal(t, []string{"ls", "-l"}, a.exec.GetArgv())
 			assert.Equal(t, map[string]string{"A": "b"}, a.exec.GetEnv())
@@ -781,7 +782,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1", "process-group/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }

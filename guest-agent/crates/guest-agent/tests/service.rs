@@ -751,6 +751,167 @@ async fn the_entrypoint_is_not_one_of_the_commands_the_bound_counts() -> Result 
     Ok(())
 }
 
+/// Start `script` under `sh`, with a process group of its own when `grouped`.
+async fn start_shell(
+    h: &mut Harness,
+    id: &str,
+    script: &str,
+    grouped: bool,
+) -> std::result::Result<(), tonic::Status> {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            stdin: true,
+            process_group: grouped,
+            ..ExecRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+async fn send(h: &mut Harness, id: &str, signal: i32) -> std::result::Result<(), tonic::Status> {
+    h.client
+        .signal(SignalRequest {
+            exec_id: id.into(),
+            signal,
+            ..SignalRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+/// The process ID a command wrote as the first line of its output.
+async fn first_line_id(h: &mut Harness, id: &str) -> Result<i32> {
+    let mut stream = h.output_from_the_start(id).await?;
+    let mut read = Vec::new();
+    while !read.contains(&b'\n') {
+        let message = stream.message().await?.ok_or("the output ended early")?;
+        if let Some(read_exec_output_response::Part::Chunk(chunk)) = message.part {
+            read.extend_from_slice(&chunk.data);
+        }
+    }
+    Ok(std::str::from_utf8(&read)?
+        .lines()
+        .next()
+        .ok_or("no line")?
+        .parse()?)
+}
+
+/// Whether the process runs: a zombie nobody reaped yet has ended.
+fn runs(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+    })
+}
+
+async fn ends(pid: i32) -> Result {
+    for _ in 0..500 {
+        if !runs(pid) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(format!("process {pid} still runs").into())
+}
+
+const SIGKILL: i32 = 9;
+const SIGTERM: i32 = 15;
+
+#[tokio::test]
+async fn a_signal_reaches_the_whole_group_of_a_command_started_with_one() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "g1", "sleep 30 & echo $!; wait", true).await?;
+    let child = first_line_id(&mut h, "g1").await?;
+    send(&mut h, "g1", SIGTERM).await?;
+    ends(child).await?;
+    let (_, record) = h.output("g1", 0).await?;
+    assert_eq!(record.term_signal, SIGTERM);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_signal_reaches_the_group_after_its_command_has_ended() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "g1", "sleep 30 & echo $!", true).await?;
+    let child = first_line_id(&mut h, "g1").await?;
+    let (_, record) = h.output("g1", 0).await?;
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert!(runs(child));
+    send(&mut h, "g1", SIGKILL).await?;
+    ends(child).await?;
+    // Once the group is empty there is nothing to signal.
+    for _ in 0..500 {
+        if let Err(status) = send(&mut h, "g1", SIGKILL).await {
+            assert_eq!(status.code(), Code::FailedPrecondition);
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err("an empty group still took a signal".into())
+}
+
+#[tokio::test]
+async fn a_signal_reaches_the_first_process_alone_of_a_command_started_without_a_group() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "p1", "sleep 3 & echo $!; wait", false).await?;
+    let child = first_line_id(&mut h, "p1").await?;
+    send(&mut h, "p1", SIGKILL).await?;
+    let (_, record) = h.output("p1", 0).await?;
+    assert_eq!(record.term_signal, SIGKILL);
+    assert!(runs(child));
+    Ok(())
+}
+
+#[tokio::test]
+async fn commands_with_a_group_leave_the_others_their_places() -> Result {
+    let descriptors = || -> Result<usize> { Ok(std::fs::read_dir("/proc/self/fd")?.count()) };
+    let before = descriptors()?;
+    let mut h = Harness::start().await?;
+    for n in 0..192 {
+        start_shell(&mut h, &format!("g{n}"), "exec sleep 30", true).await?;
+    }
+    // Within what a process may open by default, 1024, with room for the agent's own.
+    let held = descriptors()?.saturating_sub(before);
+    assert!(held < 768, "192 commands hold {held} descriptors");
+    let refused = start_shell(&mut h, "g192", "exec sleep 30", true)
+        .await
+        .err()
+        .ok_or("a 193rd command with a group started")?;
+    assert_eq!(refused.code(), Code::ResourceExhausted);
+    for n in 0..16 {
+        start_shell(&mut h, &format!("p{n}"), "exec sleep 30", false).await?;
+    }
+    for n in 0..192 {
+        send(&mut h, &format!("g{n}"), SIGKILL).await?;
+    }
+    for n in 0..16 {
+        send(&mut h, &format!("p{n}"), SIGKILL).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_kept_of_commands_with_a_group_is_bounded() -> Result {
+    let mut h = Harness::start().await?;
+    let kept: u64 = 256 * 1024;
+    let script = "head -c 1048576 /dev/zero";
+    start_shell(&mut h, "g0", script, true).await?;
+    let mut read = h.tail("g0", 1).await?;
+    let (_, record) = collect_output(&mut read).await?;
+    assert_eq!(record.earliest_offset, 1_048_576 - kept);
+    // The output of the oldest is dropped once 128 more have ended.
+    for n in 1..=129 {
+        let id = format!("g{n}");
+        start_shell(&mut h, &id, "echo x", true).await?;
+        collect_output(&mut h.tail(&id, 1).await?).await?;
+    }
+    let (_, record) = collect_output(&mut h.tail("g0", 1).await?).await?;
+    assert_eq!(record.earliest_offset, 1_048_576);
+    Ok(())
+}
+
 #[tokio::test]
 async fn input_to_a_command_started_without_one_or_already_ended_is_refused() -> Result {
     let mut h = Harness::start().await?;
@@ -999,6 +1160,7 @@ impl Harness {
                 exec_id: id.into(),
                 argv: vec![SH.into(), "-c".into(), script.into()],
                 hold_output: true,
+                process_group: false,
                 ..ExecRequest::default()
             })
             .await?;
@@ -1161,6 +1323,7 @@ async fn a_signal_and_a_time_limit_end_a_held_command_that_waits() -> Result {
             exec_id: "limited".into(),
             argv: vec!["/bin/cat".into(), "/dev/zero".into()],
             hold_output: true,
+            process_group: false,
             timeout_seconds: 1,
             ..ExecRequest::default()
         })
@@ -1189,6 +1352,7 @@ async fn a_held_command_on_a_terminal_waits_for_its_reader() -> Result {
             exec_id: "e1".into(),
             argv: vec![SH.into(), "-c".into(), "stty -opost; seq 1 60000".into()],
             hold_output: true,
+            process_group: false,
             terminal: Some(TerminalSize {
                 rows: 24,
                 columns: 80,

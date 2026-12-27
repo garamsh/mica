@@ -726,6 +726,14 @@ message ExecRequest {
   // agent keeps the newest bytes and the command never waits. Feature
   // "hold-output/v1".
   bool hold_output = 10;
+  // Run the command in a process group of its own, which Signal then signals
+  // as a whole, also after the command itself has ended while a process of the
+  // group lives. A command on a terminal leads its group already. Such a
+  // command does not count towards the 16 that run at once: at most 192 of
+  // them run at once, the agent keeps at least 256 KiB of the output of each,
+  // and the output of the oldest ended beyond 128 is dropped. Feature
+  // "process-group/v1".
+  bool process_group = 11;
 }
 
 // The window size of a terminal, in character cells. Each is 1 to 65535.
@@ -1097,8 +1105,9 @@ message HelloResponse {
   // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
   // "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
   // "containers/v1": BootRequest.pod, the container calls and the container
-  // field of the guest access calls; and "hold-output/v1":
-  // ExecRequest.hold_output.
+  // field of the guest access calls; "hold-output/v1":
+  // ExecRequest.hold_output; and "process-group/v1":
+  // ExecRequest.process_group.
   repeated string features = 3;
 }
 
