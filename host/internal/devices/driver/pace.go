@@ -3,15 +3,14 @@ package driver
 import (
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/garamsh/mica/lib/computerapi"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 )
 
 // mica-node serves every computer of the node, so what one guest makes it take in a second is bounded
 // here. What is above a bound is read late and not refused.
 const (
-	// returnEvery is the time between two slots a driver gets back, which bounds its frames to 60 a
+	// returnEvery is the time between two slots a driver gets back, which bounds its pictures to 60 a
 	// second. A driver without a free slot waits, and writes the picture there is when it gets one.
 	returnEvery = time.Second / 60
 	// maxMessages and maxBytes are what else a driver may say in a second, and at once after it was
@@ -21,10 +20,11 @@ const (
 	maxBytes    = 4 << 20
 )
 
-// paced says whether a message counts. A frame does not, since the slots bound it. The end of an action
-// and one WentNeutral for an epoch are bounded by what the host asked, and a stop waits for the ends.
+// paced says whether a message counts and waits. The end of an action and one WentNeutral for an epoch
+// do not: they are short without what the host does not know, there are no more than the host asked for,
+// and a stop waits for the ends.
 func paced(m *driverv1alpha1.DriverMessage) bool {
-	return m.GetActionEnd() == nil && m.GetWentNeutral() == nil && m.GetEvent().GetFrame() == nil
+	return m.GetActionEnd() == nil && m.GetWentNeutral() == nil
 }
 
 // pace is what a driver may still say now. Either is below zero after a message that was above it.
@@ -45,20 +45,27 @@ func (p *pace) wait(now time.Time) time.Duration {
 	return time.Duration(late * float64(time.Second))
 }
 
-func (p *pace) spend(m *driverv1alpha1.DriverMessage) {
-	p.messages--
-	p.bytes -= float64(proto.Size(m))
+// spend counts a message of size bytes. The slots bound how many pictures there are, not their bytes.
+func (p *pace) spend(m *driverv1alpha1.DriverMessage, size int) {
+	if m.GetEvent().GetFrame() == nil {
+		p.messages--
+	}
+	p.bytes -= float64(size)
 }
 
 // ended lets one more message come: the state of a pointer or a keyboard, after an action changed it.
 func (p *pace) ended() { p.messages = min(maxMessages, p.messages+1) }
+
+// hurries says that a stop waits for what comes behind. Nothing of a speaker does, which has no actions.
+// l.mu is held.
+func (l *Link) hurries() bool { return l.stopping && l.cfg.Kind != computerapi.CapabilitySpeaker }
 
 // rest waits until the driver may say more, or a stop waits for what comes behind.
 func (l *Link) rest() {
 	for {
 		l.mu.Lock()
 		wait := l.pace.wait(time.Now())
-		if l.stopping || l.err != nil {
+		if l.hurries() || l.err != nil {
 			wait = 0
 		}
 		l.mu.Unlock()

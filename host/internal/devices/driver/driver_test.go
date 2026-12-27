@@ -465,7 +465,7 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		link, _, g := opened(t, monitor)
 		require.NoError(t, link.SendWhole())
 		part := frame(func(f *monitorv1alpha1.Frame) { f.Whole = false })
-		part.Answers = 1
+		part.Answers = 1 << 32
 		g.say(says(part))
 		require.ErrorContains(t, ended(t, link), "not whole")
 	})
@@ -921,7 +921,7 @@ func TestLink_AskingAgainPilesNothingUp(t *testing.T) {
 		require.True(t, open, "the connection ended")
 		switch {
 		case m.GetSendWhole() != nil:
-			wholes, last = wholes+1, m.GetSendWhole().GetId()
+			wholes, last = wholes+1, m.GetSendWhole().GetId()>>32
 		case m.GetCancel() != nil:
 			cancels++
 		case m.GetWatch() != nil:
@@ -930,15 +930,15 @@ func TestLink_AskingAgainPilesNothingUp(t *testing.T) {
 	}
 	assert.True(t, watched, "what is asked for after a watch comes after it")
 	assert.Equal(t, 2, wholes, "one on each side of the watch")
+	assert.Equal(t, 1, cancels)
 	require.NoError(t, link.SendWhole())
 	for m := range g.heard {
 		if m.GetSendWhole() != nil {
-			assert.EqualValues(t, asked+1, m.GetSendWhole().GetId(), "one that was sent takes no other in")
+			assert.EqualValues(t, asked+1, m.GetSendWhole().GetId()>>32, "one that was sent takes no other in")
 			return
 		}
 	}
 	require.Fail(t, "the connection ended")
-	assert.Equal(t, 1, cancels)
 }
 
 func TestLink_RefusesWhatAClientAsksTooMuchOf(t *testing.T) {
