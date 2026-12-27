@@ -716,13 +716,19 @@ func (g *Guest) FindDisk(ctx context.Context, id machine.MachineID, a machine.Di
 	})
 }
 
+var restartPolicies = map[machine.RestartPolicy]guestv1alpha1.RestartPolicy{
+	machine.RestartNo:        guestv1alpha1.RestartPolicy_RESTART_POLICY_NO,
+	machine.RestartOnFailure: guestv1alpha1.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+	machine.RestartAlways:    guestv1alpha1.RestartPolicy_RESTART_POLICY_ALWAYS,
+}
+
 // ApplyPlugins implements machine.Guest (ADR 0180 item 4).
 func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins []machine.GuestPlugin) ([]machine.PluginServiceExec, error) {
 	req := &guestv1alpha1.ApplyPluginsRequest{Container: machine.ContainerOf(ctx), Plugins: make([]*guestv1alpha1.Plugin, 0, len(plugins))}
 	for _, p := range plugins {
 		services := make([]*guestv1alpha1.PluginService, 0, len(p.Services))
 		for _, svc := range p.Services {
-			services = append(services, &guestv1alpha1.PluginService{Name: svc.Name, Argv: svc.Argv, Restart: svc.Restart})
+			services = append(services, &guestv1alpha1.PluginService{Name: svc.Name, Argv: svc.Argv, Restart: restartPolicies[svc.Restart]})
 		}
 		req.Plugins = append(req.Plugins, &guestv1alpha1.Plugin{
 			Name: p.Name, UsrLayerUuid: p.UsrUUID, EtcLayerUuid: p.EtcUUID,
