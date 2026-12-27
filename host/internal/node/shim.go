@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -307,6 +309,29 @@ func (s *Shim) podCgroup(ctx context.Context, runtime v1alpha2.RuntimeServiceCli
 		return "", nil
 	}
 	return path, nil
+}
+
+// additionalGroupsRelease is the release of the runtime API that added a
+// process's additional groups (runtime-api.md, RA-211).
+const additionalGroupsRelease = 25
+
+// createInRuntime creates the container of req at the handler's runtime,
+// saying in the log when it runs without its additional groups: a micad of an
+// earlier release drops the field, and makes the container as before it.
+func (s *Shim) createInRuntime(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, handler string, req *v1alpha2.CreateContainerRequest) error {
+	// The group of the user itself is one the process has without the field.
+	_, primary, _ := strings.Cut(req.GetUser(), ":")
+	if slices.ContainsFunc(req.GetAdditionalGids(), func(g uint32) bool { return strconv.FormatUint(uint64(g), 10) != primary }) {
+		info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+		if err != nil {
+			return err
+		}
+		if info.GetRelease() < additionalGroupsRelease {
+			s.log.Warn("a container runs without its additional groups: the handler's micad serves a release of the runtime API before them", "handler", handler, "release", info.GetRelease(), "needs", additionalGroupsRelease)
+		}
+	}
+	_, err := runtime.CreateContainer(ctx, req)
+	return err
 }
 
 // holdOutputRelease is the release of the runtime API that added the hold of a
@@ -632,7 +657,7 @@ func (s *Shim) makeContainer(ctx context.Context, runtime v1alpha2.RuntimeServic
 	if err := s.pullImage(ctx, runtime, s.podOf(c.SandboxID), &v1alpha2.ImageRef{Repository: repository, Digest: c.ImageDigest}); err != nil {
 		return false, err
 	}
-	if _, err := runtime.CreateContainer(ctx, req); err != nil {
+	if err := s.createInRuntime(ctx, runtime, c.Handler, req); err != nil {
 		return false, runtimeError("create container "+req.GetName()+" in machine "+req.GetMachineId(), err)
 	}
 	return false, nil
@@ -718,6 +743,7 @@ func (s *Shim) containerRequest(c *container, spec *ociSpec, env map[string]stri
 		Command:          proc.Args,
 		Env:              envVars,
 		User:             proc.user(),
+		AdditionalGids:   proc.User.AdditionalGids,
 		WorkingDir:       proc.Cwd,
 		Capabilities:     proc.capabilities(),
 		CapabilitiesSet:  true,
@@ -1141,7 +1167,9 @@ func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *pr
 		Env:        env,
 		WorkingDir: proc.Cwd,
 		User:       proc.user(),
-		Stdin:      p.Stdio.Stdin != "",
+		// containerd copies the container's into each exec's process.
+		AdditionalGids: proc.User.AdditionalGids,
+		Stdin:          p.Stdio.Stdin != "",
 	}
 	if proc.Terminal {
 		size := &v1alpha2.TerminalSize{Rows: 24, Columns: 80}

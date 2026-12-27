@@ -66,6 +66,7 @@ type storedContainer struct {
 	Args               []string            `json:"Args,omitempty"`
 	Env                []storedEnv         `json:"Env,omitempty"`
 	User               string              `json:"User,omitempty"`
+	AdditionalGIDs     []uint32            `json:"AdditionalGIDs,omitempty"`
 	Files              []storedFile        `json:"Files,omitempty"`
 	WorkingDir         string              `json:"WorkingDir,omitempty"`
 	Probes             []storedProbe       `json:"Probes,omitempty"`
@@ -135,7 +136,7 @@ func storeContainers(in []machine.Container) ([]storedContainer, error) {
 		}
 		return storedContainer{
 			Name: c.Name, KubernetesName: c.KubernetesName, Image: c.Image, Command: c.Command, Args: c.Args, Env: env, User: c.User,
-			Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis,
+			AdditionalGIDs: c.AdditionalGIDs, Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis,
 			MemoryBytes: c.MemoryBytes, WritableLayerBytes: c.WritableLayerBytes, Terminal: storeTerminal(c.Terminal), Stdin: c.Stdin,
 			Mounts: mounts, NoNewPrivileges: c.NoNewPrivileges, ReadOnlyRoot: c.ReadOnlyRoot,
 			Request: c.Request, State: state, Exit: exit, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
@@ -171,7 +172,7 @@ func loadContainers(in []storedContainer) ([]machine.Container, error) {
 		return machine.Container{
 			ContainerSpec: machine.ContainerSpec{
 				Name: c.Name, KubernetesName: c.KubernetesName, Image: c.Image, Command: c.Command, Args: c.Args, Env: env, User: c.User,
-				Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis,
+				AdditionalGIDs: c.AdditionalGIDs, Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis,
 				MemoryBytes: c.MemoryBytes, WritableLayerBytes: c.WritableLayerBytes, Terminal: c.Terminal.size(), Stdin: c.Stdin,
 				Mounts: mounts, NoNewPrivileges: c.NoNewPrivileges, ReadOnlyRoot: c.ReadOnlyRoot,
 			},

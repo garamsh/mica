@@ -114,6 +114,9 @@ type ContainerSpec struct {
 	Args           []string
 	Env            []EnvVar
 	User           string
+	// AdditionalGIDs are the process's supplementary groups beside those its
+	// user's name brings.
+	AdditionalGIDs []uint32
 	Files          []PlacedFile
 	WorkingDir     string
 	Probes         []Probe
@@ -138,6 +141,7 @@ func (c ContainerSpec) clone() ContainerSpec {
 	c.Env = cloneNonEmpty(c.Env)
 	c.Files = cloneFiles(c.Files)
 	c.Probes = cloneProbes(c.Probes)
+	c.AdditionalGIDs = cloneNonEmpty(c.AdditionalGIDs)
 	c.Capabilities = cloneNonEmpty(c.Capabilities)
 	c.Mounts = cloneNonEmpty(c.Mounts)
 	if c.Terminal != nil {
@@ -468,7 +472,7 @@ func (s *service) guestContainer(c ContainerSpec, located LocatedImage, uuid str
 	if err != nil {
 		return GuestContainer{}, err
 	}
-	run.User = user
+	run.User, run.AdditionalGIDs = user, c.AdditionalGIDs
 	return GuestContainer{ContainerSpec: c, ImageUUID: uuid, Run: run}, nil
 }
 

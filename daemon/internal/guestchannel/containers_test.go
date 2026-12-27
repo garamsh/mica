@@ -151,12 +151,13 @@ func TestContainerCalls_AreSentAndTheirAnswersMapped(t *testing.T) {
 	status1, err := h.guest.CreateContainer(ctx, "m", machine.GuestContainer{
 		ContainerSpec: machine.ContainerSpec{Name: "web", Image: "sha256:abc", NoNewPrivileges: true, ReadOnlyRoot: true, Capabilities: []string{"CHOWN"},
 			Mounts: []machine.ContainerMount{{Volume: "v", Path: "/data", SubPath: "s", ReadOnly: true}}},
-		ImageUUID: "uuid", Run: machine.ExecSpec{Command: []string{"serve"}, Env: map[string]string{"A": "b"}},
+		ImageUUID: "uuid", Run: machine.ExecSpec{Command: []string{"serve"}, AdditionalGIDs: []uint32{0, 2000}, Env: map[string]string{"A": "b"}},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, machine.ContainerCreated, status1.State)
 	assert.Nil(t, status1.Process)
 	assert.Equal(t, "uuid", a.created.GetImageUuid())
+	assert.Equal(t, []uint32{0, 2000}, a.created.GetAdditionalGids())
 	assert.Equal(t, "sha256:abc", a.created.GetImageDigest())
 	assert.Equal(t, []string{"serve"}, a.created.GetCommand())
 	assert.True(t, a.created.GetNoNewPrivileges())

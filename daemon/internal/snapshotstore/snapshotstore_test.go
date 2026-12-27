@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +221,35 @@ func TestStore_SnapshotListRestoreDelete(t *testing.T) {
 	_, err = s.Resolve(ctx, listed[0].Digest)
 	require.ErrorIs(t, err, machine.ErrSnapshotAbsent)
 	require.NoError(t, s.Remove(ctx, "a"), "removing an absent snapshot succeeds")
+}
+
+// A restored Machine starts its containers from the snapshot's record of them,
+// so each field of a container's create is kept there.
+func TestPut_AContainerReadsBackAsItsCreateMadeIt(t *testing.T) {
+	spec := machine.ContainerSpec{
+		Name: "web", KubernetesName: "k-web", Image: "sha256:" + machine.ImageDigest(strings.Repeat("a", 64)),
+		Command: []string{"serve"}, Args: []string{"--x"}, Env: []machine.EnvVar{{Name: "A", Value: "b"}},
+		User: "1000:3000", AdditionalGIDs: []uint32{0, 2000},
+		Files:      []machine.PlacedFile{{Path: "/etc/a", Content: []byte("a"), Mode: 0o640, UID: 1, GID: 2}},
+		WorkingDir: "/srv", Probes: []machine.Probe{{Name: "ready", Kind: machine.ProbeTCP, Port: 5432}},
+		Capabilities: []string{"CHOWN"}, CapabilitiesSet: true,
+		CPUMillis: 500, MemoryBytes: 1 << 20, WritableLayerBytes: 2 << 20,
+		Terminal: &machine.TerminalSize{Rows: 24, Columns: 80}, Stdin: true,
+		Mounts:          []machine.ContainerMount{{Volume: "v", Path: "/data", SubPath: "s", ReadOnly: true}},
+		NoNewPrivileges: true, ReadOnlyRoot: true,
+	}
+	for v, i := reflect.ValueOf(spec), 0; i < v.NumField(); i++ {
+		require.False(t, v.Field(i).IsZero(), "the setup sets %s", v.Type().Field(i).Name)
+	}
+	want := snapshot("a")
+	want.Containers = []machine.Container{{ContainerSpec: spec, Request: "r", State: machine.ContainerCreated}}
+	f := newFixture(t)
+	s := f.open(t)
+	require.NoError(t, s.Put(ctx, want, f.files(t, "a", "head", "tail", "a")))
+
+	got, _, err := s.Get(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, want.Containers, got.Containers)
 }
 
 func TestPut_AChunkTwoSnapshotsHoldIsStoredOnce(t *testing.T) {

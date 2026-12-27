@@ -389,7 +389,7 @@ func (s *Shim) adoptRecorded(ctx context.Context, runtime v1alpha2.RuntimeServic
 			continue
 		}
 		req.MachineId = machineID
-		if _, err := runtime.CreateContainer(ctx, &req); err != nil {
+		if err := s.createInRuntime(ctx, runtime, c.Handler, &req); err != nil {
 			errs = append(errs, runtimeError("create container "+req.GetName()+" in machine "+machineID, err))
 			continue
 		}

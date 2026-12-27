@@ -137,9 +137,9 @@ func TestAContainerWithRunAsNonRootIsRefusedAsRoot(t *testing.T) {
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "sb-1"})
 	require.NoError(t, err)
 	asRoot := func(name string) []byte {
-		return []byte(strings.Replace(string(containerSpec(name)), `"user":{"uid":1000,"gid":1000}`, `"user":{"uid":0,"gid":0}`, 1))
+		return []byte(strings.Replace(string(containerSpec(name)), `"uid":1000,"gid":1000`, `"uid":0,"gid":0`, 1))
 	}
-	require.Contains(t, string(asRoot("ws")), `"user":{"uid":0,"gid":0}`, "the spec runs the process as root")
+	require.Contains(t, string(asRoot("ws")), `"user":{"uid":0,"gid":0,`, "the spec runs the process as root")
 
 	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "c-ws", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: asRoot("ws")})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)

@@ -767,6 +767,7 @@ async fn start_shell(
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
             stdin: true,
             process_group: grouped,
+            additional_gids: Vec::new(),
             ..ExecRequest::default()
         })
         .await?;
@@ -1003,6 +1004,7 @@ async fn a_signal_reaches_the_group_of_a_command_on_a_terminal() -> Result {
                 columns: 80,
             }),
             process_group: true,
+            additional_gids: Vec::new(),
             ..ExecRequest::default()
         })
         .await?;
@@ -1019,6 +1021,7 @@ async fn start_shell_limited(h: &mut Harness, id: &str, script: &str, seconds: u
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
             stdin: true,
             process_group: true,
+            additional_gids: Vec::new(),
             timeout_seconds: seconds,
             ..ExecRequest::default()
         })
@@ -1313,6 +1316,7 @@ impl Harness {
                 argv: vec![SH.into(), "-c".into(), script.into()],
                 hold_output: true,
                 process_group: false,
+                additional_gids: Vec::new(),
                 ..ExecRequest::default()
             })
             .await?;
@@ -1476,6 +1480,7 @@ async fn a_signal_and_a_time_limit_end_a_held_command_that_waits() -> Result {
             argv: vec!["/bin/cat".into(), "/dev/zero".into()],
             hold_output: true,
             process_group: false,
+            additional_gids: Vec::new(),
             timeout_seconds: 1,
             ..ExecRequest::default()
         })
@@ -1505,6 +1510,7 @@ async fn a_held_command_on_a_terminal_waits_for_its_reader() -> Result {
             argv: vec![SH.into(), "-c".into(), "stty -opost; seq 1 60000".into()],
             hold_output: true,
             process_group: false,
+            additional_gids: Vec::new(),
             terminal: Some(TerminalSize {
                 rows: 24,
                 columns: 80,
