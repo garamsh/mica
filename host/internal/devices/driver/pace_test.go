@@ -221,6 +221,7 @@ func TestLink_AStopDoesNotWaitForWhatIsReadLate(t *testing.T) {
 					latest.Store(id)
 					_ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: epoch})
 				}()
+				time.Sleep(20 * time.Millisecond) // The link waits by then, before it takes more.
 				at := time.Now()
 				require.NoError(t, link.Stop())
 				longest = max(longest, time.Since(at))

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/garamsh/mica/daemon/internal/machine"
@@ -85,17 +87,28 @@ func (s *service) Pull(ctx context.Context, ref Reference) error {
 // starts a pull of its own.
 func (s *service) run(ctx context.Context, cancel context.CancelFunc, ref Reference, call *pullCall) {
 	defer cancel()
-	call.err = s.pull(ctx, ref)
+	call.err = s.pull(ctx, ref, call)
 	s.mu.Lock()
 	delete(s.pulls, ref.Digest)
 	s.mu.Unlock()
 	close(call.done)
 }
 
+// Progress implements Service.
+func (s *service) Progress(digest machine.ImageDigest) (Progress, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	call, ok := s.pulls[digest]
+	if !ok {
+		return Progress{}, false
+	}
+	return Progress{LayerBytesRead: call.read.Load(), LayerBytesTotal: call.total.Load()}, true
+}
+
 // pull runs steps 2 to 10 of ADR 0007. Nothing before the publish changes
 // what the cache lists, so each failure leaves nothing visible and removes the
 // staging area.
-func (s *service) pull(ctx context.Context, ref Reference) error {
+func (s *service) pull(ctx context.Context, ref Reference, call *pullCall) error {
 	// Step 2.
 	located, err := s.store.Locate(ctx, ref.Digest)
 	switch {
@@ -126,7 +139,7 @@ func (s *service) pull(ctx context.Context, ref Reference) error {
 	if err != nil {
 		return failed("create the staging area", err)
 	}
-	if err := s.build(ctx, ref, staging); err != nil {
+	if err := s.build(ctx, ref, staging, call); err != nil {
 		if s.isLeft(staging) {
 			return err
 		}
@@ -216,7 +229,7 @@ func (s *service) replaceRun(ctx context.Context, ref Reference) error {
 }
 
 // build runs steps 3 to 9.
-func (s *service) build(ctx context.Context, ref Reference, staging Staging) *machine.Error {
+func (s *service) build(ctx context.Context, ref Reference, staging Staging, call *pullCall) *machine.Error {
 	// Step 3.
 	manifest, err := s.registry.Manifest(ctx, ref, s.settings.Platform)
 	if err != nil {
@@ -232,7 +245,7 @@ func (s *service) build(ctx context.Context, ref Reference, staging Staging) *ma
 		return failed("read the run configuration", err)
 	}
 	// Step 5.
-	layers, err := s.fetchLayers(ctx, ref, staging, manifest.Layers)
+	layers, err := s.fetchLayers(ctx, ref, staging, manifest.Layers, call)
 	if err != nil {
 		return failed("fetch the layers", err)
 	}
@@ -276,17 +289,25 @@ func (s *service) build(ctx context.Context, ref Reference, staging Staging) *ma
 // fetchLayers is step 5: a layer of a type the converter does not take fails
 // the pull before any layer is read, and each layer is stored as the Registry
 // verifies it.
-func (s *service) fetchLayers(ctx context.Context, ref Reference, staging Staging, layers []Descriptor) ([]StagedLayer, error) {
+func (s *service) fetchLayers(ctx context.Context, ref Reference, staging Staging, layers []Descriptor, call *pullCall) ([]StagedLayer, error) {
 	for _, l := range layers {
 		if !layerTypes[l.MediaType] {
 			return nil, fmt.Errorf("layer %s has media type %q, which is not tar, tar+gzip or tar+zstd", l.Digest, l.MediaType)
 		}
 	}
+	var total uint64
+	for _, l := range layers {
+		total += uint64(max(l.Size, 0))
+	}
+	call.total.Store(total)
 	staged := make([]StagedLayer, 0, len(layers))
 	for i, l := range layers {
-		path, err := s.fetchLayer(ctx, ref, staging, i, l)
-		if errors.Is(err, ErrMirrored) {
-			path, err = s.fetchLayer(WithoutMirrors(ctx), ref, staging, i, l)
+		before := call.read.Load()
+		path, err := s.fetchLayer(ctx, ref, staging, i, l, call)
+		if errors.Is(err, ErrNotFromRegistry) {
+			// The layer is read from its start again.
+			call.read.Store(before)
+			path, err = s.fetchLayer(FromRegistryAlone(ctx), ref, staging, i, l, call)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", i, l.Digest, err)
@@ -296,13 +317,26 @@ func (s *service) fetchLayers(ctx context.Context, ref Reference, staging Stagin
 	return staged, nil
 }
 
-func (s *service) fetchLayer(ctx context.Context, ref Reference, staging Staging, index int, layer Descriptor) (string, error) {
+func (s *service) fetchLayer(ctx context.Context, ref Reference, staging Staging, index int, layer Descriptor, call *pullCall) (string, error) {
 	content, err := s.registry.Layer(ctx, ref, layer)
 	if err != nil {
 		return "", err
 	}
 	defer content.Close()
-	return s.store.PutLayer(ctx, staging, index, content)
+	return s.store.PutLayer(ctx, staging, index, &counted{r: content, n: &call.read})
+}
+
+// counted adds the bytes read through it to n.
+type counted struct {
+	r io.Reader
+	n *atomic.Uint64
+}
+
+// Read implements io.Reader.
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(uint64(n))
+	return n, err
 }
 
 // runSpec is the config's run part: the entrypoint, the command and the user
