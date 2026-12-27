@@ -44,7 +44,7 @@ type vmm struct {
 func (v *vmm) answer(r request) (int, string) {
 	switch {
 	case r.Path == "/vmm.ping":
-		return http.StatusOK, `{"version":"v54.0"}`
+		return http.StatusOK, `{"version":"v54.2"}`
 	case r.Path == "/vm.info":
 		return http.StatusOK, `{"state":"Running"}`
 	case r.Path != "/vm.snapshot":
@@ -308,7 +308,7 @@ func inState(state string) *fakeAPI {
 	return &fakeAPI{answer: func(r request) (int, string) {
 		switch r.Path {
 		case "/vmm.ping":
-			return http.StatusOK, `{"version":"v54.0"}`
+			return http.StatusOK, `{"version":"v54.2"}`
 		case "/vm.info":
 			return http.StatusOK, `{"state":"` + state + `"}`
 		}

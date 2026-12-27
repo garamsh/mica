@@ -12,17 +12,17 @@ const (
 	Firecracker            = "firecracker"
 	FirecrackerVersion     = "1.17.0"
 	CloudHypervisor        = "cloud-hypervisor"
-	CloudHypervisorVersion = "54.0"
+	CloudHypervisorVersion = "54.2"
 )
 
 // restored are the other versions of each VMM that a release ships beside the
 // one it boots Machines on, each to restore the VMs that version saved: the
 // versions the minor release before and the earlier patch releases of this
 // minor booted them on, without one that has a known vulnerability a guest
-// could leave the VMM by (ADR 0234). Those releases ran the versions above, so
-// there is none. Each is pinned in the VMM's tooling/*/fetch.sh too, and
-// mica-pkgcheck fails a release whose packages do not carry it.
-var restored = map[string][]string{Firecracker: nil, CloudHypervisor: nil}
+// could leave the VMM by (ADR 0234). v0.4 booted Cloud Hypervisor 54.0;
+// Firecracker has not moved. Each is pinned in the VMM's tooling/*/fetch.sh
+// too, and mica-pkgcheck fails a release whose packages do not carry it.
+var restored = map[string][]string{Firecracker: nil, CloudHypervisor: {"54.0"}}
 
 // Restored answers the versions of each VMM, by name, that a release built from
 // this tree ships beside the one it boots Machines on, to restore with.

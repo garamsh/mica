@@ -55,7 +55,7 @@ func (f *fakeAPI) listen(t *testing.T, path string) {
 		case !ok:
 			status, out = http.StatusNotFound, "not under /api/v1"
 		case req.Method == "GET" && req.Path == "/vmm.ping":
-			status, out = http.StatusOK, `{"version":"v54.0","build_version":"v54.0","pid":7}`
+			status, out = http.StatusOK, `{"version":"v54.2","build_version":"v54.2","pid":7}`
 		case req.Method == "GET" && req.Path == "/vm.info":
 			status, out = http.StatusOK, `{"config":{},"state":"Running"}`
 		}
