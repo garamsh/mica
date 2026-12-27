@@ -114,7 +114,7 @@ type Tree struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Parents come before their children, and siblings in their order.
 	Nodes []*Node `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	// True when the tree had more nodes than Description.max_nodes.
+	// True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes.
 	Cut           bool `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
