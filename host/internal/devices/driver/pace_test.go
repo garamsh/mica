@@ -256,7 +256,8 @@ func TestLink_AStopDoesNotWaitForWhatIsReadLate(t *testing.T) {
 			t.Logf("the longest stop took %v", longest)
 			assert.Less(t, longest, 150*time.Millisecond)
 			assert.EqualValues(t, 20, got.ends.Load())
-			most := int64(c.second*time.Since(start).Seconds()*1.1) + 20 + 3
+			// Each of the 20 ends lets one more come, and each stop tells the latest state it left out.
+			most := int64(c.second*time.Since(start).Seconds()*1.1) + 20 + 20 + 3
 			assert.LessOrEqual(t, got.events.Load()-before, most, "a stop lets nothing else through")
 		})
 	}
