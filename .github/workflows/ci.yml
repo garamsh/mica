@@ -180,6 +180,7 @@ jobs:
               - packaging/containerd/20-mica.toml
               - packaging/systemd/micad.service
               - *lib-computerapi
+              - *lib-plugin
               - *lib-runtimeapi
               - shim/**
               - docs/architecture/shim-api.md

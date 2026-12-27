@@ -18,9 +18,9 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-devices, test-kubernetes and test-controller. vet, go fix
-# and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,xvfb_real
+# test-cloud-hypervisor, test-e2e, test-devices, test-kubernetes, test-controller and test-display-plugin.
+# vet, go fix and govulncheck read the files behind them in a pass of their own.
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,plugins_real,xvfb_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -46,7 +46,7 @@ endef
 # The Rust workspaces every check covers, each a directory holding a virtual manifest, and the
 # binary crates of them that ship, as workspace:crate, built for the static musl target.
 RUST_WORKSPACES := guest-agent converter drivers lib/initrd
-RUST_BINARIES := guest-agent:guest-agent converter:converter
+RUST_BINARIES := guest-agent:guest-agent converter:converter drivers:device-driver
 RUST_TARGET := $(shell uname -m)-unknown-linux-musl
 # The pinned erofs-utils tools, built by converter/mkfs-erofs/build.sh. mkfs.erofs goes into the
 # converter's initrd; the tests read what it writes with fsck.erofs.
@@ -252,7 +252,7 @@ test-go:
 # websockify (plugins/display/display-test.sh). It needs docker and the network, so it is not part
 # of ci.
 .PHONY: test-display
-test-display:
+test-display: display-driver
 	plugins/display/display-test.sh
 
 # test-plugins installs the Features of the default plugins node, python, go, rust, docker and git-trailer for
@@ -641,6 +641,13 @@ REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
+# display-driver builds the device driver and leaves it in the display Feature, whose install.sh installs
+# it: mica plugin build takes nothing but the Feature's directory. Git ignores it there.
+.PHONY: display-driver
+display-driver:
+	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
+	install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/display/bin/mica-device-driver
+
 # test-devices runs the drivers of a computer's devices (drivers/) on real X screens: the tests of
 # e2e/devices/, the Driver contract's suite among them. It needs Xvfb and neither root nor a VM, and
 # it is not part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
@@ -653,6 +660,20 @@ test-devices:
 	grep '^ *--- ' "$$log"; \
 	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by the xvfb_real tag in e2e/devices"; \
+	[ "$$n" -gt 0 ]
+
+# test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build
+# made, in a VM of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS, and has its
+# drivers answer. It runs as whoever may use the socket and write the layers, root as a rule. It is not
+# part of ci: .github/workflows/plugins.yml runs it on the plugin it built.
+.PHONY: test-display-plugin
+test-display-plugin:
+	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT); \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m ./plugins) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	cat "$$log"; \
+	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by the plugins_real tag in e2e/plugins"; \
 	[ "$$n" -gt 0 ]
 
 # test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
