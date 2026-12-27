@@ -105,7 +105,7 @@ service() {
 : >"$work/svclog"
 service mica-display-screen
 service mica-display-web
-[ "$(cat "$work/svclog")" = $'Xvfb DISPLAY= :1 -screen 0 1920x1080x16 -nolisten tcp\nwebsockify DISPLAY= 6080 127.0.0.1:5900' ] \
+[ "$(cat "$work/svclog")" = $'Xvfb DISPLAY= :1 -screen 0 1920x1080x16 -nolisten tcp -nolock\nwebsockify DISPLAY= 6080 127.0.0.1:5900' ] \
   || fail "the screen and websockify were started as $(cat "$work/svclog")"
 
 : >"$work/svclog"
