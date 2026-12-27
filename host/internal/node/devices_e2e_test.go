@@ -199,8 +199,9 @@ func TestRealVM_FramesCrossAndGoOnAfterASleepAndInACopy(t *testing.T) {
 	for _, name := range []string{machineID, "copy"} {
 		// As the passes do, each trying again what the one before could not wait for.
 		for end := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
-			computers.set(t.Context(), v.held(t, name), nil, true)
-			m, err := runtime.InspectMachine(t.Context(), &v1alpha2.InspectMachineRequest{MachineId: name})
+			h := v.held(t, name) // A wake from the disk made it another Machine.
+			computers.set(t.Context(), h, nil, true)
+			m, err := runtime.InspectMachine(t.Context(), &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
 			require.NoError(t, err)
 			left := m.GetMachine().GetSharedMemoryBytes()
 			if left == 0 {
