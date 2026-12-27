@@ -36,6 +36,9 @@ const (
 	farPeer      = "11.200.0.2"
 	farPublic    = "11.200.1.1"
 	farForbidden = "11.200.2.1"
+	farLimited   = "11.200.3.1"
+	// otherPort is a port of the far network's listener that no limited name lists.
+	otherPort    = "8022"
 	farInside    = "10.200.0.1"
 	changingName = "changing.e2e.test"
 	insideName   = "inside.e2e.test"
@@ -57,8 +60,8 @@ func ip(t *testing.T, args ...string) {
 	require.NoError(t, err, "ip %s: %s", strings.Join(args, " "), out)
 }
 
-// startFarNetwork makes the far network and a listener in it that greets on ports 22 and 25 of
-// every one of its addresses.
+// startFarNetwork makes the far network and a listener in it that greets on ports 22, 25 and
+// otherPort of every one of its addresses.
 func startFarNetwork(t *testing.T) {
 	t.Helper()
 	_ = exec.Command("ip", "netns", "del", farNamespace).Run()
@@ -72,7 +75,7 @@ func startFarNetwork(t *testing.T) {
 	ip(t, "-n", farNamespace, "addr", "add", farPeer+"/30", "dev", "micafar1")
 	ip(t, "-n", farNamespace, "link", "set", "micafar1", "up")
 	ip(t, "-n", farNamespace, "route", "add", "default", "via", farNearEnd)
-	addresses := []string{farPublic}
+	addresses := []string{farPublic, farLimited}
 	for _, a := range farRefused {
 		addresses = append(addresses, a)
 	}
@@ -85,14 +88,15 @@ func startFarNetwork(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "greeter")
 	require.NoError(t, os.WriteFile(path, program, 0o700))
-	cmd := exec.Command("ip", "netns", "exec", farNamespace, path, "greet", "22", "25")
+	cmd := exec.Command("ip", "netns", "exec", farNamespace, path, "greet", "22", "25", otherPort)
 	out, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	var seen strings.Builder
 	buf := make([]byte, 256)
-	for !strings.Contains(seen.String(), "greeting 22") || !strings.Contains(seen.String(), "greeting 25") {
+	for !strings.Contains(seen.String(), "greeting 22") || !strings.Contains(seen.String(), "greeting 25") ||
+		!strings.Contains(seen.String(), "greeting "+otherPort) {
 		n, err := out.Read(buf)
 		require.NoError(t, err, "the greeter said %q", seen.String())
 		seen.Write(buf[:n])
@@ -147,8 +151,9 @@ func hostsNames(t *testing.T) func(lines ...string) {
 	}
 }
 
-// startSluice runs the gateway release host/go.mod pins and returns its control API.
-func startSluice(t *testing.T) *egressapi.Client {
+// startSluice runs the gateway release host/go.mod pins, with flags beside those of every test,
+// and returns its control API.
+func startSluice(t *testing.T, flags ...string) *egressapi.Client {
 	t.Helper()
 	dir := t.TempDir()
 	keys, state := filepath.Join(dir, "keys"), filepath.Join(dir, "state")
@@ -161,10 +166,10 @@ func startSluice(t *testing.T) *egressapi.Client {
 	socket := filepath.Join(runDir, "control.sock")
 
 	var log bytes.Buffer
-	cmd := exec.Command(os.Getenv("MICA_E2E_SLUICE"), "--control="+socket, "--keys="+keys, "--create-key", "--state="+state,
+	cmd := exec.Command(os.Getenv("MICA_E2E_SLUICE"), append([]string{"--control=" + socket, "--keys=" + keys, "--create-key", "--state=" + state,
 		fmt.Sprintf("--proxy-port=%d", egressProxy), fmt.Sprintf("--llm-port=%d", egressLLM),
 		fmt.Sprintf("--transparent-http-port=%d", egressHTTP), fmt.Sprintf("--transparent-tls-port=%d", egressTLS),
-		fmt.Sprintf("--transparent-dns-port=%d", egressDNS), fmt.Sprintf("--transparent-tcp-port=%d", egressTCP))
+		fmt.Sprintf("--transparent-dns-port=%d", egressDNS), fmt.Sprintf("--transparent-tcp-port=%d", egressTCP)}, flags...)...)
 	cmd.Stdout, cmd.Stderr = &log, &log
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() {
@@ -182,17 +187,23 @@ func startSluice(t *testing.T) *egressapi.Client {
 	return client
 }
 
-// ADR 0231, the sandbox capabilities specification's internet tests: a workspace on the internet
-// reaches a public address over TCP, and no address of a refused range, no name whose answer has
-// moved into one, no IPv6 address that carries one, and not port 25. It reaches the internal
-// destination listed for it. A workspace not on the internet reaches none of the public ones.
-func TestE2E_AWorkspaceOnTheInternetReachesPublicAddressesAndNothingInside(t *testing.T) {
-	n := startNodeWith(t, func(_ *node, config map[string]any) {
+// startEgressNode starts a node whose micad sends a Machine's traffic to the gateway of the test.
+func startEgressNode(t *testing.T) *node {
+	t.Helper()
+	return startNodeWith(t, func(_ *node, config map[string]any) {
 		config["network"].(map[string]any)["gateway"] = map[string]any{
 			"address": gateway, "http_port": egressHTTP, "tls_port": egressTLS, "dns_port": egressDNS,
 			"tcp_port": egressTCP, "ports": []int{egressProxy, egressLLM},
 		}
 	})
+}
+
+// ADR 0231, the sandbox capabilities specification's internet tests: a workspace on the internet
+// reaches a public address over TCP, and no address of a refused range, no name whose answer has
+// moved into one, no IPv6 address that carries one, and not port 25. It reaches the internal
+// destination listed for it. A workspace not on the internet reaches none of the public ones.
+func TestE2E_AWorkspaceOnTheInternetReachesPublicAddressesAndNothingInside(t *testing.T) {
+	n := startEgressNode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	n.arm(t)
@@ -272,4 +283,58 @@ func TestE2E_AWorkspaceOnTheInternetReachesPublicAddressesAndNothingInside(t *te
 	// The gateway answers 502, as for a name that does not resolve, where the hosts do not name
 	// the destination. A dial that reached the address would answer 200.
 	assert.Contains(t, tunnel("open", changingName+":22"), "502")
+}
+
+// The gateway's --limited-name, which the chart's gateway.limitedNames sets: the address a limited
+// name leads to is reached on the name's ports alone, whether a workspace asks for it by that name,
+// by another or by number, and every other public address stays open on every port.
+func TestE2E_AnAddressOfALimitedNameIsReachedOnItsPortsAlone(t *testing.T) {
+	const limitedName, otherName = "www.example.com", "other.example.com"
+	n := startEgressNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	n.arm(t)
+	pulled := n.pullBootable(t, "limited-name")
+	startFarNetwork(t)
+	// The gateway looks the name up at its start.
+	hostsNames(t)(farLimited+" "+limitedName, farLimited+" "+otherName)
+
+	open := n.policyMachine(t, ctx, "open", pulled.Digest, &v1alpha2.NetworkPolicy{})
+	client := startSluice(t, "--limited-name="+limitedName+"=22")
+	require.NoError(t, client.SetTable(ctx, egressapi.Table{
+		Listen:            netip.MustParseAddr(gateway),
+		WorkspacePrefixes: []netip.Prefix{netip.MustParsePrefix("10.77.0.0/24")},
+		Workspaces: []egressapi.Workspace{
+			{ID: "open", Source: netip.MustParseAddr(open), Internet: true, Hosts: []string{}},
+		},
+	}))
+
+	calls := 0
+	ask := func(address string, line ...string) string {
+		calls++
+		command := append([]string{"/bin/entry", "ask", address}, line...)
+		out, code := n.exec(t, ctx, "open", fmt.Sprintf("ask-%d", calls), command...)
+		require.Zero(t, code, "the ask command ran")
+		return strings.TrimSpace(out)
+	}
+	const greeted = "got hello from "
+	tunnel := func(to string) string {
+		return ask(fmt.Sprintf("%s:%d", gateway, egressProxy), "CONNECT "+to+" HTTP/1.1\r\nHost: "+to)
+	}
+
+	// The listed port, by the name and by number.
+	assert.Equal(t, greeted+farLimited+":22", ask(limitedName+":22"))
+	assert.Equal(t, greeted+farLimited+":22", ask(farLimited+":22"))
+	assert.Contains(t, tunnel(limitedName+":22"), "200")
+
+	// Another port of the same address, which the node reaches.
+	require.True(t, greetsNode(farLimited+":"+otherPort), "control: the node reaches the port")
+	for _, host := range []string{limitedName, otherName, farLimited} {
+		assert.NotContains(t, ask(host+":"+otherPort), greeted, host)
+		assert.NotContains(t, tunnel(host+":"+otherPort), "200", host)
+	}
+
+	// The same port of a public address no limited name leads to.
+	assert.Equal(t, greeted+farPublic+":"+otherPort, ask(farPublic+":"+otherPort))
+	assert.Contains(t, tunnel(farPublic+":"+otherPort), "200")
 }

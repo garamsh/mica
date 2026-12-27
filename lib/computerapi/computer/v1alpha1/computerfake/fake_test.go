@@ -241,6 +241,7 @@ var scenariosThatFail = map[string]string{
 	"an expired lease leaves its process":         "ProcessEndOfLife",
 	"media goes on with an expired credential":    "CredentialExpiredOnMedia",
 	"a signal needs no lease":                     "ProcessSignal",
+	"a message has no bound":                      "Bounds",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {

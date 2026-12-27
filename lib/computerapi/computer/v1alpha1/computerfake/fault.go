@@ -66,4 +66,5 @@ const (
 	faultExpiredLeaseLeavesItsProcess
 	faultMediaOutlivesTheCredential
 	faultSignalNeedsNoLease
+	faultTakesAnyLength
 )
