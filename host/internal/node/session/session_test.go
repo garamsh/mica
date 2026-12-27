@@ -330,7 +330,7 @@ func TestAPersonDoesNotReplaceAnothersKeptSession(t *testing.T) {
 		openAs(t, c, Principal{Name: "another person"}, rolePerson)
 		synctest.Wait()
 		assert.False(t, first.s.ended)
-		first.must(halt(ofComputer, rolePerson))
+		first.must(halt(computerScope, rolePerson))
 	})
 }
 
@@ -713,9 +713,9 @@ func TestAResumeOfTheSessionIsNotUndoneByAHaltOfTheComputer(t *testing.T) {
 			return Allow, true
 		})
 		s.send(acquire(rolePerson))
-		s.must(halt(ofSession, 0))
-		waiting := s.send(resume(ofSession, 0))
-		s.send(halt(ofComputer, rolePerson))
+		s.must(halt(sessionScope, 0))
+		waiting := s.send(resume(sessionScope, 0))
+		s.send(halt(computerScope, rolePerson))
 		close(gate)
 		assert.NotNil(t, s.answer(waiting).GetResumed())
 	})
