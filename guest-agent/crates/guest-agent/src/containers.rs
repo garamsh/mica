@@ -629,8 +629,9 @@ impl Containers {
         Ok(container.record())
     }
 
-    /// Send the container's process `signal`, then kill its cgroup when it has not ended within
-    /// `grace`, and answer it once it has ended. One not running is answered as it is.
+    /// Send the container's process `signal`, give it `grace` to end, then kill its cgroup, so
+    /// that nothing it started outlives it in a PID namespace the Pod shares, and answer it once
+    /// it has ended. One not running is answered as it is, its cgroup killed for SIGKILL.
     pub(crate) async fn stop(
         &self,
         name: &str,
@@ -639,20 +640,24 @@ impl Containers {
     ) -> Result<proto::Container, Error> {
         let container = self.get(name)?;
         let _turn = container.turn.lock().await;
+        let kill = || {
+            let sandbox = container.sandbox.clone();
+            blocking("kill the container", move || sandbox.kill())
+        };
         if !container.running() {
+            if signal == Signal::SIGKILL {
+                kill().await?;
+            }
             return Ok(container.record());
         }
         // The process may end before the signal reaches it; its record says how it ended.
         let _ = container.execs.signal(ENTRYPOINT, signal as i32);
-        let ended = !grace.is_zero()
-            && tokio::time::timeout(grace, container.execs.wait(ENTRYPOINT))
-                .await
-                .is_ok();
-        if !ended {
-            let sandbox = container.sandbox.clone();
-            blocking("kill the container", move || sandbox.kill()).await?;
-            container.execs.wait(ENTRYPOINT).await?;
+        if !grace.is_zero() {
+            // Whether it ended in time or not, the cgroup is killed next.
+            let _ = tokio::time::timeout(grace, container.execs.wait(ENTRYPOINT)).await;
         }
+        kill().await?;
+        container.execs.wait(ENTRYPOINT).await?;
         Ok(container.record())
     }
 

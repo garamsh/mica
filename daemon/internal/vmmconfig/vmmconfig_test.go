@@ -133,3 +133,31 @@ func TestRunPathAndInRun_NameAFileOfTheRunDirectoryOnTheHostAndInTheVMMsRoot(t *
 
 	assert.Equal(t, filepath.Join(machine.InRunDir, "vsock.sock"), vmmconfig.InRun(vmmconfig.VsockSocket))
 }
+
+// A node restores with the binary of the version a snapshot names, and boots
+// with its own; a version it holds none of is an error, and so is a list that
+// names no version, one twice or the version the node boots.
+func TestFiles_ExecutableIsTheBinaryOfTheVersion(t *testing.T) {
+	sum := strings.Repeat("a", 64)
+	files := vmmconfig.Files{Version: "2", Binary: "/vmm", BinarySHA256: sum, Initrd: "/initrd", InitrdSHA256: sum,
+		Kernels:  []machine.KernelFile{{Path: "/kernel", SHA256: sum}},
+		Restores: []vmmconfig.Executable{{Version: "1", Binary: "/vmm-1", SHA256: sum}}}
+	require.NoError(t, vmmconfig.Validate("vmm", files), "the control: one other version")
+	assert.Equal(t, []string{"1"}, files.RestoredVersions())
+	for version, want := range map[string]string{"": "/vmm", "2": "/vmm", "1": "/vmm-1"} {
+		got, err := files.Executable(version)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.Binary, "version %q", version)
+	}
+	_, err := files.Executable("3")
+	require.ErrorContains(t, err, "no VMM of version 3")
+
+	for _, versions := range [][]string{{""}, {"2"}, {"1", "1"}} {
+		refused := files
+		refused.Restores = nil
+		for _, v := range versions {
+			refused.Restores = append(refused.Restores, vmmconfig.Executable{Version: v, Binary: "/vmm-" + v, SHA256: sum})
+		}
+		assert.ErrorContains(t, vmmconfig.Validate("vmm", refused), "restores version", "%q", versions)
+	}
+}

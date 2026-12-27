@@ -348,7 +348,7 @@ func TestASuspendedSandboxsVMIsSnapshottedWhateverSignalStopsIt(t *testing.T) {
 	require.NoError(t, err)
 	waitFor(t, f.client, "ctr-1", "")
 	calls := f.rt.callsMade()
-	snap, stop := indexOf(calls, "SnapshotMachine pod-1 suspend-pod-1"), indexOf(calls, "StopContainer pod-1 ctr-1")
+	snap, stop := indexOf(calls, "SnapshotMachine pod-1 suspend-pod-1"), indexOf(calls, "SignalExec entrypoint")
 	require.GreaterOrEqual(t, snap, 0, "%v", calls)
 	assert.Less(t, snap, stop, "%v", calls)
 }
@@ -565,7 +565,7 @@ func TestASuspendOutlivesTheKillsDeadline(t *testing.T) {
 	assert.True(t, rec.Annotated)
 	assert.Equal(t, fakeDigest("suspend-pod-1"), rec.Snapshot.Digest)
 	waitFor(t, f.client, "ctr-1", "")
-	assert.NotEmpty(t, callsWith(f.rt, "StopContainer pod-1 ctr-1"), "and the VM's container was signalled")
+	assert.NotEmpty(t, callsWith(f.rt, "SignalExec entrypoint"), "and the VM's container was signalled")
 
 	before := len(f.rt.callsMade())
 	_, err = f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "pod-1", Signal: 9})

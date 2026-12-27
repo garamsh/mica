@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"io"
+	"net"
 	"net/netip"
 	"slices"
 	"sync"
@@ -187,6 +188,12 @@ type Service interface {
 	// Any number of sessions may be open at once and none changes the Machine.
 	// The caller closes the session, and its context ending closes it too.
 	Console(ctx context.Context, id MachineID) (io.ReadWriteCloser, error)
+	// GuestPort opens a connection to a port a program in the guest of a
+	// Running Machine listens on, otherwise ErrPreconditionFailed, as when
+	// nothing listens there. The Guest Agent's port and those below it are
+	// ErrInvalid. The caller closes the connection, which ends with the VMM. It
+	// answers the Machine's run the connection is of (Machine.Run) too.
+	GuestPort(ctx context.Context, id MachineID, port uint32) (net.Conn, string, error)
 
 	// Snapshot holds the Running or Paused Machine's guest paused while the
 	// Driver and the Snapshot Store take it, and returns it to its state.
@@ -255,6 +262,9 @@ type machineLock struct {
 }
 
 type service struct {
+	// stopWaits holds, under mu, what ends the waits of a Machine's graceful
+	// stops.
+	stopWaits map[MachineID]chan struct{}
 	// layers is nil where the node has no layer directory (ADR 0180).
 	layers Layers
 	// claims is nil where the node carries no claim volumes (ADR 0221).

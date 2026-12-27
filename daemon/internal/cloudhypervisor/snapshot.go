@@ -1,6 +1,7 @@
 package cloudhypervisor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,7 +91,10 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 		}
 		boot = append(boot, machine.File{Host: held[name], In: filepath.Join(machine.InSnapshotDir, name), ReadOnly: true})
 	}
-	p := d.process(spec, restoreArgs(spec), boot)
+	p, err := d.process(spec, restoreArgs(spec), boot)
+	if err != nil {
+		return machine.ProcessDescription{}, err
+	}
 	p.RunFiles = append(p.RunFiles, diskdevice.RunFiles(spec.RecordedDisks)...)
 	return p, nil
 }
@@ -122,6 +126,6 @@ func restoreArgs(spec machine.BootSpec) []string {
 // for a VMM that is the release this Driver is written against, and for the VM
 // to be there, Paused. A restore the VMM refuses ends the VMM, which is what the wait
 // then reports. The spec is not read: it is what DescribeRestore was given.
-func (d *Driver) Restore(ctx context.Context, id machine.MachineID, _ machine.BootSpec) error {
-	return d.awaitState(ctx, id, "Paused")
+func (d *Driver) Restore(ctx context.Context, id machine.MachineID, spec machine.BootSpec) error {
+	return d.awaitState(ctx, id, cmp.Or(spec.VMMVersion, Version), "Paused")
 }

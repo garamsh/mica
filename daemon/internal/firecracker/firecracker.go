@@ -45,6 +45,9 @@ type Config struct {
 	Initrd       string
 	InitrdSHA256 string
 	Dirs         RunDirs
+	// Restores are the VMMs of other versions the node restores a snapshot
+	// with (ADR 0234).
+	Restores []vmmconfig.Executable
 	// Userfaultfd is the node's userfaultfd device, which UserfaultfdDevice
 	// finds, or empty where there is none. With it a restore serves the guest's
 	// memory from the snapshot's chunks as the guest touches it (ADR 0177);
@@ -72,7 +75,7 @@ func isCharDevice(path string) bool {
 }
 
 func (c Config) files() vmmconfig.Files {
-	return vmmconfig.Files{Binary: c.Binary, BinarySHA256: c.BinarySHA256, Kernels: c.Kernels, Initrd: c.Initrd, InitrdSHA256: c.InitrdSHA256}
+	return vmmconfig.Files{Version: Version, Restores: c.Restores, Binary: c.Binary, BinarySHA256: c.BinarySHA256, Kernels: c.Kernels, Initrd: c.Initrd, InitrdSHA256: c.InitrdSHA256}
 }
 
 // Validate refuses a configuration that names no absolute path or no SHA-256
@@ -116,7 +119,7 @@ func New(cfg Config) (*Driver, error) {
 // with userfaultfd the memory file is the one state file a restore reads
 // chunk by chunk.
 func (d *Driver) Info() machine.DriverInfo {
-	info := machine.DriverInfo{Name: release.Firecracker, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256,
+	info := machine.DriverInfo{Restores: d.cfg.files().RestoredVersions(), Name: release.Firecracker, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256,
 		Limits:       machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(bootParams(d.goarch))},
 		Capabilities: []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug}}
 	if d.cfg.Userfaultfd != "" {

@@ -1,0 +1,304 @@
+package driver
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/garamsh/mica/lib/computerapi"
+	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+)
+
+const (
+	// maxSilence is the longest a driver may go on without its host (DC-8).
+	maxSilence = 5 * time.Second
+	// maxDamage bounds the parts of a frame that changed. One with more is taken as changed whole.
+	maxDamage = 256
+	// maxDetail bounds a text for a person.
+	maxDetail = 1024
+	// maxDone bounds the actions an event may still name as done before it.
+	maxDone = 4096
+	// pixel is the bytes of a pixel in FORMAT_XRGB8888.
+	pixel = 4
+)
+
+// checker holds what the host knows of a driver and checks what it says against it. It has no lock and
+// touches no connection.
+type checker struct {
+	kind   string
+	memory *Memory
+
+	// largest is the size no picture is above, in either direction.
+	largest *monitorv1alpha1.Size
+	// running are the actions whose end nobody was told of yet.
+	running map[uint64]struct{}
+	last    uint64
+	// done are the actions no event has named yet, the oldest first.
+	done []uint64
+	// slots are those the host has.
+	slots map[uint32]bool
+	// asked is the latest SendWhole, and sequence the latest event.
+	asked, sequence uint64
+	watching        bool
+	// neutral says that the device let everything go by itself.
+	neutral bool
+}
+
+func newChecker(kind string, memory *Memory) checker {
+	return checker{kind: kind, memory: memory, running: map[uint64]struct{}{}, slots: map[uint32]bool{}}
+}
+
+func broken(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrProtocol, fmt.Sprintf(format, args...))
+}
+
+// short cuts a text the guest wrote.
+func short(s string) string {
+	if len(s) <= maxDetail {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxDetail], "")
+}
+
+// ready checks what the device offers, and answers how long it goes on without its host; 0 for one that
+// takes no action.
+func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
+	described := map[string]bool{
+		computerapi.CapabilityMonitor:    r.GetMonitor() != nil,
+		computerapi.CapabilityPointer:    r.GetPointer() != nil,
+		computerapi.CapabilityKeyboard:   r.GetKeyboard() != nil,
+		computerapi.CapabilitySpeaker:    r.GetSpeaker() != nil,
+		computerapi.CapabilityMicrophone: r.GetMicrophone() != nil,
+		computerapi.CapabilityElements:   r.GetElements() != nil,
+	}
+	if !described[c.kind] {
+		return 0, broken("it describes another device than %s", c.kind)
+	}
+	if m := r.GetMonitor(); m != nil {
+		for _, s := range []*monitorv1alpha1.Size{m.GetSize(), m.GetMaxSize()} {
+			if s != nil && !c.fits(s, uint64(s.GetWidth())*pixel) {
+				return 0, broken("a picture of %dx%d does not fit its memory", s.GetWidth(), s.GetHeight())
+			}
+		}
+		if m.GetSize() == nil {
+			return 0, broken("its monitor has no size")
+		}
+		if c.largest = m.GetMaxSize(); c.largest == nil {
+			c.largest = m.GetSize()
+		}
+	}
+	if c.kind == computerapi.CapabilitySpeaker {
+		return 0, nil
+	}
+	silence := r.GetMaxSilence().AsDuration()
+	if err := r.GetMaxSilence().CheckValid(); err != nil || silence <= 0 || silence > maxSilence {
+		return 0, broken("its max_silence is %v and not above 0 and at most %v", silence, maxSilence)
+	}
+	return silence, nil
+}
+
+// fits says whether a picture of the size with rows stride bytes apart is one, and is in a slot.
+func (c *checker) fits(s *monitorv1alpha1.Size, stride uint64) bool {
+	w, h := uint64(s.GetWidth()), uint64(s.GetHeight())
+	return c.memory != nil && w > 0 && h > 0 &&
+		stride >= w*pixel && stride <= c.memory.SlotBytes && stride*(h-1)+w*pixel <= c.memory.SlotBytes
+}
+
+// perform notes an action that is given to the driver.
+func (c *checker) perform(p *driverv1alpha1.Perform) error {
+	if p.GetId() <= c.last {
+		return fmt.Errorf("action %d comes after %d", p.GetId(), c.last)
+	}
+	if of := actionOf(p); of != c.kind {
+		return fmt.Errorf("an action of %q is given to %s", of, c.kind)
+	}
+	c.last = p.GetId()
+	c.running[p.GetId()] = struct{}{}
+	c.done = append(c.done, p.GetId())
+	if len(c.done) > maxDone {
+		c.done = slices.Delete(c.done, 0, len(c.done)-maxDone)
+	}
+	return nil
+}
+
+func actionOf(p *driverv1alpha1.Perform) string {
+	switch p.GetAction().(type) {
+	case *driverv1alpha1.Perform_Monitor:
+		return computerapi.CapabilityMonitor
+	case *driverv1alpha1.Perform_Pointer:
+		return computerapi.CapabilityPointer
+	case *driverv1alpha1.Perform_Keyboard:
+		return computerapi.CapabilityKeyboard
+	case *driverv1alpha1.Perform_Microphone:
+		return computerapi.CapabilityMicrophone
+	case *driverv1alpha1.Perform_Elements:
+		return computerapi.CapabilityElements
+	}
+	return ""
+}
+
+func (c *checker) watch(w *driverv1alpha1.Watch) error {
+	of := ""
+	switch w.GetWatch().(type) {
+	case *driverv1alpha1.Watch_Off:
+		c.watching = false
+		return nil
+	case *driverv1alpha1.Watch_Monitor:
+		of = computerapi.CapabilityMonitor
+	case *driverv1alpha1.Watch_Speaker:
+		of = computerapi.CapabilitySpeaker
+	case *driverv1alpha1.Watch_Elements:
+		of = computerapi.CapabilityElements
+	}
+	if of != c.kind {
+		return fmt.Errorf("a watch of %q is given to %s", of, c.kind)
+	}
+	c.watching = true
+	return nil
+}
+
+// left answers the actions the driver never ended, the oldest first.
+func (c *checker) left() []uint64 {
+	ids := slices.Sorted(maps.Keys(c.running))
+	clear(c.running)
+	return ids
+}
+
+// message checks a message and says whether anyone is told of it. It cuts what is only longer than
+// the host takes.
+func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error) {
+	switch m := m.GetMessage().(type) {
+	case *driverv1alpha1.DriverMessage_Event:
+		return c.event(m.Event)
+	case *driverv1alpha1.DriverMessage_ActionProgress:
+		return true, c.applied(m.ActionProgress.GetId(), m.ActionProgress.GetApplied())
+	case *driverv1alpha1.DriverMessage_ActionEnd:
+		e := m.ActionEnd
+		if err := c.applied(e.GetId(), e.GetApplied()); err != nil {
+			return false, err
+		}
+		if e.GetOutcome() < driverv1alpha1.Outcome_OUTCOME_DONE || e.GetOutcome() > driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH {
+			return false, broken("action %d ended as %d", e.GetId(), e.GetOutcome())
+		}
+		e.Detail = short(e.GetDetail())
+		return true, nil
+	case *driverv1alpha1.DriverMessage_WentNeutral:
+		if c.kind == computerapi.CapabilitySpeaker {
+			return false, broken("a device that takes no action went neutral")
+		}
+		c.neutral = true
+		return true, nil
+	case nil:
+		return false, nil // One the host does not know (DC-16).
+	}
+	return false, broken("a second Ready or Fault")
+}
+
+// applied checks what an action did, which is of its device, and that the action runs.
+func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
+	if _, running := c.running[id]; !running {
+		return broken("it says how action %d went, which does not run", id)
+	}
+	of := ""
+	switch a.GetApplied().(type) {
+	case nil:
+		return nil
+	case *driverv1alpha1.Applied_Monitor:
+		of = computerapi.CapabilityMonitor
+	case *driverv1alpha1.Applied_Pointer:
+		of = computerapi.CapabilityPointer
+	case *driverv1alpha1.Applied_Keyboard:
+		of = computerapi.CapabilityKeyboard
+	case *driverv1alpha1.Applied_Microphone:
+		of = computerapi.CapabilityMicrophone
+	case *driverv1alpha1.Applied_Elements:
+		of = computerapi.CapabilityElements
+	}
+	if of != c.kind {
+		return broken("action %d of %s did what one of %s does", id, c.kind, of)
+	}
+	return nil
+}
+
+func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
+	if e.GetSequence() != c.sequence+1 {
+		return false, broken("event %d came after %d", e.GetSequence(), c.sequence)
+	}
+	c.sequence++
+	if e.GetAnswers() > c.asked {
+		return false, broken("an event answers what nobody asked")
+	}
+	// What is not known here may be older than maxDone, so it is left out and no reason to end.
+	e.After = slices.DeleteFunc(e.After, func(id uint64) bool {
+		i := slices.Index(c.done, id)
+		if i >= 0 {
+			c.done = slices.Delete(c.done, i, i+1)
+		}
+		return i < 0
+	})
+	of, whole, watched := "", true, true
+	switch o := e.GetEvent().(type) {
+	case nil:
+		return false, nil
+	case *driverv1alpha1.DriverEvent_Frame:
+		of, whole = computerapi.CapabilityMonitor, o.Frame.GetWhole()
+	case *driverv1alpha1.DriverEvent_Sound:
+		of = computerapi.CapabilitySpeaker
+	case *driverv1alpha1.DriverEvent_Tree:
+		of = computerapi.CapabilityElements
+	case *driverv1alpha1.DriverEvent_Pointer:
+		of, watched = computerapi.CapabilityPointer, false
+	case *driverv1alpha1.DriverEvent_Keyboard:
+		of, watched = computerapi.CapabilityKeyboard, false
+	}
+	if of != c.kind {
+		return false, broken("%s observed what %s does", c.kind, of)
+	}
+	if e.GetAnswers() != 0 && !whole {
+		return false, broken("a frame that is not whole answers for a whole one")
+	}
+	if f := e.GetFrame(); f != nil {
+		if err := c.frame(f); err != nil {
+			return false, err
+		}
+	}
+	// One that was on its way when the watch was turned off is nobody's.
+	return c.watching || !watched, nil
+}
+
+func (c *checker) frame(f *monitorv1alpha1.Frame) error {
+	slot := f.GetSlot()
+	switch {
+	case slot == nil || f.GetFormat() != monitorv1alpha1.Format_FORMAT_XRGB8888:
+		return broken("a frame is not XRGB8888 in a slot")
+	case slot.GetPool() != c.memory.Pool:
+		return broken("a frame is in pool %d and not %d", slot.GetPool(), c.memory.Pool)
+	case slot.GetSlot() >= c.memory.Slots:
+		return broken("a frame is in slot %d of %d", slot.GetSlot(), c.memory.Slots)
+	case c.slots[slot.GetSlot()]:
+		return broken("a frame is in slot %d, which the host has", slot.GetSlot())
+	case !c.fits(f.GetSize(), uint64(f.GetStride())):
+		return broken("a frame of %dx%d in rows of %d bytes does not fit its slot", f.GetSize().GetWidth(), f.GetSize().GetHeight(), f.GetStride())
+	}
+	w, h := uint64(f.GetSize().GetWidth()), uint64(f.GetSize().GetHeight())
+	// A pool is made for the largest.
+	if w > uint64(c.largest.GetWidth()) || h > uint64(c.largest.GetHeight()) {
+		return broken("a frame of %dx%d is above the monitor's largest, %dx%d", w, h, c.largest.GetWidth(), c.largest.GetHeight())
+	}
+	if need := uint64(f.GetStride())*(h-1) + w*pixel; slot.GetLength() < need || slot.GetLength() > c.memory.SlotBytes {
+		return broken("a frame has %d bytes and needs %d", slot.GetLength(), need)
+	}
+	for _, r := range f.GetDamage() {
+		if uint64(r.GetX())+uint64(r.GetWidth()) > w || uint64(r.GetY())+uint64(r.GetHeight()) > h {
+			return broken("a frame changed outside itself")
+		}
+	}
+	if len(f.GetDamage()) > maxDamage {
+		f.Damage = nil
+	}
+	c.slots[slot.GetSlot()] = true
+	return nil
+}
