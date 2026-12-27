@@ -11,7 +11,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+func devicesOf(from, to int) string {
+	var all []string
+	for n := from; n < to; n++ {
+		all = append(all, fmt.Sprintf(`"d%d/v1":{}`, n))
+	}
+	return strings.Join(all, ",")
+}
+
 func TestParsePlugins(t *testing.T) {
+	_, err := parsePlugins(`[{"name":"x","ref":"r","devices":{` + devicesOf(0, 16) + `}}]`)
+	require.NoError(t, err)
 	tooMany := make([]string, maxPlugins+1)
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf(`{"name":"p%d","ref":"r@%s"}`, i, testDigest)
@@ -43,6 +53,7 @@ func TestParsePlugins(t *testing.T) {
 		},
 		{name: "a device with no settings object", value: `[{"name":"x","ref":"r","devices":{"pointer/v1alpha1":true}}]`, err: `the settings of the device "pointer/v1alpha1" are not a JSON object`},
 		{name: "a device that is null", value: `[{"name":"x","ref":"r","devices":{"pointer/v1alpha1":null}}]`, err: "are not a JSON object"},
+		{name: "more devices than a computer has", value: `[{"name":"x","ref":"r","devices":{` + devicesOf(0, 9) + `}},{"name":"y","ref":"r","devices":{` + devicesOf(9, 17) + `}}]`, err: "more than 16 devices"},
 		{name: "not an array", value: `{"name":"go"}`, err: "not a JSON array"},
 		{name: "an unknown field", value: `[{"name":"go","ref":"r","version":"1"}]`, err: "not a JSON array"},
 		{name: "two values", value: `[] []`, err: "more than one"},

@@ -56,7 +56,9 @@ type Computers struct {
 
 type heldComputer struct {
 	*computer.Computer
-	on     []deviceOn
+	on []deviceOn
+	// asleep is the Computers' mu's. What the computer itself does waits for no other VM, so it is
+	// asked without mu, and a sleep and a wake come one at a time by the VM's turning lock.
 	asleep bool
 }
 
@@ -69,8 +71,9 @@ func NewComputers(shim *Shim, opts ComputerOptions, log *slog.Logger) *Computers
 }
 
 // set turns on the devices of a VM that runs, and off those not in the list. While the list stays the
-// same they go on, and any change of it opens all of them anew.
-func (c *Computers) set(h heldVM, on []deviceOn) {
+// same they go on, and any change of it opens all of them anew. shared says that the VM had shared memory
+// when it was last looked at, which it keeps only for a device that is on.
+func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared bool) {
 	if c == nil {
 		return
 	}
@@ -89,12 +92,19 @@ func (c *Computers) set(h heldVM, on []deviceOn) {
 		delete(c.held, h.key)
 	}
 	c.mu.Unlock()
+	if !same && have != nil {
+		have.Close()
+	}
+	if shared && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.SharedMemory != nil }) {
+		ctx, cancel := context.WithTimeout(ctx, reachTime)
+		if _, err := h.runtime.DetachSharedMemory(ctx, &v1alpha2.DetachSharedMemoryRequest{MachineId: h.machineID}); err != nil {
+			c.log.Warn("take the shared memory of a device that was turned off", "vm", h.key, "error", err) // The next pass tries again.
+		}
+		cancel()
+	}
 	if same {
 		c.wake(h.key)
 		return
-	}
-	if have != nil {
-		have.Close()
 	}
 	if len(on) == 0 {
 		return
@@ -119,11 +129,12 @@ func (c *Computers) set(h heldVM, on []deviceOn) {
 // states answers how the devices of a VM are, by their kind.
 func (c *Computers) states(key string) map[string]computer.State {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if h := c.held[key]; h != nil {
-		return h.States()
+	h := c.held[key]
+	c.mu.Unlock()
+	if h == nil {
+		return nil
 	}
-	return nil
+	return h.States()
 }
 
 // sleep has the devices of a VM put down, before it is paused or stopped.
@@ -132,9 +143,12 @@ func (c *Computers) sleep(key string) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if h := c.held[key]; h != nil {
+	h := c.held[key]
+	if h != nil {
 		h.asleep = true
+	}
+	c.mu.Unlock()
+	if h != nil {
 		h.Sleep()
 	}
 }
@@ -145,9 +159,13 @@ func (c *Computers) wake(key string) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if h := c.held[key]; h != nil && h.asleep {
+	h := c.held[key]
+	slept := h != nil && h.asleep
+	if slept {
 		h.asleep = false
+	}
+	c.mu.Unlock()
+	if slept {
 		h.Wake()
 	}
 }

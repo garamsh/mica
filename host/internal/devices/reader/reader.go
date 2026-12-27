@@ -55,7 +55,7 @@ type reader struct {
 // Serve serves one computer, once the process gave up its rights, until its connection to mica-node ends, and closes it.
 func Serve(conn net.Conn) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &reader{node: wire.NewConn(conn, wire.MaxMedia), ctx: ctx, devices: map[string]*driver.Link{}, pools: map[uint64]*pool{}}
+	r := &reader{node: wire.NewConn(conn, driver.MaxRelayed), ctx: ctx, devices: map[string]*driver.Link{}, pools: map[uint64]*pool{}}
 	r.node.TakeFiles()
 	err := r.serve()
 	cancel()
@@ -244,7 +244,7 @@ func (r *reader) attach(a *readerapi.Attach, files []*os.File) error {
 		r.mu.Lock()
 		delete(r.devices, device)
 		r.mu.Unlock()
-		r.send(&readerapi.FromReader{Message: &readerapi.FromReader_Down{Down: &readerapi.Down{Device: device, Detail: err.Error()}}})
+		r.send(&readerapi.FromReader{Message: &readerapi.FromReader_Down{Down: &readerapi.Down{Device: device, Detail: driver.Short(err.Error())}}})
 	})
 	return nil
 }

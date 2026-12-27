@@ -179,7 +179,7 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 	for _, r := range apply {
 		on = append(on, r.on...)
 	}
-	p.computers.set(h, on)
+	p.computers.set(ctx, h, on, m.GetSharedMemoryBytes() > 0)
 	for i, r := range apply {
 		merged := fmt.Sprintf("%s %s merged", r.pulled.config.Name, r.pulled.config.Version)
 		if r.pulled.unchecked != nil {

@@ -102,6 +102,8 @@ type fakeRuntime struct {
 	pullCreds []map[string]*v1alpha2.RegistryCredential
 	onStart   func(id string)
 	onRestore func(id string)
+	// onPause, when set, is called first by PauseMachine and may refuse it.
+	onPause func(id string) error
 	// onDelete, onExec and onSignal, when set, are called first by each
 	// DeleteMachine, Exec and SignalExec with its machine, outside mu;
 	// onDeleteSnapshot by each DeleteSnapshot with its snapshot.
@@ -452,6 +454,11 @@ func (f *fakeRuntime) StopMachine(_ context.Context, req *v1alpha2.StopMachineRe
 }
 
 func (f *fakeRuntime) PauseMachine(_ context.Context, req *v1alpha2.PauseMachineRequest) (*v1alpha2.PauseMachineResponse, error) {
+	if hook := current(f, &f.onPause); hook != nil {
+		if err := hook(req.GetMachineId()); err != nil {
+			return nil, err
+		}
+	}
 	m, err := f.transition("PauseMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	return &v1alpha2.PauseMachineResponse{Machine: m}, err
 }
@@ -517,6 +524,9 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	var probes []*v1alpha2.Probe
 	for _, c := range f.ctrs[req.GetMachineId()] {
 		probes = append(probes, c.req.GetProbes()...)
+	}
+	if f.drivers != nil {
+		m.SharedMemoryBytes = f.drivers.memory[req.GetMachineId()]
 	}
 	for _, p := range probes {
 		m.Probes = append(m.Probes, &v1alpha2.ProbeResult{Name: p.GetName(), Status: v1alpha2.ProbeStatus_PROBE_STATUS_UNKNOWN})

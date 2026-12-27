@@ -126,6 +126,9 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 		{"devices without memory to share", "node.devices.enabled=true", "node.devices.enabled needs node.devices.sharedMemoryBytes"},
 		{"shared memory that is no number of bytes", "node.devices.sharedMemoryBytes=4Gi", "node.devices.sharedMemoryBytes must be a whole number of bytes"},
 		{"device readers that run as a handler's VMMs do", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.first=108191", "node.devices.users and the vmm_uid_range of node.handlers.mica-computer overlap"},
+		{"device readers with a count of users below 1", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.count=-5", `node.devices.users.count must be a whole number of 1 to 4294967294, not "-5"`},
+		{"device readers without users", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.count=0", "node.devices.users.count must be a whole number"},
+		{"device readers that run as root", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.first=0", "node.devices.users.first must be a whole number"},
 		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
 		{"an events token from both a Secret and a projected audience", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token,gateway.events.audience=events", "choose one"},
 		{"an events Secret without a sink", "gateway.events.tokenSecretName=events-token", "need gateway.events.sink"},
@@ -1066,6 +1069,7 @@ func TestChart_DevicesAreOnlyThereWhenTheOperatorEnablesThem(t *testing.T) {
 		"--device-reader-cgroup=/sys/fs/cgroup/mica-device-readers",
 		"--device-reader-users=108192:1024",
 		"--device-memory-limit=64Mi",
+		"--device-readers-memory-limit=4Gi",
 	}
 	for _, c := range []struct {
 		name            string

@@ -140,15 +140,17 @@ func TestDeviceFlags(t *testing.T) {
 	}{
 		"none": {},
 		"all": {
-			args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=32Mi"},
-			want: deviceConfig{Config: confine.Config{Program: "/r/reader", Cgroup: "/c", Users: confine.Users{First: 200000, Count: 64}}, memoryBytes: 32 << 20},
+			args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=32Mi", "--device-readers-memory-limit=2Gi"},
+			want: deviceConfig{Config: confine.Config{Program: "/r/reader", Cgroup: "/c", MemoryBytes: 2 << 30, Users: confine.Users{First: 200000, Count: 64}}, memoryBytes: 32 << 20},
 		},
-		"without a program":  {args: []string{"--device-reader-cgroup=/c"}, err: "--device-reader, which is not given"},
-		"without a cgroup":   {args: []string{"--device-reader=/r/reader", "--device-reader-users=200000:64"}, err: "--device-reader-cgroup"},
-		"without users":      {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c"}, err: "--device-reader-users"},
-		"root among them":    {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=0:64"}, err: "--device-reader-users"},
-		"users past the end": {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=4294967295:1"}, err: "--device-reader-users"},
-		"no memory":          {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=0"}, err: "--device-memory-limit"},
+		"without a program":         {args: []string{"--device-reader-cgroup=/c"}, err: "--device-reader, which is not given"},
+		"without a cgroup":          {args: []string{"--device-reader=/r/reader", "--device-reader-users=200000:64"}, err: "--device-reader-cgroup"},
+		"without users":             {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c"}, err: "--device-reader-users"},
+		"root among them":           {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=0:64"}, err: "--device-reader-users"},
+		"users past the end":        {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=4294967295:1"}, err: "--device-reader-users"},
+		"less for all than for one": {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-readers-memory-limit=1087Mi"}, err: "is below 1140850688 bytes"},
+		"no limit for all":          {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-readers-memory-limit=0"}, err: "--device-readers-memory-limit"},
+		"no memory":                 {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=0"}, err: "--device-memory-limit"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			set := flag.NewFlagSet("", flag.ContinueOnError)

@@ -1,14 +1,21 @@
 package computer
 
 import (
+	"context"
+	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/host/internal/devices"
+	"github.com/garamsh/mica/host/internal/devices/driver"
+	"github.com/garamsh/mica/host/internal/devices/outbox"
+	"github.com/garamsh/mica/lib/computerapi"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
 func TestRetry_WaitsLongerEachTimeAndGivesUp(t *testing.T) {
@@ -160,4 +167,35 @@ func TestRecord(t *testing.T) {
 	r.forget()
 	is(&r, r.last, rect(5, 5, 1, 1), false, false)
 	assert.Greater(t, show(&r, size, 0), last)
+}
+
+// silent is a guest whose driver is reached at once.
+type silent struct{}
+
+func (silent) Open(context.Context, string) (*Connections, error) { return &Connections{}, nil }
+
+func TestAttach_EndsAProcessThatDoesNotSayWhetherADeviceIsUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, theirs := net.Pipe()
+		defer theirs.Close()
+		c := &Computer{cfg: Config{Guest: silent{}}}
+		p := &process{conn: conn, over: make(chan struct{}), out: outbox.New(wire.NewConn(conn, driver.MaxRelayed), conn, sendTime, maxQueued, nil)}
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() { _, _ = c.attach(ctx, p, &device{Device: Device{Capability: computerapi.CapabilityKeyboard}}) }()
+		over := func() bool {
+			synctest.Wait()
+			select {
+			case <-p.over:
+				return true
+			default:
+				return false
+			}
+		}
+		time.Sleep(upTime - time.Millisecond)
+		assert.False(t, over())
+		time.Sleep(2 * time.Millisecond)
+		assert.True(t, over())
+		assert.ErrorContains(t, p.err, "did not say within 15s")
+		cancel()
+	})
 }

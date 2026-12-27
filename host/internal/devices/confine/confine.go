@@ -5,7 +5,9 @@
 //   - its root directory holds the program and nothing else;
 //   - it has a network, a PID and an IPC namespace of its own, which hold nothing;
 //   - it runs as a user no other process runs as, without a capability;
-//   - its cgroup limits its memory, shared memory it made too, and its threads;
+//   - its cgroup limits its memory, shared memory it made too, and its threads, and that of all these
+//     processes the memory they have together;
+//   - the kernel ends it before others where the node has no memory left;
 //   - it ends when mica-node does;
 //   - its system calls are the few a program needs that only reads, writes and maps what it was
 //     handed. The program asks for this one itself, by Enter, before it reads anything.
@@ -41,8 +43,12 @@ const maxTasks = 64
 // cgroup's files again and again, which the process may not open.
 const maxProcs = 2
 
-// ErrMemory is a process that ended since it was above its memory limit.
-var ErrMemory = errors.New("the process was above its memory limit")
+// ErrMemory is a process the kernel ended for its memory.
+var ErrMemory = errors.New("the process was above its memory limit, or the processes together above theirs")
+
+// oomScore has the kernel end a process before any other of the node that is not marked so too: it is
+// started again, and what it has is no Pod's.
+const oomScore = "1000"
 
 // Config is what every process of a Starter has in common.
 type Config struct {
@@ -52,6 +58,8 @@ type Config struct {
 	// Cgroup is the directory in the cgroup v2 hierarchy that holds a cgroup for each process. It is
 	// the Starter's alone: New ends what runs there.
 	Cgroup string
+	// MemoryBytes is the most memory the processes have together.
+	MemoryBytes uint64
 	// Users are who the processes run as, each as another one.
 	Users Users
 }
@@ -74,7 +82,10 @@ func New(cfg Config) (*Starter, error) {
 	if err := checkRoot(cfg.Program); err != nil {
 		return nil, err
 	}
-	if err := prepareCgroup(cfg.Cgroup); err != nil {
+	if cfg.MemoryBytes == 0 {
+		return nil, errors.New("the confined processes have a memory limit together")
+	}
+	if err := prepareCgroup(cfg.Cgroup, cfg.MemoryBytes); err != nil {
 		return nil, err
 	}
 	s := &Starter{cfg: cfg, users: users{of: cfg.Users, taken: map[uint32]bool{}}, starts: make(chan func()), done: make(chan struct{})}
@@ -213,6 +224,12 @@ func (s *Starter) start(name string, memoryBytes uint64, user uint32, conn *os.F
 	}
 	if err := <-started; err != nil {
 		return nil, errors.Join(fmt.Errorf("start the confined process: %w", err), removeCgroup(p.cgroup))
+	}
+	// Before it is waited for, so the number is still its own. It was sent nothing yet.
+	if err := os.WriteFile(filepath.Join("/proc", strconv.Itoa(p.PID()), "oom_score_adj"), []byte(oomScore), 0); err != nil {
+		_ = p.cmd.Process.Kill()
+		p.wait(said)
+		return nil, errors.Join(fmt.Errorf("have the kernel end the confined process first: %w", err), p.err)
 	}
 	go func() {
 		p.wait(said)

@@ -15,6 +15,9 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/confine"
 )
 
+// MemoryBytes is the most memory the confined processes of a test have together.
+const MemoryBytes = 1 << 30
+
 const (
 	// programsEnv is the directory with the built programs.
 	programsEnv = "MICA_CONFINE_PROGRAMS"

@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -250,7 +252,7 @@ func each(t *testing.T, on []string, test func(t *testing.T, x *fixture)) {
 		test(t, x)
 	})
 	t.Run("confined", func(t *testing.T) {
-		s, err := confine.New(confine.Config{Program: confinetest.Program(t, "mica-device-reader", "mica-device-reader"), Cgroup: confinetest.Cgroup(), Users: confinetest.Users})
+		s, err := confine.New(confine.Config{Program: confinetest.Program(t, "mica-device-reader", "mica-device-reader"), Cgroup: confinetest.Cgroup(), MemoryBytes: confinetest.MemoryBytes, Users: confinetest.Users})
 		require.NoError(t, err)
 		t.Cleanup(s.Close)
 		x := awake(t, func() (net.Conn, computer.Process, error) {
@@ -550,6 +552,9 @@ func (k *taken) say(m proto.Message, files ...*os.File) {
 	require.NoError(k.t, k.conn.Send(from, files...))
 }
 
+// tries says what mica-node may not read to its end.
+func (k *taken) tries(m *readerapi.FromReader) { _ = k.conn.Send(m) }
+
 // asked waits for the next message of mica-node that holds a T.
 func asked[T any](k *taken) (T, []*os.File) {
 	k.t.Helper()
@@ -585,7 +590,7 @@ func ready(device string) *driverv1alpha1.Ready {
 	case microphone:
 		r.Description = &driverv1alpha1.Ready_Microphone{Microphone: &microphonev1alpha1.Description{}}
 	case elements:
-		r.Description = &driverv1alpha1.Ready_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 1 << 20}}
+		r.Description = &driverv1alpha1.Ready_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 16384}}
 	}
 	return r
 }
@@ -605,6 +610,9 @@ func sealed(t *testing.T, size int64, seals int) *os.File {
 	require.NoError(t, err)
 	return f
 }
+
+// tooLong is more than a message of the process has.
+const tooLong = 1<<20 + 64<<10
 
 const allSeals = unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_FUTURE_WRITE | unix.F_SEAL_SEAL
 
@@ -664,6 +672,18 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 		}},
 		{"a pool that can shrink", "the seals", func(a at) {
 			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_SHRINK))
+		}},
+		{"a pool that can grow", "the seals", func(a at) {
+			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_GROW))
+		}},
+		{"an event above the most bytes", "a message of", func(a at) {
+			a.k.tries(&readerapi.FromReader{Message: &readerapi.FromReader_Event{Event: &readerapi.Event{Device: monitor, Event: make([]byte, tooLong)}}})
+		}},
+		{"an Up above the most bytes", "a message of", func(a at) {
+			a.k.tries(&readerapi.FromReader{Message: &readerapi.FromReader_Up{Up: &readerapi.Up{Device: monitor, Ready: make([]byte, tooLong)}}})
+		}},
+		{"a Down above the most bytes", "a message of", func(a at) {
+			a.k.tries(&readerapi.FromReader{Message: &readerapi.FromReader_Down{Down: &readerapi.Down{Device: monitor, Detail: strings.Repeat("a", tooLong)}}})
 		}},
 		{"a pool that can be written", "the seals", func(a at) {
 			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_FUTURE_WRITE))
@@ -928,7 +948,7 @@ func TestComputer_RefusesWhatIsTooMuch(t *testing.T) {
 	require.ErrorIs(t, err, devices.ErrBusy)
 	typing := func(id uint64) devices.Action {
 		a := press(id)
-		a.Request.GetKeyboard().Action = &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: strings.Repeat("a", 1<<20)}}
+		a.Request.GetKeyboard().Action = &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: strings.Repeat("a", 1<<20-100)}}
 		return a
 	}
 	for n, err = 0, nil; err == nil && n < 32; n++ {
@@ -936,6 +956,9 @@ func TestComputer_RefusesWhatIsTooMuch(t *testing.T) {
 	}
 	require.ErrorIs(t, err, devices.ErrBusy)
 	assert.Greater(t, n, 4, "there is room for actions besides sound")
+	long := typing(100)
+	long.Request.GetKeyboard().GetType().Text = strings.Repeat("a", 1<<20)
+	require.ErrorIs(t, x.Perform(long), devices.ErrTooLong)
 }
 
 // What is told is bounded by its bytes too: a tree of empty nodes is small on the wire alone.
@@ -947,12 +970,12 @@ func TestComputer_ReadsNoMoreThanTheListenerTakes(t *testing.T) {
 		return err
 	})
 	tree := &elementsv1alpha1.Tree{}
-	for range 200_000 {
+	for range 16384 {
 		tree.Nodes = append(tree.Nodes, &elementsv1alpha1.Node{})
 	}
 	var sent atomic.Int32
 	go func() {
-		for n := range uint64(12) {
+		for n := range uint64(60) {
 			e := &driverv1alpha1.DriverEvent{Sequence: n + 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}}
 			if k.conn.Send(&readerapi.FromReader{Message: &readerapi.FromReader_Event{Event: &readerapi.Event{Device: elements, Event: raw(t, e)}}}) != nil {
 				return
@@ -962,9 +985,9 @@ func TestComputer_ReadsNoMoreThanTheListenerTakes(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return sent.Load() >= 2 }, slow, time.Millisecond)
 	time.Sleep(500 * time.Millisecond)
-	assert.Less(t, sent.Load(), int32(8), "it waits")
+	assert.Less(t, sent.Load(), int32(30), "it waits")
 	close(goes)
-	require.Eventually(t, func() bool { return sent.Load() == 12 }, slow, time.Millisecond)
+	require.Eventually(t, func() bool { return sent.Load() == 60 }, slow, time.Millisecond)
 }
 
 // lost is a guest nobody reaches.
@@ -1017,6 +1040,26 @@ func TestComputer_GivesUpUntilAWake(t *testing.T) {
 			c.Wake()
 			time.Sleep(time.Hour)
 			require.Equal(t, int32(20), tried.Load())
+		})
+	})
+	t.Run("the process, woken before it is given up", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var tried atomic.Int32
+			c := made(&told{t: t, ch: make(chan any, 16)}, &lost{}, func() (net.Conn, computer.Process, error) {
+				tried.Add(1)
+				return nil, nil, errors.New("it does not start")
+			})
+			defer c.Close()
+			time.Sleep(4 * time.Second) // After 0.25, 0.5, 1 and 2 seconds; the next is after 4.
+			require.Equal(t, int32(5), tried.Load())
+			c.Sleep()
+			c.Wake()
+			time.Sleep(time.Millisecond)
+			require.Equal(t, int32(6), tried.Load(), "a wake does not wait")
+			time.Sleep(time.Second)
+			require.Equal(t, int32(8), tried.Load(), "it counts anew")
+			time.Sleep(time.Hour)
+			require.Equal(t, int32(15), tried.Load())
 		})
 	})
 	t.Run("one that says nothing is ended", func(t *testing.T) {
@@ -1084,6 +1127,99 @@ func TestComputer_ReadsAProcessNoFasterThanTheBound(t *testing.T) {
 	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
 	assert.Equal(t, uint64(1), next[devices.End](x.told).ID)
 	assert.GreaterOrEqual(t, time.Since(start), 1500*time.Millisecond)
+}
+
+// So it is by the bytes of what it says.
+func TestComputer_ReadsAProcessNoMoreBytesThanTheBound(t *testing.T) {
+	_, k := started(t, speaker)
+	start := time.Now()
+	for n := range uint64(40) {
+		k.say(&readerapi.Event{Device: speaker, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: n + 1, Event: &driverv1alpha1.DriverEvent_Sound{Sound: &speakerv1alpha1.Sound{Samples: make([]byte, 1<<20)}}})})
+	}
+	assert.GreaterOrEqual(t, time.Since(start), 800*time.Millisecond)
+}
+
+func TestComputer_EndsAProcessWhoseDeviceOffersTooMuch(t *testing.T) {
+	x, k := broken(t, speaker)
+	k.say(&readerapi.Hello{})
+	asked[*readerapi.ToReader_Attach](k)
+	r := ready(speaker)
+	r.GetSpeaker().Formats = slices.Repeat(r.GetSpeaker().GetFormats(), 33)
+	k.say(&readerapi.Up{Device: speaker, Ready: raw(t, r)})
+	ended(t, k)
+	require.Eventually(t, func() bool { return strings.Contains(x.log.String(), "66 formats, above 64") }, slow, time.Millisecond)
+}
+
+func ended(t *testing.T, k *taken) {
+	t.Helper()
+	select {
+	case <-k.done:
+	case <-time.After(slow):
+		require.Fail(t, "the process goes on")
+	}
+}
+
+func TestComputer_CutsWhatAProcessSaysOfAnEnd(t *testing.T) {
+	x, k := started(t, keyboard)
+	k.say(&readerapi.Down{Device: keyboard, Detail: strings.Repeat("a", 100_000)})
+	require.Eventually(t, func() bool { return strings.Contains(x.log.String(), "a device went down") }, slow, time.Millisecond)
+	assert.Contains(t, x.log.String(), strings.Repeat("a", 1024))
+	assert.NotContains(t, x.log.String(), strings.Repeat("a", 1025))
+}
+
+// A descriptor mica-node does not take is closed, or a process could fill its table.
+func TestComputer_ClosesADescriptorItDoesNotTake(t *testing.T) {
+	defer debug.SetGCPercent(debug.SetGCPercent(-1)) // The collector closes a file too.
+	for name, m := range map[string]proto.Message{
+		"with a message that has none": &readerapi.WentNeutral{Device: keyboard},
+		"with a pool nobody asked for": &readerapi.PoolOpened{Pool: 9},
+		"with Hello":                   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var k *taken
+			if m == nil {
+				_, k = broken(t, keyboard)
+				m = &readerapi.Hello{}
+			} else {
+				_, k = started(t, keyboard)
+			}
+			r, w, err := os.Pipe()
+			require.NoError(t, err)
+			defer r.Close()
+			k.say(m, w)
+			require.NoError(t, w.Close())
+			ended(t, k)
+			require.NoError(t, r.SetReadDeadline(time.Now().Add(5*time.Second)))
+			_, err = r.Read(make([]byte, 1))
+			assert.ErrorIs(t, err, io.EOF, "it is open still")
+		})
+	}
+}
+
+// deaf is a process that goes on after its connection ended, until it is killed.
+type deaf struct {
+	once sync.Once
+	done chan struct{}
+}
+
+func (d *deaf) Kill()                 { d.once.Do(func() { close(d.done) }) }
+func (d *deaf) Done() <-chan struct{} { return d.done }
+func (d *deaf) Err() error            { return nil }
+
+func TestComputer_KillsAProcessThatEnded(t *testing.T) {
+	d := &deaf{done: make(chan struct{})}
+	x := awake(t, func() (net.Conn, computer.Process, error) {
+		ours, theirs := pair(t)
+		err := wire.NewConn(theirs, wire.MaxMedia).Send(&readerapi.FromReader{Message: &readerapi.FromReader_Hello{Hello: &readerapi.Hello{}}})
+		return ours, d, err
+	}, keyboard)
+	require.Eventually(t, func() bool { return x.guest.opened() == 1 }, slow, time.Millisecond)
+	x.Sleep()
+	select {
+	case <-d.done:
+	case <-time.After(slow):
+		require.Fail(t, "it goes on")
+	}
 }
 
 func TestClose_TellsNothingAfter(t *testing.T) {

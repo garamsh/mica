@@ -34,7 +34,7 @@ func program(t *testing.T, name string) string { return confinetest.Program(t, "
 
 func starter(t *testing.T, name string) *confine.Starter {
 	t.Helper()
-	s, err := confine.New(confine.Config{Program: program(t, name), Cgroup: confinetest.Cgroup(), Users: confinetest.Users})
+	s, err := confine.New(confine.Config{Program: program(t, name), Cgroup: confinetest.Cgroup(), MemoryBytes: confinetest.MemoryBytes, Users: confinetest.Users})
 	require.NoError(t, err)
 	t.Cleanup(s.Close)
 	return s
@@ -156,14 +156,18 @@ func TestStart_WhatHoldsAProgramIsSeenFromTheHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Regexp(t, `Max open files +256 +256 `, string(limits))
 
+	score, err := os.ReadFile(of(entered.PID(), "oom_score_adj"))
+	require.NoError(t, err)
+	assert.Equal(t, "1000", strings.TrimSpace(string(score)), "it is the first the kernel ends when the node has no memory left")
+
 	// The kernel gives the files of a process that may be dumped to its user, and of another to root.
 	assert.NotEqual(t, uint32(readerUser), owner(t, of(entered.PID(), "environ")), "its user may read its memory")
 	dumpable := start(t, starter(t, "nofilter"), "dumpable")
 	require.Equal(t, "ok", dumpable.ask("nothing"))
 	assert.Equal(t, uint32(readerUser), owner(t, of(dumpable.PID(), "environ")))
 
-	for file, want := range map[string]int{"memory.max": limit, "memory.swap.max": 0} {
-		got, err := os.ReadFile(filepath.Join(confinetest.Cgroup(), "dumpable", file))
+	for file, want := range map[string]int{"dumpable/memory.max": limit, "dumpable/memory.swap.max": 0, "memory.max": confinetest.MemoryBytes} {
+		got, err := os.ReadFile(filepath.Join(confinetest.Cgroup(), file))
 		require.NoError(t, err)
 		assert.Equal(t, strconv.Itoa(want), strings.TrimSpace(string(got)), file)
 	}
@@ -266,6 +270,22 @@ func TestStart_AProgramAboveItsLimitEndsAloneAndSaysSo(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, confine.ErrMemory)
 
+	assert.Equal(t, "ok", other.ask("work"), "another computer's process was hit")
+}
+
+func TestStart_ProgramsAboveTheirLimitTogetherLoseTheLargest(t *testing.T) {
+	s, err := confine.New(confine.Config{Program: program(t, "probe"), Cgroup: confinetest.Cgroup(), MemoryBytes: limit * 3 / 4, Users: confinetest.Users})
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	other := start(t, s, "other")
+	require.Equal(t, "ok", other.ask("work"))
+	p, err := s.Start("memory", 4*limit) // What it takes is below its own limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { p.Kill(); _ = p.Conn.Close() })
+	require.NoError(t, p.Conn.SetDeadline(time.Now().Add(slow)))
+	r := &reader{Process: p, t: t, answers: bufio.NewReader(p.Conn)}
+	assert.Empty(t, r.ask("memory"))
+	assert.ErrorIs(t, r.ended(), confine.ErrMemory)
 	assert.Equal(t, "ok", other.ask("work"), "another computer's process was hit")
 }
 
@@ -387,11 +407,15 @@ func TestNew_EndsWhatAnEarlierOneLeft(t *testing.T) {
 
 func TestNew_RefusesARootThatHoldsMoreOrThatOthersWrite(t *testing.T) {
 	good := program(t, "probe")
-	cfg := confine.Config{Program: good, Cgroup: confinetest.Cgroup(), Users: confinetest.Users}
+	cfg := confine.Config{Program: good, Cgroup: confinetest.Cgroup(), MemoryBytes: confinetest.MemoryBytes, Users: confinetest.Users}
 	s, err := confine.New(cfg)
 	require.NoError(t, err)
 	s.Close()
 
+	noLimit := cfg
+	noLimit.MemoryBytes = 0
+	_, err = confine.New(noLimit)
+	assert.ErrorContains(t, err, "a memory limit together")
 	asRoot := cfg
 	asRoot.Users.First = 0
 	_, err = confine.New(asRoot)
@@ -414,7 +438,7 @@ func TestNew_RefusesARootThatHoldsMoreOrThatOthersWrite(t *testing.T) {
 }
 
 func TestNew_RefusesWhatIsNotItsCgroup(t *testing.T) {
-	cfg := confine.Config{Program: program(t, "probe"), Users: confinetest.Users}
+	cfg := confine.Config{Program: program(t, "probe"), MemoryBytes: confinetest.MemoryBytes, Users: confinetest.Users}
 	cfg.Cgroup = t.TempDir()
 	_, err := confine.New(cfg)
 	assert.ErrorContains(t, err, "no cgroup")
