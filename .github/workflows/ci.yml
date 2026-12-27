@@ -1,14 +1,21 @@
 name: ci
 
-# A pull request runs the jobs its changed paths need, and every job when it carries the full-ci
-# label. A push to main and a workflow_dispatch run every job. A push to dev runs nothing: daily.yml
-# dispatches this workflow on dev once a day. The changes job decides; ci-ok is the one check a
-# branch protection requires, and it passes when every job that was selected passed and the others
-# were skipped.
+# A pull request runs the jobs that check what it changes, short of the ones that boot a VM
+# (firecracker, cloud-hypervisor, e2e, kubernetes, plugins): those run after the merge, on dev. One
+# of them runs before the merge where the change touches what only it can check and a mistake would
+# be one of security or data; the vm- filters below name those paths. A pull request runs every job
+# when it carries the full-ci label or changes a path no filter classifies. A push to dev or main and
+# a workflow_dispatch run every job. The changes job decides; ci-ok is the one check a branch
+# protection requires, and it passes when every job that was selected passed and the others were
+# skipped.
+#
+# The runs of dev share one concurrency group that cancels nothing: the run in progress finishes and
+# GitHub keeps only the newest waiting one, so the merges that land meanwhile are checked together.
+# A commit whose waiting run was replaced has no full run, so it cannot be released.
 #
 # A new commit to a pull request cancels its run, and so does closing or merging it, which starts a
-# run whose jobs are all skipped. No other run is cancelled: a push and a workflow_dispatch each have
-# a concurrency group of their own, since GitHub replaces a group's waiting run even where it cancels
+# run whose jobs are all skipped. No other run is cancelled: a push to main and a workflow_dispatch
+# each have a concurrency group of their own, since GitHub replaces a group's waiting run even where it cancels
 # none, and a release reads such a run.
 #
 # A draft pull request runs no job, and its last job is not named ci-ok, so the check a branch
@@ -21,11 +28,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, closed, converted_to_draft, ready_for_review, labeled, unlabeled]
   push:
-    branches: [main]
+    branches: [dev, main]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev') || github.run_id }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -55,14 +62,16 @@ jobs:
       cloud-hypervisor: ${{ steps.select.outputs.cloud-hypervisor }}
       e2e: ${{ steps.select.outputs.e2e }}
       kubernetes: ${{ steps.select.outputs.kubernetes }}
+      plugins: ${{ steps.select.outputs.plugins }}
+      deferred: ${{ steps.select.outputs.deferred }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
       # action SHA. dorny/paths-filter v4.0.3 is MIT licensed and open source, and the GitHub
       # Advisory Database lists no advisory for it.
       #
       # A unit's filter lists the lib modules its go.mod requires, the indirect ones included; a
-      # unit that requires another lib joins it to its list here. The daily run on dev runs every
-      # job, so a list that fell behind is caught there.
+      # unit that requires another lib joins it to its list here. The run of dev after a merge runs
+      # every job, so a list that fell behind is caught there.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: paths
         if: ${{ github.event_name == 'pull_request' }}
@@ -79,8 +88,6 @@ jobs:
               - tooling/protogen/**
             check-host: &check-host
               - .github/actions/check-host/**
-            kvm: &kvm
-              - .github/actions/kvm/**
             lib-atomicfile: &lib-atomicfile
               - lib/atomicfile/**
             lib-metrics: &lib-metrics
@@ -231,57 +238,64 @@ jobs:
             builder:
               - image/builder/**
               - image/build.env
-            firecracker:
-              - *daemon
-              - *guest-agent
-              - tooling/firecracker/**
-              - image/pkgs/kernel/**
-              - image/pkgs/build.sh
-              - image/pkgs/fetch.sh
-              - image/pkgs/docker-bake.hcl
-              - image/build.env
-              - *kvm
-            cloud-hypervisor:
-              - *daemon
-              - *guest-agent
-              - tooling/firecracker/**
-              - tooling/cloud-hypervisor/**
-              - image/pkgs/kernel/**
-              - image/pkgs/build.sh
-              - image/pkgs/fetch.sh
-              - image/pkgs/docker-bake.hcl
-              - image/build.env
-              - *kvm
-            e2e:
-              - *daemon
-              - *guest-agent
-              - *converter
-              - e2e/**
-              - '!e2e/devices/**'
-              - '!e2e/kubernetes/**'
-              - mica/**
-              - tooling/firecracker/**
-              - tooling/cloud-hypervisor/**
-              # The containerd path's test runs the built shim and mica-node under the handlers'
-              # containerd drop-in, on the pinned containerd and crictl.
-              - host/**
-              - shim/**
-              - *lib-shimapi
-              - packaging/containerd/20-mica.toml
-              - tooling/containerd/**
-              - image/pkgs/kernel/**
-              - image/pkgs/build.sh
-              - image/pkgs/fetch.sh
-              - image/pkgs/docker-bake.hcl
-              - image/build.env
-              - *kvm
-            kubernetes:
-              - e2e/kubernetes/**
-              - tooling/k3s/**
+            # What runs a job that boots a VM before the merge: a path only that job checks, where a
+            # mistake would be one of security or data. A tag or a deployment takes a commit whose
+            # full run passed, so anything else is soon enough after the merge. Unit tests run on
+            # the pull request, so a change to them alone is left out.
+            #
+            # Isolation: what confines a VMM or a program, what boots a VMM and its version, and the
+            # network rules.
+            vm-isolation:
+              - daemon/internal/{cloudhypervisor,firecracker,hostdir,hostnet,runlink,sharedmemory}/**
+              - daemon/internal/{supervision,supervisor,vmmboot,vmmconfig}/**
+              - daemon/internal/machine/{cgroup,hostdir,policy,uids}.go
+              - host/internal/devices/confine/**
+              - host/internal/node/{egress,podnetns,spec}.go
+              - packaging/systemd/micad.service
+              - packaging/sysctl/**
+              - packaging/vmm-inputs.sh
+              - tooling/{cloud-hypervisor,firecracker}/fetch.sh
+              - '!**/*_test.go'
+            # Data: what saves and restores a snapshot, the volumes and disks, and what removes them.
+            vm-data:
+              - daemon/internal/{boltstore,catalog,claimfile,diskfile,disksnapshotstore,imagestore}/**
+              - daemon/internal/{layerdir,pageserver,snapshotroom,snapshotstore,sparsecopy}/**
+              - daemon/internal/machine/{catalog,claims,disk,disks,diskstream,disksnapshots}.go
+              - daemon/internal/machine/{disksnapshotstore,imagestore,layers,restore,snapshot}.go
+              - daemon/internal/machine/{snapshotstore,unwind}.go
+              - host/internal/node/{claims,disksleep,reclaim,sleep,snapshot,store,suspend}.go
+              - host/internal/node/{templatebake,templates}.go
+              - '!**/*_test.go'
+            # Logins and secrets: authentication, authorisation, tickets and credentials.
+            vm-auth:
+              - daemon/internal/{ociregistry,pullrecord}/**
+              - daemon/internal/api/{guestport,images,server}.go
+              - daemon/internal/api/handover/**
+              - daemon/internal/app/registry_auth.go
+              - daemon/internal/image/{credentials,pull}.go
+              - '!**/*_test.go'
+            # The cluster's side of them, and the controller, which the Kubernetes node checks.
+            vm-cluster:
+              - controller/internal/**
+              - deploy/helm/mica/templates/{controller,gateway,node}.yaml
+              - host/internal/node/nodeauth/**
+              - host/internal/node/oci/**
+              - host/internal/node/session/**
+              - host/internal/node/{connections,modelprovider,pullsecrets}.go
+              - '!**/*_test.go'
+            # CI itself, where it defines the jobs that boot a VM.
+            vm-ci:
+              - .github/workflows/ci.yml
+              - .github/actions/{erofs-downloads,kvm,setup}/**
+            vm-ci-kubernetes:
               - .github/workflows/kubernetes.yml
-      # The paths no job reads: the documents, the files of the repository's own housekeeping and
-      # the workflows other than this one. Any other path is one this file has not classified, and
-      # the run takes it for a change to everything.
+            vm-ci-plugins:
+              - .github/workflows/plugins.yml
+              - .github/actions/build-plugins/**
+      # The paths the filters above classify, and those no job reads. Any other path is one this file
+      # has not classified, a new directory among them, and the run takes it for a change to
+      # everything. A directory added under daemon/internal, host/internal, lib or tooling is added
+      # here once it is in the filters that are to read it.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: other
         if: ${{ github.event_name == 'pull_request' }}
@@ -290,34 +304,40 @@ jobs:
           filters: |
             unclassified:
               - '**'
+              - '!docs/**'
+              - '!.github/**'
               - '!controller/**'
               - '!converter/**'
-              - '!daemon/**'
               - '!deploy/**'
-              - '!docs/**'
               - '!drivers/**'
               - '!e2e/**'
               - '!guest-agent/**'
-              - '!host/**'
               - '!image/**'
-              - '!lib/**'
               - '!mica/**'
               - '!packaging/**'
               - '!plugins/**'
               - '!shim/**'
-              - '!tooling/**'
+              - '!daemon/*'
+              - '!daemon/{cmd,proto}/**'
+              - '!daemon/internal/{api,app,boltstore,bootclock,bootsetstore,catalog,claimfile,cloudhypervisor}/**'
+              - '!daemon/internal/{convertapi,convertchannel,diskdevice,diskfile,disksnapshotstore,drivertest}/**'
+              - '!daemon/internal/{events,fencing,firecracker,guestaccess,guestapi,guestchannel,hostcapacity}/**'
+              - '!daemon/internal/{hostcpu,hostdir,hostnet,image,imagestore,instrument,keyedlock,layerdir,machine}/**'
+              - '!daemon/internal/{nodecapacity,nstest,ociregistry,pageserver,pinnedfile,pullrecord,runlink}/**'
+              - '!daemon/internal/{sharedmemory,snapshotroom,snapshotstore,sparsecopy,statedir,supervision}/**'
+              - '!daemon/internal/{supervisor,supervisorapi,unixsock,vmconsole,vmmboot,vmmconfig,vsockdial}/**'
+              - '!host/*'
+              - '!host/cmd/**'
+              - '!host/internal/{devices,node,nodecheck}/**'
+              - '!lib/{atomicfile,computerapi,initrd,metrics,nodeapi,plugin,podpolicy,release}/**'
+              - '!lib/{runtimeapi,shimapi,telemetry,trust,workspaceapi}/**'
+              - '!tooling/{bench,cloud-hypervisor,containerd,firecracker,importcheck,k3s,nfpm,packages}/**'
+              - '!tooling/protogen/**'
               - '!*.md'
               - '!.gitignore'
               - '!Makefile'
               - '!go.work'
               - '!go.work.sum'
-              - '!.github/CODEOWNERS'
-              - '!.github/PULL_REQUEST_TEMPLATE.md'
-              - '!.github/ISSUE_TEMPLATE/**'
-              - '!.github/dependabot.yml'
-              - '!.github/workflows/kubernetes.yml'
-              - '!.github/workflows/**'
-              - '!.github/actions/**'
       - name: Select the jobs
         id: select
         env:
@@ -336,7 +356,8 @@ jobs:
           # filter classifies.
           all=$full
           if jq -e 'index("all") != null' <<<"$matched" >/dev/null; then all=true; fi
-          if jq -e 'index("unclassified") != null' <<<"$unclassified" >/dev/null; then all=true; fi
+          new=false
+          if jq -e 'index("unclassified") != null' <<<"$unclassified" >/dev/null; then new=true; all=true; fi
 
           go_groups='[
             {"name":"controller","modules":"./controller","sums":"controller/go.sum\ngo.work.sum","prep":"","rust":"false"},
@@ -361,10 +382,24 @@ jobs:
           on() { # the filter's name: whether its job is selected
             if [ "$all" = true ] || jq -e --arg n "$1" 'index($n) != null' <<<"$matched" >/dev/null; then echo true; else echo false; fi
           }
-          # The Kubernetes node is made on a full run and on a change to what makes it, and not on
-          # the other changes that select every job.
-          kubernetes=$full
-          if jq -e 'index("kubernetes") != null' <<<"$matched" >/dev/null; then kubernetes=true; fi
+          # A job that boots a VM runs on a full run, on a path no filter classifies and on a change
+          # to one of the filters that name it; otherwise it is left to the run of dev.
+          deferred=()
+          vm() { # the job's name, then the filters that run it
+            local job=$1 run=false
+            shift
+            if [ "$full" = true ] || [ "$new" = true ]; then run=true; fi
+            for filter in "$@"; do
+              if jq -e --arg n "$filter" 'index($n) != null' <<<"$matched" >/dev/null; then run=true; fi
+            done
+            if [ "$run" = false ]; then deferred+=("$job"); fi
+            echo "$job=$run" | tee -a "$GITHUB_OUTPUT"
+          }
+          vm firecracker vm-isolation vm-ci
+          vm cloud-hypervisor vm-isolation vm-ci
+          vm e2e vm-isolation vm-data vm-auth vm-ci
+          vm kubernetes vm-cluster vm-ci vm-ci-kubernetes
+          vm plugins vm-ci vm-ci-plugins
           repo=false
           if [ "$all" = true ] || [ "$go" != '[]' ] || [ "$rust" != '[]' ] || [ "$(on repo-paths)" = true ]; then repo=true; fi
 
@@ -377,10 +412,7 @@ jobs:
             echo "scripts=$(on scripts)"
             echo "envtest=$(on envtest)"
             echo "builder=$(on builder)"
-            echo "firecracker=$(on firecracker)"
-            echo "cloud-hypervisor=$(on cloud-hypervisor)"
-            echo "e2e=$(on e2e)"
-            echo "kubernetes=$kubernetes"
+            echo "deferred=${deferred[*]}"
           } | tee -a "$GITHUB_OUTPUT"
 
   # The checks of the Go modules of one group, over the modules the group names: lint, format,
@@ -738,13 +770,19 @@ jobs:
     if: ${{ needs.changes.outputs.kubernetes == 'true' }}
     uses: ./.github/workflows/kubernetes.yml
 
+  # The default plugins, built on a micad of this tree.
+  plugins:
+    needs: changes
+    if: ${{ needs.changes.outputs.plugins == 'true' }}
+    uses: ./.github/workflows/plugins.yml
+
   # The one check a branch protection requires. It passes when every job that was selected passed
   # and every other job was skipped, and it fails when one failed or was cancelled, and when the
   # changes job did not run. Its log lists what ran and what was skipped.
   gate:
     name: ${{ github.event.action == 'closed' && 'ci-ok (closed)' || github.event.pull_request.draft && 'ci-ok (draft)' || (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
     if: ${{ always() && github.event.action != 'closed' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
-    needs: [changes, go, repo, rust, initrd, builder, firecracker, cloud-hypervisor, controller, e2e, kubernetes]
+    needs: [changes, go, repo, rust, initrd, builder, firecracker, cloud-hypervisor, controller, e2e, kubernetes, plugins]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -752,9 +790,11 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           FULL: ${{ needs.changes.outputs.full }}
+          DEFERRED: ${{ needs.changes.outputs.deferred }}
         run: |
           set -euo pipefail
           echo "full run: ${FULL:-unknown}"
+          echo "left to the run of dev after the merge: ${DEFERRED:-none}"
           jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<<"$NEEDS" | sort
           ran=$(jq -r '[to_entries[] | select(.value.result == "success")] | length' <<<"$NEEDS")
           skipped=$(jq -r '[to_entries[] | select(.value.result == "skipped")] | length' <<<"$NEEDS")

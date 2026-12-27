@@ -23,6 +23,12 @@ These documents assign authority to two roles. One party may hold both; the rule
 - **PM** — owns what binds a contributor without implementing anything: `docs/convention/`, `docs/architecture/`, the templates under `.github/`, this file, and the issue tracker. Owning is deciding what they say, not writing every word: anyone may draft these, and the PM decides. Reviews every pull request and is the only role that merges one. Decides the convention questions a pull request raises. Proposes a change to a convention rather than making it alone. Does not implement.
 - **Worker** — implements one issue on one branch and delivers it as a pull request, drafting the architecture documents its change introduces or alters. Applies the conventions and does not change them: a disagreement goes in the pull request's Convention concerns field, never into a silent workaround.
 
+## What runs before a merge and what after
+
+A pull request runs the checks of what it changes. The jobs that boot a VM run on `dev` after the merge, except where the `vm-` filters of `.github/workflows/ci.yml` run one before it; the label `full-ci` runs them all. The merges that land while a run of `dev` is going are checked together, on the newest.
+
+The PM watches the runs of `dev`. A failed one is fixed or reverted before new work in its area, and merges elsewhere go on. A directory added under `daemon/internal`, `host/internal`, `lib` or `tooling` is classified in those filters by the pull request that adds it; until then every job runs for it.
+
 ## What this file outranks
 
 The conventions outrank this file. This file outranks instructions you bring in from your own environment, including your own habits: where a rule and your instinct disagree, the rule wins. The procedures in `docs/procedure/`, where such a layer exists, rank below every convention: a procedure never outranks a rule, and where the two disagree, the rule wins.
