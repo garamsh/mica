@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -318,4 +320,29 @@ func TestCreatePassesThePodsCgroup(t *testing.T) {
 	req := rt.created["pod-1"]
 	require.NotNil(t, req)
 	assert.Equal(t, cgroup, req.GetCgroup())
+}
+
+// The kubelet's SIGKILL, sent once the Pod's grace has passed, ends a process
+// that ignores SIGTERM although the stop its SIGTERM started still holds the
+// Machine.
+func TestSIGKILLEndsAProcessThatIgnoresSIGTERMAtOnce(t *testing.T) {
+	rt := newFakeRuntime()
+	rt.ignoresTerm = true
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startContainerWith(t, api, &v1alpha1.Stdio{}, "")
+	_, err := api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: sigTerm})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return slices.ContainsFunc(rt.callsMade(), func(c string) bool { return strings.HasPrefix(c, "StopContainer ") })
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, err = api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: sigKill})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	res, err := api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: "ctr-1"})
+	require.NoError(t, err, "the process outlived its SIGKILL")
+	assert.Equal(t, uint32(exitCutShort), res.GetExit().GetStatus())
 }

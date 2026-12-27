@@ -102,6 +102,11 @@ type fakeRuntime struct {
 	onDelete func(id string)
 	onExec   func(id string)
 	onSignal func(id string)
+	// ignoresTerm, when set, has each container's process run on after any
+	// signal but SIGKILL, and a StopContainer with a grace hold stops, as micad
+	// holds the Machine, until the process ends or the grace does.
+	ignoresTerm bool
+	stops       sync.Mutex
 	// outlives, when set, has a command run on after its signal.
 	outlives         bool
 	onDeleteSnapshot func(id string)
@@ -291,6 +296,9 @@ func (f *fakeRuntime) StartContainer(_ context.Context, req *v1alpha2.StartConta
 }
 
 func (f *fakeRuntime) StopContainer(_ context.Context, req *v1alpha2.StopContainerRequest) (*v1alpha2.StopContainerResponse, error) {
+	if f.ignoresTerm {
+		return f.stopIgnored(req)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("StopContainer " + req.GetMachineId() + " " + req.GetName())
@@ -300,6 +308,28 @@ func (f *fakeRuntime) StopContainer(_ context.Context, req *v1alpha2.StopContain
 	}
 	if c.exec != nil && c.exec.record == nil {
 		c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, TermSignal: req.GetSignal()})
+	}
+	return &v1alpha2.StopContainerResponse{}, nil
+}
+
+// stopIgnored is StopContainer of a process that ignores the signal.
+func (f *fakeRuntime) stopIgnored(req *v1alpha2.StopContainerRequest) (*v1alpha2.StopContainerResponse, error) {
+	f.mu.Lock()
+	f.record("StopContainer " + req.GetMachineId() + " " + req.GetName())
+	f.mu.Unlock()
+	f.stops.Lock()
+	defer f.stops.Unlock()
+	f.mu.Lock()
+	e := f.container(req.GetMachineId(), req.GetName()).exec
+	f.mu.Unlock()
+	select {
+	case <-e.done:
+	case <-time.After(req.GetGracePeriod().AsDuration()):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if e.record == nil {
+			e.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, TermSignal: sigKill})
+		}
 	}
 	return &v1alpha2.StopContainerResponse{}, nil
 }
@@ -745,6 +775,12 @@ func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequ
 	defer f.mu.Unlock()
 	f.record("SignalExec " + req.GetExecId())
 	e, ok := f.execs[req.GetExecId()]
+	if req.GetExecId() == entrypointExec {
+		c := f.container(req.GetMachineId(), req.GetContainer())
+		if ok = c != nil && c.exec != nil; ok {
+			e = c.exec
+		}
+	}
 	if !ok || e.record != nil {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}

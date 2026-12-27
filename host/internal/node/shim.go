@@ -1286,11 +1286,16 @@ func (s *Shim) kill(c *container, execID string, p *process, signal uint32) func
 	// The stop runs beside the call: a graceful one takes as long as the
 	// guest needs, and Wait answers once it ends.
 	if c.Kind == kindContainer {
-		grace := StopGrace
+		grace, runtime := StopGrace, s.runtimes[c.Handler]
 		if signal == sigKill {
 			grace = 0
 		}
-		s.wg.Go(func() { s.stopContainer(c.ID, sandbox.MachineID, c.Name, signal, grace) })
+		s.wg.Go(func() {
+			if signal == sigKill {
+				s.killEntrypoint(runtime, sandbox.MachineID, c.Name)
+			}
+			s.stopContainer(c.ID, sandbox.MachineID, c.Name, signal, grace)
+		})
 		return nil
 	}
 	runtime, machineID, claims := s.runtimes[c.Handler], c.MachineID, len(c.Claims) > 0
@@ -1320,6 +1325,21 @@ func (s *Shim) endContainersOf(sandboxID string, exitStatus uint32) {
 		if ctr.Proc.Status == statusRunning {
 			s.stop(ctr.ID, "", ctr.Proc, exitStatus)
 		}
+	}
+}
+
+// killEntrypoint sends SIGKILL to a container's process. micad holds a Machine
+// through a stop's grace, so a second StopContainer waits for the grace to end;
+// a signal does not, and the process's end ends the stop that waits.
+func (s *Shim) killEntrypoint(runtime v1alpha2.RuntimeServiceClient, machineID, name string) {
+	_, err := runtime.SignalExec(s.ctx, &v1alpha2.SignalExecRequest{MachineId: machineID, Container: name, ExecId: entrypointExec, Signal: sigKill})
+	switch v1alpha2.KindOf(err) {
+	// The process has ended, or never ran.
+	case v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED:
+		return
+	}
+	if err != nil {
+		s.log.Warn("kill container process", "machine", machineID, "container", name, "error", err)
 	}
 }
 
