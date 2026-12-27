@@ -18,9 +18,9 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-kubernetes and test-controller. vet, go fix and govulncheck
-# read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real
+# test-cloud-hypervisor, test-e2e, test-devices, test-kubernetes and test-controller. vet, go fix
+# and govulncheck read the files behind them in a pass of their own.
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,xvfb_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -45,7 +45,7 @@ endef
 
 # The Rust workspaces every check covers, each a directory holding a virtual manifest, and the
 # binary crates of them that ship, as workspace:crate, built for the static musl target.
-RUST_WORKSPACES := guest-agent converter lib/initrd
+RUST_WORKSPACES := guest-agent converter drivers lib/initrd
 RUST_BINARIES := guest-agent:guest-agent converter:converter
 RUST_TARGET := $(shell uname -m)-unknown-linux-musl
 # The pinned erofs-utils tools, built by converter/mkfs-erofs/build.sh. mkfs.erofs goes into the
@@ -608,6 +608,20 @@ REPOSITORY_DIR := $(BUILD)/repository
 REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
+
+# test-devices runs the drivers of a computer's devices (drivers/) on real X screens: the tests of
+# e2e/devices/, the Driver contract's suite among them. It needs Xvfb and neither root nor a VM, and
+# it is not part of ci: the pipeline runs it as a job of its own.
+.PHONY: test-devices
+test-devices:
+	cd drivers && cargo build --locked --bin mica-device-driver-unix
+	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	export MICA_DEVICE_DRIVER=$(CURDIR)/drivers/target/debug/mica-device-driver-unix; \
+	if ! (cd e2e && go test -tags xvfb_real -count=1 -v -timeout 5m ./devices) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	grep '^ *--- ' "$$log"; \
+	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by the xvfb_real tag in e2e/devices"; \
+	[ "$$n" -gt 0 ]
 
 # test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
 # the package mica-node and the chart, built from this tree) and runs the tests of e2e/kubernetes/ on

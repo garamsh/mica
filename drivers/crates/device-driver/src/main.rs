@@ -1,0 +1,23 @@
+//! `mica-device-driver monitor|pointer|keyboard --port <vsock port>`: the driver of one device of the
+//! X screen that `DISPLAY` names, for the host of the virtual machine it runs in.
+
+use std::process::ExitCode;
+
+use device_driver::Listener;
+
+fn listen(args: &[String]) -> Result<Listener, String> {
+    let [flag, port] = args else {
+        return Err("--port and a vsock port are required".into());
+    };
+    if flag != "--port" {
+        return Err(format!("unexpected argument {flag:?}"));
+    }
+    let port = port
+        .parse()
+        .map_err(|_| format!("{port:?} is not a port"))?;
+    Listener::vsock(port).map_err(|e| format!("listen on vsock port {port}: {e}"))
+}
+
+fn main() -> ExitCode {
+    device_driver::main("mica-device-driver", "--port <vsock port>", listen)
+}
