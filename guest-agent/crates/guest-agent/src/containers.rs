@@ -17,7 +17,7 @@ use crate::error::Error;
 use crate::exec::{self, Execs, lock};
 use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, ProbeSpec, Probes, parse_probes};
-use crate::system::{Layers, Medium, Pod, Sandbox, VolumeSpec};
+use crate::system::{Console, Layers, Medium, Pod, Sandbox, VolumeSpec};
 use crate::user::UserSpec;
 use crate::uuid::Uuid;
 use crate::v1alpha1::{
@@ -331,6 +331,7 @@ pub(crate) struct Host {
     pub(crate) layers: Arc<dyn Layers>,
     /// The guest's own exec table, whose bounds each container's takes.
     pub(crate) execs: Arc<Execs>,
+    pub(crate) console: Arc<dyn Console>,
     /// The network the Pod booted with, whose loopback the probes connect to.
     pub(crate) network: NetworkConfig,
     /// The Pod's volumes.
@@ -418,7 +419,7 @@ struct Container {
     /// Its probes, from its process's start.
     probes: OnceLock<Arc<Probes>>,
     /// The plugins merged over its trees. Held while a change runs.
-    plugins: tokio::sync::Mutex<Applied>,
+    plugins: Arc<tokio::sync::Mutex<Applied>>,
 }
 
 impl Container {
@@ -440,9 +441,7 @@ impl Container {
     }
 
     fn running(&self) -> bool {
-        self.execs
-            .record(ENTRYPOINT)
-            .is_some_and(|record| record.status() == ExecStatus::Started)
+        self.execs.running(ENTRYPOINT)
     }
 
     fn plugin_context(&self, host: &Host, counted: &Arc<Counted>) -> plugins::Context {
@@ -453,6 +452,7 @@ impl Container {
                 sandbox: self.sandbox.clone(),
                 image: self.image.clone(),
             }),
+            console: host.console.clone(),
             execs: self.execs.clone(),
             env: self.spec.env.clone(),
             working_dir: self.spec.working_dir.clone(),
@@ -572,7 +572,7 @@ impl Containers {
             ids: Mutex::new(None),
             turn: tokio::sync::Mutex::new(()),
             probes: OnceLock::new(),
-            plugins: tokio::sync::Mutex::default(),
+            plugins: Arc::default(),
         });
         let record = container.record();
         lock(&self.table).insert(container.spec.name.clone(), container);
@@ -706,7 +706,7 @@ impl Containers {
     ) -> Result<Vec<RunningService>, Error> {
         let container = self.get(name)?;
         let context = container.plugin_context(host, &self.counted);
-        container.plugins.lock().await.apply(&context, wanted).await
+        plugins::apply(&container.plugins, context, wanted).await
     }
 }
 

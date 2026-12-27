@@ -41,6 +41,7 @@ use crate::mounts::{
     place_files_in, resolve_target, resolve_within,
 };
 use crate::reaper::start_reaper;
+use crate::shared_memory;
 use crate::system::{MERGED_TREES, Medium, Pod, Sandbox, VolumeSpec};
 use crate::uuid::{Filesystem, Uuid};
 
@@ -482,6 +483,13 @@ fn device_tree(root: &Path) -> io::Result<()> {
         fs::create_dir(&target)?;
         bind(Path::new(source), &target)?;
     }
+    // The agent names in it what a driver opens, also after the container was made.
+    let named = Path::new("/dev").join(shared_memory::DIRECTORY);
+    fs::create_dir_all(&named)?;
+    let target = dev.join(shared_memory::DIRECTORY);
+    fs::create_dir(&target)?;
+    bind(&named, &target)?;
+    read_only(&target, MsFlags::MS_NOSUID)?;
     for (name, target) in DEVICE_LINKS {
         std::os::unix::fs::symlink(target, dev.join(name))?;
     }
@@ -1337,6 +1345,12 @@ mod tests {
 
             // The standard devices are binds of the guest's, and open.
             File::open(root.join("dev/null"))?;
+            // What the agent names for a driver is seen and not changed.
+            let named = File::create(root.join("dev/mica/made"));
+            assert_eq!(
+                named.err().and_then(|error| error.raw_os_error()),
+                Some(nix::libc::EROFS)
+            );
             // Every mount is tried before the assertion, so that a failure names each that opens.
             let mut opened = Vec::new();
             for place in ["", "dev", "data", "usr"] {

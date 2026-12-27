@@ -24,11 +24,11 @@ use guest_agent::v1alpha1::{
     HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
     NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest, Plugin,
     PluginBase, PluginRefused, PluginService, PodForm, ReadExecOutputRequest, ReadFileRequest,
-    ReleaseDiskRequest, ReleaseSharedMemoryRequest, RunConfig, SearchFilesRequest, SignalRequest,
-    StartContainerRequest, StopContainerRequest, StopContainerResponse, SyncClaimsRequest,
-    TerminateRequest, ThawClaimsRequest, UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount,
-    WatchProbesRequest, WatchProbesResponse, WriteFileRequest, WriteFileStart,
-    read_exec_output_response, write_file_request,
+    ReleaseDiskRequest, ReleaseSharedMemoryRequest, RestartPolicy, RunConfig, SearchFilesRequest,
+    SignalRequest, StartContainerRequest, StopContainerRequest, StopContainerResponse,
+    SyncClaimsRequest, TerminateRequest, ThawClaimsRequest, UpdateNetworkRequest, Volume,
+    VolumeMedium, VolumeMount, WatchProbesRequest, WatchProbesResponse, WriteFileRequest,
+    WriteFileStart, read_exec_output_response, write_file_request,
 };
 use guest_agent::{
     Accounts, BootFile, BootStep, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount,
@@ -518,6 +518,8 @@ struct TestLayers {
     /// `releases` names the layer.
     dir: PathBuf,
     releases: Mutex<HashMap<String, String>>,
+    /// No tree can be merged.
+    fail_merge: AtomicBool,
 }
 
 impl Layers for TestLayers {
@@ -547,6 +549,9 @@ impl Layers for TestLayers {
     }
 
     fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()> {
+        if self.fail_merge.load(Ordering::Relaxed) {
+            return Err(io::Error::other("no merge"));
+        }
         let names: Vec<String> = lowers
             .iter()
             .map(|lower| {
@@ -832,6 +837,7 @@ impl Agent {
         });
         let layers = Arc::new(TestLayers {
             log: log.clone(),
+            fail_merge: AtomicBool::new(false),
             os_release: if setup.os_release.is_empty() {
                 DEBIAN_12
             } else {
@@ -4433,9 +4439,24 @@ fn plugin(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
             .map(|(service, script)| PluginService {
                 name: (*service).into(),
                 argv: vec![SH.into(), "-c".into(), (*script).into()],
+                restart: RestartPolicy::Unspecified.into(),
             })
             .collect(),
     }
+}
+
+/// `plugin` with every service started again whenever it ends.
+fn restarted(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
+    let mut plugin = plugin(name, n, services);
+    for service in &mut plugin.services {
+        service.set_restart(RestartPolicy::Always);
+    }
+    plugin
+}
+
+/// How many lines the file has, none when it is absent.
+fn lines(file: &Path) -> usize {
+    std::fs::read_to_string(file).map_or(0, |text| text.lines().count())
 }
 
 fn plugins(list: Vec<Plugin>) -> ApplyPluginsRequest {
@@ -4608,6 +4629,323 @@ async fn removing_a_plugin_stops_its_services_before_its_layers_are_unmerged_and
             format!("layers unmount {etc1}"),
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_that_ends_is_started_again_after_a_wait_that_doubles_and_leaves_no_record()
+-> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let (again, once) = (
+        agent.dir.path().join("again"),
+        agent.dir.path().join("once"),
+    );
+    let mut both = restarted(
+        "node",
+        1,
+        &[("again", &format!("date +%s%N >> {}", again.display()))],
+    );
+    both.services.extend(
+        plugin(
+            "node",
+            1,
+            &[("once", &format!("echo >> {}", once.display()))],
+        )
+        .services,
+    );
+    let request = plugins(vec![both]);
+    agent.client.apply_plugins(request.clone()).await?;
+
+    eventually("the fourth start", || lines(&again) >= 4).await?;
+
+    let at: Vec<u128> = std::fs::read_to_string(&again)?
+        .lines()
+        .map(str::parse)
+        .collect::<std::result::Result<_, _>>()?;
+    for (pair, least) in at.windows(2).zip([250_u128, 500, 1000]) {
+        assert!(pair[1] - pair[0] >= least * 1_000_000, "{at:?}");
+    }
+    // The control: one that does not ask for it is started once.
+    assert_eq!(lines(&once), 1);
+    // A repeat says what it runs as now, and the first run's record is gone.
+    let now = agent.client.apply_plugins(request).await?.into_inner();
+    assert_ne!(now.services[0].exec_id, "service/node/again/1");
+    let first = agent
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "service/node/again/1".into(),
+            ..ReadExecOutputRequest::default()
+        })
+        .await;
+    assert_eq!(
+        first.err().map(|status| status.code()),
+        Some(Code::NotFound)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_restarted_on_failure_is_not_after_an_exit_of_0() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let dir = agent.dir.path().to_owned();
+    let script = |name: &str, end: &str| format!("echo >> {}; {end}", dir.join(name).display());
+    let (succeeds, fails, killed, no) = (
+        script("succeeds", "true"),
+        script("fails", "exit 3"),
+        script("killed", "kill -9 $$"),
+        script("no", "exit 3"),
+    );
+    let mut node = plugin(
+        "node",
+        1,
+        &[
+            ("succeeds", &succeeds),
+            ("fails", &fails),
+            ("killed", &killed),
+            ("no", &no),
+        ],
+    );
+    for service in &mut node.services[..3] {
+        service.set_restart(RestartPolicy::OnFailure);
+    }
+    node.services[3].set_restart(RestartPolicy::No);
+
+    agent.client.apply_plugins(plugins(vec![node])).await?;
+
+    // By the third start of the others the wait of a first end has long passed.
+    eventually("the starts after a failure", || {
+        lines(&dir.join("fails")) >= 3 && lines(&dir.join("killed")) >= 3
+    })
+    .await?;
+    assert_eq!(lines(&dir.join("succeeds")), 1);
+    assert_eq!(lines(&dir.join("no")), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_taken_off_the_list_is_not_started_again() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    for (name, script) in [("ends", "true"), ("runs", "sleep 30")] {
+        let starts = agent.dir.path().join(name);
+        let node = restarted(
+            "node",
+            1,
+            &[("s", &format!("echo >> {}; {script}", starts.display()))],
+        );
+        agent.client.apply_plugins(plugins(vec![node])).await?;
+        eventually("the first start", || lines(&starts) > 0).await?;
+
+        agent.client.apply_plugins(plugins(vec![])).await?;
+
+        let stopped = lines(&starts);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(lines(&starts), stopped, "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_one_service_leaves_the_others_and_the_layers() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let (stays, leaves, comes) = (
+        ("stays", "sleep 30"),
+        ("leaves", "sleep 31"),
+        ("comes", "sleep 32"),
+    );
+    agent
+        .client
+        .apply_plugins(plugins(vec![restarted("node", 1, &[stays, leaves])]))
+        .await?;
+    let calls = agent.layer_calls().len();
+
+    let after = agent
+        .client
+        .apply_plugins(plugins(vec![restarted("node", 1, &[comes, stays])]))
+        .await?
+        .into_inner();
+
+    let ids: Vec<&str> = after.services.iter().map(|s| s.exec_id.as_str()).collect();
+    assert_eq!(ids, ["service/node/comes/3", "service/node/stays/1"]);
+    assert_eq!(agent.layer_calls().len(), calls);
+    let mut left = agent
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "service/node/leaves/2".into(),
+            ..ReadExecOutputRequest::default()
+        })
+        .await?
+        .into_inner();
+    let (_, record) = within(read_to_record(&mut left, None)).await??;
+    assert_eq!(
+        record.ok_or("no record")?.term_signal,
+        Signal::SIGTERM as i32
+    );
+    Ok(())
+}
+
+/// The processes of those that wrote their IDs to `path` that still run.
+fn alive(path: &Path) -> Vec<String> {
+    let ids = fs::read_to_string(path).unwrap_or_default();
+    ids.lines()
+        .filter(|id| Path::new("/proc").join(id).exists())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_change_whose_client_left_part_way_leaves_no_service_behind() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let (old, new) = (agent.dir.path().join("old"), agent.dir.path().join("new"));
+    let both = |ids: &Path| {
+        let id = format!("echo $$ >> {}", ids.display());
+        let (stays, ends) = (
+            format!("trap '' TERM; {id}; while :; do sleep 1; done"),
+            format!("{id}; exec sleep 30"),
+        );
+        plugins(vec![restarted(
+            "node",
+            1,
+            &[("stays", &stays), ("ends", &ends)],
+        )])
+    };
+    agent.client.apply_plugins(both(&old)).await?;
+    eventually("the services", || alive(&old).len() == 2).await?;
+
+    let cut = tokio::time::timeout(
+        Duration::from_secs(1),
+        agent.client.apply_plugins(both(&new)),
+    )
+    .await;
+    assert!(cut.is_err(), "one service takes no SIGTERM: {cut:?}");
+    within(agent.client.apply_plugins(both(&new))).await??;
+
+    eventually("the new services", || alive(&new).len() == 2).await?;
+    assert_eq!(alive(&old), [""; 0]);
+    within(agent.client.apply_plugins(plugins(vec![]))).await??;
+    assert_eq!(alive(&new), [""; 0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn services_start_however_many_commands_run() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    for n in 0..16 {
+        let mut command = exec_request(&format!("c{n}"), "sleep");
+        command.argv.push("30".into());
+        agent.client.exec(command).await?;
+    }
+    let ids = agent.dir.path().join("ids");
+    let daemon = format!("echo $$ >> {}; exec sleep 30", ids.display());
+    let node = plugin("node", 1, &[("daemon", &daemon)]);
+
+    let applied = agent.client.apply_plugins(plugins(vec![node])).await?;
+
+    assert_eq!(applied.into_inner().services.len(), 1);
+    eventually("the service", || alive(&ids).len() == 1).await?;
+    let one_more = agent.client.exec(exec_request("c16", "true")).await;
+    assert_eq!(
+        one_more.err().map(|status| status.code()),
+        Some(Code::ResourceExhausted)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeat_of_the_list_starts_a_service_that_never_ran_and_none_that_ended() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let dir = agent.dir.path();
+    let (program, ended, ids) = (dir.join("program"), dir.join("ended"), dir.join("ids"));
+    let ends = format!("echo >> {}", ended.display());
+    let late = format!("echo $$ >> {}; exec sleep 30", ids.display());
+    let mut node = plugin("node", 1, &[("ends", &ends), ("late", &late)]);
+    node.services[1].argv[0] = program.display().to_string();
+    let list = plugins(vec![node]);
+    agent.client.apply_plugins(list.clone()).await?;
+    eventually("the service that ends", || lines(&ended) == 1).await?;
+    std::os::unix::fs::symlink(SH, &program)?;
+
+    let first = agent.client.apply_plugins(list.clone()).await?.into_inner();
+    eventually("the service that never ran", || alive(&ids).len() == 1).await?;
+    let second = agent.client.apply_plugins(list).await?.into_inner();
+
+    let now: Vec<&str> = first.services.iter().map(|s| s.exec_id.as_str()).collect();
+    assert_eq!(now, ["service/node/ends/1", "service/node/late/3"]);
+    assert_eq!(second, first);
+    assert_eq!((lines(&ended), lines(&ids)), (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_console_says_why_a_change_failed_whose_client_left() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let ids = agent.dir.path().join("ids");
+    let stays = format!(
+        "trap '' TERM; echo $$ >> {}; while :; do sleep 1; done",
+        ids.display()
+    );
+    let node = plugin("node", 1, &[("stays", &stays)]);
+    agent.client.apply_plugins(plugins(vec![node])).await?;
+    eventually("the service", || alive(&ids).len() == 1).await?;
+    agent.layers.fail_merge.store(true, Ordering::Relaxed);
+    let other = plugins(vec![plugin("go", 2, &[])]);
+
+    let cut = tokio::time::timeout(Duration::from_secs(1), agent.client.apply_plugins(other)).await;
+
+    assert!(cut.is_err(), "the service takes no SIGTERM: {cut:?}");
+    // The service is killed after 10 seconds, and the change fails then.
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    eventually("the failure on the console", || {
+        agent.console().iter().any(|line| {
+            line.starts_with("mica-guest-agent: failed to apply the plugins: ")
+                && line.contains("no merge")
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn no_service_is_started_again_in_a_container_that_ended() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let image = agent.dir.path().join("layers").join(IMAGE_A).join("etc");
+    fs::create_dir_all(&image)?;
+    fs::write(image.join("os-release"), DEBIAN_12)?;
+    agent.run_container("main", IMAGE_A, "sleep 30").await?;
+    let starts = agent.dir.path().join("starts");
+    let node = restarted(
+        "node",
+        1,
+        &[("s", &format!("echo >> {}", starts.display()))],
+    );
+    agent
+        .client
+        .apply_plugins(ApplyPluginsRequest {
+            container: "main".into(),
+            plugins: vec![node],
+        })
+        .await?;
+    eventually("a start again", || lines(&starts) >= 2).await?;
+
+    agent
+        .client
+        .stop_container(StopContainerRequest {
+            name: "main".into(),
+            signal: Signal::SIGKILL as i32,
+            ..StopContainerRequest::default()
+        })
+        .await?;
+
+    let stopped = lines(&starts);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(lines(&starts), stopped);
     Ok(())
 }
 

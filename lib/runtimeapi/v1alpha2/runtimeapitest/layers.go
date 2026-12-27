@@ -82,7 +82,7 @@ func Layers(t *testing.T, cfg Config) {
 
 	plugin := &v1alpha2.Plugin{
 		Name: "conformance", UsrLayer: usr.GetDigest(), EtcLayer: etc.GetDigest(),
-		Services: []*v1alpha2.PluginService{{Name: "waiter", Argv: r.program("wait")}},
+		Services: []*v1alpha2.PluginService{{Name: "waiter", Argv: r.program("wait"), Restart: v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS}},
 	}
 	_, err = r.c.ApplyPlugins(r.ctx(), &v1alpha2.ApplyPluginsRequest{MachineId: id, Plugins: []*v1alpha2.Plugin{{Name: "stray", UsrLayer: absentLayer}}})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "apply a plugin whose layer the Machine has not attached")

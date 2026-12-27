@@ -1,22 +1,28 @@
 //! Plugins: the layers merged over `/usr`, `/opt` and `/etc` of a running guest, and the services
 //! they start (ADR 0122 item 4). `ApplyPlugins` names the whole list; this module works out what
 //! changes and does it in the one order that keeps a running process's files: mount the new
-//! layers, check them, stop the services of the plugins that leave, swap each tree's overlay,
-//! detach the layers no longer named, start the services of the plugins that arrive.
+//! layers, check them, stop the services that leave, swap each tree's overlay, detach the layers no
+//! longer named, start the services that arrive.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nix::sys::signal::Signal;
+use tokio::sync::oneshot;
 
+use crate::boot::ENTRYPOINT;
 use crate::error::Error;
-use crate::exec::Execs;
-use crate::system::{Layers, MERGED_TREES};
+use crate::exec::{Execs, lock};
+use crate::init::failure_line;
+use crate::system::{Console, Layers, MERGED_TREES};
 use crate::uuid::Uuid;
-use crate::v1alpha1::{self as proto, ExecRequest, RunningService};
+use crate::v1alpha1::{
+    self as proto, ExecRecord, ExecRequest, ExecStatus, RestartPolicy, RunningService,
+};
 
 /// The most plugins one list names.
 pub(crate) const MAX_PLUGINS: usize = 32;
@@ -28,6 +34,12 @@ const MAX_NAME_BYTES: usize = 63;
 pub(crate) const SERVICE_PREFIX: &str = "service/";
 /// How long a service has to end after `SIGTERM` before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long a service that ended waits to be started again: the first time, and at most, as each
+/// end in a row doubles it.
+const FIRST_WAIT: Duration = Duration::from_millis(250);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
+/// How long a service has to have run for its end to count as the first in a row.
+const SOUND: Duration = Duration::from_secs(60);
 /// Where a layer may say which base it is for, as systemd-sysext reads it, followed by the
 /// plugin's name.
 const EXTENSION_RELEASE: [&str; 2] = [
@@ -51,6 +63,28 @@ pub(crate) struct Base {
 pub(crate) struct Service {
     name: String,
     argv: Vec<String>,
+    restart: Restart,
+}
+
+/// When a service that ended is started again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    No,
+    OnFailure,
+    Always,
+}
+
+impl Restart {
+    /// Whether a run that ended so is followed by another.
+    fn after(self, end: &ExecRecord) -> bool {
+        match self {
+            Self::No => false,
+            Self::OnFailure => {
+                end.status() != ExecStatus::Exited || end.exit_code != 0 || end.term_signal != 0
+            }
+            Self::Always => true,
+        }
+    }
 }
 
 /// A plugin as `ApplyPlugins` names it.
@@ -69,6 +103,12 @@ impl Plugin {
     /// The layers of the plugin, the usr layer first.
     fn layers(&self) -> impl Iterator<Item = Uuid> + '_ {
         std::iter::once(self.usr).chain(self.etc)
+    }
+
+    /// Whether `other` is the same plugin but for its services.
+    fn same_files(&self, other: &Self) -> bool {
+        (&self.name, self.usr, self.etc, &self.base)
+            == (&other.name, other.usr, other.etc, &other.base)
     }
 
     /// The layer whose `tree` is merged, if the plugin has one for it.
@@ -159,9 +199,21 @@ pub(crate) fn parse(request: proto::ApplyPluginsRequest) -> Result<Vec<Plugin>, 
                     service.name, plugin.name
                 )));
             }
+            let restart = match RestartPolicy::try_from(service.restart) {
+                Ok(RestartPolicy::Unspecified | RestartPolicy::No) => Restart::No,
+                Ok(RestartPolicy::OnFailure) => Restart::OnFailure,
+                Ok(RestartPolicy::Always) => Restart::Always,
+                Err(_) => {
+                    return Err(Error::Invalid(format!(
+                        "service {} of plugin {} has the unknown restart policy {}",
+                        service.name, plugin.name, service.restart
+                    )));
+                }
+            };
             services.push(Service {
                 name: service.name,
                 argv: service.argv,
+                restart,
             });
         }
         plugins.push(Plugin {
@@ -266,6 +318,8 @@ pub(crate) fn refusal(plugin: &Plugin, guest: &Base, releases: &[String]) -> Opt
 /// What a change acts with.
 pub(crate) struct Context {
     pub(crate) layers: Arc<dyn Layers>,
+    /// Where a failure goes that no caller is left to be told.
+    pub(crate) console: Arc<dyn Console>,
     pub(crate) execs: Arc<Execs>,
     /// The run configuration's environment and working directory, which a service starts with.
     pub(crate) env: HashMap<String, String>,
@@ -291,6 +345,137 @@ async fn blocking<T: Send + 'static>(
         .map_err(failed)
 }
 
+/// How a service is started, the first time and again.
+#[derive(Clone)]
+struct Launch {
+    execs: Arc<Execs>,
+    /// The request, but for its exec ID.
+    request: ExecRequest,
+    /// The start of its exec IDs, which the number of the start ends.
+    prefix: String,
+    /// How many services were started, all together.
+    starts: Arc<AtomicU64>,
+}
+
+impl Launch {
+    /// Start it under the next exec ID, and answer the ID.
+    fn start(&self) -> Result<String, Error> {
+        let number = self.starts.fetch_add(1, Ordering::Relaxed) + 1;
+        let exec_id = format!("{}{number}", self.prefix);
+        let mut request = self.request.clone();
+        request.exec_id.clone_from(&exec_id);
+        self.execs.start(request, None)?;
+        Ok(exec_id)
+    }
+
+    /// Start it again each time it ends as `restart` says, `now` being the exec ID it runs under, until the process
+    /// whose root it runs in ended.
+    async fn again(self, restart: Restart, now: Arc<Mutex<String>>) {
+        let mut last = None;
+        loop {
+            let ran = lock(&now).clone();
+            let began = tokio::time::Instant::now();
+            if let Ok(end) = self.execs.wait(&ran).await
+                && !restart.after(&end)
+            {
+                return;
+            }
+            let wait = wait_after(last, began.elapsed());
+            tokio::time::sleep(wait).await;
+            last = Some(wait);
+            if !self.execs.running(ENTRYPOINT) {
+                return;
+            }
+            if let Ok(next) = self.start() {
+                *lock(&now) = next;
+                // A service that ends for ever would leave a record each time.
+                self.execs.forget(&ran);
+            }
+        }
+    }
+}
+
+/// How long to wait before a start again, `last` being the wait before the run that ended after `ran`.
+fn wait_after(last: Option<Duration>, ran: Duration) -> Duration {
+    match last {
+        Some(last) if ran < SOUND => LONGEST_WAIT.min(last * 2),
+        _ => FIRST_WAIT,
+    }
+}
+
+/// A service that was started.
+struct Running {
+    plugin: String,
+    service: Service,
+    /// The exec ID it runs under now.
+    now: Arc<Mutex<String>>,
+    /// What starts it again.
+    again: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Running {
+    fn told(&self) -> RunningService {
+        RunningService {
+            plugin: self.plugin.clone(),
+            service: self.service.name.clone(),
+            exec_id: lock(&self.now).clone(),
+        }
+    }
+
+    /// Whether it is one that never ran, as when its program could not be started, and that
+    /// nothing starts again.
+    fn never_ran(&self, execs: &Execs) -> bool {
+        self.again.is_none()
+            && execs
+                .record(&lock(&self.now))
+                .is_some_and(|record| record.status() == ExecStatus::NotStarted)
+    }
+
+    /// End it for good.
+    async fn stop(mut self, execs: &Arc<Execs>) {
+        if let Some(again) = self.again.take() {
+            again.abort();
+            let _ = again.await;
+        }
+        let exec_id = lock(&self.now).clone();
+        stop(execs, &exec_id).await;
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(again) = &self.again {
+            again.abort();
+        }
+    }
+}
+
+/// Make `wanted` the plugins merged, once it is this call's turn.
+///
+/// The change runs to its end when the call is dropped part-way, as when its client is gone: else the
+/// services it was stopping and the layers it mounted would be nobody's. The console then says why it
+/// failed.
+pub(crate) async fn apply(
+    applied: &Arc<tokio::sync::Mutex<Applied>>,
+    context: Context,
+    wanted: Vec<Plugin>,
+) -> Result<Vec<RunningService>, Error> {
+    let mut turn = applied.clone().lock_owned().await;
+    let (tell, told) = oneshot::channel();
+    tokio::spawn(async move {
+        let result = turn.apply(&context, wanted).await;
+        if let Err(Err(failed)) = tell.send(result) {
+            context
+                .console
+                .line(&failure_line("apply the plugins", failed));
+        }
+    });
+    told.await.map_err(|gone| Error::Io {
+        context: "apply the plugins".into(),
+        source: io::Error::other(gone),
+    })?
+}
+
 /// The plugins merged now, and their services.
 #[derive(Default)]
 pub(crate) struct Applied {
@@ -298,22 +483,32 @@ pub(crate) struct Applied {
     /// Where each layer of `plugins` is mounted.
     mounted: HashMap<Uuid, PathBuf>,
     /// The services running for `plugins`, in their order.
-    services: Vec<RunningService>,
+    services: Vec<Running>,
     /// How many services have been started, which numbers the next one's exec ID.
-    starts: u64,
+    starts: Arc<AtomicU64>,
 }
 
 impl Applied {
     /// Make `wanted` the plugins merged, in its order, the first lowest, and answer the services
-    /// that run for them. A repeat of the list applied changes nothing. A failure leaves the list
-    /// applied before.
-    pub(crate) async fn apply(
+    /// that run for them. A repeat of the list applied starts the services that never ran, and changes
+    /// nothing else. A failure leaves the list applied before, but for one of a service's start,
+    /// which a repeat tries again.
+    async fn apply(
         &mut self,
         context: &Context,
         wanted: Vec<Plugin>,
     ) -> Result<Vec<RunningService>, Error> {
         if wanted == self.plugins {
-            return Ok(self.services.clone());
+            self.run_services(context)?;
+            return Ok(self.told());
+        }
+        let same_files = wanted.len() == self.plugins.len()
+            && std::iter::zip(&wanted, &self.plugins).all(|(new, old)| new.same_files(old));
+        if same_files {
+            self.leave(context, &wanted).await;
+            self.plugins = wanted;
+            self.run_services(context)?;
+            return Ok(self.told());
         }
         let mounted = self.mount_wanted(context, &wanted).await?;
         let mut dirs = self.mounted.clone();
@@ -323,26 +518,13 @@ impl Applied {
             return Err(refused);
         }
 
-        // A plugin that is wanted exactly as it is merged keeps its services running.
-        let kept: HashSet<String> = self
-            .plugins
-            .iter()
-            .filter(|plugin| wanted.contains(plugin))
-            .map(|plugin| plugin.name.clone())
-            .collect();
-        let running = self.services.clone();
-        for service in running.iter().rev() {
-            if !kept.contains(&service.plugin) {
-                stop(&context.execs, &service.exec_id).await;
-            }
-        }
-
+        self.leave(context, &wanted).await;
         if let Err(failed) = merge_all(context, &wanted, &dirs).await {
             // The trees go back to what was merged before, whose layers are still mounted, and
             // the services stopped for the change start again.
             let _ = merge_all(context, &self.plugins, &self.mounted).await;
             self.unmount(context, mounted.keys().copied()).await;
-            self.run_services(context, &kept, &running)?;
+            self.run_services(context)?;
             return Err(failed);
         }
 
@@ -359,74 +541,62 @@ impl Applied {
         dirs.retain(|layer, _| named.contains(layer));
         self.mounted = dirs;
         self.plugins = wanted;
-        self.run_services(context, &kept, &running)?;
-        Ok(self.services.clone())
+        self.run_services(context)?;
+        Ok(self.told())
     }
 
-    /// List the services of the plugins merged, in their order: those of a plugin in `kept` as
-    /// `running` has them, and those of any other plugin started now. Every service is started
-    /// that can be; the first failure is returned after.
-    fn run_services(
-        &mut self,
-        context: &Context,
-        kept: &HashSet<String>,
-        running: &[RunningService],
-    ) -> Result<(), Error> {
-        let mut services = Vec::new();
-        let mut failure = None;
-        for plugin in self.plugins.clone() {
-            if kept.contains(&plugin.name) {
-                services.extend(
-                    running
-                        .iter()
-                        .filter(|service| service.plugin == plugin.name)
-                        .cloned(),
-                );
-                continue;
+    fn told(&self) -> Vec<RunningService> {
+        self.services.iter().map(Running::told).collect()
+    }
+
+    /// Stop the services `wanted` does not have, the last started first. One stays whose plugin
+    /// has the same files and names it as it is.
+    async fn leave(&mut self, context: &Context, wanted: &[Plugin]) {
+        let stays = |running: &Running| {
+            let of =
+                |plugins: &[Plugin]| plugins.iter().find(|p| p.name == running.plugin).cloned();
+            match (of(&self.plugins), of(wanted)) {
+                (Some(old), Some(new)) => {
+                    new.same_files(&old) && new.services.contains(&running.service)
+                }
+                _ => false,
             }
+        };
+        let (kept, leaving): (Vec<_>, Vec<_>) = std::mem::take(&mut self.services)
+            .into_iter()
+            .partition(stays);
+        self.services = kept;
+        for running in leaving.into_iter().rev() {
+            running.stop(&context.execs).await;
+        }
+    }
+
+    /// Start each service of the plugins merged that was not started or never ran, and list them in
+    /// the plugins' order. One that ran and ended is left ended. Every service is started that can be; the first failure is returned after.
+    fn run_services(&mut self, context: &Context) -> Result<(), Error> {
+        let (never, mut kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.services)
+            .into_iter()
+            .partition(|running| running.never_ran(&context.execs));
+        for running in never {
+            context.execs.forget(&lock(&running.now));
+        }
+        let mut failure = None;
+        for plugin in &self.plugins {
             for service in &plugin.services {
-                match self.start(context, &plugin.name, service) {
-                    Ok(started) => services.push(started),
+                let runs = |r: &Running| r.plugin == plugin.name && r.service == *service;
+                if let Some(at) = kept.iter().position(runs) {
+                    self.services.push(kept.remove(at));
+                    continue;
+                }
+                match start(context, &self.starts, &plugin.name, service) {
+                    Ok(started) => self.services.push(started),
                     Err(failed) => {
                         failure.get_or_insert(failed);
                     }
                 }
             }
         }
-        self.services = services;
         failure.map_or(Ok(()), Err)
-    }
-
-    /// Start `service` of `plugin` under the next exec ID.
-    fn start(
-        &mut self,
-        context: &Context,
-        plugin: &str,
-        service: &Service,
-    ) -> Result<RunningService, Error> {
-        self.starts += 1;
-        let exec_id = format!("{SERVICE_PREFIX}{plugin}/{}/{}", service.name, self.starts);
-        context.execs.start(
-            ExecRequest {
-                exec_id: exec_id.clone(),
-                argv: service.argv.clone(),
-                env: context.env.clone(),
-                working_dir: context.working_dir.clone(),
-                user: String::new(),
-                stdin: false,
-                timeout_seconds: 0,
-                terminal: None,
-                container: String::new(),
-                hold_output: false,
-                process_group: false,
-            },
-            None,
-        )?;
-        Ok(RunningService {
-            plugin: plugin.to_owned(),
-            service: service.name.clone(),
-            exec_id,
-        })
     }
 
     /// Mount every layer of `wanted` not mounted yet, and answer those it mounted. A failure
@@ -462,6 +632,7 @@ impl Applied {
 
     /// Detach every layer mounted for the plugins applied, once their root is gone.
     pub(crate) async fn release(&mut self, context: &Context) {
+        self.services.clear();
         let layers: Vec<Uuid> = self.mounted.keys().copied().collect();
         self.unmount(context, layers.into_iter()).await;
         self.mounted.clear();
@@ -537,6 +708,42 @@ async fn merge_all(
     Ok(())
 }
 
+/// Start `service` of `plugin`.
+fn start(
+    context: &Context,
+    starts: &Arc<AtomicU64>,
+    plugin: &str,
+    service: &Service,
+) -> Result<Running, Error> {
+    let launch = Launch {
+        execs: context.execs.clone(),
+        request: ExecRequest {
+            exec_id: String::new(),
+            argv: service.argv.clone(),
+            env: context.env.clone(),
+            working_dir: context.working_dir.clone(),
+            user: String::new(),
+            stdin: false,
+            timeout_seconds: 0,
+            terminal: None,
+            container: String::new(),
+            hold_output: false,
+            process_group: false,
+        },
+        prefix: format!("{SERVICE_PREFIX}{plugin}/{}/", service.name),
+        starts: starts.clone(),
+    };
+    let now = Arc::new(Mutex::new(launch.start()?));
+    let again = (service.restart != Restart::No)
+        .then(|| tokio::spawn(launch.again(service.restart, now.clone())));
+    Ok(Running {
+        plugin: plugin.to_owned(),
+        service: service.clone(),
+        now,
+        again,
+    })
+}
+
 /// End the service running as `exec_id`: `SIGTERM`, then `SIGKILL` once `STOP_GRACE` has passed.
 /// A service that has already ended is left as it is.
 async fn stop(execs: &Arc<Execs>, exec_id: &str) {
@@ -556,6 +763,23 @@ async fn stop(execs: &Arc<Execs>, exec_id: &str) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_wait_doubles_to_the_longest_and_begins_again_after_a_long_run() {
+        let short = SOUND - Duration::from_millis(1);
+        let mut last = None;
+        let mut waits = Vec::new();
+        for _ in 0..9 {
+            let wait = wait_after(last, short);
+            waits.push(wait.as_millis());
+            last = Some(wait);
+        }
+        assert_eq!(
+            waits,
+            [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]
+        );
+        assert_eq!(wait_after(last, SOUND), FIRST_WAIT);
+    }
+
     fn wire(name: &str, usr: &str) -> proto::Plugin {
         proto::Plugin {
             name: name.into(),
@@ -569,6 +793,7 @@ mod tests {
             services: vec![proto::PluginService {
                 name: "daemon".into(),
                 argv: vec!["/usr/bin/daemon".into()],
+                restart: RestartPolicy::Unspecified.into(),
             }],
         }
     }
@@ -600,6 +825,8 @@ mod tests {
         no_program.services[0].argv.clear();
         let mut twice = wire("node", A);
         twice.services.push(twice.services[0].clone());
+        let mut unknown_policy = wire("node", A);
+        unknown_policy.services[0].restart = 4;
         let mut same_layer = wire("node", A);
         same_layer.etc_layer_uuid = A.into();
         for (list, says) in [
@@ -611,6 +838,7 @@ mod tests {
             (vec![wire("node", "not-a-uuid")], "UUID"),
             (vec![no_base], "no base"),
             (vec![no_program], "no program"),
+            (vec![unknown_policy], "unknown restart policy 4"),
             (vec![twice], "listed twice"),
             (
                 (0..=MAX_PLUGINS).map(|_| wire("x", A)).collect(),

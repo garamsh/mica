@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup, machine.FeatureDrivers}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -716,13 +716,19 @@ func (g *Guest) FindDisk(ctx context.Context, id machine.MachineID, a machine.Di
 	})
 }
 
+var restartPolicies = map[machine.RestartPolicy]guestv1alpha1.RestartPolicy{
+	machine.RestartNo:        guestv1alpha1.RestartPolicy_RESTART_POLICY_NO,
+	machine.RestartOnFailure: guestv1alpha1.RestartPolicy_RESTART_POLICY_ON_FAILURE,
+	machine.RestartAlways:    guestv1alpha1.RestartPolicy_RESTART_POLICY_ALWAYS,
+}
+
 // ApplyPlugins implements machine.Guest (ADR 0180 item 4).
 func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins []machine.GuestPlugin) ([]machine.PluginServiceExec, error) {
 	req := &guestv1alpha1.ApplyPluginsRequest{Container: machine.ContainerOf(ctx), Plugins: make([]*guestv1alpha1.Plugin, 0, len(plugins))}
 	for _, p := range plugins {
 		services := make([]*guestv1alpha1.PluginService, 0, len(p.Services))
 		for _, svc := range p.Services {
-			services = append(services, &guestv1alpha1.PluginService{Name: svc.Name, Argv: svc.Argv})
+			services = append(services, &guestv1alpha1.PluginService{Name: svc.Name, Argv: svc.Argv, Restart: restartPolicies[svc.Restart]})
 		}
 		req.Plugins = append(req.Plugins, &guestv1alpha1.Plugin{
 			Name: p.Name, UsrLayerUuid: p.UsrUUID, EtcLayerUuid: p.EtcUUID,
