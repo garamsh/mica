@@ -280,6 +280,17 @@ A workspace whose `EgressPolicy` sets `internet: true` then reaches public addre
 
 **Going back** to a chart before internet egress, empty `node.egressForbidden` first and apply that: the capability is no longer announced and no workspace is on the internet. Then apply the previous chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back). Its `EgressPolicy` CRD has no `internet` and no `connections`, so the API server drops both from every policy written after it.
 
+**Limiting a name to its ports.** Set `gateway.limitedNames` for an installation behind one public address, so that that address reaches only the ports it publishes:
+
+```
+gateway:
+  limitedNames:
+    - name: www.example.com
+      ports: [80, 443]
+```
+
+A workspace then reaches the addresses of each name listed only on that name's ports, and every other port of them is refused. The chart passes each to the gateway as `--limited-name`, which a gateway knows from v0.1.0-dev.10: with a list that is not empty, a `gateway.image.tag` not read as that release or later, a digest alone among them, fails the render. The chart also refuses a name that is not a lowercase DNS name, a name given twice, and a name without a port from 1 to 65535. Before going back to a chart without this value, or to a gateway before v0.1.0-dev.10, empty the list and apply that: an older gateway does not start with the flag.
+
 ## What the gateway holds open
 
 One gateway serves every workspace of its node, and it counts three file descriptors for each connection it carries and keeps 256 for itself. A node of N workspaces that each use their whole bound needs about `3 × N × gateway.maxConnections + 256` descriptors: 307,456 for 100 workspaces at 1024. The chart sets no file limit, so the gateway has what the container runtime gives it. Read it on a node with `grep 'open files' /proc/$(pidof sluice)/limits`. A limit too low does not stop the gateway: it holds fewer connections in all. It lowers what one workspace may hold, and logs `egress holds fewer connections than it is asked to`, only below about `6 × gateway.maxConnections + 256`, 6,400 at 1024. Above that it reaches its total with no such line, and a few busy workspaces can take the whole of it, two of them at 6,400. Where the limit is below what the node needs, raise the runtime's limit or lower `gateway.maxConnections`.
