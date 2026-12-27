@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 18, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 19, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 

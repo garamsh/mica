@@ -242,6 +242,11 @@ type Machine struct {
 	// Inspect and List give the VMM of a Running or Paused Machine, and none
 	// for any other.
 	VMMVersion string
+	// Run names the run the VMM is of, drawn at random at each start and
+	// restore, so what two calls gave can be told to be of one run. In a
+	// record it is kept past the VMM's end, and empty for a Machine that has
+	// never booted and in one written before it existed.
+	Run string
 	// User is the UID and GID allocated for this Machine's VMM (ADR 0015).
 	User User
 	// Entrypoint is the uid and gid the guest resolved the entrypoint's user

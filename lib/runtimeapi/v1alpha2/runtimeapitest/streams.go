@@ -284,7 +284,7 @@ func Console(t *testing.T, cfg Config) {
 // nothing in the guest listens on, a failed precondition.
 func GuestPort(t *testing.T, cfg Config) {
 	r := begin(t, cfg)
-	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(18), "Connect guest port is release 18")
+	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(19), "Connect guest port is release 19")
 	r.arm()
 	id := r.name("conf-guest-port")
 	r.create(id)

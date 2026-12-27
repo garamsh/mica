@@ -21,17 +21,19 @@ import (
 const (
 	// ticketLife is how long a ticket is good.
 	ticketLife = 10 * time.Second
-	// maxOffers bounds the descriptors held for tickets nobody has brought yet.
-	maxOffers = 256
+	// maxOffers bounds the descriptors held for tickets nobody has brought yet, and maxOwnerOffers
+	// those of one owner, so that one leaves room for the others.
+	maxOffers      = 256
+	maxOwnerOffers = 32
 	// maxConns bounds the clients answered at once, and connTime how long each may take, so that one
 	// that sends nothing keeps no other out for longer.
-	maxConns = 32
-	connTime = 2 * time.Second
+	maxConns = 256
+	connTime = time.Second
 	// acceptPause is the wait after an accept that failed.
 	acceptPause = 100 * time.Millisecond
 )
 
-// ErrTooMany is an offer past maxOffers.
+// ErrTooMany is an offer past maxOffers or maxOwnerOffers.
 var ErrTooMany = errors.New("too many descriptors wait to be fetched")
 
 // Desk holds the offers. The zero value is not ready: New makes one.
@@ -39,33 +41,39 @@ type Desk struct {
 	mu sync.Mutex
 	// offers are kept by the hash of the ticket, so the time a lookup takes says nothing of a ticket.
 	offers map[[sha256.Size]byte]offer
+	// owned counts the offers of each owner that has any.
+	owned  map[string]int
 	closed bool
 }
 
 type offer struct {
+	owner string
 	file  *os.File
 	timer *time.Timer
 }
 
 // New returns a Desk with no offer.
-func New() *Desk { return &Desk{offers: make(map[[sha256.Size]byte]offer)} }
+func New() *Desk {
+	return &Desk{offers: make(map[[sha256.Size]byte]offer), owned: make(map[string]int)}
+}
 
 // Offer takes f, which is the Desk's from now on whatever it returns, and answers the ticket it is
-// given for: once, within ticketLife.
-func (d *Desk) Offer(f *os.File) ([]byte, error) {
+// given for: once, within ticketLife. It counts against the owner, which is a Machine, until then.
+func (d *Desk) Offer(owner string, f *os.File) ([]byte, error) {
 	ticket := make([]byte, handover.TicketBytes)
 	rand.Read(ticket)
 	key := sha256.Sum256(ticket)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || len(d.offers) >= maxOffers {
+	if d.closed || len(d.offers) >= maxOffers || d.owned[owner] >= maxOwnerOffers {
 		err := ErrTooMany
 		if d.closed {
 			err = net.ErrClosed
 		}
 		return nil, errors.Join(err, f.Close())
 	}
-	d.offers[key] = offer{file: f, timer: time.AfterFunc(ticketLife, func() {
+	d.owned[owner]++
+	d.offers[key] = offer{owner: owner, file: f, timer: time.AfterFunc(ticketLife, func() {
 		if old := d.take(key); old != nil {
 			_ = old.Close()
 		}
@@ -82,6 +90,9 @@ func (d *Desk) take(key [sha256.Size]byte) *os.File {
 		return nil
 	}
 	delete(d.offers, key)
+	if d.owned[o.owner]--; d.owned[o.owner] == 0 {
+		delete(d.owned, o.owner)
+	}
 	o.timer.Stop()
 	return o.file
 }
@@ -120,7 +131,8 @@ func (d *Desk) Serve(l net.Listener) {
 			defer func() { <-free }()
 			defer conn.Close()
 			if err := d.answer(conn.(*net.UnixConn)); err != nil {
-				slog.Warn("a descriptor was not handed over", "error", err)
+				// A client that left; any that reaches the socket can make as many as it likes.
+				slog.Debug("a descriptor was not handed over", "error", err)
 			}
 		})
 	}

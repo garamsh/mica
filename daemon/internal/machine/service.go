@@ -191,8 +191,9 @@ type Service interface {
 	// GuestPort opens a connection to a port a program in the guest of a
 	// Running Machine listens on, otherwise ErrPreconditionFailed, as when
 	// nothing listens there. The Guest Agent's port and those below it are
-	// ErrInvalid. The caller closes the connection, which ends with the VMM.
-	GuestPort(ctx context.Context, id MachineID, port uint32) (net.Conn, error)
+	// ErrInvalid. The caller closes the connection, which ends with the VMM. It
+	// answers the Machine's run the connection is of (Machine.Run) too.
+	GuestPort(ctx context.Context, id MachineID, port uint32) (net.Conn, string, error)
 
 	// Snapshot holds the Running or Paused Machine's guest paused while the
 	// Driver and the Snapshot Store take it, and returns it to its state.

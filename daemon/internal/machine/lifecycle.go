@@ -3,6 +3,7 @@ package machine
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -540,6 +541,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	next.BootMemoryBytes = m.Resources.MemoryBytes
 	next.KernelDigest = res.kernelDigest
 	next.VMMVersion = s.driver.Info().Version
+	next.Run = rand.Text()
 	next.Entrypoint = booted.Entrypoint
 	if m.OS == nil {
 		// An OS-form Machine has no agent to answer.

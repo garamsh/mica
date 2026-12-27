@@ -16,7 +16,7 @@ func (s *Server) ConnectGuestPort(ctx context.Context, req *v1alpha2.ConnectGues
 	if err != nil {
 		return nil, err
 	}
-	conn, err := s.machines.GuestPort(ctx, id, req.GetPort())
+	conn, run, err := s.machines.GuestPort(ctx, id, req.GetPort())
 	if err != nil {
 		return nil, status(err)
 	}
@@ -29,12 +29,12 @@ func (s *Server) ConnectGuestPort(ctx context.Context, req *v1alpha2.ConnectGues
 	if err != nil {
 		return nil, status(err)
 	}
-	ticket, err := s.desk.Offer(f)
+	ticket, err := s.desk.Offer(string(id), f)
 	if errors.Is(err, handover.ErrTooMany) {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, err.Error())
 	}
 	if err != nil {
 		return nil, status(err)
 	}
-	return &v1alpha2.ConnectGuestPortResponse{Ticket: ticket}, nil
+	return &v1alpha2.ConnectGuestPortResponse{Ticket: ticket, Run: run}, nil
 }

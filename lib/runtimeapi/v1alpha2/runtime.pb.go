@@ -10830,7 +10830,7 @@ func (x *ConsoleResponse) GetOutput() []byte {
 }
 
 // ConnectGuestPortRequest names a port a program in the guest of a Running
-// Machine listens on (release 18, RA-203).
+// Machine listens on (release 19, RA-203).
 type ConnectGuestPortRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -10889,8 +10889,12 @@ func (x *ConnectGuestPortRequest) GetPort() uint32 {
 // a descriptor, on the socket beside the runtime API's: once, within ten
 // seconds. The package lib/runtimeapi/handover brings it.
 type ConnectGuestPortResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ticket        []byte                 `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Ticket []byte                 `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// The run of the Machine the connection is of: another start or a restore
+	// begins another run, a pause none. Two answers with the same run are of one
+	// VMM. Empty for a Machine that was started before release 19.
+	Run           string `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10930,6 +10934,13 @@ func (x *ConnectGuestPortResponse) GetTicket() []byte {
 		return x.Ticket
 	}
 	return nil
+}
+
+func (x *ConnectGuestPortResponse) GetRun() string {
+	if x != nil {
+		return x.Run
+	}
+	return ""
 }
 
 type PullImageRequest struct {
@@ -12701,9 +12712,10 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x17ConnectGuestPortRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x12\n" +
-	"\x04port\x18\x02 \x01(\rR\x04port\"2\n" +
+	"\x04port\x18\x02 \x01(\rR\x04port\"D\n" +
 	"\x18ConnectGuestPortResponse\x12\x16\n" +
-	"\x06ticket\x18\x01 \x01(\fR\x06ticket\"\xb1\x02\n" +
+	"\x06ticket\x18\x01 \x01(\fR\x06ticket\x12\x10\n" +
+	"\x03run\x18\x02 \x01(\tR\x03run\"\xb1\x02\n" +
 	"\x10PullImageRequest\x125\n" +
 	"\x05image\x18\x01 \x01(\v2\x1f.mica.runtime.v1alpha2.ImageRefR\x05image\x12s\n" +
 	"\x14registry_credentials\x18\x02 \x03(\v2@.mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntryR\x13registryCredentials\x1aq\n" +

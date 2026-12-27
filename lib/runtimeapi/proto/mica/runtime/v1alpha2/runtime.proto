@@ -1924,7 +1924,7 @@ message ConsoleResponse {
 }
 
 // ConnectGuestPortRequest names a port a program in the guest of a Running
-// Machine listens on (release 18, RA-203).
+// Machine listens on (release 19, RA-203).
 message ConnectGuestPortRequest {
   string machine_id = 1;
   // The vsock port, 1025 to 4294967294. The ports below are the guest's own,
@@ -1937,6 +1937,10 @@ message ConnectGuestPortRequest {
 // seconds. The package lib/runtimeapi/handover brings it.
 message ConnectGuestPortResponse {
   bytes ticket = 1;
+  // The run of the Machine the connection is of: another start or a restore
+  // begins another run, a pause none. Two answers with the same run are of one
+  // VMM. Empty for a Machine that was started before release 19.
+  string run = 2;
 }
 
 message PullImageRequest {

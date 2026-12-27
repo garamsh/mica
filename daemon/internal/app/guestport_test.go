@@ -43,6 +43,7 @@ func TestGuestPort_ItsConnectionIsGivenOnTheSecondSocketForTheTicket(t *testing.
 	})
 	resp, err := n.client.ConnectGuestPort(ctx, &v1alpha2.ConnectGuestPortRequest{MachineId: "m", Port: 5000})
 	require.NoError(t, err)
+	assert.NotEmpty(t, resp.GetRun())
 	f, err := handover.Receive(ctx, beside, resp.GetTicket())
 	require.NoError(t, err)
 	defer f.Close()

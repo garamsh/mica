@@ -52,9 +52,9 @@ func TestDesk_GivesTheDescriptorForItsTicketOnce(t *testing.T) {
 	d, path := served(t)
 	r, w := pipe(t)
 	_, other := pipe(t)
-	ticket, err := d.Offer(w)
+	ticket, err := d.Offer("m", w)
 	require.NoError(t, err)
-	_, err = d.Offer(other)
+	_, err = d.Offer("m", other)
 	require.NoError(t, err)
 
 	got, err := client.Receive(context.Background(), path, ticket)
@@ -77,7 +77,7 @@ func TestDesk_GivesTheDescriptorForItsTicketOnce(t *testing.T) {
 func TestDesk_OneOfManyWhoBringATicketGetsTheDescriptor(t *testing.T) {
 	d, path := served(t)
 	_, w := pipe(t)
-	ticket, err := d.Offer(w)
+	ticket, err := d.Offer("m", w)
 	require.NoError(t, err)
 
 	var got atomic.Int32
@@ -101,7 +101,7 @@ func TestDesk_ClosesWhatNobodyFetchesInTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := handover.New()
 		r, w := pipe(t)
-		_, err := d.Offer(w)
+		_, err := d.Offer("m", w)
 		require.NoError(t, err)
 
 		time.Sleep(10*time.Second - time.Millisecond)
@@ -118,24 +118,41 @@ func TestDesk_ClosesWhatNobodyFetchesInTime(t *testing.T) {
 }
 
 func TestDesk_HoldsABoundedNumberAndNoneOnceClosed(t *testing.T) {
-	d := handover.New()
-	var last *os.File
-	for range 256 {
-		_, last = pipe(t)
-		_, err := d.Offer(last)
-		require.NoError(t, err)
+	d, path := served(t)
+	refused := func(owner, why string) {
+		t.Helper()
+		_, over := pipe(t)
+		_, err := d.Offer(owner, over)
+		require.ErrorIs(t, err, handover.ErrTooMany, why)
+		_, err = over.Stat()
+		require.ErrorIs(t, err, os.ErrClosed, "a refused one is not leaked")
 	}
-	_, over := pipe(t)
-	_, err := d.Offer(over)
-	require.ErrorIs(t, err, handover.ErrTooMany)
-	_, err = over.Stat()
-	require.ErrorIs(t, err, os.ErrClosed, "a refused one is not leaked")
+	var last *os.File
+	var ticket []byte
+	for machine := range 8 {
+		owner := string(rune('a' + machine))
+		for range 32 {
+			_, last = pipe(t)
+			var err error
+			ticket, err = d.Offer(owner, last)
+			require.NoError(t, err, "a Machine at its bound leaves room for the others")
+		}
+		refused(owner, "a Machine past its own bound")
+	}
+	refused("another", "past the bound of all")
+
+	f, err := client.Receive(context.Background(), path, ticket)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	_, last = pipe(t)
+	_, err = d.Offer("h", last)
+	require.NoError(t, err, "one that was fetched counts no more")
 
 	d.Close()
 	_, err = last.Stat()
 	require.ErrorIs(t, err, os.ErrClosed)
 	_, late := pipe(t)
-	_, err = d.Offer(late)
+	_, err = d.Offer("m", late)
 	require.ErrorIs(t, err, net.ErrClosed)
 	_, err = late.Stat()
 	require.ErrorIs(t, err, os.ErrClosed)
@@ -143,15 +160,15 @@ func TestDesk_HoldsABoundedNumberAndNoneOnceClosed(t *testing.T) {
 
 func TestDesk_ClientsThatSayNothingKeepNoOtherOut(t *testing.T) {
 	d, path := served(t)
-	for range 40 {
+	for range 400 {
 		c, err := net.Dial("unix", path)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = c.Close() })
 	}
 	_, w := pipe(t)
-	ticket, err := d.Offer(w)
+	ticket, err := d.Offer("m", w)
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	f, err := client.Receive(ctx, path, ticket)
 	require.NoError(t, err)
