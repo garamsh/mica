@@ -213,7 +213,8 @@ func (s *Session) detach() {
 // linger takes the control connection of s, which is over. One whose client is not told why is
 // closed at once: the client closed it, broke the protocol or does not read. The others stay until
 // the client took the last message, within flushTimeout, and no more of them than the bounds allow:
-// above those the oldest is closed. c.mu is held.
+// above those the oldest is closed. A Close that ends more sessions than that at once can so cut off
+// a client that does read before it was told. c.mu is held.
 func (c *Computer) linger(s *Session) {
 	if s.reason == computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED {
 		go s.drop()
