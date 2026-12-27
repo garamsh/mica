@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 17, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 19, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -119,6 +119,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-111 | Guest access: Console | `Console`, or unsupported without the capability | None found |
 | RA-112 | Guest access: The console is a bidirectional byte stream, and a session is not an accepted call | `Console` (refusals, two sessions at once, Pause and Resume not held off, a clean end; with `Config.ConsoleEchoes` the bytes each way) | A later message naming a Machine ignored; the end when the VMM ends the console; a failure of either side |
 | RA-113 | Guest access: Output of the console before a session opened is not replayed | `Console`, with `Config.ConsoleEchoes` | On a node whose console does not echo, all of it |
+| RA-203 | Guest access: Connect guest port, and its descriptor on the second socket | `GuestPort` (the refusals) | A connection to a program that listens, the ticket and the second socket, which the suite does not reach; the tests of the daemon check them. The exhausted outcome |
 | RA-114 | Guest access: An exec runs a command as the Machine's entrypoint is run | `ExecDefaults` | The image's working directory and user as the default where the Machine sets none; the Machine's environment as the last Start's run update gave it |
 | RA-115 | Guest access: An exec may ask for an input and a time limit | `Exec` (an input, a time limit ending a command with SIGKILL) | The 16 commands at once and the 17th refused as exhausted |
 | RA-116 | Guest access: An exec may run on a terminal, and a Machine reports what its Guest Agent serves | `Exec` (a command on a terminal where the agent serves `terminal/v1`, refused where it does not) | `TERM`, which the request gives in `env` |

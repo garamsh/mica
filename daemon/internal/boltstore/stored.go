@@ -39,6 +39,8 @@ type storedMachine struct {
 	KernelDigest string `json:"KernelDigest"`
 	// VMMVersion is absent from a record written before it existed (ADR 0211).
 	VMMVersion string `json:"VMMVersion,omitempty"`
+	// Run is absent from a record written before it existed.
+	Run string `json:"Run,omitempty"`
 	// StartedInBoot and RestartPending are absent from a record written before
 	// they existed (ADR 0062), and from one that holds neither.
 	StartedInBoot  string `json:"StartedInBoot,omitempty"`
@@ -625,7 +627,7 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		RootDisk: m.RootDisk, RootDiskUUID: m.RootDiskUUID,
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
-		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion,
+		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion, Run: m.Run,
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending, EndPending: m.EndPending,
 		FenceLapsedAt:        m.FenceLapsedAt,
 		Entrypoint:           storeIDs(m.Entrypoint),
@@ -735,6 +737,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		FailureReason: s.FailureReason,
 		KernelDigest:  s.KernelDigest,
 		VMMVersion:    s.VMMVersion,
+		Run:           s.Run,
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending, EndPending: s.EndPending,
 		FenceLapsedAt: s.FenceLapsedAt,
 		Entrypoint:    s.Entrypoint.ids(),
