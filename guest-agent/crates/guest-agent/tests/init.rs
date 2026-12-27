@@ -19,22 +19,22 @@ use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     ApplyPluginsRequest, BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest,
     Container, ContainerState, CreateContainerRequest, DeleteContainerRequest, DiskInUse,
-    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, FreezeClaimsRequest,
-    GrowDiskRequest, GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config,
-    Ipv6Config, ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted,
-    OnlineVcpusRequest, PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService,
-    PodForm, ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig,
-    SearchFilesRequest, SignalRequest, StartContainerRequest, StopContainerRequest,
-    StopContainerResponse, SyncClaimsRequest, TerminateRequest, ThawClaimsRequest,
-    UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount, WatchProbesRequest,
-    WatchProbesResponse, WriteFileRequest, WriteFileStart, read_exec_output_response,
-    write_file_request,
+    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest,
+    FindSharedMemoryRequest, FreezeClaimsRequest, GrowDiskRequest, GuestIdentity as WireIdentity,
+    HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
+    NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest, Plugin,
+    PluginBase, PluginRefused, PluginService, PodForm, ReadExecOutputRequest, ReadFileRequest,
+    ReleaseDiskRequest, ReleaseSharedMemoryRequest, RunConfig, SearchFilesRequest, SignalRequest,
+    StartContainerRequest, StopContainerRequest, StopContainerResponse, SyncClaimsRequest,
+    TerminateRequest, ThawClaimsRequest, UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount,
+    WatchProbesRequest, WatchProbesResponse, WriteFileRequest, WriteFileStart,
+    read_exec_output_response, write_file_request,
 };
 use guest_agent::{
     Accounts, BootFile, BootStep, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount,
     Disks, Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity,
-    Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, System, Users, Uuid,
-    VolumeSpec,
+    Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, SharedMemory,
+    SharedMemoryDevice, System, Users, Uuid, VolumeSpec,
 };
 use hyper_util::rt::TokioIo;
 use nix::sys::signal::Signal;
@@ -374,6 +374,36 @@ impl TestDisks {
         ));
         lock(&self.mounted).push((disk_id.to_owned(), mount));
         Ok(())
+    }
+}
+
+/// Shared memory that logs each call, and fails while a test says so.
+struct TestSharedMemory {
+    log: Log,
+    fail: AtomicBool,
+}
+
+impl TestSharedMemory {
+    fn call(&self, what: &str) -> io::Result<()> {
+        self.log.push(format!("shared memory {what}"));
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(io::Error::other("injected failure"));
+        }
+        Ok(())
+    }
+}
+
+impl SharedMemory for TestSharedMemory {
+    fn find(&self) -> io::Result<SharedMemoryDevice> {
+        self.call("find")?;
+        Ok(SharedMemoryDevice {
+            name: "dax0.0".into(),
+            size_bytes: 14 << 20,
+        })
+    }
+
+    fn release(&self) -> io::Result<()> {
+        self.call("release")
     }
 }
 
@@ -721,6 +751,7 @@ struct Agent {
     clock: Arc<TestClock>,
     identity: Arc<TestIdentity>,
     disks: Arc<TestDisks>,
+    shared_memory: Arc<TestSharedMemory>,
     resources: Arc<TestResources>,
     mounts: Arc<TestMounts>,
     users: Arc<TestUsers>,
@@ -779,6 +810,10 @@ impl Agent {
             fail_mount: AtomicBool::new(false),
             fail_owner: AtomicBool::new(false),
         });
+        let shared_memory = Arc::new(TestSharedMemory {
+            log: log.clone(),
+            fail: AtomicBool::new(false),
+        });
         let resources = Arc::new(TestResources {
             log: log.clone(),
             failing: AtomicBool::new(false),
@@ -826,6 +861,7 @@ impl Agent {
             clock: clock.clone(),
             identity: identity.clone(),
             disks: setup.disks.unwrap_or_else(|| disks.clone()),
+            shared_memory: shared_memory.clone(),
             resources: resources.clone(),
             layers: layers.clone(),
             command_line: Arc::new(TestCommandLine(
@@ -866,6 +902,7 @@ impl Agent {
             clock,
             identity,
             disks,
+            shared_memory,
             resources,
             mounts,
             users,
@@ -2325,6 +2362,45 @@ async fn a_disk_is_found_and_released_before_the_guest_has_booted() -> Result {
     );
     assert_eq!(agent.log.count("disk find data"), 1);
     assert_eq!(agent.log.count("disk release data"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_shared_memory_is_found_and_released_before_the_guest_has_booted() -> Result {
+    let mut agent = Agent::start().await?;
+
+    let found = agent
+        .client
+        .find_shared_memory(FindSharedMemoryRequest {})
+        .await?
+        .into_inner();
+    agent
+        .client
+        .release_shared_memory(ReleaseSharedMemoryRequest {})
+        .await?;
+
+    assert_eq!(
+        (found.device.as_str(), found.size_bytes),
+        ("dax0.0", 14 << 20)
+    );
+    assert_eq!(agent.log.count("shared memory find"), 1);
+    assert_eq!(agent.log.count("shared memory release"), 1);
+
+    agent.shared_memory.fail.store(true, Ordering::SeqCst);
+    let find = agent
+        .client
+        .find_shared_memory(FindSharedMemoryRequest {})
+        .await
+        .unwrap_err();
+    let release = agent
+        .client
+        .release_shared_memory(ReleaseSharedMemoryRequest {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (find.code(), release.code()),
+        (Code::Internal, Code::Internal)
+    );
     Ok(())
 }
 
@@ -4879,10 +4955,42 @@ async fn stop_signals_the_process_and_kills_the_container_once_the_grace_has_pas
         calls.contains(&"sandbox stubborn kill".to_owned()),
         "{calls:?}"
     );
+    // What a process that ended on its signal left in its cgroup is killed too.
     assert!(
-        !calls.contains(&"sandbox polite kill".to_owned()),
+        calls.contains(&"sandbox polite kill".to_owned()),
         "{calls:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sigkill_kills_the_cgroup_of_an_exited_container_of_a_shared_pid_namespace() -> Result {
+    let mut agent = Agent::start().await?;
+    let mut request = agent.pod_request();
+    if let Some(pod) = request.pod.as_mut() {
+        pod.share_process_namespace = true;
+    }
+    agent.client.boot(request).await?;
+    agent.run_container("code", IMAGE_A, "exit 0").await?;
+    agent.container_output("code").await?;
+    let stop = |signal| StopContainerRequest {
+        name: "code".into(),
+        signal,
+        grace: None,
+    };
+    let kills = |agent: &Agent| {
+        agent
+            .pod_calls()
+            .iter()
+            .filter(|call| *call == "sandbox code kill")
+            .count()
+    };
+
+    agent.client.stop_container(stop(15)).await?;
+    assert_eq!(kills(&agent), 0);
+
+    agent.client.stop_container(stop(9)).await?;
+    assert_eq!(kills(&agent), 1);
     Ok(())
 }
 
@@ -4932,6 +5040,58 @@ async fn exec_output_in(agent: &mut Agent, request: ExecRequest) -> Result<Strin
         .await?
         .into_inner();
     Ok(within(read_to_record(&mut stream, None)).await??.0)
+}
+
+#[tokio::test]
+async fn a_signal_in_a_container_reaches_the_whole_group_of_a_command_started_with_one() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent.run_container("app", IMAGE_A, "sleep 30").await?;
+    let note = agent.container_root("app").join("child");
+    let request = ExecRequest {
+        exec_id: "g1".into(),
+        argv: vec![
+            SH.into(),
+            "-c".into(),
+            "sleep 30 & echo $! >child; wait".into(),
+        ],
+        container: "app".into(),
+        process_group: true,
+        ..ExecRequest::default()
+    };
+    agent.client.exec(request).await?;
+    let child = within(async {
+        loop {
+            if let Ok(text) = fs::read_to_string(&note)
+                && let Ok(pid) = text.trim().parse::<u32>()
+            {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+
+    agent
+        .client
+        .signal(SignalRequest {
+            container: "app".into(),
+            exec_id: "g1".into(),
+            signal: 9,
+        })
+        .await?;
+
+    within(async {
+        // A zombie nobody reaped yet has ended.
+        while fs::read_to_string(format!("/proc/{child}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(") ")
+                .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    Ok(())
 }
 
 #[tokio::test]

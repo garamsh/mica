@@ -18,6 +18,7 @@ use crate::description::{CatchUp, Description, NetworkConfig, boot_time};
 use crate::error::{BootStep, Error, Expected, Unbooted};
 use crate::exec::{self, Execs};
 use crate::files::{self, Locks, Owner, Reader, Upload};
+use crate::group;
 use crate::plugins::{self, SERVICE_PREFIX};
 use crate::system::{DiskError, DiskMount};
 use crate::user::UserSpec;
@@ -27,13 +28,14 @@ use crate::v1alpha1::{
     BootStep as ProtoStep, CatchUpRequest, CatchUpResponse, CreateContainerRequest,
     CreateContainerResponse, DeleteContainerRequest, DeleteContainerResponse, DiskInUse, EntryKind,
     ExecOutputGone, ExecRequest, ExecResponse, FileEntry, FindDiskRequest, FindDiskResponse,
-    FreezeClaimsRequest, FreezeClaimsResponse, GrowDiskRequest, GrowDiskResponse, HealthRequest,
-    HealthResponse, HelloRequest, HelloResponse, Ids, ListFilesRequest, ListFilesResponse,
-    NotBooted, OnlineVcpusRequest, OnlineVcpusResponse, PatchFileRequest, PatchFileResponse,
-    PluginRefused, ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest,
-    ReadFileResponse, ReleaseDiskRequest, ReleaseDiskResponse, RemoveFileRequest,
-    RemoveFileResponse, ResizeTerminalRequest, ResizeTerminalResponse, SearchFilesRequest,
-    SearchFilesResponse, SignalRequest, SignalResponse, StartContainerRequest,
+    FindSharedMemoryRequest, FindSharedMemoryResponse, FreezeClaimsRequest, FreezeClaimsResponse,
+    GrowDiskRequest, GrowDiskResponse, HealthRequest, HealthResponse, HelloRequest, HelloResponse,
+    Ids, ListFilesRequest, ListFilesResponse, NotBooted, OnlineVcpusRequest, OnlineVcpusResponse,
+    PatchFileRequest, PatchFileResponse, PluginRefused, ReadExecOutputRequest,
+    ReadExecOutputResponse, ReadFileRequest, ReadFileResponse, ReleaseDiskRequest,
+    ReleaseDiskResponse, ReleaseSharedMemoryRequest, ReleaseSharedMemoryResponse,
+    RemoveFileRequest, RemoveFileResponse, ResizeTerminalRequest, ResizeTerminalResponse,
+    SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse, StartContainerRequest,
     StartContainerResponse, StopContainerRequest, StopContainerResponse, SyncClaimsRequest,
     SyncClaimsResponse, TerminateRequest, TerminateResponse, ThawClaimsRequest, ThawClaimsResponse,
     UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse,
@@ -46,13 +48,15 @@ const API_VERSIONS: [&str; 1] = ["v1alpha1"];
 
 /// The features the agent serves, each a name and a major version, which `Hello` answers with
 /// those the client also serves.
-const FEATURES: [&str; 6] = [
+const FEATURES: [&str; 8] = [
     "terminal/v1",
     "plugins/v1",
     "remove-file/v1",
     "containers/v1",
     "claims/v1",
     "hold-output/v1",
+    "shared-memory/v1",
+    "process-group/v1",
 ];
 
 /// The features of `FEATURES` that the client lists, in the agent's order.
@@ -60,6 +64,8 @@ fn common_features(client: &[String]) -> Vec<String> {
     FEATURES
         .iter()
         .filter(|feature| client.iter().any(|named| named == *feature))
+        // A kernel that cannot signal a group by handle runs no command in one.
+        .filter(|feature| **feature != "process-group/v1" || group::supported())
         .map(|feature| (*feature).to_owned())
         .collect()
 }
@@ -109,6 +115,21 @@ fn disk_error(context: &str, error: DiskError) -> Error {
             source,
         },
     }
+}
+
+/// Run a call on the kernel off the runtime's threads. `context` says what it does.
+async fn blocking<T: Send + 'static>(
+    context: &str,
+    call: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, Error> {
+    tokio::task::spawn_blocking(call)
+        .await
+        .map_err(io::Error::other)
+        .flatten()
+        .map_err(|source| Error::Io {
+            context: context.into(),
+            source,
+        })
 }
 
 /// The guest channel's service.
@@ -730,6 +751,27 @@ impl GuestService for Guest {
             })?
             .map_err(|error| disk_error("grow the disk", error))?;
         Ok(Response::new(GrowDiskResponse { size_bytes }))
+    }
+
+    async fn find_shared_memory(
+        &self,
+        _request: Request<FindSharedMemoryRequest>,
+    ) -> Result<Response<FindSharedMemoryResponse>, Status> {
+        let memory = self.boot.shared_memory()?;
+        let device = blocking("find the shared memory", move || memory.find()).await?;
+        Ok(Response::new(FindSharedMemoryResponse {
+            device: device.name,
+            size_bytes: device.size_bytes,
+        }))
+    }
+
+    async fn release_shared_memory(
+        &self,
+        _request: Request<ReleaseSharedMemoryRequest>,
+    ) -> Result<Response<ReleaseSharedMemoryResponse>, Status> {
+        let memory = self.boot.shared_memory()?;
+        blocking("release the shared memory", move || memory.release()).await?;
+        Ok(Response::new(ReleaseSharedMemoryResponse {}))
     }
 
     async fn sync_claims(

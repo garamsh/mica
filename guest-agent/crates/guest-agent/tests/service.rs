@@ -16,6 +16,7 @@ use guest_agent::v1alpha1::{
     write_file_request,
 };
 use hyper_util::rt::TokioIo;
+use nix::sys::resource::{Resource, getrlimit, setrlimit};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::net::{UnixListener, UnixStream};
@@ -46,6 +47,8 @@ impl Harness {
     }
 
     async fn start_with(config: guest_agent::Config) -> Result<Self> {
+        // Read before the first agent of this process raises its own.
+        descriptor_limit_at_start();
         let socket_dir = tempfile::tempdir()?;
         let socket = socket_dir.path().join("agent.sock");
         let incoming = UnixListenerStream::new(UnixListener::bind(&socket)?);
@@ -751,6 +754,316 @@ async fn the_entrypoint_is_not_one_of_the_commands_the_bound_counts() -> Result 
     Ok(())
 }
 
+/// Start `script` under `sh`, with a process group of its own when `grouped`.
+async fn start_shell(
+    h: &mut Harness,
+    id: &str,
+    script: &str,
+    grouped: bool,
+) -> std::result::Result<(), tonic::Status> {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            stdin: true,
+            process_group: grouped,
+            ..ExecRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+async fn send(h: &mut Harness, id: &str, signal: i32) -> std::result::Result<(), tonic::Status> {
+    h.client
+        .signal(SignalRequest {
+            exec_id: id.into(),
+            signal,
+            ..SignalRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+/// The process ID a command wrote as the first line of its output.
+async fn first_line_id(h: &mut Harness, id: &str) -> Result<i32> {
+    let mut stream = h.output_from_the_start(id).await?;
+    let mut read = Vec::new();
+    while !read.contains(&b'\n') {
+        let message = stream.message().await?.ok_or("the output ended early")?;
+        if let Some(read_exec_output_response::Part::Chunk(chunk)) = message.part {
+            read.extend_from_slice(&chunk.data);
+        }
+    }
+    Ok(std::str::from_utf8(&read)?
+        .lines()
+        .next()
+        .ok_or("no line")?
+        .parse()?)
+}
+
+/// Whether the process runs: a zombie nobody reaped yet has ended.
+fn runs(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+    })
+}
+
+async fn ends(pid: i32) -> Result {
+    for _ in 0..500 {
+        if !runs(pid) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(format!("process {pid} still runs").into())
+}
+
+const SIGKILL: i32 = 9;
+const SIGTERM: i32 = 15;
+
+/// The soft limit of descriptors this process had before its first agent. It is lowered first, so
+/// that a host whose limit is already high still shows whether the agent raises it.
+fn descriptor_limit_at_start() -> u64 {
+    static LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let (soft, hard) = getrlimit(Resource::RLIMIT_NOFILE).unwrap_or_default();
+        let lowered = soft.min(4096);
+        setrlimit(Resource::RLIMIT_NOFILE, lowered, hard).map_or(soft, |()| lowered)
+    })
+}
+
+/// The test's descriptors that serve these processes: the other ends of their standard streams and
+/// their pidfds. Tests running beside this one hold none of them.
+fn descriptors_of(pids: &[i32]) -> Result<usize> {
+    let mut pipes = std::collections::HashSet::new();
+    for pid in pids {
+        for fd in 0..3 {
+            let link = std::fs::read_link(format!("/proc/{pid}/fd/{fd}"))?;
+            if link.to_string_lossy().starts_with("pipe:") {
+                pipes.insert(link);
+            }
+        }
+    }
+    let mut held = 0;
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        let entry = entry?;
+        // A descriptor another test closed since the directory was read is not one of these.
+        let Ok(link) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        if pipes.contains(&link) {
+            held += 1;
+        } else if link.to_string_lossy().contains("pidfd") {
+            let number = entry.file_name();
+            let info =
+                std::fs::read_to_string(format!("/proc/self/fdinfo/{}", number.to_string_lossy()))
+                    .unwrap_or_default();
+            let pid = info.lines().find_map(|line| line.strip_prefix("Pid:"));
+            if pid
+                .and_then(|p| p.trim().parse().ok())
+                .is_some_and(|p| pids.contains(&p))
+            {
+                held += 1;
+            }
+        }
+    }
+    Ok(held)
+}
+
+#[tokio::test]
+async fn a_signal_reaches_the_whole_group_of_a_command_started_with_one() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "g1", "sleep 30 & echo $!; wait", true).await?;
+    let child = first_line_id(&mut h, "g1").await?;
+    send(&mut h, "g1", SIGTERM).await?;
+    ends(child).await?;
+    let (_, record) = h.output("g1", 0).await?;
+    assert_eq!(record.term_signal, SIGTERM);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_signal_reaches_the_group_after_its_command_has_ended() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "g1", "sleep 30 & echo $!", true).await?;
+    let child = first_line_id(&mut h, "g1").await?;
+    let (_, record) = h.output("g1", 0).await?;
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert!(runs(child));
+    send(&mut h, "g1", SIGKILL).await?;
+    ends(child).await?;
+    // Once the group is empty there is nothing to signal.
+    for _ in 0..500 {
+        if let Err(status) = send(&mut h, "g1", SIGKILL).await {
+            assert_eq!(status.code(), Code::FailedPrecondition);
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err("an empty group still took a signal".into())
+}
+
+#[tokio::test]
+async fn a_signal_reaches_the_first_process_alone_of_a_command_started_without_a_group() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "p1", "sleep 3 & echo $!; wait", false).await?;
+    let child = first_line_id(&mut h, "p1").await?;
+    send(&mut h, "p1", SIGKILL).await?;
+    let (_, record) = h.output("p1", 0).await?;
+    assert_eq!(record.term_signal, SIGKILL);
+    assert!(runs(child));
+    Ok(())
+}
+
+#[tokio::test]
+async fn commands_with_a_group_leave_the_others_their_places() -> Result {
+    let mut h = Harness::start().await?;
+    let mut pids = Vec::new();
+    for n in 0..192 {
+        let id = format!("g{n}");
+        start_shell(&mut h, &id, "echo $$; exec sleep 30", true).await?;
+        pids.push(first_line_id(&mut h, &id).await?);
+    }
+    // Five each at most, its pipes and two pidfds, which more than one root's worth of commands
+    // takes past the kernel's default, so the agent raises its own limit.
+    let held = descriptors_of(&pids)?;
+    assert!(held <= 5 * 192, "192 commands hold {held} descriptors");
+    let refused = start_shell(&mut h, "g192", "exec sleep 30", true)
+        .await
+        .err()
+        .ok_or("a 193rd command with a group started")?;
+    assert_eq!(refused.code(), Code::ResourceExhausted);
+    for n in 0..16 {
+        start_shell(&mut h, &format!("p{n}"), "exec sleep 30", false).await?;
+    }
+    for n in 0..192 {
+        send(&mut h, &format!("g{n}"), SIGKILL).await?;
+    }
+    for n in 0..16 {
+        send(&mut h, &format!("p{n}"), SIGKILL).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_agent_raises_its_descriptor_limit_and_a_command_keeps_the_one_it_had() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell(&mut h, "l1", "ulimit -n", false).await?;
+    let (chunks, _) = h.output("l1", 0).await?;
+    let stdout: Vec<u8> = chunks.into_iter().flat_map(|chunk| chunk.data).collect();
+    assert_eq!(
+        String::from_utf8_lossy(&stdout).trim(),
+        descriptor_limit_at_start().to_string()
+    );
+    // To what the agent asks for, or without the privilege for that to the hard limit.
+    let (raised, hard) = getrlimit(Resource::RLIMIT_NOFILE)?;
+    assert!(
+        raised >= hard.min(65536),
+        "the agent left the limit at {raised}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_time_limit_ends_the_whole_group_of_a_command() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell_limited(&mut h, "t1", "sleep 30 & echo $!; wait", 1).await?;
+    let child = first_line_id(&mut h, "t1").await?;
+    let (_, record) = h.output("t1", 0).await?;
+    assert!(record.timed_out);
+    ends(child).await
+}
+
+#[tokio::test]
+async fn a_time_limit_ends_what_a_command_left_in_its_group() -> Result {
+    let mut h = Harness::start().await?;
+    start_shell_limited(&mut h, "t1", "sleep 30 >/dev/null 2>&1 & echo $!", 2).await?;
+    let child = first_line_id(&mut h, "t1").await?;
+    let (_, record) = h.output("t1", 0).await?;
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert!(!record.timed_out);
+    assert!(runs(child), "the limit has not passed");
+    ends(child).await
+}
+
+#[tokio::test]
+async fn a_signal_reaches_the_group_of_a_command_on_a_terminal() -> Result {
+    let mut h = Harness::start().await?;
+    h.client
+        .exec(ExecRequest {
+            exec_id: "t1".into(),
+            argv: vec![
+                SH.into(),
+                "-c".into(),
+                "trap '' HUP; sleep 30 & echo $!; wait".into(),
+            ],
+            terminal: Some(TerminalSize {
+                rows: 24,
+                columns: 80,
+            }),
+            process_group: true,
+            ..ExecRequest::default()
+        })
+        .await?;
+    let child = first_line_id(&mut h, "t1").await?;
+    send(&mut h, "t1", SIGKILL).await?;
+    ends(child).await
+}
+
+/// `start_shell` with a process group of its own and a time limit.
+async fn start_shell_limited(h: &mut Harness, id: &str, script: &str, seconds: u32) -> Result {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            stdin: true,
+            process_group: true,
+            timeout_seconds: seconds,
+            ..ExecRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_kept_of_commands_with_a_group_is_bounded() -> Result {
+    let mut h = Harness::start().await?;
+    let kept: u64 = 256 * 1024;
+    let script = "head -c 1048576 /dev/zero";
+    start_shell(&mut h, "g0", script, true).await?;
+    // A follower that falls behind what is kept is ended, so follow again until the end is read.
+    let mut followed = Err("the output was not followed".into());
+    for _ in 0..100 {
+        followed = collect_output(&mut h.tail("g0", 1).await?).await;
+        if followed.is_ok() {
+            break;
+        }
+    }
+    let (_, record) = followed?;
+    assert_eq!(record.earliest_offset, 1_048_576 - kept);
+    // The output of the oldest is dropped once 128 more have ended.
+    for n in 1..=129 {
+        let id = format!("g{n}");
+        start_shell(&mut h, &id, "echo x", true).await?;
+        collect_output(&mut h.tail(&id, 1).await?).await?;
+    }
+    let (_, record) = collect_output(&mut h.tail("g0", 1).await?).await?;
+    assert_eq!(record.earliest_offset, 1_048_576);
+    // A reader that had not taken it is told the bytes are gone, and from where output is held.
+    let gone = h
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "g0".into(),
+            ..ReadExecOutputRequest::default()
+        })
+        .await
+        .err()
+        .ok_or("dropped output was read")?;
+    assert_eq!(gone.code(), Code::OutOfRange);
+    Ok(())
+}
+
 #[tokio::test]
 async fn input_to_a_command_started_without_one_or_already_ended_is_refused() -> Result {
     let mut h = Harness::start().await?;
@@ -999,6 +1312,7 @@ impl Harness {
                 exec_id: id.into(),
                 argv: vec![SH.into(), "-c".into(), script.into()],
                 hold_output: true,
+                process_group: false,
                 ..ExecRequest::default()
             })
             .await?;
@@ -1161,6 +1475,7 @@ async fn a_signal_and_a_time_limit_end_a_held_command_that_waits() -> Result {
             exec_id: "limited".into(),
             argv: vec!["/bin/cat".into(), "/dev/zero".into()],
             hold_output: true,
+            process_group: false,
             timeout_seconds: 1,
             ..ExecRequest::default()
         })
@@ -1189,6 +1504,7 @@ async fn a_held_command_on_a_terminal_waits_for_its_reader() -> Result {
             exec_id: "e1".into(),
             argv: vec![SH.into(), "-c".into(), "stty -opost; seq 1 60000".into()],
             hold_output: true,
+            process_group: false,
             terminal: Some(TerminalSize {
                 rows: 24,
                 columns: 80,

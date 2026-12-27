@@ -87,7 +87,7 @@ func (d *Driver) Describe(_ context.Context, _ machine.MachineID, spec machine.B
 		{Host: spec.Kernel.Path, In: machine.InKernel, ReadOnly: true, SHA256: spec.Kernel.SHA256},
 		vmmboot.Initrd(spec, d.cfg.Initrd, d.cfg.InitrdSHA256),
 	}
-	return d.process(spec, args(spec, d.goarch), boot), nil
+	return d.process(spec, args(spec, d.goarch), boot)
 }
 
 // initrd is the initrd file of a description, the same at boot and on restore.
@@ -97,10 +97,14 @@ func (d *Driver) initrd() machine.File {
 
 // process is the description of the VMM process with the arguments and the boot
 // files of a start or of a restore, and the Machine's devices after them.
-func (d *Driver) process(spec machine.BootSpec, args []string, boot []machine.File) machine.ProcessDescription {
+func (d *Driver) process(spec machine.BootSpec, args []string, boot []machine.File) (machine.ProcessDescription, error) {
+	vmm, err := d.cfg.files().Executable(spec.VMMVersion)
+	if err != nil {
+		return machine.ProcessDescription{}, err
+	}
 	return machine.ProcessDescription{
-		Executable:       d.cfg.Binary,
-		ExecutableSHA256: d.cfg.BinarySHA256,
+		Executable:       vmm.Binary,
+		ExecutableSHA256: vmm.SHA256,
 		Args:             args,
 		BootFiles:        append(boot, machine.DeviceFiles(spec.Devices)...),
 		ReadFiles:        vmmboot.CPUCacheFiles(runtime.GOARCH),
@@ -114,7 +118,7 @@ func (d *Driver) process(spec machine.BootSpec, args []string, boot []machine.Fi
 			Tasks:       ceiling(spec).VCPUs + overheadTasks + uint32(len(spec.Devices)),
 			CPUs:        vmmboot.OverheadCPUs,
 		},
-	}
+	}, nil
 }
 
 // args is the command line that configures the VM. Paths are those in the VMM's

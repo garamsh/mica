@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -318,4 +320,31 @@ func TestCreatePassesThePodsCgroup(t *testing.T) {
 	req := rt.created["pod-1"]
 	require.NotNil(t, req)
 	assert.Equal(t, cgroup, req.GetCgroup())
+}
+
+// The grace is the kubelet's: a SIGTERM is only delivered, so that each of a
+// Pod's containers gets its own at once, and the SIGKILL ends one that ignored
+// it.
+func TestAContainerThatIgnoresSIGTERMDelaysNoOtherAndEndsAtSIGKILL(t *testing.T) {
+	rt := newFakeRuntime()
+	rt.ignoresTerm = map[string]bool{"ctr-1": true}
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	ctx := t.Context()
+	startPod(t, api, "pod-1", "ctr-1")
+	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "ctr-2", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(strings.ReplaceAll(testSpec, `"ws"`, `"side"`))})
+	require.NoError(t, err)
+	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "ctr-2"})
+	require.NoError(t, err)
+
+	for _, id := range []string{"ctr-1", "ctr-2"} {
+		_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: id, Signal: sigTerm})
+		require.NoError(t, err)
+	}
+	assert.Equal(t, uint32(signalExitOffset+sigTerm), waitFor(t, api, "ctr-2", "").GetExit().GetStatus(), "the other container got its SIGTERM")
+	assert.False(t, slices.ContainsFunc(rt.callsMade(), func(c string) bool { return strings.HasPrefix(c, "StopContainer ") }), "nothing holds the Machine")
+
+	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: sigKill})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(exitCutShort), waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
 }

@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -484,6 +484,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 			TimeoutSeconds: spec.TimeoutSeconds,
 			Terminal:       terminalSize(spec.Terminal),
 			HoldOutput:     spec.HoldOutput,
+			ProcessGroup:   spec.ProcessGroup,
 		})
 		if err != nil {
 			return err
@@ -776,6 +777,23 @@ func (g *Guest) OnlineVcpus(ctx context.Context, id machine.MachineID, vcpus uin
 func (g *Guest) ReleaseDisk(ctx context.Context, id machine.MachineID, disk machine.DiskID) error {
 	return g.run(ctx, id, opDisk, func(c guestv1alpha1.GuestServiceClient) error {
 		_, err := c.ReleaseDisk(ctx, &guestv1alpha1.ReleaseDiskRequest{DiskId: string(disk)})
+		return err
+	})
+}
+
+// FindSharedMemory implements machine.Guest. As with a disk, the device the
+// agent found is not returned.
+func (g *Guest) FindSharedMemory(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.FindSharedMemory(ctx, &guestv1alpha1.FindSharedMemoryRequest{})
+		return err
+	})
+}
+
+// ReleaseSharedMemory implements machine.Guest.
+func (g *Guest) ReleaseSharedMemory(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.ReleaseSharedMemory(ctx, &guestv1alpha1.ReleaseSharedMemoryRequest{})
 		return err
 	})
 }

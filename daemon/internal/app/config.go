@@ -25,6 +25,8 @@ import (
 	"github.com/garamsh/mica/daemon/internal/image"
 	"github.com/garamsh/mica/daemon/internal/imagestore"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
+	handoverclient "github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -393,6 +395,10 @@ type DiskConfig struct {
 type VMMConfig struct {
 	Binary       string `json:"binary"`
 	BinarySHA256 string `json:"binary_sha256"`
+	// Restores are the VMMs of earlier versions the node restores a snapshot
+	// with, each the version that made it (ADR 0234). mica gen micad-config
+	// fills it from a package's vmm.json.
+	Restores []RestoredVMMConfig `json:"restores"`
 	// Kernels are the guest kernels the node offers, by name; a name is 1 to
 	// 63 characters of lowercase letters, digits and "-". A Machine records
 	// the name it is created with and boots the file the name maps to.
@@ -405,6 +411,23 @@ type VMMConfig struct {
 	// BootSets are the kernel and initrd pairs the node offers an OS-form
 	// Machine by name (ADR 0058); a name is as a kernel's. None is allowed.
 	BootSets map[string]BootSetConfig `json:"boot_sets"`
+}
+
+// RestoredVMMConfig is a VMM of another version: its version, and its binary
+// by absolute path and SHA-256 in hex.
+type RestoredVMMConfig struct {
+	Version      string `json:"version"`
+	Binary       string `json:"binary"`
+	BinarySHA256 string `json:"binary_sha256"`
+}
+
+// restores are Restores as the Drivers take them.
+func (c VMMConfig) restores() []vmmconfig.Executable {
+	var out []vmmconfig.Executable
+	for _, r := range c.Restores {
+		out = append(out, vmmconfig.Executable{Version: r.Version, Binary: r.Binary, SHA256: r.BinarySHA256})
+	}
+	return out
 }
 
 // BootSetConfig is one boot set: a kernel and an initrd, each by absolute path
@@ -500,7 +523,7 @@ func (c VMMConfig) checkKernels() error {
 // and the node's userfaultfd device, where its kernel offers one (ADR 0177).
 func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 	return firecracker.Config{
-		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
+		Binary: c.Binary, BinarySHA256: c.BinarySHA256, Restores: c.restores(),
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
 		Userfaultfd: firecracker.UserfaultfdDevice(),
@@ -511,7 +534,7 @@ func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 // directories.
 func (c VMMConfig) cloudHypervisor(dirs cloudhypervisor.RunDirs) cloudhypervisor.Config {
 	return cloudhypervisor.Config{
-		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
+		Binary: c.Binary, BinarySHA256: c.BinarySHA256, Restores: c.restores(),
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
 	}
@@ -755,6 +778,9 @@ func ParseConfig(raw []byte) (Config, error) {
 	return c, nil
 }
 
+// maxSocketPath is what the address of a Unix socket holds beside its final zero.
+const maxSocketPath = 107
+
 func (c Config) check() error {
 	if c.MetricsAddress != "" {
 		if _, _, err := net.SplitHostPort(c.MetricsAddress); err != nil {
@@ -764,6 +790,8 @@ func (c Config) check() error {
 	switch {
 	case !filepath.IsAbs(c.Socket.Path):
 		return fmt.Errorf("socket.path %q is not an absolute path", c.Socket.Path)
+	case len(handoverclient.Socket(c.Socket.Path)) > maxSocketPath:
+		return fmt.Errorf("socket.path %q is too long: with the %q of the second socket it may have %d bytes", c.Socket.Path, handoverclient.Socket(""), maxSocketPath)
 	case !filepath.IsAbs(c.StateDir):
 		return fmt.Errorf("state_dir %q is not an absolute path", c.StateDir)
 	case c.Driver != DriverMemory && c.Driver != DriverFirecracker && c.Driver != DriverCloudHypervisor:

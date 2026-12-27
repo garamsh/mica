@@ -1,0 +1,100 @@
+package driverfake
+
+import (
+	"os"
+
+	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+)
+
+// screen is a monitor's picture and the slots it is written to. For the elements it only says
+// whether there is something new.
+type screen struct {
+	width, height int
+	pixels        []byte
+	changes       int
+	damage        []*monitorv1alpha1.Rect
+	dirty, all    bool
+	skipped       uint64
+
+	file      *os.File
+	pool      uint64
+	slotBytes int64
+	slots     uint32
+	busy      map[uint32]bool
+}
+
+func (s *screen) size() *monitorv1alpha1.Size {
+	return &monitorv1alpha1.Size{Width: uint32(s.width), Height: uint32(s.height)}
+}
+
+func (s *screen) resize(width, height int) {
+	s.width, s.height = width, height
+	s.pixels = make([]byte, width*height*4)
+	s.whole()
+}
+
+// whole has the next frame be the whole picture, changed or not.
+func (s *screen) whole() { s.dirty, s.all, s.damage = true, true, nil }
+
+// change paints a square, each time at another place and in another colour.
+func (s *screen) change() {
+	s.changes++
+	r := &monitorv1alpha1.Rect{X: uint32(s.changes * 16 % (s.width - 8)), Y: 8, Width: 8, Height: 8}
+	for y := r.GetY(); y < r.GetY()+r.GetHeight(); y++ {
+		for x := r.GetX(); x < r.GetX()+r.GetWidth(); x++ {
+			s.pixels[(int(y)*s.width+int(x))*4] = byte(s.changes)
+			s.pixels[(int(y)*s.width+int(x))*4+1] = 0xff
+		}
+	}
+	if s.dirty {
+		s.skipped++
+	}
+	s.dirty = true
+	s.damage = append(s.damage, r)
+}
+
+func (s *screen) sent() { s.dirty, s.all, s.damage, s.skipped = false, false, nil, 0 }
+
+// give has the pictures written to new memory from now on.
+func (s *screen) give(file *os.File, m *driverv1alpha1.SharedMemory) {
+	s.unmap()
+	s.file, s.pool, s.slots, s.slotBytes, s.busy = file, m.GetPool(), m.GetSlots(), int64(m.GetSlotBytes()), map[uint32]bool{}
+}
+
+func (s *screen) unmap() {
+	if s.file != nil {
+		_ = s.file.Close()
+		s.file = nil
+	}
+}
+
+// frame writes the picture to a free slot, or answers nil when nothing changed or none is free.
+func (s *screen) frame(held bool) *monitorv1alpha1.Frame {
+	if !s.dirty || s.file == nil {
+		return nil
+	}
+	slot := uint32(0)
+	for slot < s.slots && s.busy[slot] {
+		slot++
+	}
+	if slot == s.slots {
+		if !held {
+			return nil
+		}
+		slot = 0
+	}
+	if _, err := s.file.WriteAt(s.pixels, int64(slot)*s.slotBytes); err != nil {
+		return nil
+	}
+	s.busy[slot] = true
+	f := &monitorv1alpha1.Frame{
+		Size: s.size(), Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: uint32(s.width * 4), Whole: true, Skipped: s.skipped,
+		Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: s.pool, Slot: slot, Length: uint64(len(s.pixels))}},
+	}
+	if !s.all {
+		f.Damage = s.damage
+	}
+	s.sent()
+	return f
+}

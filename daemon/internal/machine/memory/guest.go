@@ -126,7 +126,7 @@ func NewGuest(retention int) *Guest {
 		retention:     retention,
 		containers:    make(map[machine.MachineID]map[string]*guestContainer),
 		created:       make(map[machine.MachineID][]machine.GuestContainer),
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput}},
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup}},
 	}
 }
 
@@ -931,6 +931,30 @@ func (g *Guest) ReleaseDisk(ctx context.Context, id machine.MachineID, disk mach
 		g.released[id] = make(map[machine.DiskID]bool)
 	}
 	g.released[id][disk] = true
+	return nil
+}
+
+// FindSharedMemory implements machine.Guest.
+func (g *Guest) FindSharedMemory(ctx context.Context, _ machine.MachineID) error {
+	if err := g.enter("find-shared-memory"); err != nil {
+		return err
+	}
+	return unreachable(ctx)
+}
+
+// ReleaseSharedMemory implements machine.Guest.
+func (g *Guest) ReleaseSharedMemory(ctx context.Context, _ machine.MachineID) error {
+	if err := g.enter("release-shared-memory"); err != nil {
+		return err
+	}
+	return unreachable(ctx)
+}
+
+// unreachable is the failure of a call whose context has ended.
+func unreachable(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return errors.Join(machine.ErrGuestUnreachable, err)
+	}
 	return nil
 }
 

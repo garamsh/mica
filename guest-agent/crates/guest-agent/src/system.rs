@@ -201,6 +201,25 @@ pub trait Disks: Send + Sync {
     fn grow(&self, disk_id: &str) -> Result<u64, DiskError>;
 }
 
+/// The device of the memory the guest shares with the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedMemoryDevice {
+    /// Its name; its node is `/dev/<name>`.
+    pub name: String,
+    /// How many bytes a program can map.
+    pub size_bytes: u64,
+}
+
+/// The memory the guest shares with the host, of which a Machine has at most one.
+pub trait SharedMemory: Send + Sync {
+    /// Rescan for the device and return it. A repeat returns the same one.
+    fn find(&self) -> io::Result<SharedMemoryDevice>;
+
+    /// Remove the device, and return when it is gone; with none there it does nothing. A program
+    /// that still has it mapped gets `SIGBUS` at its next access.
+    fn release(&self) -> io::Result<()>;
+}
+
 /// What the kernel reports of the guest's size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GuestSize {
@@ -355,6 +374,8 @@ pub struct System {
     pub identity: Arc<dyn MachineIdentity>,
     /// The disks hot-plugged into the Machine.
     pub disks: Arc<dyn Disks>,
+    /// The memory the guest shares with the host.
+    pub shared_memory: Arc<dyn SharedMemory>,
     /// The guest's vCPUs and memory.
     pub resources: Arc<dyn Resources>,
     /// The plugin layers and the overlays they are merged in.

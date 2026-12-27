@@ -58,27 +58,28 @@ type state struct {
 	features []string
 	hello    *guestv1alpha1.HelloRequest
 
-	boot       *guestv1alpha1.BootRequest
-	entrypoint *guestv1alpha1.Ids // the user Boot answers it resolved, none when nil
-	catchUp    *guestv1alpha1.CatchUpRequest
-	terminates int
-	disks      []string                         // "find:<id>" and "release:<id>", in the order they arrived
-	finds      []*guestv1alpha1.FindDiskRequest // each FindDisk request as it arrived
-	onlined    []uint32                         // the vCPU counts OnlineVcpus asked for, in order
-	exec       *guestv1alpha1.ExecRequest
-	execStatus guestv1alpha1.ExecStatus
-	endedAt    *timestamppb.Timestamp // the time the exec's records carry
-	outStream  guestv1alpha1.OutputStream
-	outAfter   []uint64
-	outTail    []uint64
-	patchOut   guestv1alpha1.PatchOutcome
-	patch      *guestv1alpha1.PatchFileRequest
-	removes    []string // the path of each RemoveFile, in the order they arrived
-	paths      []string
-	entries    []*guestv1alpha1.FileEntry
-	signals    []*guestv1alpha1.SignalRequest
-	inputs     []*guestv1alpha1.WriteExecInputRequest
-	resizes    []*guestv1alpha1.ResizeTerminalRequest
+	boot         *guestv1alpha1.BootRequest
+	entrypoint   *guestv1alpha1.Ids // the user Boot answers it resolved, none when nil
+	catchUp      *guestv1alpha1.CatchUpRequest
+	terminates   int
+	disks        []string                         // "find:<id>" and "release:<id>", in the order they arrived
+	sharedMemory []string                         // the shared memory calls, in order
+	finds        []*guestv1alpha1.FindDiskRequest // each FindDisk request as it arrived
+	onlined      []uint32                         // the vCPU counts OnlineVcpus asked for, in order
+	exec         *guestv1alpha1.ExecRequest
+	execStatus   guestv1alpha1.ExecStatus
+	endedAt      *timestamppb.Timestamp // the time the exec's records carry
+	outStream    guestv1alpha1.OutputStream
+	outAfter     []uint64
+	outTail      []uint64
+	patchOut     guestv1alpha1.PatchOutcome
+	patch        *guestv1alpha1.PatchFileRequest
+	removes      []string // the path of each RemoveFile, in the order they arrived
+	paths        []string
+	entries      []*guestv1alpha1.FileEntry
+	signals      []*guestv1alpha1.SignalRequest
+	inputs       []*guestv1alpha1.WriteExecInputRequest
+	resizes      []*guestv1alpha1.ResizeTerminalRequest
 
 	// output is the exec's bytes, sent in chunks of 100 bytes, and the
 	// connection numbered 1 stops after holdAfter chunks until it is closed.
@@ -267,6 +268,26 @@ func (a *agent) ReleaseDisk(_ context.Context, r *guestv1alpha1.ReleaseDiskReque
 		return nil, err
 	}
 	return &guestv1alpha1.ReleaseDiskResponse{}, nil
+}
+
+func (a *agent) FindSharedMemory(context.Context, *guestv1alpha1.FindSharedMemoryRequest) (*guestv1alpha1.FindSharedMemoryResponse, error) {
+	a.mu.Lock()
+	a.sharedMemory = append(a.sharedMemory, "find")
+	a.mu.Unlock()
+	if err := a.failure("FindSharedMemory"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.FindSharedMemoryResponse{Device: "dax0.0"}, nil
+}
+
+func (a *agent) ReleaseSharedMemory(context.Context, *guestv1alpha1.ReleaseSharedMemoryRequest) (*guestv1alpha1.ReleaseSharedMemoryResponse, error) {
+	a.mu.Lock()
+	a.sharedMemory = append(a.sharedMemory, "release")
+	a.mu.Unlock()
+	if err := a.failure("ReleaseSharedMemory"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.ReleaseSharedMemoryResponse{}, nil
 }
 
 func (a *agent) Exec(_ context.Context, r *guestv1alpha1.ExecRequest) (*guestv1alpha1.ExecResponse, error) {
@@ -660,7 +681,7 @@ func TestExec_MapsEachStatus(t *testing.T) {
 			h := newHarness(t)
 			a := h.agentOf(t, "m")
 			a.execStatus = tt.sent
-			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", Stdin: true, TimeoutSeconds: 30, HoldOutput: true})
+			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", Stdin: true, TimeoutSeconds: 30, HoldOutput: true, ProcessGroup: true})
 			if tt.bad {
 				require.Error(t, err)
 				assert.NotErrorIs(t, err, machine.ErrGuestUnreachable)
@@ -671,6 +692,7 @@ func TestExec_MapsEachStatus(t *testing.T) {
 			assert.Equal(t, "x", a.exec.GetExecId())
 			assert.True(t, a.exec.GetStdin())
 			assert.True(t, a.exec.GetHoldOutput())
+			assert.True(t, a.exec.GetProcessGroup())
 			assert.Equal(t, uint32(30), a.exec.GetTimeoutSeconds())
 			assert.Equal(t, []string{"ls", "-l"}, a.exec.GetArgv())
 			assert.Equal(t, map[string]string{"A": "b"}, a.exec.GetEnv())
@@ -781,7 +803,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1", "shared-memory/v1", "process-group/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }
@@ -930,6 +952,17 @@ func TestDisks_SendTheDiskNamed(t *testing.T) {
 	assert.Equal(t, 2, a.connections())
 }
 
+// A connection that breaks before the answer is replaced: the calls repeat safely.
+func TestSharedMemory_IsFoundAndReleased(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+	a.dropOnConnect = func(n int) bool { return n == 1 }
+	require.NoError(t, h.guest.FindSharedMemory(ctx, "m"))
+	require.NoError(t, h.guest.ReleaseSharedMemory(ctx, "m"))
+	assert.Equal(t, []string{"find", "release"}, a.sharedMemory)
+}
+
 // GrowDisk sends the disk named and returns the size the agent reports, and a
 // connection that breaks before the answer is replaced: the call repeats safely.
 func TestGrowDisk_SendsTheDiskNamedAndReturnsTheDevicesSize(t *testing.T) {
@@ -989,10 +1022,12 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		"Boot": func(h *harness) error {
 			return booted(h.guest.Boot(ctx, "m", machine.GuestBoot{}))
 		},
-		"CatchUp":     func(h *harness) error { return h.guest.CatchUp(ctx, "m", machine.CatchUp{}) },
-		"Terminate":   func(h *harness) error { return h.guest.Terminate(ctx, "m") },
-		"FindDisk":    func(h *harness) error { return h.guest.FindDisk(ctx, "m", machine.DiskAttachment{Disk: "d"}) },
-		"ReleaseDisk": func(h *harness) error { return h.guest.ReleaseDisk(ctx, "m", "d") },
+		"CatchUp":             func(h *harness) error { return h.guest.CatchUp(ctx, "m", machine.CatchUp{}) },
+		"Terminate":           func(h *harness) error { return h.guest.Terminate(ctx, "m") },
+		"FindDisk":            func(h *harness) error { return h.guest.FindDisk(ctx, "m", machine.DiskAttachment{Disk: "d"}) },
+		"ReleaseDisk":         func(h *harness) error { return h.guest.ReleaseDisk(ctx, "m", "d") },
+		"FindSharedMemory":    func(h *harness) error { return h.guest.FindSharedMemory(ctx, "m") },
+		"ReleaseSharedMemory": func(h *harness) error { return h.guest.ReleaseSharedMemory(ctx, "m") },
 		"OnlineVcpus": func(h *harness) error {
 			_, err := h.guest.OnlineVcpus(ctx, "m", 2)
 			return err
@@ -1086,6 +1121,8 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		{name: "a precondition with no detail, whatever the message says", call: "ReleaseDisk", answer: st(codes.FailedPrecondition, "the disk is in use")},
 		{name: "a disk the guest has no record of", call: "ReleaseDisk", answer: st(codes.NotFound, "not found: disk d"), want: machine.ErrDiskUnknown},
 		{name: "a disk to find that is not found", call: "FindDisk", answer: st(codes.NotFound, "not found: disk d"), want: machine.ErrDiskUnknown},
+		{name: "shared memory that did not appear in the guest", call: "FindSharedMemory", answer: st(codes.Internal, "no shared memory appeared")},
+		{name: "shared memory to release to an agent that is gone", call: "ReleaseSharedMemory", answer: st(codes.Unavailable, "transport is closing"), want: machine.ErrGuestUnreachable},
 		{name: "a find that failed in the guest", call: "FindDisk", answer: st(codes.Internal, "no new device appeared")},
 		{name: "a release to an agent that is gone", call: "ReleaseDisk", answer: st(codes.Unavailable, "transport is closing"), want: machine.ErrGuestUnreachable},
 		// OnlineVcpus: a refusal or a failure in the guest is an answer, and
