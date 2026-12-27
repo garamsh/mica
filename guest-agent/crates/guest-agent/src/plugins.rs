@@ -367,7 +367,7 @@ impl Launch {
     /// Start it again each time it ends as `restart` says, `now` being the exec ID it runs under, until the process
     /// whose root it runs in ended.
     async fn again(self, restart: Restart, now: Arc<Mutex<String>>) {
-        let mut wait = FIRST_WAIT;
+        let mut last = None;
         loop {
             let ran = lock(&now).clone();
             let began = tokio::time::Instant::now();
@@ -376,11 +376,9 @@ impl Launch {
             {
                 return;
             }
-            if began.elapsed() >= SOUND {
-                wait = FIRST_WAIT;
-            }
+            let wait = wait_after(last, began.elapsed());
             tokio::time::sleep(wait).await;
-            wait = LONGEST_WAIT.min(wait * 2);
+            last = Some(wait);
             if !self.execs.running(ENTRYPOINT) {
                 return;
             }
@@ -390,6 +388,14 @@ impl Launch {
                 self.execs.forget(&ran);
             }
         }
+    }
+}
+
+/// How long to wait before a start again, `last` being the wait before the run that ended after `ran`.
+fn wait_after(last: Option<Duration>, ran: Duration) -> Duration {
+    match last {
+        Some(last) if ran < SOUND => LONGEST_WAIT.min(last * 2),
+        _ => FIRST_WAIT,
     }
 }
 
@@ -431,6 +437,24 @@ impl Drop for Running {
     }
 }
 
+/// Make `wanted` the plugins merged, once it is this call's turn.
+///
+/// The change runs to its end when the call is dropped part-way, as when its client is gone: else the
+/// services it was stopping and the layers it mounted would be nobody's.
+pub(crate) async fn apply(
+    applied: &Arc<tokio::sync::Mutex<Applied>>,
+    context: Context,
+    wanted: Vec<Plugin>,
+) -> Result<Vec<RunningService>, Error> {
+    let mut turn = applied.clone().lock_owned().await;
+    tokio::spawn(async move { turn.apply(&context, wanted).await })
+        .await
+        .map_err(|joined| Error::Io {
+            context: "apply the plugins".into(),
+            source: io::Error::other(joined),
+        })?
+}
+
 /// The plugins merged now, and their services.
 #[derive(Default)]
 pub(crate) struct Applied {
@@ -447,7 +471,7 @@ impl Applied {
     /// Make `wanted` the plugins merged, in its order, the first lowest, and answer the services
     /// that run for them. A repeat of the list applied changes nothing. A failure leaves the list
     /// applied before.
-    pub(crate) async fn apply(
+    async fn apply(
         &mut self,
         context: &Context,
         wanted: Vec<Plugin>,
@@ -710,6 +734,23 @@ async fn stop(execs: &Arc<Execs>, exec_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_doubles_to_the_longest_and_begins_again_after_a_long_run() {
+        let short = SOUND - Duration::from_millis(1);
+        let mut last = None;
+        let mut waits = Vec::new();
+        for _ in 0..9 {
+            let wait = wait_after(last, short);
+            waits.push(wait.as_millis());
+            last = Some(wait);
+        }
+        assert_eq!(
+            waits,
+            [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]
+        );
+        assert_eq!(wait_after(last, SOUND), FIRST_WAIT);
+    }
 
     fn wire(name: &str, usr: &str) -> proto::Plugin {
         proto::Plugin {

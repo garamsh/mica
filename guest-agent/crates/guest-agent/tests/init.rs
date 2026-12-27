@@ -4781,6 +4781,50 @@ async fn a_change_of_one_service_leaves_the_others_and_the_layers() -> Result {
     Ok(())
 }
 
+/// The processes of those that wrote their IDs to `path` that still run.
+fn alive(path: &Path) -> Vec<String> {
+    let ids = fs::read_to_string(path).unwrap_or_default();
+    ids.lines()
+        .filter(|id| Path::new("/proc").join(id).exists())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_change_whose_client_left_part_way_leaves_no_service_behind() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let (old, new) = (agent.dir.path().join("old"), agent.dir.path().join("new"));
+    let both = |ids: &Path| {
+        let id = format!("echo $$ >> {}", ids.display());
+        let (stays, ends) = (
+            format!("trap '' TERM; {id}; while :; do sleep 1; done"),
+            format!("{id}; exec sleep 30"),
+        );
+        plugins(vec![restarted(
+            "node",
+            1,
+            &[("stays", &stays), ("ends", &ends)],
+        )])
+    };
+    agent.client.apply_plugins(both(&old)).await?;
+    eventually("the services", || alive(&old).len() == 2).await?;
+
+    let cut = tokio::time::timeout(
+        Duration::from_secs(1),
+        agent.client.apply_plugins(both(&new)),
+    )
+    .await;
+    assert!(cut.is_err(), "one service takes no SIGTERM: {cut:?}");
+    within(agent.client.apply_plugins(both(&new))).await??;
+
+    eventually("the new services", || alive(&new).len() == 2).await?;
+    assert_eq!(alive(&old), [""; 0]);
+    within(agent.client.apply_plugins(plugins(vec![]))).await??;
+    assert_eq!(alive(&new), [""; 0]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn no_service_is_started_again_in_a_container_that_ended() -> Result {
     let mut agent = Agent::start().await?;
