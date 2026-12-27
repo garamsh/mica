@@ -48,6 +48,8 @@ type command struct {
 	// takes is how much input the command takes; a write beyond it waits.
 	takes  int
 	closed bool
+	// holds keeps a write from answering until all of it was taken.
+	holds bool
 }
 
 func newCommands() *commands {
@@ -124,7 +126,9 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 			f.mu.Unlock()
 			return 0, errors.New("a gap")
 		}
-		if data = data[min(len(c.input)-int(offset), len(data)):]; len(c.input) < c.takes || len(data) == 0 {
+		if data = data[min(len(c.input)-int(offset), len(data)):]; c.holds && len(data) > c.takes-len(c.input) {
+			c.input = append(c.input, data[:max(0, c.takes-len(c.input))]...)
+		} else if len(c.input) < c.takes || len(data) == 0 {
 			n := min(c.takes-len(c.input), len(data))
 			c.input = append(c.input, data[:n]...)
 			c.closed = c.closed || (end && n == len(data))
@@ -137,7 +141,9 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return uint64(len(c.input)), ctx.Err()
 		}
 	}
 }
@@ -719,6 +725,99 @@ func TestASessionHaltEndsAProcessItTookOver(t *testing.T) {
 	})
 }
 
+// sharedTerminal is a person's process with a session of the same caller in the role agent attached.
+func sharedTerminal(t *testing.T, c *Computer) (person, script runner, id string) {
+	t.Helper()
+	person = runs(t, c, aPerson)
+	id = person.start("terminal").GetProcess()
+	script = runner{client: openAs(t, c, aPerson, roleAgent)}
+	script.l = script.lease(time.Minute)
+	script.must(attach(script.l, "terminal"))
+	return person, script, id
+}
+
+func TestAComputerHaltDropsTheAgentsInputAlone(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		person, script, id := sharedTerminal(t, c)
+		f := commandsOf(c)
+		pm, sm := person.media(), script.media()
+		sm.write(script.l, id, 0, "a", false)
+		synctest.Wait()
+		f.set(func() { f.order[0].takes = 1 })
+		pm.write(person.l, id, 1, "per", false)
+		sm.write(script.l, id, 4, "agent", true)
+		pm.write(person.l, id, 1, "per", false)
+		synctest.Wait()
+
+		runs(t, c, anAgent).must(halt(computerScope, roleAgent))
+		f.set(func() { f.order[0].takes = 1 << 20 })
+		synctest.Wait()
+		assert.Equal(t, "aper", string(f.order[0].input))
+		assert.False(t, f.order[0].closed, "the dropped end of the input is not done")
+		pm.write(person.l, id, 4, "son", true)
+		synctest.Wait()
+		assert.Equal(t, "aperson", string(f.order[0].input))
+		assert.True(t, f.order[0].closed)
+	})
+}
+
+// What the command took of a write that a halt stopped is counted.
+func TestAStoppedWriteCountsWhatWasTaken(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		person, script, id := sharedTerminal(t, c)
+		f := commandsOf(c)
+		f.set(func() { f.order[0].takes, f.order[0].holds = 2, true })
+		script.media().write(script.l, id, 0, "abcd", false)
+		synctest.Wait()
+
+		runs(t, c, anAgent).must(halt(computerScope, roleAgent))
+		synctest.Wait()
+		status := person.must(attach(person.l, "terminal")).GetProcess()
+		assert.Equal(t, uint64(2), status.GetInputTaken())
+		assert.Equal(t, uint64(2), status.GetInputOffset())
+	})
+}
+
+// A command that is being ended takes no more of what waits.
+func TestAProcessBeingEndedTakesNoMoreInput(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		p := s.start("k", withLease).GetProcess()
+		f.set(func() { f.order[0].takes, f.order[0].ignores = 1, true })
+		s.media().write(s.l, p, 0, "ab", false)
+		synctest.Wait()
+
+		s.must(release(s.l))
+		f.set(func() { f.order[0].takes = 1 << 20 })
+		synctest.Wait()
+		assert.Equal(t, "a", string(f.order[0].input))
+	})
+}
+
+func TestInputSentBeforeAHaltIsRefusedAfterTheResume(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		// Attached, so that the halt leaves the process to be written to.
+		starter, person := runs(t, c, aPerson), runs(t, c, aPerson)
+		p := starter.start("terminal").GetProcess()
+		person.must(attach(person.l, "terminal"))
+		m := person.media()
+		person.must(halt(sessionScope, 0))
+		person.must(resume(sessionScope, 0))
+		// write names epoch 1, which the halt left behind.
+		m.write(person.l, p, 0, "a", false)
+		assert.Equal(t, reasonHalted, m.refusal().GetReason())
+	})
+}
+
+func TestCloseDoesNotWaitForWhatEndedAtOnce(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		runs(t, c, anAgent).start("obeys", withLease)
+		at := time.Now()
+		c.Close()
+		assert.Zero(t, time.Since(at))
+	})
+}
+
 // The rest of a group is ended also when its command ended first.
 func TestAHaltEndsAGroupWhoseCommandEnded(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
@@ -732,7 +831,8 @@ func TestAHaltEndsAGroupWhoseCommandEnded(t *testing.T) {
 		s.must(halt(sessionScope, 0))
 		time.Sleep(killGrace)
 		synctest.Wait()
-		assert.Equal(t, []int32{sigTerm, sigKill}, f.signals(0))
+		// The command that ended under the halt has its group asked after, which ends nothing.
+		assert.Equal(t, []int32{sigTerm, sigCont, sigKill}, f.signals(0))
 		assert.Equal(t, []int32{sigTerm, sigKill}, f.signals(1))
 	})
 }

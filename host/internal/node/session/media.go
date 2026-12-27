@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
@@ -259,19 +260,22 @@ func (m *Media) input(r *computerv1alpha1.ProcessInput) *computerv1alpha1.Refusa
 		return refusal(invalid, "the process takes no input")
 	case r.GetOffset() > p.sent:
 		return refusal(invalid, "the piece leaves a gap")
-	case p.closed && end > p.sent:
+	case p.inputEnded() && end > p.sent:
 		return refusal(invalid, "the input ended")
 	case end > p.taken+inputWindow:
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the piece goes beyond the window")
 	}
-	if end > p.sent {
-		p.pending = append(p.pending, r.GetData()[p.sent-r.GetOffset():]...)
-		p.sent = end
-		p.agentInput = p.agentInput || l.role == roleAgent
-		p.wrote[s] = true
+	ends := r.GetEnd() && !p.inputEnded()
+	if end > p.sent || ends {
+		piece := &inputPiece{by: s, role: l.role, end: ends}
+		if end > p.sent {
+			piece.data = slices.Clone(r.GetData()[p.sent-r.GetOffset():])
+			p.sent = end
+		}
+		p.input = append(p.input, piece)
 	}
-	p.closed, p.writer = p.closed || r.GetEnd(), s
-	if !p.writing {
+	p.writer = s
+	if !p.writing && len(p.input) > 0 {
 		p.writing = true
 		go s.c.write(p)
 	}
@@ -280,11 +284,15 @@ func (m *Media) input(r *computerv1alpha1.ProcessInput) *computerv1alpha1.Refusa
 
 // write gives the command what waits of its input, and tells its writer how far it was taken.
 func (c *Computer) write(p *process) {
-	ended := false
 	for {
 		c.mu.Lock()
-		data, offset, closing := p.pending, p.taken, p.closed
-		if p.end != nil || (len(data) == 0 && (!closing || ended)) {
+		p.settle()
+		var data []byte
+		closing, offset := false, p.taken
+		for _, i := range p.input {
+			data, closing = append(data, i.data...), closing || i.end
+		}
+		if p.end != nil || (len(data) == 0 && !closing) {
 			p.writing = false
 			c.mu.Unlock()
 			return
@@ -295,28 +303,28 @@ func (c *Computer) write(p *process) {
 		taken, err := c.processes.WriteInput(ctx, p.ref, offset, data, closing)
 		dropped := ctx.Err() != nil && c.ctx.Err() == nil
 		cancel()
-		if err != nil {
-			if dropped {
-				continue
+
+		c.mu.Lock()
+		// The writer is told after each write, also one that only ended the input.
+		if err == nil || taken > p.taken {
+			p.consume(max(taken, p.taken) - p.taken)
+			p.taken = max(taken, p.taken)
+			if m := p.writer.media; m != nil {
+				m.taken[p.ref.ID] = p.taken
+				m.tellTaken()
 			}
+		}
+		if err == nil && closing && taken == offset+uint64(len(data)) {
+			p.endTaken, p.input = true, nil
+		}
+		p.settle()
+		c.mu.Unlock()
+		if err != nil && !dropped {
 			select {
 			case <-c.ctx.Done():
 				return
 			case <-time.After(retry):
 			}
-			continue
 		}
-		ended = closing && taken == offset+uint64(len(data))
-		c.mu.Lock()
-		p.pending = p.pending[min(taken-p.taken, uint64(len(p.pending))):]
-		p.taken, p.sent = taken, max(p.sent, taken)
-		if len(p.pending) == 0 {
-			clear(p.wrote)
-		}
-		if m := p.writer.media; m != nil {
-			m.taken[p.ref.ID] = taken
-			m.tellTaken()
-		}
-		c.mu.Unlock()
 	}
 }

@@ -240,7 +240,6 @@ func needsCredential(req *computerv1alpha1.ControlRequest) bool {
 }
 
 // lapsed answers whether req may no longer be asked; nil is a request of the media connection.
-// lapsed answers whether req may no longer be asked; nil is a request of the media connection.
 func (s *Session) lapsed(req *computerv1alpha1.ControlRequest) bool {
 	return needsCredential(req) && !s.principal.Expires.IsZero() && !time.Now().Before(s.principal.Expires)
 }

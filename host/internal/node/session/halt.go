@@ -73,11 +73,10 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 	// process goes on, also one an agent's session attached to: that session's input is dropped here
 	// and refused from now on.
 	for _, p := range s.c.procs {
-		switch {
-		case p.role == roleAgent:
+		if p.role == roleAgent {
 			s.c.stopProcess(p)
-		case p.agentInput:
-			p.dropInput()
+		} else {
+			p.dropInput(func(i *inputPiece) bool { return i.role == roleAgent })
 		}
 	}
 	s.c.tellState()
@@ -118,8 +117,8 @@ func (s *Session) stop() {
 		switch {
 		case s.owns(p):
 			s.c.stopProcess(p)
-		case p.wrote[s]:
-			p.dropInput()
+		default:
+			p.dropInput(func(i *inputPiece) bool { return i.by == s })
 		}
 	}
 }
