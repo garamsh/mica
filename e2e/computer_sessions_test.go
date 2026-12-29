@@ -45,7 +45,7 @@ func hostPrograms(t *testing.T, names ...string) []byte {
 		at["/bin/"+name] = program
 		libraries, err := exec.Command("ldd", program).Output()
 		require.NoError(t, err, "ldd %s", program)
-		for _, word := range strings.Fields(string(libraries)) {
+		for word := range strings.FieldsSeq(string(libraries)) {
 			if filepath.IsAbs(word) {
 				at[word] = word
 			}
