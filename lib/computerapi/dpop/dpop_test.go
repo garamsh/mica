@@ -5,7 +5,10 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -147,4 +150,14 @@ func TestSameURL(t *testing.T) {
 	for _, other := range []string{"", "/v1/a%2Fb", "https://node.example/v1/a/b", "https://node.example/v1/a%2Fb/", "https://node.example:7443/v1/a%2Fb", "https://me@node.example/v1/a%2Fb"} {
 		assert.False(t, sameURL(at, other), other)
 	}
+}
+
+func TestRequestOf(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/a%2Fb/exec?container=ws", nil)
+	r.Host = "node:7443"
+	assert.Equal(t, Request{Method: "POST", URL: "http://node:7443/v1/a%2Fb/exec"}, RequestOf(r))
+	r.TLS = &tls.ConnectionState{}
+	r.URL.Path = "/exec"
+	assert.Equal(t, "https://node:7443/v1/a%2Fb/exec", RequestOf(r).URL, "the path that was sent")
+	assert.Equal(t, "https://node/v1/exec", RequestOf(httptest.NewRequest(http.MethodGet, "https://node/v1/exec", nil)).URL, "a target that names its host")
 }

@@ -280,9 +280,13 @@ func place(raw string) (urlPlace, bool) {
 // RequestOf answers what a proof given with r is for, but for its token and its nonce. The host is the
 // one r names.
 func RequestOf(r *http.Request) Request {
-	scheme := "http"
+	scheme, path := "http", ""
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	return Request{Method: r.Method, URL: scheme + "://" + r.Host + strings.SplitN(r.RequestURI, "?", 2)[0]}
+	// The path is the one that was sent, whatever a handler made of the request since.
+	if target, err := url.ParseRequestURI(r.RequestURI); err == nil {
+		path = target.EscapedPath()
+	}
+	return Request{Method: r.Method, URL: scheme + "://" + r.Host + path}
 }
