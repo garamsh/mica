@@ -271,5 +271,6 @@ Decisions:
 - [ADR 0249](./adr/0249-a-plugin-says-by-a-services-name-whether-it-is-started-again-no-on-failure-or-always-a-drivers-always-unless-it-says-amending-adr-0122-item-4.md) — a plugin says by a service's name whether it is started again, `no`, `on-failure` or `always`, a driver's `always` unless it says (amends ADR 0122 item 4)
 - [ADR 0250](./adr/0250-a-pod-containers-additional-groups-are-the-ones-containerd-puts-in-its-oci-spec-carried-to-the-guest-as-a-list.md) — a Pod container's additional groups are the ones containerd puts in its OCI spec, carried to the guest as a list (release 25)
 - [ADR 0251](./adr/0251-the-cloud-hypervisor-licence-texts-are-kept-in-the-tree-and-checked-against-their-pins-amending-adr-0090-item-2.md) — the Cloud Hypervisor licence texts are kept in the tree and checked against their pins, amending ADR 0090 item 2
+- [ADR 0253](./adr/0253-a-machine-restored-from-a-snapshot-answers-for-the-commands-that-ran-in-it-by-asking-the-guest-under-the-exec-identifiers-they-were-started-by.md) — a Machine restored from a snapshot answers for the commands that ran in it, by asking the guest under the exec identifiers they were started by
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).
