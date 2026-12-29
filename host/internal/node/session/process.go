@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -127,22 +128,24 @@ type process struct {
 	// restored is true of a command an earlier run of this program started, whose output may be longer
 	// than next until it ended.
 	restored bool
+	// learned is closed once inputUnknown says no more than it does then: the guest answered, the
+	// command ended or the computer did. It is nil where inputUnknown never was true.
+	learned chan struct{}
 
 	// What follows is guarded by c.mu.
 
 	// inputUnknown is true of a restored command until the guest said how much input it took.
 	inputUnknown bool
-	// started is true once the command may run.
-	started bool
+	// started is true once the command may run. cancelStart ends the start under way before.
+	started     bool
+	cancelStart context.CancelFunc
 	// stopping is true once its group is being ended, and stopped is closed when that is done.
 	stopping bool
 	stopped  chan struct{}
 	// gone is true once stopped is closed.
-	gone bool
-	// refused is true for a start that was refused: there is no command to end.
-	refused bool
-	end     *computerv1alpha1.ProcessEnd
-	ended   time.Time
+	gone  bool
+	end   *computerv1alpha1.ProcessEnd
+	ended time.Time
 	// next is the offset of the next byte of output.
 	next uint64
 	// sent is how much of the input came and taken how much of it the command took; input is what
@@ -286,7 +289,7 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	switch {
 	case err != nil:
 		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
-	case c.isStopping(p):
+	case !c.mayStart(p, cancel):
 		// The halt may have been answered by now, and nothing sent before it is done after it (CC-26).
 		err = fmt.Errorf("%w: it was stopped first", ErrNotStarted)
 	default:
@@ -301,7 +304,6 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 		// Another session may have attached to it meanwhile, and is told that it ended.
 		delete(p.reached, s)
 		delete(s.procs, p.ref.ID)
-		p.refused = true
 		c.finish(p, notStarted)
 		c.drop(p)
 		return
@@ -316,15 +318,18 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	p.started = true
 	// A halt, or the end of its lease, came while it started.
 	if p.stopping {
-		go func() { _ = c.signal(p, sigTerm) }()
+		go c.terminate(p)
 	}
 	go c.follow(p)
 }
 
-func (c *Computer) isStopping(p *process) bool {
+// mayStart answers whether p was not stopped before it started. cancel is called if it is stopped
+// while the start is under way.
+func (c *Computer) mayStart(p *process, cancel func()) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return p.stopping
+	p.cancelStart = cancel
+	return !p.stopping
 }
 
 // startRefusal is the refusal of a start that failed with err, or nil when it is not refused.
@@ -365,7 +370,7 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 			return nil
 		}
 		s.reach(l, p)
-		s.answerStatus(id, p)
+		s.whenKnown(id, []*process{p}, func() { s.answerStatus(id, p) })
 		return nil
 	}
 	if s.stops(l, r.GetEpoch()) {
@@ -435,7 +440,7 @@ func (s *Session) attachProcess(id uint64, r *computerv1alpha1.AttachProcess) {
 			return
 		}
 		s.reach(l, p)
-		s.answerStatus(id, p)
+		s.whenKnown(id, []*process{p}, func() { s.answerStatus(id, p) })
 	}
 }
 
@@ -446,16 +451,52 @@ func (s *Session) listProcesses(id uint64, r *computerv1alpha1.ListProcesses) {
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
 		return
 	}
-	list := &computerv1alpha1.ProcessList{}
+	var own []*process
 	for _, p := range s.c.procs {
 		if p.owner == s.principal.caller() {
-			list.Processes = append(list.Processes, s.c.status(p))
+			own = append(own, p)
 		}
 	}
-	slices.SortFunc(list.Processes, func(a, b *computerv1alpha1.ProcessStatus) int {
-		return slices.Compare([]byte(a.Process), []byte(b.Process))
+	slices.SortFunc(own, func(a, b *process) int { return strings.Compare(a.ref.ID, b.ref.ID) })
+	s.whenKnown(id, own, func() {
+		list := &computerv1alpha1.ProcessList{}
+		for _, p := range own {
+			list.Processes = append(list.Processes, s.c.status(p))
+		}
+		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
 	})
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
+}
+
+// whenKnown calls answer, which answers the request id, once the input that each of processes took is
+// known. A guest that does not say in time has the request refused, since a client that is told less
+// than was taken would send what the command does not get. It is called with the computer locked, as
+// answer is.
+func (s *Session) whenKnown(id uint64, processes []*process, answer func()) {
+	if !slices.ContainsFunc(processes, func(p *process) bool { return p.inputUnknown }) {
+		answer()
+		return
+	}
+	go func() {
+		late := time.After(signalTimeout)
+		known := true
+		for _, p := range processes {
+			if p.learned == nil || !known {
+				continue
+			}
+			select {
+			case <-p.learned:
+			case <-late:
+				known = false
+			}
+		}
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		if !known {
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the input taken is not known yet")
+			return
+		}
+		answer()
+	}()
 }
 
 // signalProcess asks the guest apart from the queue, and answers when it did.
@@ -495,8 +536,9 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 	}()
 }
 
-// stopProcess ends the process's group: SIGTERM now, and SIGKILL after killGrace, also when the
-// command ended before the others of its group did. It waits for neither.
+// stopProcess ends the process's group: SIGTERM now, and SIGKILL killGrace after it, also when the
+// command ended before the others of its group did. It waits for neither. One that is still starting
+// is ended once it started.
 func (c *Computer) stopProcess(p *process) {
 	// A command that ended without ever running has no group.
 	if p.stopping || (p.end != nil && !p.started) {
@@ -506,10 +548,40 @@ func (c *Computer) stopProcess(p *process) {
 	c.changed()
 	// Input that still waits is not given to a process that is being ended.
 	p.dropInput(func(*inputPiece) bool { return true })
-	if p.started {
-		go func() { _ = c.signal(p, sigTerm) }()
+	switch {
+	case p.started:
+		go c.terminate(p)
+	case p.cancelStart != nil:
+		// A start that waits for an answer is not asked for again.
+		p.cancelStart()
+	}
+}
+
+// terminate sends SIGTERM to the group until it was delivered, which waits for the wake of a computer
+// that sleeps, and has it killed killGrace later.
+func (c *Computer) terminate(p *process) {
+	for {
+		err := c.signal(p, sigTerm)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, ErrNoProcess) || c.groupOver(p) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			p.groupGone()
+			return
+		}
+		time.Sleep(retry)
 	}
 	time.AfterFunc(killGrace, func() { c.killGroup(p) })
+}
+
+// groupOver answers whether nothing more is asked of a stopped process's group: it is gone, the
+// computer is closed, or the command ended so long ago that the guest need not know it.
+func (c *Computer) groupOver(p *process) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return p.gone || c.ctx.Err() != nil || (p.end != nil && time.Since(p.ended) >= keptEnded)
 }
 
 func (c *Computer) signal(p *process, signal int32) error {
@@ -521,14 +593,11 @@ func (c *Computer) signal(p *process, signal int32) error {
 // killGroup sends SIGKILL to the group until the command ended and the signal was delivered, or the
 // guest has none of it.
 func (c *Computer) killGroup(p *process) {
-	c.mu.Lock()
-	gone, started, ended := p.gone, p.started, p.end != nil
-	over := p.refused || c.ctx.Err() != nil || (ended && (!started || time.Since(p.ended) >= keptEnded))
-	c.mu.Unlock()
-	if gone {
-		return
-	}
-	if !over && started {
+	over := c.groupOver(p)
+	if !over {
+		c.mu.Lock()
+		ended := p.end != nil
+		c.mu.Unlock()
 		err := c.signal(p, sigKill)
 		over = errors.Is(err, ErrNoProcess) || (ended && err == nil)
 	}

@@ -100,6 +100,8 @@ var (
 	ErrLimit             = errors.New("the computer has as many sessions as it allows")
 	ErrClosed            = errors.New("the computer is closed")
 	ErrRole              = errors.New("the upgrade names no role there is")
+	// ErrHalted is why BeginCall lets a call run no command.
+	ErrHalted = errors.New("the computer is halted")
 )
 
 // Computer is the sessions of one computer and what they share.
@@ -129,6 +131,7 @@ type Computer struct {
 	haltedBy computerv1alpha1.Role
 	last     uint64
 	procs    map[string]*process
+	calls    map[*baseCall]struct{}
 	// unnamed counts each caller's media connections that have named no session yet.
 	unnamed map[caller]int
 	// lingering are the sessions that are over whose control connection is not closed yet, the
@@ -151,7 +154,7 @@ func NewComputer(authority Authority, processes Processes, store Store, log *slo
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Computer{
 		authority: authority, processes: processes, store: store, log: log, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
-		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{},
+		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{}, calls: map[*baseCall]struct{}{},
 		unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
 		openTimeout: openTimeout, flushTimeout: flushTimeout,
 	}
@@ -271,13 +274,14 @@ func (c *Computer) decide(ctx context.Context, p Principal, asks ...Ask) Decisio
 	return worst
 }
 
-// Description is what describe answers of the sessions: the computer's id, its state, and
-// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls (CC-7). It
-// wakes no computer and keeps none awake (CC-8).
-func (c *Computer) Description(id string, base []string) *computerv1alpha1.Description {
+// Description is what describe answers of the sessions: the computer's id, its state with the power
+// the caller found it in, and session/v1alpha1 and process/v1alpha1, after base, the capabilities of
+// the base calls (CC-7). It wakes no computer and keeps none awake (CC-8).
+func (c *Computer) Description(id string, power computerv1alpha1.Power, base []string) *computerv1alpha1.Description {
 	c.mu.Lock()
 	d := &computerv1alpha1.Description{Id: id, State: c.state()}
 	c.mu.Unlock()
+	d.State.Power = power
 	for _, name := range append(slices.Clone(base), computerapi.CapabilitySession) {
 		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
 	}

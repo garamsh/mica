@@ -138,6 +138,8 @@ type Shim struct {
 	// computers holds the devices turned on in the VMs, nil on a node that
 	// turns on none.
 	computers *Computers
+	// sessions serves the sessions of the VMs, nil on a node that serves none.
+	sessions *Sessions
 	// deepen asks the DiskSleeper for a pass, after a wake from the node's
 	// disk took memory from the wake reserve.
 	deepen chan struct{}
@@ -360,6 +362,9 @@ func (s *Shim) stop(containerID, execID string, p *process, exitStatus uint32) {
 	s.release(procKey{containerID, execID})
 	if c, ok := s.recs.Containers[containerID]; ok && execID == "" {
 		s.endExecs(c)
+		if c.Kind == kindSandbox {
+			s.sessions.end(containerID)
+		}
 	}
 }
 

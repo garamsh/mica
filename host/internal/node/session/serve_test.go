@@ -382,7 +382,7 @@ func handler(c *session.Computer, p *policy) http.Handler {
 			answer(w, session.ErrForbidden)
 			return
 		}
-		data, err := protojson.Marshal(c.Description("computer", nil))
+		data, err := protojson.Marshal(c.Description("computer", computerv1alpha1.Power_POWER_RUNNING, nil))
 		if err != nil {
 			refuse(w, http.StatusBadGateway, "runtime-failed")
 			return

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const stdout = computerv1alpha1.Output_OUTPUT_STDOUT
@@ -29,6 +30,8 @@ type commands struct {
 	// startErr is what the next starts answer; hold, when set, keeps a start from returning.
 	startErr error
 	hold     chan struct{}
+	// unreachable, when set, keeps a start from the guest until it is closed.
+	unreachable chan struct{}
 	// late is answered by a start whose command began all the same.
 	late error
 	// stall, when set, keeps a read of output from its beginning until it is closed.
@@ -36,6 +39,8 @@ type commands struct {
 	// hang keeps every signal from being answered, and fails is how many signals are lost.
 	hang  bool
 	fails int
+	// silent keeps the guest from saying how much input a command took.
+	silent bool
 }
 
 type command struct {
@@ -73,10 +78,17 @@ func (f *commands) set(change func()) {
 	f.tell()
 }
 
-func (f *commands) Start(_ context.Context, ref ProcessRef, _ *computerv1alpha1.StartProcess) error {
+func (f *commands) Start(ctx context.Context, ref ProcessRef, _ *computerv1alpha1.StartProcess) error {
 	f.mu.Lock()
-	hold := f.hold
+	hold, unreachable := f.hold, f.unreachable
 	f.mu.Unlock()
+	if unreachable != nil {
+		select {
+		case <-unreachable:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if hold != nil {
 		<-hold
 	}
@@ -207,7 +219,7 @@ func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, bool, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c := f.run[ref.ID]
-	if c == nil || c.broken {
+	if c == nil || c.broken || f.silent {
 		return 0, false, errors.New("the guest does not answer")
 	}
 	return uint64(len(c.input)), c.closed, nil
@@ -453,6 +465,23 @@ func TestHaltWhileStarting(t *testing.T) {
 		require.NotNil(t, s.answer(id).GetProcess())
 		s.next(ended)
 		assert.Equal(t, []int32{sigTerm}, f.signals(0))
+	})
+}
+
+// A start the guest has not answered is given up by the halt, so that the guest cannot run it later.
+func TestAHaltGivesUpAStartThatIsNotAnswered(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		unreachable := make(chan struct{})
+		f.set(func() { f.unreachable = unreachable })
+		id := s.send(start(s.l, "k"))
+		synctest.Wait()
+		s.must(halt(sessionScope, 0))
+		synctest.Wait()
+		close(unreachable)
+		require.NotNil(t, s.answer(id).GetProcess())
+		s.next(ended)
+		assert.Empty(t, f.order)
 	})
 }
 
@@ -910,15 +939,26 @@ func TestAHaltEndsAGroupWhoseCommandEnded(t *testing.T) {
 	})
 }
 
-func TestAKillThatIsLostIsSentAgain(t *testing.T) {
-	run(t, func(t *testing.T, c *Computer, _ *policy) {
-		s, f := runs(t, c, anAgent), commandsOf(c)
-		s.start("k")
-		f.set(func() { f.fails = 3 })
-		s.must(halt(sessionScope, 0))
-		e := s.next(ended)
-		assert.Equal(t, int32(sigKill), e.GetProcessEnded().GetEnd().GetSignal())
-	})
+// A guest may not be reached, as while the computer sleeps.
+func TestASignalThatIsLostIsSentAgain(t *testing.T) {
+	for _, lost := range []int32{sigTerm, sigKill} {
+		run(t, func(t *testing.T, c *Computer, _ *policy) {
+			s, f := runs(t, c, anAgent), commandsOf(c)
+			s.start("k")
+			if lost == sigTerm {
+				f.set(func() { f.fails = 10 })
+			} else {
+				f.set(func() { f.order[0].ignores = true })
+			}
+			s.must(halt(sessionScope, 0))
+			synctest.Wait()
+			if lost == sigKill {
+				f.set(func() { f.fails = 3 })
+			}
+			e := s.next(ended)
+			assert.Equal(t, lost, e.GetProcessEnded().GetEnd().GetSignal())
+		})
+	}
 }
 
 func TestCloseEndsWhatItsLeasesHeld(t *testing.T) {
@@ -1028,4 +1068,11 @@ func TestInputOfAClientThatDoesNotRead(t *testing.T) {
 		assert.Len(t, f.order[0].input, mediaQueue+8)
 		assert.Equal(t, uint64(mediaQueue+8), m.taken())
 	})
+}
+
+// The guest says why a command was cut short, and it is kept and saved.
+func TestTheReasonOfAGuestIsKeptShort(t *testing.T) {
+	end, err := endOf(&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "a" + strings.Repeat("é", reasonBytes)})
+	require.NoError(t, err)
+	assert.Equal(t, "a"+strings.Repeat("é", (reasonBytes-1)/2), end.GetReason(), "no character is cut in two")
 }

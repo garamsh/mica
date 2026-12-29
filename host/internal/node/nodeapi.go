@@ -132,7 +132,7 @@ type callTarget struct {
 	path      nodeapi.GuestPath
 	port      int
 	id        string
-	caller    string
+	caller    Caller
 }
 
 // NewNodeAPI answers the node API's handler over shim's VMs. pods reads a
@@ -164,6 +164,9 @@ func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReade
 		}
 		a.mux.Handle(pattern, a.guard(call.Action, handlers[call]))
 	}
+	if shim.sessions != nil {
+		a.serveComputers(shim.sessions)
+	}
 	a.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, "no node API call is served at "+r.Method+" "+r.URL.Path, newID()), false)
 	})
@@ -194,12 +197,36 @@ func (v *vm) devices() *Computers {
 	return v.shim.computers
 }
 
+// sessions are the node's Sessions, nil where none are served.
+func (v *vm) sessions() *Sessions {
+	if v.shim == nil {
+		return nil
+	}
+	return v.shim.sessions
+}
+
 // newID answers a request id, the problem's instance and the runtime exec
 // id's suffix.
 func newID() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// authenticate answers who sent r, or answers r as unauthenticated and false.
+func (a *NodeAPI) authenticate(w http.ResponseWriter, r *http.Request, id string) (Caller, bool) {
+	caller, err := a.authn.Authenticate(r)
+	if err != nil {
+		var authErr *AuthenticationError
+		a.refuseUnauthenticated(w, id, err, errors.As(err, &authErr) && authErr.TokenGiven)
+		return Caller{}, false
+	}
+	return caller, true
+}
+
+func (a *NodeAPI) refuseUnauthenticated(w http.ResponseWriter, id string, err error, tokenGiven bool) {
+	a.log.Info("node API request unauthenticated", "request_id", id, "error", err)
+	nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemUnauthenticated, "the request carries no credential that verifies", id), tokenGiven)
 }
 
 // guard authenticates, authorizes the call's action, with its guest path or
@@ -213,12 +240,8 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 		problem := func(name nodeapi.ProblemName, detail string) {
 			nodeapi.WriteProblem(w, nodeapi.NewProblem(name, detail, id), false)
 		}
-		caller, err := a.authn.Authenticate(r)
-		if err != nil {
-			var authErr *AuthenticationError
-			tokenGiven := errors.As(err, &authErr) && authErr.TokenGiven
-			a.log.Info("node API request unauthenticated", "request_id", id, "error", err)
-			nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemUnauthenticated, "the request carries no credential that verifies", id), tokenGiven)
+		caller, ok := a.authenticate(w, r, id)
+		if !ok {
 			return
 		}
 		sandbox := nodeapi.Sandbox{Namespace: r.PathValue("namespace"), Name: r.PathValue("name")}
@@ -226,6 +249,7 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			problem(nodeapi.ProblemInvalidRequest, err.Error())
 			return
 		}
+		var err error
 		var guestPath nodeapi.GuestPath
 		var properties map[string]string
 		if h.path != nil {
@@ -288,7 +312,7 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			}
 		}
 		defer target.sleep.use(target.key)()
-		h.serve(w, r, &callTarget{vm: target, sandbox: sandbox, podUID: podUID, container: container, path: guestPath, port: port, id: id, caller: caller.Name})
+		h.serve(w, r, &callTarget{vm: target, sandbox: sandbox, podUID: podUID, container: container, path: guestPath, port: port, id: id, caller: caller})
 	})
 }
 
@@ -401,7 +425,7 @@ func (a *NodeAPI) wake(w http.ResponseWriter, r *http.Request, t *callTarget) {
 // pause holds a running VM in memory, recording the caller as what put it
 // to sleep; a paused one is left as it is.
 func (a *NodeAPI) pause(w http.ResponseWriter, r *http.Request, t *callTarget) {
-	if _, err := pauseVM(r.Context(), t.vm, "paused through the node API by "+t.caller); err != nil {
+	if _, err := pauseVM(r.Context(), t.vm, "paused through the node API by "+t.caller.Name); err != nil {
 		writeSleepProblem(w, t.id, err)
 		return
 	}
@@ -426,6 +450,11 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, err.Error(), id), false)
 		return
 	}
+	r, end, ok := a.beginCall(w, r, t)
+	if !ok {
+		return
+	}
+	defer end()
 	if !ensureRunning(r.Context(), w, target, id) {
 		return
 	}
@@ -450,12 +479,16 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	})
 	if err != nil {
 		a.endUnstarted(execID, err)
-		runtimeProblem(w, id, "exec", err)
+		a.writeStartProblem(w, r, t, "exec", err)
 		return
 	}
 	w.Header().Set("Content-Type", nodeapi.ExecContentType)
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		// The caller learns that the command started before it prints anything.
+		flusher.Flush()
+	}
 	enc := json.NewEncoder(w)
 	send := func(e nodeapi.ExecEvent) error {
 		if err := enc.Encode(e); err != nil {

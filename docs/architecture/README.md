@@ -32,7 +32,7 @@ Responsibility documents:
 - [image.md](./image.md) — image pull and conversion, MachineImage, node image cache, integrity
 - [guest.md](./guest.md) — the Guest Agent, guest boot order, guest kernel scope
 - [shim-api.md](./shim-api.md) — the shim API: what containerd's shim asks the node agent, version v1alpha1, its outcomes
-- [computer.md](./computer.md) — the Computer contract, version v1alpha1, defined and not served yet: describe, the session, leases, actions, halt, the policy's actions
+- [computer.md](./computer.md) — the Computer contract, version v1alpha1, defined and served to no client yet: describe, the session, leases, actions, halt, the policy's actions
 - [device-driver.md](./device-driver.md) — the Driver contract, version v1alpha1, and how a node turns a device on: a device's declaration in a plugin and the stream its program serves
 - [workspace.md](./workspace.md) — a workspace as an agent-sandbox Sandbox on a MICA RuntimeClass on a cluster, and the gateway alone on a desktop: the extension points under it, the node API, the gateway's boundary, snapshots, who runs where
 - [naru/README.md](./naru/README.md) — the index of naru's documents and decisions: the node files and the Node image, whose units joined this repository (ADR 0077); the hosts' daemons, orch, the signer and the proxy were removed by PR #1250

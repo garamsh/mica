@@ -68,6 +68,12 @@ func (n *node) InspectMachine(ctx context.Context, r *v1alpha2.InspectMachineReq
 	return response, err
 }
 
+func processesOf(n *node, machine string) session.Processes {
+	return session.NewRuntimeProcesses(func(container string) (session.Place, error) {
+		return session.Place{Runtime: n, Machine: machine, Container: container}, nil
+	})
+}
+
 func running(t *testing.T) (*node, session.Processes) {
 	t.Helper()
 	fake := runtimeapifake.New()
@@ -81,7 +87,7 @@ func running(t *testing.T) (*node, session.Processes) {
 	require.NoError(t, err)
 	_, err = n.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: testMachine})
 	require.NoError(t, err)
-	return n, session.NewRuntimeProcesses(n, testMachine)
+	return n, processesOf(n, testMachine)
 }
 
 func command(args ...string) *computerv1alpha1.StartProcess {
@@ -227,7 +233,7 @@ func TestRuntimeProcessesTakesUpACommandAnEarlierRunStarted(t *testing.T) {
 	_, err := p.WriteInput(t.Context(), ref, 0, []byte("hel"), false)
 	require.NoError(t, err)
 
-	later := session.NewRuntimeProcesses(n, testMachine)
+	later := processesOf(n, testMachine)
 	later.Adopt(ref)
 	taken, closed, err := later.InputTaken(t.Context(), ref)
 	require.NoError(t, err)
@@ -254,8 +260,35 @@ func TestRuntimeProcessesTakesUpACommandAnEarlierRunStarted(t *testing.T) {
 	require.NoError(t, err)
 	_, err = n.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "pod"})
 	require.NoError(t, err)
-	ofPod := session.NewRuntimeProcesses(n, "pod")
+	ofPod := processesOf(n, "pod")
 	nowhere := session.ProcessRef{ID: "nowhere", Container: "none"}
 	ofPod.Adopt(nowhere)
 	assert.ErrorIs(t, ofPod.Signal(ctx, nowhere, 15), session.ErrNoProcess)
+}
+
+func TestRuntimeProcessesHasNoProcessInAContainerThatExited(t *testing.T) {
+	n, _ := running(t)
+	ctx := t.Context()
+	machine, err := n.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: testMachine})
+	require.NoError(t, err)
+	image := machine.GetMachine().GetImageDigest()
+	_, err = n.CreateMachine(ctx, &v1alpha2.CreateMachineRequest{MachineId: "pod", RequestId: "q2", Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 28}, RootDiskBytes: 1 << 28, Pod: &v1alpha2.PodForm{}})
+	require.NoError(t, err)
+	_, err = n.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "pod"})
+	require.NoError(t, err)
+	_, err = n.CreateContainer(ctx, &v1alpha2.CreateContainerRequest{MachineId: "pod", RequestId: "q3", Name: "once", KubernetesName: "once", ImageDigest: image, Command: []string{runtimeapifake.ProgramExit, "0"}})
+	require.NoError(t, err)
+
+	p, ref := processesOf(n, "pod"), session.ProcessRef{ID: "unasked", Container: "once"}
+	p.Adopt(ref)
+	output := func() error {
+		_, err := p.Output(ctx, ref, 0, func(uint64, computerv1alpha1.Output, []byte) error { return nil })
+		return err
+	}
+	assert.NotErrorIs(t, output(), session.ErrNoProcess, "the container may yet start")
+	_, err = n.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: "pod", Name: "once"})
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.ErrorIs(c, output(), session.ErrNoProcess)
+	}, 10*time.Second, 10*time.Millisecond)
 }
