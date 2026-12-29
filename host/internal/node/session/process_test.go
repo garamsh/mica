@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -30,6 +31,8 @@ type commands struct {
 	hold     chan struct{}
 	// late is answered by a start whose command began all the same.
 	late error
+	// stall, when set, keeps a read of output from its beginning until it is closed.
+	stall chan struct{}
 	// hang keeps every signal from being answered, and fails is how many signals are lost.
 	hang  bool
 	fails int
@@ -155,6 +158,13 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 }
 
 func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
+	if f.stall != nil && from == 0 {
+		select {
+		case <-f.stall:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	for {
 		f.mu.Lock()
 		c, changed := f.run[ref.ID], f.changed
@@ -166,6 +176,10 @@ func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn f
 		if earliest := length - min(length, f.kept); from < earliest {
 			f.mu.Unlock()
 			return nil, &NotKeptError{Earliest: earliest}
+		}
+		if from > length {
+			f.mu.Unlock()
+			return nil, errors.New("the output is not that long")
 		}
 		data := slices.Clone(c.output[from:])
 		f.mu.Unlock()
@@ -189,14 +203,14 @@ func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn f
 
 func (f *commands) Adopt(ProcessRef) {}
 
-func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, error) {
+func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c := f.run[ref.ID]
 	if c == nil || c.broken {
-		return 0, errors.New("the guest does not answer")
+		return 0, false, errors.New("the guest does not answer")
 	}
-	return uint64(len(c.input)), nil
+	return uint64(len(c.input)), c.closed, nil
 }
 
 func (f *commands) KeptBytes() uint64 { return f.kept }
@@ -286,6 +300,7 @@ func TestAProcessStartsOnceForAKey(t *testing.T) {
 			func(s *computerv1alpha1.StartProcess) { s.Command = nil },
 			func(s *computerv1alpha1.StartProcess) { s.EndOfLife = 0 },
 			func(s *computerv1alpha1.StartProcess) { s.WorkingDir = "relative" },
+			func(s *computerv1alpha1.StartProcess) { s.Container = strings.Repeat("c", 64) },
 		} {
 			s.refused(reasonInvalid, start(s.l, "bad", bad))
 		}

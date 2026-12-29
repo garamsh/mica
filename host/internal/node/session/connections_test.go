@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -384,7 +385,7 @@ func TestARequestThatIsNoUpgradeEndsNoSession(t *testing.T) {
 
 func TestACallerWithNoNameIsRefused(t *testing.T) {
 	c, err := session.NewComputer(&policy{}, &hostCommands{run: map[string]*hostCommand{}},
-		session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")))
+		session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(c.Close)
 	_, err = c.Open(t.Context(), session.Principal{Actor: "bot"}, computerv1alpha1.Role_ROLE_UNSPECIFIED)

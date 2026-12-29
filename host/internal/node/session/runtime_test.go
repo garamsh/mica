@@ -229,11 +229,15 @@ func TestRuntimeProcessesTakesUpACommandAnEarlierRunStarted(t *testing.T) {
 
 	later := session.NewRuntimeProcesses(n, testMachine)
 	later.Adopt(ref)
-	taken, err := later.InputTaken(t.Context(), ref)
+	taken, closed, err := later.InputTaken(t.Context(), ref)
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, taken)
+	assert.False(t, closed)
 	_, err = later.WriteInput(t.Context(), ref, taken, []byte("lo"), true)
 	require.NoError(t, err)
+	_, closed, err = later.InputTaken(t.Context(), ref)
+	// The command may have ended already, having read its whole input.
+	assert.True(t, closed || err != nil)
 	out, end := read(t, later, ref)
 	assert.Equal(t, "hello", out)
 	assert.Zero(t, end.GetCode())
@@ -243,4 +247,15 @@ func TestRuntimeProcessesTakesUpACommandAnEarlierRunStarted(t *testing.T) {
 	later.Adopt(unasked)
 	assert.ErrorIs(t, later.Signal(t.Context(), unasked, 15), session.ErrNoProcess)
 	assert.Error(t, later.Start(t.Context(), unasked, command(runtimeapifake.ProgramWait)))
+
+	// So is one of a container the Machine does not have.
+	ctx := t.Context()
+	_, err = n.CreateMachine(ctx, &v1alpha2.CreateMachineRequest{MachineId: "pod", RequestId: "q2", Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 28}, RootDiskBytes: 1 << 28, Pod: &v1alpha2.PodForm{}})
+	require.NoError(t, err)
+	_, err = n.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "pod"})
+	require.NoError(t, err)
+	ofPod := session.NewRuntimeProcesses(n, "pod")
+	nowhere := session.ProcessRef{ID: "nowhere", Container: "none"}
+	ofPod.Adopt(nowhere)
+	assert.ErrorIs(t, ofPod.Signal(ctx, nowhere, 15), session.ErrNoProcess)
 }

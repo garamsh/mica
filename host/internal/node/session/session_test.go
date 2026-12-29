@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"sync"
 	"testing"
@@ -94,7 +95,7 @@ func run(t *testing.T, test func(t *testing.T, c *Computer, p *policy)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		p := &policy{}
-		c, err := NewComputer(p, newCommands(), &memory{})
+		c, err := NewComputer(p, newCommands(), &memory{}, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
 		defer c.Close()
 		test(t, c, p)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -221,12 +222,12 @@ func (h *hostCommands) Output(ctx context.Context, ref session.ProcessRef, from 
 
 func (h *hostCommands) Adopt(session.ProcessRef) {}
 
-func (h *hostCommands) InputTaken(_ context.Context, ref session.ProcessRef) (uint64, error) {
+func (h *hostCommands) InputTaken(_ context.Context, ref session.ProcessRef) (uint64, bool, error) {
 	c := h.command(ref)
 	if c == nil {
-		return 0, session.ErrNoProcess
+		return 0, false, session.ErrNoProcess
 	}
-	return c.takenNow(), nil
+	return c.takenNow(), false, nil
 }
 
 func (h *hostCommands) KeptBytes() uint64 { return keptBytes }
@@ -408,7 +409,7 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 	t.Helper()
 	commands := &hostCommands{run: map[string]*hostCommand{}}
 	p := &policy{}
-	c, err := session.NewComputer(p, commands, session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")))
+	c, err := session.NewComputer(p, commands, session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	for _, s := range set {
 		s(c)

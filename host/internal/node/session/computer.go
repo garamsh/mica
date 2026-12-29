@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -106,9 +107,12 @@ type Computer struct {
 	authority Authority
 	processes Processes
 	store     Store
-	// saving is held through a save, and guards saved, the number of the change it holds up to.
+	log       *slog.Logger
+	// saving is held through a save, and guards saved, the number of the change it holds up to, and
+	// sealed, which is true once the computer is closed and saves nothing more.
 	saving sync.Mutex
 	saved  uint64
+	sealed bool
 	dirty  chan struct{}
 	// id tells this run's process ids from an earlier one's.
 	id   string
@@ -143,10 +147,10 @@ type Computer struct {
 
 // NewComputer makes the sessions' side of a computer, taking up what store holds of it. The caller
 // closes it.
-func NewComputer(authority Authority, processes Processes, store Store) (*Computer, error) {
+func NewComputer(authority Authority, processes Processes, store Store, log *slog.Logger) (*Computer, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Computer{
-		authority: authority, processes: processes, store: store, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
+		authority: authority, processes: processes, store: store, log: log, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
 		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{},
 		unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
 		openTimeout: openTimeout, flushTimeout: flushTimeout,
@@ -160,7 +164,7 @@ func NewComputer(authority Authority, processes Processes, store Store) (*Comput
 }
 
 // Close ends every session, and with it what its leases held. It returns once what is being ended
-// has ended, or when the guest did not do that in closeTimeout.
+// has ended, or when the guest did not do that in closeTimeout, and touches the store no more.
 func (c *Computer) Close() {
 	c.mu.Lock()
 	c.closed = true
@@ -175,8 +179,7 @@ func (c *Computer) Close() {
 	}
 	c.mu.Unlock()
 	defer c.cancel()
-	// A save that fails here leaves what was saved before, which ends more rather than less.
-	defer func() { _ = c.persist() }()
+	defer c.seal()
 	expired := time.After(closeTimeout)
 	for _, stopped := range stops {
 		select {

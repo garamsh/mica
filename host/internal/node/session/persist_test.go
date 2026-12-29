@@ -1,8 +1,11 @@
 package session
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -17,6 +20,9 @@ type memory struct {
 	mu    sync.Mutex
 	data  []byte
 	fails bool
+	// saving, when set, is sent to as a save begins, which then waits for hold.
+	saving chan struct{}
+	hold   chan struct{}
 }
 
 func (m *memory) Load() ([]byte, error) {
@@ -26,6 +32,10 @@ func (m *memory) Load() ([]byte, error) {
 }
 
 func (m *memory) Save(data []byte) error {
+	if m.saving != nil {
+		m.saving <- struct{}{}
+		<-m.hold
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fails {
@@ -37,7 +47,7 @@ func (m *memory) Save(data []byte) error {
 
 // restarted answers the computer of a program that began again: with what store holds now, and a
 // guest that still runs what old's did.
-func restarted(t *testing.T, old *Computer, p *policy) (*Computer, *commands) {
+func restarted(t *testing.T, old *Computer, p *policy, edit ...func(*commands)) (*Computer, *commands) {
 	t.Helper()
 	synctest.Wait()
 	data, err := old.store.Load()
@@ -49,11 +59,14 @@ func restarted(t *testing.T, old *Computer, p *policy) (*Computer, *commands) {
 			if was.end == nil {
 				require.NoError(t, guest.Start(t.Context(), was.ref, nil))
 				now := guest.order[len(guest.order)-1]
-				now.input, now.ignores = slices.Clone(was.input), was.ignores
+				now.input, now.closed, now.ignores, now.output = slices.Clone(was.input), was.closed, was.ignores, slices.Clone(was.output)
 			}
 		}
 	})
-	c, err := NewComputer(p, guest, &memory{data: data})
+	for _, e := range edit {
+		e(guest)
+	}
+	c, err := NewComputer(p, guest, &memory{data: data}, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(c.Close)
 	synctest.Wait()
@@ -147,6 +160,8 @@ func TestInputAfterARestartGoesOnFromWhatWasTaken(t *testing.T) {
 // A command that cannot be saved is not started, since a halt after a restart would not reach it.
 func TestAStartThatCannotBeSavedDoesNotRun(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		var logged bytes.Buffer
+		c.log = slog.New(slog.NewTextHandler(&logged, nil))
 		s := runs(t, c, anAgent)
 		disk := c.store.(*memory)
 		disk.mu.Lock()
@@ -158,6 +173,8 @@ func TestAStartThatCannotBeSavedDoesNotRun(t *testing.T) {
 
 		// The halt holds all the same, and is saved once the disk writes again.
 		openAs(t, c, aPerson, rolePerson).must(halt(computerScope, rolePerson))
+		time.Sleep(3 * retry)
+		assert.Equal(t, 1, strings.Count(logged.String(), "not saved"), "it is said once for one failure")
 		disk.mu.Lock()
 		disk.fails = false
 		disk.mu.Unlock()
@@ -169,9 +186,111 @@ func TestAStartThatCannotBeSavedDoesNotRun(t *testing.T) {
 	})
 }
 
+// The halt is answered while the start before it is still being saved, so the command may not run.
+func TestAStartThatAHaltOvertookDoesNotRun(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s := runs(t, c, anAgent)
+		synctest.Wait()
+		disk := c.store.(*memory)
+		disk.saving, disk.hold = make(chan struct{}), make(chan struct{})
+		id := s.send(start(s.l, "k"))
+		<-disk.saving
+		s.must(halt(sessionScope, 0))
+		go func() {
+			for range disk.saving {
+			}
+		}()
+		close(disk.hold)
+		assert.NotNil(t, s.answer(id).GetProcess())
+		assert.EqualValues(t, 127, s.next(ended).GetProcessEnded().GetEnd().GetCode())
+		synctest.Wait()
+		assert.Empty(t, commandsOf(c).order)
+		c.Close()
+		close(disk.saving)
+	})
+}
+
+func TestTheEndOfAProcessOutlivesARestart(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := runs(t, c, anAgent)
+		s.start("k")
+		commandsOf(c).print(0, "hello")
+		s.must(signal(s.l, s.must(attach(s.l, "k")).GetProcess().GetProcess(), sigKill))
+		synctest.Wait()
+		commandsOf(c).set(func() { commandsOf(c).startErr = ErrNotStarted })
+		s.start("bad")
+		time.Sleep(keptEnded / 2)
+
+		// The guest of the test knows no command that ended.
+		after, _ := restarted(t, c, p)
+		again := runs(t, after, anAgent)
+		end := again.must(attach(again.l, "k")).GetProcess()
+		assert.EqualValues(t, sigKill, end.GetEnd().GetSignal())
+		assert.EqualValues(t, 5, end.GetEnd().GetEndOffset())
+		assert.EqualValues(t, 5, end.GetNextOffset())
+		assert.Equal(t, "the command did not start", again.start("bad").GetEnd().GetReason(), "it is not started again")
+		time.Sleep(keptEnded / 2)
+		again = runs(t, after, anAgent)
+		again.refused(reasonGone, attach(again.l, "k"))
+	})
+}
+
+func TestTheEndOfTheInputOutlivesARestart(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := runs(t, c, anAgent)
+		id := s.start("k").GetProcess()
+		m := s.media()
+		m.write(s.l, id, 0, "ab", true)
+		require.EqualValues(t, 2, m.taken())
+
+		after, _ := restarted(t, c, p)
+		again := runs(t, after, anAgent)
+		again.must(attach(again.l, "k"))
+		next := again.media()
+		next.write(again.l, id, 2, "cd", false)
+		assert.Equal(t, reasonInvalid, next.refusal().GetReason())
+	})
+}
+
+// A client goes on reading from where it was, also before the computer has read that far again.
+func TestAReadGoesOnAfterARestart(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := runs(t, c, anAgent)
+		id := s.start("k").GetProcess()
+		commandsOf(c).print(0, "hello")
+		stall := make(chan struct{})
+		defer close(stall)
+
+		after, _ := restarted(t, c, p, func(f *commands) { f.stall = stall })
+		again := runs(t, after, anAgent)
+		again.must(attach(again.l, "k"))
+		m := again.media()
+		m.read(again.l, id, 3)
+		assert.Equal(t, "lo", string(m.output().GetData()))
+	})
+}
+
 func TestAComputerThatCannotReadWhatWasSavedDoesNotOpen(t *testing.T) {
-	_, err := NewComputer(&policy{}, newCommands(), &memory{data: []byte("{")})
-	assert.Error(t, err)
+	for _, saved := range []string{"{", "{}", `{"version":2}`} {
+		_, err := NewComputer(&policy{}, newCommands(), &memory{data: []byte(saved)}, slog.New(slog.DiscardHandler))
+		assert.Error(t, err, saved)
+	}
+}
+
+// What a computer was saved in may be another's, or gone, once Close returned.
+func TestAClosedComputerSavesNothing(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		runs(t, c, anAgent).start("k")
+		c.Close()
+		disk := c.store.(*memory)
+		disk.data = nil
+		c.mu.Lock()
+		c.changed()
+		c.mu.Unlock()
+		assert.ErrorIs(t, c.persist(), ErrClosed)
+		synctest.Wait()
+		assert.Nil(t, disk.data)
+	})
 }
 
 // signalsOf is what the guest's command of the caller's key was sent.
