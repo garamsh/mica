@@ -220,6 +220,43 @@ func TestContainers_ARunningContainerIsStartedAndInspectedWhileItRuns(t *testing
 	assert.EqualValues(t, 3, m.Containers[0].Exit.ExitCode)
 }
 
+func TestContainers_AnEndedContainersOutputIsReadWhileItsMachineRuns(t *testing.T) {
+	e := newEnv(podCaps...)
+	e.podRunning(t, "p", podSpec())
+	e.createContainer(t, "p", "init")
+	require.NoError(t, e.svc.StartContainer(t.Context(), "p", "init"))
+	process := machine.ExecID("p\x00init\x00entrypoint")
+	e.guest.Emit(process, machine.OutputStdout, "0 1000\n")
+	e.guest.Finish(process, 3)
+	require.Equal(t, machine.ContainerExited, e.containerOf(t, "p", "init").State, "its end is recorded before its output is first read")
+
+	in := machine.WithContainer(t.Context(), "init")
+	read := func(after, tail uint64) string {
+		var out strings.Builder
+		record, err := e.svc.ReadExecOutput(in, "p", "entrypoint", after, tail, func(c machine.OutputChunk) error {
+			_, err := out.Write(c.Data)
+			return err
+		})
+		require.NoError(t, err)
+		assert.Equal(t, machine.ExecExited, record.Status)
+		assert.EqualValues(t, 3, record.ExitCode)
+		return out.String()
+	}
+	out := read(0, 0)
+	assert.Equal(t, "0 1000\n", out)
+	out = read(0, 5)
+	assert.Equal(t, "1000\n", out)
+	out = read(7, 0)
+	assert.Empty(t, out, "a read goes on after what an earlier one gave")
+
+	require.NoError(t, e.svc.Stop(t.Context(), "p", 0))
+	out = read(0, 0)
+	assert.Empty(t, out, "the guest that held it is gone, and the end stands")
+	require.NoError(t, e.svc.Start(t.Context(), "p"))
+	out = read(0, 0)
+	assert.Empty(t, out, "the next guest holds none of it, and the end stands")
+}
+
 func TestContainers_AMachineThatStopsEndsThemWith255AndKeepsThem(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(podCaps...)
