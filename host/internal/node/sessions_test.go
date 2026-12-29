@@ -345,7 +345,8 @@ func TestARunningCommandKeepsItsVMAwakeAndAnOpenSessionDoesNot(t *testing.T) {
 	clock := newTestClock()
 	s.shim.sleep.now = clock.now
 	pauser := NewIdlePauser(s.shim, 10*time.Minute, time.Hour, testLog())
-	pauser.pass(t.Context())
+	// The last use is one on the test's clock.
+	s.shim.sleep.use("pod-1")()
 	c := openSession(t, s.listen(t, false), suiteAgent)
 	m := c.media()
 	process := c.start("k", "cat", byItself).GetProcess()
