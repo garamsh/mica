@@ -361,30 +361,39 @@ func TestNodeAPIPassesTheComputerContractsBasePart(t *testing.T) {
 // and starts a process first.
 const expiry = 3 * time.Second
 
-// sessionScenarios are those of the suite for a computer with sessions and processes and no device.
-func sessionScenarios(cfg computertest.Config) []computertest.Scenario {
+// checkSessions runs the suite's scenarios for a computer with sessions and processes and no device,
+// each on a computer of its own.
+func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *servedComputer) {
+	at := wire.Endpoint{}
+	if onSocket {
+		at.Socket = "one"
+	}
 	has := []string{computerapi.CapabilitySession, computerapi.CapabilityProcess}
-	return slices.DeleteFunc(computertest.Scenarios(computertest.PartSession), func(s computertest.Scenario) bool { return !s.Applies(cfg, has) })
+	for _, scenario := range computertest.Scenarios(computertest.PartSession) {
+		if !scenario.Applies(computertest.Config{Endpoint: at}, has) {
+			continue
+		}
+		t.Run(scenario.Name, func(t *testing.T) {
+			t.Parallel()
+			s := computer(t)
+			if scenario.Name == "CredentialExpiredOnMedia" {
+				s.policy.expires = time.Now().Add(expiry)
+			}
+			scenario.Check(t, s.policy.config(s.listen(t, onSocket)))
+		})
+	}
 }
 
 // TestNodeAPIPassesTheComputerContractWithSessions runs the parts of the suite for the base calls,
 // the sessions and the processes on both bindings.
 func TestNodeAPIPassesTheComputerContractWithSessions(t *testing.T) {
+	computer := func(t *testing.T) *servedComputer { return newServedComputer(t, true) }
 	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newServedComputer(t, true)
+			s := computer(t)
 			computertest.RunBase(t, s.policy.config(s.listen(t, onSocket)))
-			for _, scenario := range sessionScenarios(s.policy.config(s.listen(t, onSocket))) {
-				t.Run(scenario.Name, func(t *testing.T) {
-					t.Parallel()
-					s := newServedComputer(t, true)
-					if scenario.Name == "CredentialExpiredOnMedia" {
-						s.policy.expires = time.Now().Add(expiry)
-					}
-					scenario.Check(t, s.policy.config(s.listen(t, onSocket)))
-				})
-			}
+			checkSessions(t, onSocket, computer)
 		})
 	}
 }
