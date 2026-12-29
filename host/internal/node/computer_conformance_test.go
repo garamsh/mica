@@ -3,17 +3,22 @@ package node
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
+	"github.com/garamsh/mica/host/internal/node/session"
+	"github.com/garamsh/mica/lib/computerapi"
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
@@ -22,10 +27,11 @@ import (
 )
 
 // computerRuntime is the fake runtime with a guest behind its machines: the
-// file calls act on a machine of the runtime API's own fake, and the two
-// shell scripts the suite's base part runs do what a shell would.
+// file calls act on a machine of the runtime API's own fake, and the commands
+// that run on no terminal are processes of the machine the test runs on.
 type computerRuntime struct {
 	*fakeRuntime
+	host  *hostExecs
 	guest *runtimeapifake.Server
 }
 
@@ -39,7 +45,9 @@ func newComputerRuntime(t *testing.T) *computerRuntime {
 	require.NoError(t, fencer.Arm(t.Context()))
 	createFenced(t, t.Context(), client, guestMachine)
 	require.NoError(t, startFenced(t.Context(), client, guestMachine))
-	return &computerRuntime{fakeRuntime: newFakeRuntime(), guest: fake.Server}
+	r := &computerRuntime{fakeRuntime: newFakeRuntime(), guest: fake.Server}
+	r.host = newHostExecs(t, r.runs)
+	return r
 }
 
 func (r *computerRuntime) runs(id string) error {
@@ -48,47 +56,47 @@ func (r *computerRuntime) runs(id string) error {
 	return r.running(id)
 }
 
+// onHost answers whether an exec is one of the machine the test runs on.
+func (r *computerRuntime) onHost(id string) bool {
+	_, err := r.host.find(id)
+	return err == nil
+}
+
 func (r *computerRuntime) Exec(ctx context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.ExecResponse, error) {
-	resp, err := r.fakeRuntime.Exec(ctx, req)
-	if err != nil || req.GetCommand()[0] != "sh" {
-		return resp, err
+	if req.GetTerminal() != nil {
+		return r.fakeRuntime.Exec(ctx, req)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	end := &v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED}
-	e := r.execs[req.GetExecId()]
-	switch script := req.GetCommand()[2]; script {
-	case "exit 3":
-		end.ExitCode = 3
-	case "echo oops >&2":
-		e.output = []byte("oops\n")
-	default:
-		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "no script "+script)
-	}
-	e.finish(end)
-	return resp, nil
-}
-
-// stderrStream answers an exec's output as its standard error.
-type stderrStream struct {
-	grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]
-}
-
-func (s stderrStream) Send(m *v1alpha2.ReadExecOutputResponse) error {
-	if c := m.GetChunk(); c != nil {
-		c.Stream = v1alpha2.OutputStream_OUTPUT_STREAM_STDERR
-	}
-	return s.ServerStreamingServer.Send(m)
+	return r.host.Exec(req)
 }
 
 func (r *computerRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]) error {
-	r.mu.Lock()
-	e := r.execs[req.GetExecId()]
-	r.mu.Unlock()
-	if e != nil && strings.HasSuffix(strings.Join(e.req.GetCommand(), " "), ">&2") {
-		stream = stderrStream{stream}
+	if r.onHost(req.GetExecId()) {
+		return r.host.ReadExecOutput(req, stream)
 	}
 	return r.fakeRuntime.ReadExecOutput(req, stream)
+}
+
+func (r *computerRuntime) SignalExec(ctx context.Context, req *v1alpha2.SignalExecRequest) (*v1alpha2.SignalExecResponse, error) {
+	if r.onHost(req.GetExecId()) {
+		return r.host.SignalExec(ctx, req)
+	}
+	return r.fakeRuntime.SignalExec(ctx, req)
+}
+
+func (r *computerRuntime) WriteExecInput(ctx context.Context, req *v1alpha2.WriteExecInputRequest) (*v1alpha2.WriteExecInputResponse, error) {
+	if r.onHost(req.GetExecId()) {
+		return r.host.WriteExecInput(ctx, req)
+	}
+	return r.fakeRuntime.WriteExecInput(ctx, req)
+}
+
+func (r *computerRuntime) InspectMachine(ctx context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
+	resp, err := r.fakeRuntime.InspectMachine(ctx, req)
+	if err == nil {
+		agent := resp.GetMachine().GetGuestAgent()
+		agent.Features = append(agent.GetFeatures(), "process-group/v1")
+	}
+	return resp, err
 }
 
 func (r *computerRuntime) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {
@@ -152,14 +160,113 @@ func (r *computerRuntime) SearchFiles(req *v1alpha2.SearchFilesRequest, stream g
 	return r.guest.SearchFiles(req, stream)
 }
 
-// suiteAuthz allows every caller but the outsider, and fails while down.
-type suiteAuthz struct{ down atomic.Bool }
+// suitePolicy is what the suite's callers may do, of the node API's calls and of the sessions: an
+// outsider nothing, and one with an actor all but take the role person.
+type suitePolicy struct {
+	// expires is when the token of the agent stops holding, where it does.
+	expires time.Time
 
-func (a *suiteAuthz) Authorize(_ context.Context, access Access) (bool, error) {
-	if a.down.Load() {
+	mu   sync.Mutex
+	down bool
+	// revoked and undecided are the rights of the agent, or of the person, that are refused and that
+	// get no decision.
+	revoked, undecided []computertest.Right
+	// delayed is what the answer about a right waits for.
+	delayed map[computertest.Right]chan struct{}
+}
+
+const suiteAgent, suiteOther, suitePerson = "alice@bot-1", "alice@bot-2", "alice"
+
+func (p *suitePolicy) Authorize(_ context.Context, access Access) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.down {
 		return false, errors.New("no decision server")
 	}
 	return access.Caller.Name != "outsider", nil
+}
+
+func (p *suitePolicy) Principal(_ *http.Request, c Caller) (session.Principal, error) {
+	who := session.Principal{Name: c.Name, Actor: c.Actor.Subject}
+	if who.Name+"@"+who.Actor == suiteAgent {
+		who.Expires = p.expires
+	}
+	return who, nil
+}
+
+func (p *suitePolicy) Authority(Resource) session.Authority { return p }
+
+func (p *suitePolicy) Decide(_ context.Context, who session.Principal, a session.Ask) session.Decision {
+	asked := computertest.Right{Action: a.Action, Role: a.Role, Person: who.Actor == ""}
+	theirs := who.Actor == "" || who.Actor == "bot-1"
+	p.mu.Lock()
+	wait := p.delayed[asked]
+	p.mu.Unlock()
+	if wait != nil && theirs {
+		<-wait
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.down:
+		return session.Unavailable
+	case who.Name == "outsider", asked.Role == computerv1alpha1.Role_ROLE_PERSON && !asked.Person, theirs && slices.Contains(p.revoked, asked):
+		return session.Refuse
+	case theirs && slices.Contains(p.undecided, asked):
+		return session.Unavailable
+	}
+	return session.Allow
+}
+
+// Renew takes a token of the suite's, which holds from then on.
+func (p *suitePolicy) Renew(_ context.Context, who session.Principal, r session.Renewal) (session.Principal, error) {
+	if r.Token == "" {
+		return who, nil
+	}
+	c, err := suiteAuthn{}.Authenticate(&http.Request{Header: http.Header{"Authorization": {"Bearer " + r.Token}}})
+	if err != nil {
+		return session.Principal{}, err
+	}
+	return session.Principal{Name: c.Name, Actor: c.Actor.Subject}, nil
+}
+
+// change changes the policy, and answers what puts it back.
+func (p *suitePolicy) change(to func()) func() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	down, revoked, undecided, delayed := p.down, p.revoked, p.undecided, p.delayed
+	to()
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.down, p.revoked, p.undecided, p.delayed = down, revoked, undecided, delayed
+	}
+}
+
+// config is the suite's, of a computer at endpoint.
+func (p *suitePolicy) config(endpoint wire.Endpoint) computertest.Config {
+	return computertest.Config{
+		Endpoint: endpoint,
+		Agent:    computertest.Credential{Token: suiteAgent}, OtherAgent: computertest.Credential{Token: suiteOther},
+		Person: computertest.Credential{Token: suitePerson}, Outsider: computertest.Credential{Token: "outsider"},
+		Revoke: func(r computertest.Right) func() {
+			return p.change(func() { p.revoked = append(slices.Clone(p.revoked), r) })
+		},
+		Undecided: func(r computertest.Right) func() {
+			return p.change(func() { p.undecided = append(slices.Clone(p.undecided), r) })
+		},
+		PolicyDown: func() func() { return p.change(func() { p.down = true }) },
+		Delayed: func(r computertest.Right) func() {
+			wait := make(chan struct{})
+			restore := p.change(func() { p.delayed = map[computertest.Right]chan struct{}{r: wait} })
+			return sync.OnceFunc(func() { restore(); close(wait) })
+		},
+		// The credential of a session that is open expires by itself.
+		Expire: func() func() {
+			time.Sleep(time.Until(p.expires))
+			return func() {}
+		},
+	}
 }
 
 // suiteAuthn is bearerAuthn with no caller it does not know.
@@ -173,32 +280,110 @@ func (a suiteAuthn) Authenticate(r *http.Request) (Caller, error) {
 	return caller, err
 }
 
-// TestNodeAPIPassesTheComputerContractsBasePart runs the base part of the
-// Computer contract's conformance suite against the node API as it is.
-func TestNodeAPIPassesTheComputerContractsBasePart(t *testing.T) {
-	rt := newComputerRuntime(t)
-	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt.fakeRuntime, serveRuntime(t, rt))
+// servedComputer is a node API and its one Sandbox.
+type servedComputer struct {
+	api    *NodeAPI
+	shim   *Shim
+	rt     *computerRuntime
+	policy *suitePolicy
+	state  string
+	client v1alpha2.RuntimeServiceClient
+}
+
+func newServedComputer(t *testing.T, sessions bool) *servedComputer {
+	t.Helper()
+	s := &servedComputer{rt: newComputerRuntime(t), policy: &suitePolicy{}, state: filepath.Join(t.TempDir(), "state.json")}
+	s.client = serveRuntime(t, s.rt)
+	path, shim := serveShim(t, s.state, s.rt.fakeRuntime, s.client)
 	startPod(t, shimClient(t, path), "pod-1", "ctr-1")
-	rt.mu.Lock()
-	rt.inspect["pod-1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
-	rt.mu.Unlock()
+	s.rt.mu.Lock()
+	s.rt.inspect["pod-1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
+	s.rt.mu.Unlock()
+	s.serve(t, shim, sessions)
+	return s
+}
+
+// serve makes the node API of shim, with sessions or without.
+func (s *servedComputer) serve(t *testing.T, shim *Shim, sessions bool) {
+	t.Helper()
+	s.shim = shim
+	if sessions {
+		served, err := NewSessions(shim, SessionOptions{Policy: s.policy, Pods: cleanPods(), Dir: filepath.Join(filepath.Dir(s.state), "sessions")}, testLog())
+		require.NoError(t, err)
+		t.Cleanup(served.Close)
+	}
 	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		testSandbox: {UID: sandboxUID, ResourceVersion: "1", Annotations: map[string]string{}},
 	}}
-	authz := &suiteAuthz{}
-	api := NewNodeAPI(shim, suiteAuthn{}, authz, cleanPods(), PortOptions{Book: NewPortBook(sandboxes)}, testLog())
-	api.guest.DialContext = unmarkedGuestDial
+	s.api = NewNodeAPI(shim, suiteAuthn{}, s.policy, cleanPods(), PortOptions{Book: NewPortBook(sandboxes)}, testLog())
+	s.api.guest.DialContext = unmarkedGuestDial
+}
+
+// listen serves the node API over TLS, or on a Unix socket, and answers where the Sandbox is reached.
+func (s *servedComputer) listen(t *testing.T, onSocket bool) wire.Endpoint {
+	t.Helper()
+	return serveComputer(t, s.api, testSandbox, onSocket)
+}
+
+func serveComputer(t *testing.T, api http.Handler, sandbox nodeapi.Sandbox, onSocket bool) wire.Endpoint {
+	t.Helper()
+	path := "/v1/namespaces/" + sandbox.Namespace + "/sandboxes/" + sandbox.Name
 	srv := httptest.NewUnstartedServer(api)
-	srv.EnableHTTP2 = true
-	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	computertest.RunBase(t, computertest.Config{
-		Endpoint: wire.Endpoint{URL: srv.URL + sandboxPath, TLS: srv.Client().Transport.(*http.Transport).TLSClientConfig},
-		Agent:    computertest.Credential{Token: "alice@bot-1"},
-		Outsider: computertest.Credential{Token: "outsider"},
-		PolicyDown: func() func() {
-			authz.down.Store(true)
-			return func() { authz.down.Store(false) }
-		},
-	})
+	if !onSocket {
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		return wire.Endpoint{URL: srv.URL + path, TLS: srv.Client().Transport.(*http.Transport).TLSClientConfig}
+	}
+	require.NoError(t, srv.Listener.Close())
+	// A socket's path is short.
+	dir, err := os.MkdirTemp("", "api")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	srv.Listener, err = net.Listen("unix", socket)
+	require.NoError(t, err)
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetHTTP1(true)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	return wire.Endpoint{URL: "http://computer" + path, Socket: socket}
+}
+
+// TestNodeAPIPassesTheComputerContractsBasePart runs the base part of the
+// Computer contract's conformance suite against the node API as it is.
+func TestNodeAPIPassesTheComputerContractsBasePart(t *testing.T) {
+	s := newServedComputer(t, false)
+	computertest.RunBase(t, s.policy.config(s.listen(t, false)))
+}
+
+// expiry is how long the agent's token holds in the scenario that has it expire, which takes a lease
+// and starts a process first.
+const expiry = 3 * time.Second
+
+// sessionScenarios are those of the suite for a computer with sessions and processes and no device.
+func sessionScenarios(cfg computertest.Config) []computertest.Scenario {
+	has := []string{computerapi.CapabilitySession, computerapi.CapabilityProcess}
+	return slices.DeleteFunc(computertest.Scenarios(computertest.PartSession), func(s computertest.Scenario) bool { return !s.Applies(cfg, has) })
+}
+
+// TestNodeAPIPassesTheComputerContractWithSessions runs the parts of the suite for the base calls,
+// the sessions and the processes on both bindings.
+func TestNodeAPIPassesTheComputerContractWithSessions(t *testing.T) {
+	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
+		t.Run(name, func(t *testing.T) {
+			s := newServedComputer(t, true)
+			computertest.RunBase(t, s.policy.config(s.listen(t, onSocket)))
+			for _, scenario := range sessionScenarios(s.policy.config(s.listen(t, onSocket))) {
+				t.Run(scenario.Name, func(t *testing.T) {
+					t.Parallel()
+					s := newServedComputer(t, true)
+					if scenario.Name == "CredentialExpiredOnMedia" {
+						s.policy.expires = time.Now().Add(expiry)
+					}
+					scenario.Check(t, s.policy.config(s.listen(t, onSocket)))
+				})
+			}
+		})
+	}
 }

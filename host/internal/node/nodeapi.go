@@ -485,6 +485,10 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	w.Header().Set("Content-Type", nodeapi.ExecContentType)
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		// The caller learns that the command started before it prints anything.
+		flusher.Flush()
+	}
 	enc := json.NewEncoder(w)
 	send := func(e nodeapi.ExecEvent) error {
 		if err := enc.Encode(e); err != nil {

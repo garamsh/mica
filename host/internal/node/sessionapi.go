@@ -160,15 +160,16 @@ func (a *NodeAPI) beginCall(w http.ResponseWriter, r *http.Request, t *callTarge
 	}
 	c := &computerCall{vm: t.vm, principal: principal, resource: Resource{Sandbox: t.sandbox, PodUID: t.podUID}, id: t.id}
 	ctx, cancel := context.WithCancelCause(r.Context())
+	var over func()
 	if c.computer, err = sessions.computer(t.key, c.resource); err == nil {
-		end, err = c.computer.BeginCall(r.Context(), principal, func() { cancel(session.ErrHalted) })
+		over, err = c.computer.BeginCall(r.Context(), principal, func() { cancel(session.ErrHalted) })
 	}
 	if err != nil {
 		cancel(nil)
 		a.writeSessionProblem(w, c, err)
 		return nil, nil, false
 	}
-	return r.WithContext(ctx), func() { end(); cancel(nil) }, true
+	return r.WithContext(ctx), func() { over(); cancel(nil) }, true
 }
 
 // halted answers whether a halt of the computer ended the call of r.
