@@ -209,6 +209,7 @@ func (c *Computer) restore() error {
 			c.stopProcess(p)
 		}
 		if p.inputUnknown {
+			p.learned = make(chan struct{})
 			go c.learnInput(p)
 		}
 		if p.end == nil {
@@ -221,6 +222,7 @@ func (c *Computer) restore() error {
 // learnInput asks how much input a restored command took and whether it was ended, until the guest
 // says or the command is no longer one to write to.
 func (c *Computer) learnInput(p *process) {
+	defer close(p.learned)
 	for {
 		ctx, cancel := context.WithTimeout(c.ctx, signalTimeout)
 		taken, closed, err := c.processes.InputTaken(ctx, p.ref)

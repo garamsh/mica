@@ -159,6 +159,33 @@ func TestInputAfterARestartGoesOnFromWhatWasTaken(t *testing.T) {
 	})
 }
 
+// A client that was told less than was taken would send what the command does not get.
+func TestWhatIsNotKnownOfTheInputAfterARestartIsNotTold(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := runs(t, c, anAgent)
+		id := s.start("k").GetProcess()
+		m := s.media()
+		m.write(s.l, id, 0, "ab", false)
+		require.EqualValues(t, 2, m.taken())
+
+		after, guest := restarted(t, c, p, func(f *commands) { f.silent = true })
+		for _, asked := range []func(lease string) *computerv1alpha1.ControlRequest{
+			func(lease string) *computerv1alpha1.ControlRequest { return attach(lease, "k") },
+			func(lease string) *computerv1alpha1.ControlRequest { return start(lease, "k") },
+			list,
+		} {
+			again := runs(t, after, anAgent)
+			again.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, asked(again.l))
+		}
+		again := runs(t, after, anAgent)
+		attaches := again.send(attach(again.l, "k"))
+		synctest.Wait()
+		guest.set(func() { guest.silent = false })
+		assert.EqualValues(t, 2, again.answer(attaches).GetProcess().GetInputOffset())
+		assert.EqualValues(t, 2, again.must(list(again.l)).GetProcesses().GetProcesses()[0].GetInputOffset())
+	})
+}
+
 // A command that cannot be saved is not started, since a halt after a restart would not reach it.
 func TestAStartThatCannotBeSavedDoesNotRun(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {

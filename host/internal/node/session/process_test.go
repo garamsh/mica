@@ -39,6 +39,8 @@ type commands struct {
 	// hang keeps every signal from being answered, and fails is how many signals are lost.
 	hang  bool
 	fails int
+	// silent keeps the guest from saying how much input a command took.
+	silent bool
 }
 
 type command struct {
@@ -217,7 +219,7 @@ func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, bool, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c := f.run[ref.ID]
-	if c == nil || c.broken {
+	if c == nil || c.broken || f.silent {
 		return 0, false, errors.New("the guest does not answer")
 	}
 	return uint64(len(c.input)), c.closed, nil

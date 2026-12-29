@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -127,6 +128,9 @@ type process struct {
 	// restored is true of a command an earlier run of this program started, whose output may be longer
 	// than next until it ended.
 	restored bool
+	// learned is closed once inputUnknown says no more than it does then: the guest answered, the
+	// command ended or the computer did. It is nil where inputUnknown never was true.
+	learned chan struct{}
 
 	// What follows is guarded by c.mu.
 
@@ -366,7 +370,7 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 			return nil
 		}
 		s.reach(l, p)
-		s.answerStatus(id, p)
+		s.whenKnown(id, []*process{p}, func() { s.answerStatus(id, p) })
 		return nil
 	}
 	if s.stops(l, r.GetEpoch()) {
@@ -436,7 +440,7 @@ func (s *Session) attachProcess(id uint64, r *computerv1alpha1.AttachProcess) {
 			return
 		}
 		s.reach(l, p)
-		s.answerStatus(id, p)
+		s.whenKnown(id, []*process{p}, func() { s.answerStatus(id, p) })
 	}
 }
 
@@ -447,16 +451,52 @@ func (s *Session) listProcesses(id uint64, r *computerv1alpha1.ListProcesses) {
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
 		return
 	}
-	list := &computerv1alpha1.ProcessList{}
+	var own []*process
 	for _, p := range s.c.procs {
 		if p.owner == s.principal.caller() {
-			list.Processes = append(list.Processes, s.c.status(p))
+			own = append(own, p)
 		}
 	}
-	slices.SortFunc(list.Processes, func(a, b *computerv1alpha1.ProcessStatus) int {
-		return slices.Compare([]byte(a.Process), []byte(b.Process))
+	slices.SortFunc(own, func(a, b *process) int { return strings.Compare(a.ref.ID, b.ref.ID) })
+	s.whenKnown(id, own, func() {
+		list := &computerv1alpha1.ProcessList{}
+		for _, p := range own {
+			list.Processes = append(list.Processes, s.c.status(p))
+		}
+		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
 	})
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
+}
+
+// whenKnown calls answer, which answers the request id, once the input that each of processes took is
+// known. A guest that does not say in time has the request refused, since a client that is told less
+// than was taken would send what the command does not get. It is called with the computer locked, as
+// answer is.
+func (s *Session) whenKnown(id uint64, processes []*process, answer func()) {
+	if !slices.ContainsFunc(processes, func(p *process) bool { return p.inputUnknown }) {
+		answer()
+		return
+	}
+	go func() {
+		late := time.After(signalTimeout)
+		known := true
+		for _, p := range processes {
+			if p.learned == nil || !known {
+				continue
+			}
+			select {
+			case <-p.learned:
+			case <-late:
+				known = false
+			}
+		}
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		if !known {
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the input taken is not known yet")
+			return
+		}
+		answer()
+	}()
 }
 
 // signalProcess asks the guest apart from the queue, and answers when it did.
