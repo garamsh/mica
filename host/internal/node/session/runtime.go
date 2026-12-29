@@ -49,12 +49,12 @@ func (r *runtimeProcesses) Adopt(ref ProcessRef) {
 }
 
 // InputTaken implements Processes: a write of nothing answers it.
-func (r *runtimeProcesses) InputTaken(ctx context.Context, ref ProcessRef) (uint64, error) {
+func (r *runtimeProcesses) InputTaken(ctx context.Context, ref ProcessRef) (uint64, bool, error) {
 	response, err := r.runtime.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: r.machine, Container: ref.Container, ExecId: ref.ID})
 	if err != nil {
-		return 0, fmt.Errorf("ask for the input taken: %w", err)
+		return 0, false, fmt.Errorf("ask for the input taken: %w", err)
 	}
-	return response.GetAcceptedOffset(), nil
+	return response.GetAcceptedOffset(), response.GetClosed(), nil
 }
 
 func (r *runtimeProcesses) KeptBytes() uint64 { return guestKeptBytes }
@@ -152,9 +152,11 @@ func (r *runtimeProcesses) settle(ctx context.Context, ref ProcessRef) bool {
 		Command: []string{"/"}, ProcessGroup: true,
 	})
 	never := err == nil && response.GetRecord().GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED
-	// A stopped Machine runs nothing.
-	if state, known := r.state(ctx); err != nil && known && state == v1alpha2.MachineState_MACHINE_STATE_STOPPED {
-		never = true
+	if err != nil {
+		// A stopped Machine runs nothing, and one that runs and finds nothing has no such container.
+		state, known := r.state(ctx)
+		never = known && (state == v1alpha2.MachineState_MACHINE_STATE_STOPPED ||
+			state == v1alpha2.MachineState_MACHINE_STATE_RUNNING && v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND)
 	}
 	// With a conflict the first request was recorded after all.
 	if never || v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT {

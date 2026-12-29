@@ -192,7 +192,7 @@ func (m *Media) read(r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal 
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_EXPIRED, "the output is no longer kept")
 		refused.EarliestOffset = s.c.earliest(p)
 		return refused
-	case r.GetOffset() > p.next:
+	case r.GetOffset() > p.next && (!p.restored || p.end != nil):
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the output is not that long")
 	}
 	if cancel := m.reads[p.ref.ID]; cancel != nil {

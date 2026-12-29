@@ -66,8 +66,8 @@ type Processes interface {
 	// Adopt takes up a command an earlier run of this program asked Start for, which may not have
 	// been answered.
 	Adopt(ref ProcessRef)
-	// InputTaken answers how much of the command's input it took.
-	InputTaken(ctx context.Context, ref ProcessRef) (uint64, error)
+	// InputTaken answers how much of the command's input it took, and whether the input was ended.
+	InputTaken(ctx context.Context, ref ProcessRef) (taken uint64, ended bool, err error)
 	// KeptBytes is how much of a command's newest output is kept.
 	KeptBytes() uint64
 }
@@ -80,7 +80,9 @@ const (
 	endedPerCaller   = 64
 	keptEnded        = 10 * time.Minute
 	maxKeyBytes      = 128
-	inputWindow      = 64 << 10
+	// maxContainerBytes is the longest name Kubernetes gives a container. It is saved with the process.
+	maxContainerBytes = 63
+	inputWindow       = 64 << 10
 )
 
 const (
@@ -122,6 +124,9 @@ type process struct {
 	// lease is the one it was started under, and starter the session that started it.
 	lease   *lease
 	starter *Session
+	// restored is true of a command an earlier run of this program started, whose output may be longer
+	// than next until it ended.
+	restored bool
 
 	// What follows is guarded by c.mu.
 
@@ -258,6 +263,8 @@ func checkStart(r *computerv1alpha1.StartProcess) string {
 		return "end_of_life is required"
 	case r.GetWorkingDir() != "" && !path.IsAbs(r.GetWorkingDir()):
 		return "working_dir is not absolute"
+	case len(r.GetContainer()) > maxContainerBytes:
+		return "no container has a name of more than 63 bytes"
 	}
 	return ""
 }
@@ -276,9 +283,13 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	defer cancel()
 	// The command is saved before it can run, so that a halt after a restart knows of it.
 	err := c.persist()
-	if err != nil {
+	switch {
+	case err != nil:
 		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
-	} else {
+	case c.isStopping(p):
+		// The halt may have been answered by now, and nothing sent before it is done after it (CC-26).
+		err = fmt.Errorf("%w: it was stopped first", ErrNotStarted)
+	default:
 		err = c.processes.Start(ctx, p.ref, spec)
 	}
 
@@ -308,6 +319,12 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 		go func() { _ = c.signal(p, sigTerm) }()
 	}
 	go c.follow(p)
+}
+
+func (c *Computer) isStopping(p *process) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return p.stopping
 }
 
 // startRefusal is the refusal of a start that failed with err, or nil when it is not refused.
@@ -579,8 +596,13 @@ func (c *Computer) follow(p *process) {
 func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
 	end.EndOffset = p.next
 	p.end, p.ended, p.input = end, time.Now(), nil
-	if p.stopping && p.started && !p.gone {
+	c.changed()
+	switch {
+	case !p.stopping || p.gone:
+	case p.started:
 		go c.askGone(p)
+	default:
+		p.groupGone()
 	}
 	for s, l := range p.reached {
 		if s.leases[l.id] == l {
@@ -590,7 +612,13 @@ func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
 		}
 	}
 	c.forget(p.owner)
-	time.AfterFunc(keptEnded, func() {
+	c.dropLater(p)
+}
+
+// dropLater forgets a process that ended once it was kept long enough. The clock may have been set
+// back while the program did not run.
+func (c *Computer) dropLater(p *process) {
+	time.AfterFunc(min(keptEnded-time.Since(p.ended), keptEnded), func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.drop(p)
