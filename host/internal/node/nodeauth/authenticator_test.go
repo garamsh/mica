@@ -3,6 +3,9 @@ package nodeauth
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -22,12 +25,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 )
 
 func bearer(token string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, "/v1/namespaces/a/sandboxes/b/wake", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	return r
+}
+
+// without answers the caller as a test compares it, once its credential expires at until.
+func without(t *testing.T, until time.Time, c node.Caller) node.Caller {
+	t.Helper()
+	assert.WithinDuration(t, until, c.Expires, 2*time.Second)
+	c.Expires = time.Time{}
+	return c
 }
 
 func withCerts(r *http.Request, certs ...*x509.Certificate) *http.Request {
@@ -58,7 +70,7 @@ func oidcSetup(t *testing.T, groupsPrefix string) (*Authenticator, *fakeIssuer, 
 			},
 			MaxTokenLifetime: time.Hour,
 		}},
-	}, nil, slog.New(slog.DiscardHandler))
+	}, nil, dpop.NewVerifier(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.Close() })
 	return a, issuer, key
@@ -75,7 +87,7 @@ func TestAuthenticate_OIDCTokenMapsItsClaims(t *testing.T) {
 		Issuer:     issuer.srv.URL,
 		Groups:     []string{"idp:ops", "idp:dev"},
 		Attributes: map[string][]string{"example.com/team": {"infra"}},
-	}, caller)
+	}, without(t, time.Now().Add(10*time.Minute+jwtLeeway), caller))
 }
 
 func TestAuthenticate_ActorIsTheOutermostAct(t *testing.T) {
@@ -129,6 +141,89 @@ func TestAuthenticate_MalformedActRefusesTheToken(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := a.Authenticate(bearer(key.sign(t, claims, map[string]any{"act": act})))
 			assert.True(t, refusal(t, err).TokenGiven)
+		})
+	}
+}
+
+// boundSetup is an authenticator, a token bound to a key, and what signs a proof for a wake with it.
+func boundSetup(t *testing.T) (a *Authenticator, token string, prove func(change func(*dpop.Request)) string) {
+	t.Helper()
+	a, issuer, signs := oidcSetup(t, "idp:")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	thumbprint, err := dpop.Thumbprint(&key.PublicKey)
+	require.NoError(t, err)
+	token = signs.sign(t, stdClaims(issuer.srv.URL, "alice", "node", 10*time.Minute), map[string]any{"cnf": map[string]any{"jkt": thumbprint}})
+	return a, token, func(change func(*dpop.Request)) string {
+		t.Helper()
+		r := dpop.Request{Method: http.MethodPost, URL: "http://example.com/v1/namespaces/a/sandboxes/b/wake", Token: token}
+		change(&r)
+		proof, err := dpop.Sign(key, r)
+		require.NoError(t, err)
+		return proof
+	}
+}
+
+func TestAuthenticate_ABoundTokenNeedsAProofForTheRequest(t *testing.T) {
+	a, token, prove := boundSetup(t)
+	with := func(proofs ...string) *http.Request {
+		r := bearer(token)
+		r.Header["Dpop"] = proofs
+		return r
+	}
+	same := func(*dpop.Request) {}
+	good := prove(same)
+	caller, err := a.Authenticate(with(good))
+	require.NoError(t, err)
+	assert.Equal(t, "idp:alice", caller.Name)
+
+	stranger, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	others, err := dpop.Sign(stranger, dpop.Request{Method: http.MethodPost, URL: "http://example.com/v1/namespaces/a/sandboxes/b/wake", Token: token})
+	require.NoError(t, err)
+	for name, r := range map[string]*http.Request{
+		"no proof":            bearer(token),
+		"a used proof":        with(good),
+		"two proofs":          with(prove(same), prove(same)),
+		"another key's":       with(others),
+		"for another method":  with(prove(func(r *dpop.Request) { r.Method = http.MethodGet })),
+		"for another Sandbox": with(prove(func(r *dpop.Request) { r.URL = "http://example.com/v1/namespaces/a/sandboxes/c/wake" })),
+		"for another token":   with(prove(func(r *dpop.Request) { r.Token = "another" })),
+		"to a challenge":      with(prove(func(r *dpop.Request) { r.Nonce = "n" })),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := a.Authenticate(r)
+			assert.True(t, refusal(t, err).TokenGiven)
+		})
+	}
+	_, err = a.Authenticate(with(prove(same)))
+	assert.NoError(t, err, "the control: a new proof")
+}
+
+func TestVerifyToken_ProvesTheChallengeOfARenewal(t *testing.T) {
+	a, token, prove := boundSetup(t)
+	r := dpop.Request{Method: http.MethodGet, URL: "https://node/control", Token: token, Nonce: "n2"}
+	_, err := a.VerifyToken(t.Context(), prove(func(p *dpop.Request) { *p = r; p.Nonce = "n1" }), r)
+	require.Error(t, err)
+	caller, err := a.VerifyToken(t.Context(), prove(func(p *dpop.Request) { *p = r }), r)
+	require.NoError(t, err)
+	assert.Equal(t, "idp:alice", caller.Name)
+}
+
+func TestAuthenticate_RefusesATokenBoundInAnotherWay(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	for name, cnf := range map[string]any{
+		"to a certificate":  map[string]any{"x5t#S256": "abc"},
+		"to a key and more": map[string]any{"jkt": "abc", "kid": "k"},
+		"to nothing":        map[string]any{},
+		"to an empty key":   map[string]any{"jkt": ""},
+		"to a number":       map[string]any{"jkt": 7},
+		"null":              nil,
+		"a string":          "abc",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := a.Authenticate(bearer(key.sign(t, stdClaims(issuer.srv.URL, "alice", "node", time.Minute), map[string]any{"cnf": cnf})))
+			assert.ErrorContains(t, refusal(t, err), "cnf")
 		})
 	}
 }
@@ -211,7 +306,7 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	_, api := newFakeAPIServer(t, clusterIssuer, key.public())
 	a, err := NewAuthenticator(t.Context(), Authentication{
 		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
-	}, api, slog.New(slog.DiscardHandler))
+	}, api, dpop.NewVerifier(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	claims := stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute)
@@ -237,7 +332,7 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 			"authentication.kubernetes.io/node-uid":      {"node-uid"},
 			"authentication.kubernetes.io/credential-id": {"JTI=jti-1"},
 		},
-	}, caller)
+	}, without(t, time.Now().Add(10*time.Minute+jwtLeeway), caller))
 
 	wrongAudience := key.sign(t, stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "kubernetes", 10*time.Minute), map[string]any{"kubernetes.io": map[string]any{
 		"namespace": "team-a", "serviceaccount": map[string]string{"name": "manager"},
@@ -258,7 +353,7 @@ func TestAuthenticate_ServiceAccountIssuerNotReadSaysWhy(t *testing.T) {
 	var logged bytes.Buffer
 	a, err := NewAuthenticator(t.Context(), Authentication{
 		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
-	}, api, slog.New(slog.NewTextHandler(&logged, nil)))
+	}, api, dpop.NewVerifier(), slog.New(slog.NewTextHandler(&logged, nil)))
 	require.NoError(t, err)
 
 	token := key.sign(t, stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute), map[string]any{"kubernetes.io": map[string]any{
@@ -288,7 +383,7 @@ func saIssuerSetup(t *testing.T) (*Authenticator, *fakeAPIServer, signer, *time.
 	var logged bytes.Buffer
 	a, err := NewAuthenticator(t.Context(), Authentication{
 		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
-	}, api, slog.New(slog.NewTextHandler(&logged, nil)))
+	}, api, dpop.NewVerifier(), slog.New(slog.NewTextHandler(&logged, nil)))
 	require.NoError(t, err)
 	clock := time.Now()
 	a.issuers[0].(*serviceAccountIssuer).keys.now = func() time.Time { return clock }
@@ -399,7 +494,7 @@ func certSetup(t *testing.T) (*Authenticator, *testCA, *testCA) {
 			Username:             X509Username{From: FromCommonName, Prefix: new("corp:")},
 		}},
 		SPIFFE: []SPIFFESource{{TrustDomain: "example.org", BundleFile: writeFile(t, dir, "bundle.pem", certPEM(spiffe.cert))}},
-	}, nil, slog.New(slog.DiscardHandler))
+	}, nil, dpop.NewVerifier(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.Close() })
 	return a, corp, spiffe
@@ -410,13 +505,13 @@ func TestAuthenticate_ClientCertificates(t *testing.T) {
 	alice, _ := clientCert(t, corp, "alice")
 	caller, err := a.Authenticate(withCerts(bearerless(), alice))
 	require.NoError(t, err)
-	assert.Equal(t, node.Caller{Name: "corp:alice", Source: "x509", Issuer: "corp"}, caller)
+	assert.Equal(t, node.Caller{Name: "corp:alice", Source: "x509", Issuer: "corp"}, without(t, alice.NotAfter, caller))
 	assert.True(t, caller.Actor.IsZero(), "a certificate has no act")
 
 	svid, _ := clientCert(t, spire, "", "spiffe://example.org/ns/team-a/sa/manager")
 	caller, err = a.Authenticate(withCerts(bearerless(), svid))
 	require.NoError(t, err)
-	assert.Equal(t, node.Caller{Name: "spiffe://example.org/ns/team-a/sa/manager", Source: "spiffe", Issuer: "example.org"}, caller)
+	assert.Equal(t, node.Caller{Name: "spiffe://example.org/ns/team-a/sa/manager", Source: "spiffe", Issuer: "example.org"}, without(t, svid.NotAfter, caller))
 	assert.True(t, caller.Actor.IsZero(), "a certificate has no act")
 
 	stranger, _ := clientCert(t, newTestCA(t, "other"), "alice")

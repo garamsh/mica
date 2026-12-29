@@ -288,6 +288,27 @@ func actorOf(all map[string]any) (node.Actor, error) {
 	return a, nil
 }
 
+// boundKey answers the thumbprint of the key a token is bound to by its claim
+// cnf.jkt (RFC 9449 section 6), "" for a token without cnf. A cnf that is
+// anything else binds the token in a way that is not checked here, so it
+// refuses the token.
+func boundKey(tok *jwt.JSONWebToken) (string, error) {
+	var all map[string]any
+	if err := tok.UnsafeClaimsWithoutVerification(&all); err != nil {
+		return "", err
+	}
+	raw, ok := all["cnf"]
+	if !ok {
+		return "", nil
+	}
+	cnf, _ := raw.(map[string]any)
+	thumbprint, _ := cnf["jkt"].(string)
+	if thumbprint == "" || len(cnf) != 1 {
+		return "", errors.New(`the claim "cnf" is not the "jkt" of one key`)
+	}
+	return thumbprint, nil
+}
+
 // tokenIssuer is one issuer whose tokens are accepted.
 type tokenIssuer interface {
 	// name answers the iss its tokens carry, or "" while it is not known.

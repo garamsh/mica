@@ -41,6 +41,7 @@ var faultNames = map[string]Fault{
 	"an action ends twice":                   faultEndsTwice,
 	"the guest's word is told as the host's": faultSaysHostForGuest,
 	"a bound token needs no proof":           faultTakesAnyProof,
+	"a proof is taken twice":                 faultTakesAUsedProof,
 
 	"the end of a device keeps the generation":                faultDeviceEndKeepsGeneration,
 	"a halt leaves a detached process":                        faultHaltLeavesDetached,

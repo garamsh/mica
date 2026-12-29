@@ -17,8 +17,8 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/internal/dpop"
 	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
@@ -34,20 +34,24 @@ const (
 	controlling = computerv1alpha1.Mode_MODE_CONTROL
 )
 
-// header is what a request to path carries for the credential.
+// header is what a GET of path carries for the credential.
 func (s *suite) header(cred Credential, path string) http.Header {
+	return s.headerFor(cred, http.MethodGet, path)
+}
+
+func (s *suite) headerFor(cred Credential, method, path string) http.Header {
 	h := http.Header{}
 	if cred.Token != "" {
 		h.Set("Authorization", "Bearer "+cred.Token)
 	}
 	if cred.Key != nil {
-		h.Set("DPoP", s.proof(cred, path, ""))
+		h.Set("DPoP", s.proof(cred, method, path, ""))
 	}
 	return h
 }
 
-func (s *suite) proof(cred Credential, path, nonce string) string {
-	proof, err := dpop.Sign(cred.Key, http.MethodGet, s.Endpoint.Path(path), cred.Token, nonce)
+func (s *suite) proof(cred Credential, method, path, nonce string) string {
+	proof, err := dpop.Sign(cred.Key, dpop.Request{Method: method, URL: s.Endpoint.Path(path), Token: cred.Token, Nonce: nonce})
 	require.NoError(s, err)
 	return proof
 }
@@ -68,7 +72,13 @@ func (s *suite) do(cred Credential, method, path string, body io.Reader) *http.R
 	s.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, method, s.Endpoint.Path(path), body)
 	require.NoError(s, err)
-	req.Header = s.header(cred, path)
+	req.Header = s.headerFor(cred, method, path)
+	return s.send(req)
+}
+
+// send makes the request and leaves its answer to be read.
+func (s *suite) send(req *http.Request) *http.Response {
+	s.Helper()
 	transport := s.Endpoint.Transport()
 	s.Cleanup(transport.CloseIdleConnections)
 	resp, err := transport.RoundTrip(req)
@@ -335,7 +345,7 @@ func (c *session) release(lease string) {
 func (c *session) renewal() *computerv1alpha1.ControlRequest {
 	r := &computerv1alpha1.Renew{Token: c.cred.Token}
 	if c.cred.Key != nil {
-		r.Proof = c.proof(c.cred, computerapi.PathControl, c.nonce)
+		r.Proof = c.proof(c.cred, http.MethodGet, computerapi.PathControl, c.nonce)
 	}
 	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Renew{Renew: r}}
 }

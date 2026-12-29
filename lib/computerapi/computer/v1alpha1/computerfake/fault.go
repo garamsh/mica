@@ -29,6 +29,7 @@ const (
 	faultEndsTwice
 	faultSaysHostForGuest
 	faultTakesAnyProof
+	faultTakesAUsedProof
 	faultDeviceEndKeepsGeneration
 	faultHaltLeavesDetached
 	faultForgetsObservations

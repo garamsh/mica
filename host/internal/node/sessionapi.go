@@ -54,18 +54,13 @@ func (a *NodeAPI) onComputer(w http.ResponseWriter, r *http.Request, sessions *S
 	if !ok {
 		return
 	}
-	principal, err := sessions.opts.Policy.Principal(r, caller)
-	if err != nil {
-		a.refuseUnauthenticated(w, id, err, true)
-		return
-	}
 	sandbox := nodeapi.Sandbox{Namespace: r.PathValue("namespace"), Name: r.PathValue("name")}
 	if err := sandbox.Validate(); err != nil {
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, err.Error(), id), false)
 		return
 	}
 	target, podUID := a.shim.vmOf(sandbox)
-	call := &computerCall{vm: target, principal: principal, resource: Resource{Sandbox: sandbox, PodUID: podUID}, id: id}
+	call := &computerCall{vm: target, principal: principalOf(r, caller), resource: Resource{Sandbox: sandbox, PodUID: podUID}, id: id}
 	if target == nil {
 		if err := a.mayDescribe(r.Context(), sessions, call); err != nil {
 			a.writeSessionProblem(w, call, err)
@@ -78,6 +73,7 @@ func (a *NodeAPI) onComputer(w http.ResponseWriter, r *http.Request, sessions *S
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(name, fmt.Sprintf("this node runs no VM for %s/%s", sandbox.Namespace, sandbox.Name), id), false)
 		return
 	}
+	var err error
 	if call.computer, err = sessions.computer(target.key, call.resource); err == nil {
 		err = serve(w, r, call)
 	}
@@ -85,7 +81,7 @@ func (a *NodeAPI) onComputer(w http.ResponseWriter, r *http.Request, sessions *S
 }
 
 func (a *NodeAPI) mayDescribe(ctx context.Context, sessions *Sessions, c *computerCall) error {
-	switch sessions.opts.Policy.Authority(c.resource).Decide(ctx, c.principal, session.Ask{Action: computerapi.ActionDescribe}) {
+	switch sessions.authority(c.resource).Decide(ctx, c.principal, session.Ask{Action: computerapi.ActionDescribe}) {
 	case session.Allow:
 		return nil
 	case session.Unavailable:
@@ -153,16 +149,12 @@ func (a *NodeAPI) beginCall(w http.ResponseWriter, r *http.Request, t *callTarge
 	if sessions == nil {
 		return r, func() {}, true
 	}
-	principal, err := sessions.opts.Policy.Principal(r, t.caller)
-	if err != nil {
-		a.refuseUnauthenticated(w, t.id, err, true)
-		return nil, nil, false
-	}
-	c := &computerCall{vm: t.vm, principal: principal, resource: Resource{Sandbox: t.sandbox, PodUID: t.podUID}, id: t.id}
+	c := &computerCall{vm: t.vm, principal: principalOf(r, t.caller), resource: Resource{Sandbox: t.sandbox, PodUID: t.podUID}, id: t.id}
 	ctx, cancel := context.WithCancelCause(r.Context())
 	var over func()
+	var err error
 	if c.computer, err = sessions.computer(t.key, c.resource); err == nil {
-		over, err = c.computer.BeginCall(r.Context(), principal, func() { cancel(session.ErrHalted) })
+		over, err = c.computer.BeginCall(r.Context(), c.principal, func() { cancel(session.ErrHalted) })
 	}
 	if err != nil {
 		cancel(nil)

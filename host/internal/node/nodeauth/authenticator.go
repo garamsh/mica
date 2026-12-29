@@ -12,24 +12,31 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 )
 
 // Authenticator turns a request's one credential, a bearer token or a client
-// certificate, into its caller (ADR 0125 items 2 to 4).
+// certificate, into its caller (ADR 0125 items 2 to 4). A token bound to a key
+// needs a proof made for the request with that key (ADR 0252).
 type Authenticator struct {
 	issuers []tokenIssuer
 	cas     []*caSource
 	spiffe  *spiffeBundles
+	proofs  *dpop.Verifier
 	now     func() time.Time
 }
 
-var _ node.Authenticator = (*Authenticator)(nil)
+var (
+	_ node.Authenticator = (*Authenticator)(nil)
+	_ node.TokenVerifier = (*Authenticator)(nil)
+)
 
 // NewAuthenticator answers the authenticator cfg describes. api is the
 // cluster's API server, needed only for its ServiceAccount issuer; log takes
-// what a SPIFFE Workload API stream reports.
-func NewAuthenticator(ctx context.Context, cfg Authentication, api *APIServer, log *slog.Logger) (*Authenticator, error) {
-	a := &Authenticator{now: time.Now}
+// what a SPIFFE Workload API stream reports. proofs outlives the
+// authenticator, so that a proof used at one configuration is used at the next.
+func NewAuthenticator(ctx context.Context, cfg Authentication, api *APIServer, proofs *dpop.Verifier, log *slog.Logger) (*Authenticator, error) {
+	a := &Authenticator{now: time.Now, proofs: proofs}
 	for _, j := range cfg.JWT {
 		issuer, err := newOIDCIssuer(j)
 		if err != nil {
@@ -84,7 +91,7 @@ func (a *Authenticator) Authenticate(r *http.Request) (node.Caller, error) {
 		}
 		return caller, nil
 	case tokenGiven:
-		caller, err := a.fromToken(r.Context(), authorization)
+		caller, err := a.fromToken(r, authorization)
 		if err != nil {
 			return fail("the bearer token", err)
 		}
@@ -93,7 +100,7 @@ func (a *Authenticator) Authenticate(r *http.Request) (node.Caller, error) {
 	return fail("no credential", nil)
 }
 
-func (a *Authenticator) fromToken(ctx context.Context, authorization []string) (node.Caller, error) {
+func (a *Authenticator) fromToken(r *http.Request, authorization []string) (node.Caller, error) {
 	if len(authorization) != 1 {
 		return node.Caller{}, errors.New("more than one Authorization header")
 	}
@@ -101,17 +108,52 @@ func (a *Authenticator) fromToken(ctx context.Context, authorization []string) (
 	if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {
 		return node.Caller{}, errors.New("the Authorization header is not a bearer token")
 	}
-	tok, err := parseToken(strings.TrimSpace(raw))
+	proofs := r.Header.Values("DPoP")
+	if len(proofs) > 1 {
+		return node.Caller{}, errors.New("more than one DPoP header")
+	}
+	request := dpop.RequestOf(r)
+	request.Token = strings.TrimSpace(raw)
+	return a.VerifyToken(r.Context(), strings.Join(proofs, ""), request)
+}
+
+// VerifyToken implements node.TokenVerifier.
+func (a *Authenticator) VerifyToken(ctx context.Context, proof string, r dpop.Request) (node.Caller, error) {
+	tok, err := parseToken(r.Token)
 	if err != nil {
 		return node.Caller{}, err
 	}
-	var unverified jwt.Claims
-	if err := tok.UnsafeClaimsWithoutVerification(&unverified); err != nil {
+	var said jwt.Claims
+	if err := tok.UnsafeClaimsWithoutVerification(&said); err != nil {
 		return node.Caller{}, err
 	}
+	issuer, err := a.issuerOf(ctx, said.Issuer)
+	if err != nil {
+		return node.Caller{}, err
+	}
+	caller, err := issuer.authenticate(ctx, tok, a.now())
+	if err != nil {
+		return node.Caller{}, err
+	}
+	// The claims are verified from here on.
+	thumbprint, err := boundKey(tok)
+	if err != nil {
+		return node.Caller{}, err
+	}
+	if thumbprint != "" {
+		if err := a.proofs.Verify(proof, thumbprint, r); err != nil {
+			return node.Caller{}, fmt.Errorf("the token is bound to a key: %w", err)
+		}
+	}
+	caller.Expires = said.Expiry.Time().Add(jwtLeeway)
+	return caller, nil
+}
+
+// issuerOf answers the configured issuer of this name.
+func (a *Authenticator) issuerOf(ctx context.Context, name string) (tokenIssuer, error) {
 	for _, issuer := range a.issuers {
-		if name := issuer.name(ctx); name != "" && name == unverified.Issuer {
-			return issuer.authenticate(ctx, tok, a.now())
+		if known := issuer.name(ctx); known != "" && known == name {
+			return issuer, nil
 		}
 	}
 	// An issuer whose name is not known cannot be told from a stranger, so its
@@ -119,11 +161,11 @@ func (a *Authenticator) fromToken(ctx context.Context, authorization []string) (
 	for _, issuer := range a.issuers {
 		if sa, ok := issuer.(*serviceAccountIssuer); ok {
 			if cause := sa.unknownCause(); cause != "" {
-				return node.Caller{}, fmt.Errorf("no configured issuer is %q; the cluster's ServiceAccount issuer is not known: %s", unverified.Issuer, cause)
+				return nil, fmt.Errorf("no configured issuer is %q; the cluster's ServiceAccount issuer is not known: %s", name, cause)
 			}
 		}
 	}
-	return node.Caller{}, fmt.Errorf("no configured issuer is %q", unverified.Issuer)
+	return nil, fmt.Errorf("no configured issuer is %q", name)
 }
 
 func (a *Authenticator) fromCertificate(r *http.Request) (node.Caller, error) {
@@ -133,11 +175,14 @@ func (a *Authenticator) fromCertificate(r *http.Request) (node.Caller, error) {
 		if a.spiffe.empty() {
 			return node.Caller{}, errors.New("a SPIFFE certificate, and no trust domain is configured")
 		}
-		return a.spiffe.authenticate(chain, now)
+		caller, err := a.spiffe.authenticate(chain, now)
+		caller.Expires = chain[0].NotAfter
+		return caller, err
 	}
 	for _, src := range a.cas {
 		caller, ok, err := src.authenticate(chain, now)
 		if ok || err != nil {
+			caller.Expires = chain[0].NotAfter
 			return caller, err
 		}
 	}

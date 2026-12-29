@@ -25,8 +25,8 @@ import (
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computerfake"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/computerapi/internal/conformance"
-	"github.com/garamsh/mica/lib/computerapi/internal/dpop"
 	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
@@ -136,9 +136,15 @@ func serve(t *testing.T, onSocket bool, s computertest.Scenario, broken ...compu
 		Undecided: func(r computertest.Right) func() {
 			return p.change(func() { p.undecided = append(slices.Clone(p.undecided), r) })
 		},
-		Delayed:     p.delay,
-		PolicyDown:  func() func() { return p.change(func() { p.down = true }) },
-		Expire:      func() func() { c.SetExpired("agent", true); return func() { c.SetExpired("agent", false) } },
+		Delayed:    p.delay,
+		PolicyDown: func() func() { return p.change(func() { p.down = true }) },
+		Expire: func() func() computertest.Credential {
+			c.SetExpired("agent", true)
+			return func() computertest.Credential {
+				c.SetExpired("agent", false)
+				return computertest.Credential{Token: "agent"}
+			}
+		},
 		EndDevice:   c.EndDevice,
 		StallDevice: c.StallDevice,
 		ClickAt:     &pointerv1alpha1.Position{X: 20, Y: 40},
@@ -223,6 +229,7 @@ var scenariosThatFail = map[string]string{
 	"an action ends twice":                   "OneEnd",
 	"the guest's word is told as the host's": "OneEnd",
 	"a bound token needs no proof":           "BoundToken",
+	"a proof is taken twice":                 "BoundToken",
 
 	"the end of a device keeps the generation":                "DeviceEnds",
 	"a halt leaves a detached process":                        "ComputerHaltOfDetachedProcesses",
