@@ -71,15 +71,15 @@ func NewSessions(shim *Shim, opts SessionOptions, log *slog.Logger) (*Sessions, 
 	for _, e := range entries {
 		left[filepath.Join(opts.Dir, e.Name())] = true
 	}
-	for sandbox, h := range shim.heldVMs() {
-		path := s.path(h.key)
-		if h.stopped || !left[path] {
+	for key, r := range shim.running() {
+		path := s.path(key)
+		if !left[path] {
 			continue
 		}
 		delete(left, path)
 		// One that does not open is tried again, and refused, when it is asked for.
-		if _, err := s.computer(h.key, Resource{Sandbox: sandbox, PodUID: h.podUID}); err != nil {
-			log.Error("the sessions of a computer are not taken up", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+		if _, err := s.computer(key, r); err != nil {
+			log.Error("the sessions of a computer are not taken up", "namespace", r.Namespace, "name", r.Name, "error", err)
 		}
 	}
 	for path := range left {
@@ -177,6 +177,19 @@ func (s *Sessions) Close() {
 	s.mu.Unlock()
 	closing.Wait()
 	s.wg.Wait()
+}
+
+// running answers the VMs that have not ended, by their keys. A Sandbox may have an ended one besides.
+func (s *Shim) running() map[string]Resource {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	vms := map[string]Resource{}
+	for key, c := range s.recs.Containers {
+		if c.Kind == kindSandbox && c.Proc.Status == statusRunning {
+			vms[key] = Resource{Sandbox: nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}, PodUID: c.Pod.UID}
+		}
+	}
+	return vms
 }
 
 // runs answers whether the VM of this key has not ended.

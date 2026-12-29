@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"sync"
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
@@ -79,8 +80,9 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 			p.dropInput(func(i *inputPiece) bool { return i.role == roleAgent })
 		}
 	}
+	var calls sync.WaitGroup
 	for call := range s.c.calls {
-		go s.c.haltCall(call)
+		calls.Go(func() { s.c.haltCall(call) })
 	}
 	s.c.tellState()
 	s.c.changed()
@@ -88,6 +90,8 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 	// Saved before it is answered, so that a restart after the answer keeps the halt. One that cannot
 	// be saved holds all the same, and the saving is tried again.
 	_ = s.c.persist()
+	// The answer says that no agent's call goes on, so the policy has said by then whose each is.
+	calls.Wait()
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	s.answerHalted(id)

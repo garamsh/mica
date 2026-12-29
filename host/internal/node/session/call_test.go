@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,8 +32,16 @@ func TestAHaltOfTheComputerEndsTheCallsOfAgents(t *testing.T) {
 		over()
 
 		agent := open(t, c, anAgent)
+		// The policy takes its time to say whether a caller with no actor is a person.
+		p.set(func(ctx context.Context, _ Principal, a Ask) (Decision, bool) {
+			if a.Role == rolePerson {
+				time.Sleep(haltAskTimeout / 2)
+			}
+			return Refuse, false
+		})
 		agent.must(halt(computerScope, roleAgent))
-		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
 		assert.Equal(t, map[string]bool{"agent": true, "refused": true}, stopped)
 
 		_, err = begin("late", anAgent)

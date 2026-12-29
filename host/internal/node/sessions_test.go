@@ -316,18 +316,26 @@ func TestTheSessionsOfAVMEndWithIt(t *testing.T) {
 }
 
 func TestWhatWasKeptOfAComputerThatIsGoneIsRemovedAtTheStart(t *testing.T) {
-	s := newServedComputer(t, false)
-	dir := t.TempDir()
-	gone, here := filepath.Join(dir, "gone.json"), filepath.Join(dir, "pod-1.json")
-	const halted = `{"version":1,"haltedBy":2}`
-	for _, path := range []string{gone, here} {
-		require.NoError(t, os.WriteFile(path, []byte(halted), 0o600))
+	// The records keep the VMs that ended of a Sandbox whose VM runs, in no order.
+	for range 10 {
+		s := newServedComputer(t, false)
+		ended := *s.shim.recs.Containers["pod-1"]
+		ended.ID, ended.Proc = "pod-0", &process{Status: statusStopped}
+		s.shim.mu.Lock()
+		s.shim.recs.Containers["pod-0"] = &ended
+		s.shim.mu.Unlock()
+		dir := t.TempDir()
+		const halted = `{"version":1,"haltedBy":2}`
+		for _, key := range []string{"gone", "pod-0", "pod-1"} {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, key+".json"), []byte(halted), 0o600))
+		}
+		sessions, err := NewSessions(s.shim, SessionOptions{Policy: s.policy, Dir: dir}, testLog())
+		require.NoError(t, err)
+		sessions.Close()
+		assert.NoFileExists(t, filepath.Join(dir, "gone.json"))
+		assert.NoFileExists(t, filepath.Join(dir, "pod-0.json"))
+		assert.FileExists(t, filepath.Join(dir, "pod-1.json"))
 	}
-	sessions, err := NewSessions(s.shim, SessionOptions{Policy: s.policy, Dir: dir}, testLog())
-	require.NoError(t, err)
-	defer sessions.Close()
-	assert.NoFileExists(t, gone)
-	assert.FileExists(t, here)
 }
 
 func TestASessionRunsNoCommandInAPodThatACallMayNotEnter(t *testing.T) {
