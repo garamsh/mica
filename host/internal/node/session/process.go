@@ -71,6 +71,8 @@ type Processes interface {
 	InputTaken(ctx context.Context, ref ProcessRef) (taken uint64, ended bool, err error)
 	// KeptBytes is how much of a command's newest output is kept.
 	KeptBytes() uint64
+	// MainContainer answers the name of the container a command runs in whose start names none.
+	MainContainer(ctx context.Context) (string, error)
 }
 
 // Commands are counted by the pair of a caller and the role they were started in, and over all the
@@ -286,6 +288,7 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	// The computer's context, not the session's: a session that ends here leaves the command known.
 	ctx, cancel := context.WithTimeout(c.ctx, startTimeout)
 	defer cancel()
+	c.nameContainer(ctx, p)
 	// The command is saved before it can run, so that a halt after a restart knows of it.
 	err := c.persist()
 	switch {
@@ -323,6 +326,23 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 		go c.terminate(p)
 	}
 	go c.follow(p)
+}
+
+// nameContainer has p name the container it is to run in where its start names none. Another Pod that
+// goes on from a snapshot of this one may have another main container, or none yet when the guest is
+// first asked for p. Nothing but c.start uses the container before p is started. Where the name is not
+// to be had the start itself says why.
+func (c *Computer) nameContainer(ctx context.Context, p *process) {
+	if p.ref.Container != "" {
+		return
+	}
+	name, err := c.processes.MainContainer(ctx)
+	if err != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p.ref.Container = name
 }
 
 // mayStart answers whether p was not stopped before it started. cancel is called if it is stopped

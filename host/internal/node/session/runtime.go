@@ -35,6 +35,8 @@ const (
 type Place struct {
 	Runtime            v1alpha2.RuntimeServiceClient
 	Machine, Container string
+	// Name is what a start names the container.
+	Name string
 }
 
 // runtimeProcesses runs commands in one computer's Machine through the runtime API.
@@ -76,6 +78,12 @@ func (r *runtimeProcesses) InputTaken(ctx context.Context, ref ProcessRef) (uint
 }
 
 func (r *runtimeProcesses) KeptBytes() uint64 { return groupKeptBytes }
+
+// MainContainer implements Processes.
+func (r *runtimeProcesses) MainContainer(ctx context.Context) (string, error) {
+	at, err := r.place(ctx, "")
+	return at.Name, err
+}
 
 // Start implements Processes. A start whose answer is lost is repeated until ctx ends, which runs
 // the command once (RA-17).

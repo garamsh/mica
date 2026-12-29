@@ -84,16 +84,19 @@ func TestProcessesGoOnOverASleepOnTheNodesDisk(t *testing.T) {
 type suspendable struct {
 	*servedComputer
 	suspends *suspendFixture
+	// readsPods says that the node agent reads the Pod's spec, which names its containers before any
+	// is created.
+	readsPods bool
 }
 
-func newSuspendable(t *testing.T) *suspendable {
+func newSuspendable(t *testing.T, readsPods bool) *suspendable {
 	t.Helper()
 	s := &servedComputer{rt: newComputerRuntime(t), policy: &suitePolicy{}, state: filepath.Join(t.TempDir(), "state.json")}
 	s.client = serveRuntime(t, s.rt)
 	f := &suspendFixture{rt: s.rt.fakeRuntime, api: &fakeSuspendAPI{fakeSandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		ws1: {UID: "sb-uid", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running", TemplateDigest: madeFrom},
 	}}}, cluster: newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})}
-	c := &suspendable{servedComputer: s, suspends: f}
+	c := &suspendable{servedComputer: s, suspends: f, readsPods: readsPods}
 	c.begin(t)
 	startPod(t, f.client, "pod-1", "ctr-1")
 	return c
@@ -103,7 +106,9 @@ func newSuspendable(t *testing.T) *suspendable {
 func (s *suspendable) begin(t *testing.T) {
 	t.Helper()
 	path, shim := serveShim(t, s.state, s.rt.fakeRuntime, s.client)
-	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, s.suspends.cluster))
+	if s.readsPods {
+		require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, s.suspends.cluster))
+	}
 	s.suspends.shim, s.suspends.client = shim, shimClient(t, path)
 	s.suspends.sp = NewSuspender(shim, s.suspends.api, s.suspends.cluster, testNode, 0, 0, testLog())
 	s.serve(t, shim, true)
@@ -191,12 +196,13 @@ func checkSuspend(t *testing.T, s *suspendable, between func()) {
 }
 
 func TestAHaltAndTheProcessesGoOnOverASuspend(t *testing.T) {
-	s := newSuspendable(t)
-	checkSuspend(t, s, func() {})
+	for name, readsPods := range map[string]bool{"a Pod whose main container is read": true, "a Pod that has no main container yet": false} {
+		t.Run(name, func(t *testing.T) { checkSuspend(t, newSuspendable(t, readsPods), func() {}) })
+	}
 }
 
 func TestAHaltAndTheProcessesGoOnOverASuspendWhileTheNodeAgentRestarts(t *testing.T) {
-	s := newSuspendable(t)
+	s := newSuspendable(t, true)
 	checkSuspend(t, s, func() {
 		s.shim.sessions.Close()
 		s.shim.Close()
@@ -206,7 +212,7 @@ func TestAHaltAndTheProcessesGoOnOverASuspendWhileTheNodeAgentRestarts(t *testin
 
 // A node agent that ended between the end of a VM and what follows it left the VM's file as it was.
 func TestTheNextNodeAgentKeepsAnEndedVMsSessionsWithItsSuspendSnapshot(t *testing.T) {
-	s := newSuspendable(t)
+	s := newSuspendable(t, true)
 	openSession(t, s.listen(t, false), suitePerson).halt(ofComputer, rolePerson)
 	s.suspend(t)
 	s.shim.sessions.Close()
@@ -223,7 +229,7 @@ func TestTheNextNodeAgentKeepsAnEndedVMsSessionsWithItsSuspendSnapshot(t *testin
 }
 
 func TestASuspendThatFailsWakesTheSessionsAgain(t *testing.T) {
-	s := newSuspendable(t)
+	s := newSuspendable(t, true)
 	at := s.listen(t, false)
 	agent := openSession(t, at, suiteAgent)
 	agent.start("goes-on", "exec cat", byItself)
