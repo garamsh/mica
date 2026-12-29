@@ -20,8 +20,8 @@ const (
 	// group of its own, and processGroupFeature what its Guest Agent reports then (RA-204).
 	processGroupRelease = 20
 	processGroupFeature = "process-group/v1"
-	// guestKeptBytes is how much output of a command the Guest Agent keeps by default.
-	guestKeptBytes = 16 << 20
+	// groupKeptBytes is how much output the Guest Agent keeps of a command with a process group.
+	groupKeptBytes = 256 << 10
 	// reasonBytes is the most that is kept of the guest's word on why a command was cut short.
 	reasonBytes = 256
 	// inputCallTimeout bounds one write of input, which the Guest Agent answers within its own wait.
@@ -73,7 +73,7 @@ func (r *runtimeProcesses) InputTaken(ctx context.Context, ref ProcessRef) (uint
 	return response.GetAcceptedOffset(), response.GetClosed(), nil
 }
 
-func (r *runtimeProcesses) KeptBytes() uint64 { return guestKeptBytes }
+func (r *runtimeProcesses) KeptBytes() uint64 { return groupKeptBytes }
 
 // Start implements Processes. A start whose answer is lost is repeated until ctx ends, which runs
 // the command once (RA-17).

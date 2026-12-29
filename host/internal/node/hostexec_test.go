@@ -43,8 +43,8 @@ type hostExec struct {
 }
 
 const (
-	// hostKept is how much output is kept, as the Guest Agent's default.
-	hostKept      = 16 << 20
+	// hostKept is how much output is kept, as the Guest Agent does of a command with a process group.
+	hostKept      = 256 << 10
 	hostInputWait = 200 * time.Millisecond
 )
 

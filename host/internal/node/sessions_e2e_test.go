@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/runtimeapi"
@@ -39,6 +40,9 @@ func newRealComputer(t *testing.T) *servedComputer {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
+		if _, err := s.client.StopMachine(ctx, &v1alpha2.StopMachineRequest{MachineId: pod, GracePeriod: durationpb.New(0)}); err != nil {
+			t.Logf("stop the VM %s: %v", pod, err)
+		}
 		_, err := s.client.DeleteMachine(ctx, &v1alpha2.DeleteMachineRequest{MachineId: pod})
 		if err != nil {
 			t.Logf("delete the VM %s: %v", pod, err)
