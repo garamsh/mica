@@ -166,7 +166,8 @@ func (c *Computer) snapshot() savedComputer {
 }
 
 // restore takes up what was saved. Every session is over by now, so what ended with a lease is
-// ended, and so is what was being ended and what an agent's halt reaches (CC-27).
+// ended once the computer wakes, and so is what was being ended and what an agent's halt reaches
+// (CC-27).
 func (c *Computer) restore() error {
 	data, err := c.store.Load()
 	if err != nil {
@@ -236,10 +237,8 @@ func (c *Computer) learnInput(p *process) {
 		if done {
 			return
 		}
-		select {
-		case <-c.ctx.Done():
+		if c.again(c.ctx, err); c.ctx.Err() != nil {
 			return
-		case <-time.After(retry):
 		}
 	}
 }

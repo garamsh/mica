@@ -210,6 +210,8 @@ func (v *vm) sessions() *Sessions {
 	if v.shim == nil {
 		return nil
 	}
+	v.shim.mu.Lock()
+	defer v.shim.mu.Unlock()
 	return v.shim.sessions
 }
 

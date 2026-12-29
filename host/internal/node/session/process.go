@@ -142,6 +142,8 @@ type process struct {
 	// stopping is true once its group is being ended, and stopped is closed when that is done.
 	stopping bool
 	stopped  chan struct{}
+	// told is closed once the group was sent SIGTERM, or is gone. It is nil until stopping is true.
+	told chan struct{}
 	// gone is true once stopped is closed.
 	gone  bool
 	end   *computerv1alpha1.ProcessEnd
@@ -377,6 +379,10 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
 		return nil
 	}
+	if s.c.power == asleep {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+		return nil
+	}
 	own, role := 0, 0
 	for _, p := range s.c.procs {
 		if p.end != nil {
@@ -515,6 +521,8 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "no such signal")
 	case s.stops(l, s.epoch):
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+	case s.c.power == asleep:
+		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 	case s.signals >= waitingRequests:
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many signals wait")
 	}
@@ -524,11 +532,15 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 	}
 	s.signals++
 	go func() {
-		err := s.c.signal(p, r.GetSignal())
+		err := s.c.signal(s.c.processes, p, r.GetSignal())
 		s.c.mu.Lock()
 		defer s.c.mu.Unlock()
 		s.signals--
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrAsleep):
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+			return
+		case err != nil:
 			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "the signal was not delivered")
 			return
 		}
@@ -544,7 +556,7 @@ func (c *Computer) stopProcess(p *process) {
 	if p.stopping || (p.end != nil && !p.started) {
 		return
 	}
-	p.stopping, p.stopped = true, make(chan struct{})
+	p.stopping, p.stopped, p.told = true, make(chan struct{}), make(chan struct{})
 	c.changed()
 	// Input that still waits is not given to a process that is being ended.
 	p.dropInput(func(*inputPiece) bool { return true })
@@ -557,11 +569,15 @@ func (c *Computer) stopProcess(p *process) {
 	}
 }
 
-// terminate sends SIGTERM to the group until it was delivered, which waits for the wake of a computer
-// that sleeps, and has it killed killGrace later.
+// terminate sends SIGTERM to the group until it was delivered, and has it killed killGrace later. In a
+// computer that sleeps it is the first thing asked of the guest at the wake (CC-27).
 func (c *Computer) terminate(p *process) {
+	defer close(p.told)
 	for {
-		err := c.signal(p, sigTerm)
+		if !c.whenRoused() {
+			return
+		}
+		err := c.signal(c.guest, p, sigTerm)
 		if err == nil {
 			break
 		}
@@ -584,30 +600,31 @@ func (c *Computer) groupOver(p *process) bool {
 	return p.gone || c.ctx.Err() != nil || (p.end != nil && time.Since(p.ended) >= keptEnded)
 }
 
-func (c *Computer) signal(p *process, signal int32) error {
+func (c *Computer) signal(to Processes, p *process, signal int32) error {
 	ctx, cancel := context.WithTimeout(c.ctx, signalTimeout)
 	defer cancel()
-	return c.processes.Signal(ctx, p.ref, signal)
+	return to.Signal(ctx, p.ref, signal)
 }
 
 // killGroup sends SIGKILL to the group until the command ended and the signal was delivered, or the
-// guest has none of it.
+// guest has none of it. It is sent before the time it is given up at is looked at, which may have
+// passed while the computer slept.
 func (c *Computer) killGroup(p *process) {
-	over := c.groupOver(p)
-	if !over {
-		c.mu.Lock()
-		ended := p.end != nil
-		c.mu.Unlock()
-		err := c.signal(p, sigKill)
-		over = errors.Is(err, ErrNoProcess) || (ended && err == nil)
+	c.mu.Lock()
+	gone, ended := p.gone, p.end != nil
+	c.mu.Unlock()
+	if gone {
+		return
 	}
-	if over {
+	err := c.signal(c.processes, p, sigKill)
+	switch {
+	case errors.Is(err, ErrNoProcess), ended && err == nil, !errors.Is(err, ErrAsleep) && c.groupOver(p):
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		p.groupGone()
-		return
+	case c.ctx.Err() == nil:
+		time.AfterFunc(retry, func() { c.killGroup(p) })
 	}
-	time.AfterFunc(retry, func() { c.killGroup(p) })
 }
 
 // groupGone records that nothing is left to end of a stopped process.
@@ -621,7 +638,7 @@ func (p *process) groupGone() {
 // askGone learns whether a stopped command that ended left no other process in its group, so that
 // nothing waits for the time of its SIGKILL. It asks with SIGCONT, which ends nothing.
 func (c *Computer) askGone(p *process) {
-	if errors.Is(c.signal(p, sigCont), ErrNoProcess) {
+	if errors.Is(c.signal(c.processes, p, sigCont), ErrNoProcess) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		p.groupGone()
@@ -653,10 +670,8 @@ func (c *Computer) follow(p *process) {
 			c.finish(p, end)
 			return
 		}
-		select {
-		case <-c.ctx.Done():
+		if c.again(c.ctx, err); c.ctx.Err() != nil {
 			return
-		case <-time.After(retry):
 		}
 	}
 }

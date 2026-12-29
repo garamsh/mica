@@ -68,9 +68,10 @@ func restarted(t *testing.T, old *Computer, p *policy, edit ...func(*commands)) 
 	for _, e := range edit {
 		e(guest)
 	}
-	c, err := NewComputer(p, guest, &memory{data: data}, slog.New(slog.DiscardHandler))
+	c, err := NewComputer(p, guest, &memory{data: data}, noWake, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(c.Close)
+	c.Wake()
 	synctest.Wait()
 	return c, guest
 }
@@ -317,7 +318,7 @@ func TestAReadBeyondTheEndOfARestoredProcessIsRefusedOnceItEnded(t *testing.T) {
 
 func TestAComputerThatCannotReadWhatWasSavedDoesNotOpen(t *testing.T) {
 	for _, saved := range []string{"{", "{}", `{"version":2}`} {
-		_, err := NewComputer(&policy{}, newCommands(), &memory{data: []byte(saved)}, slog.New(slog.DiscardHandler))
+		_, err := NewComputer(&policy{}, newCommands(), &memory{data: []byte(saved)}, noWake, slog.New(slog.DiscardHandler))
 		assert.Error(t, err, saved)
 	}
 }

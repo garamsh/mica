@@ -1,0 +1,211 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+)
+
+const reasonAsleep = computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP
+
+func isPower(p computerv1alpha1.Power) func(*computerv1alpha1.ControlEvent) bool {
+	return func(e *computerv1alpha1.ControlEvent) bool { return e.GetState().GetPower() == p }
+}
+
+func TestAnAcquireWakesTheComputer(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		wakes := 0
+		c.wake = func(context.Context) error { wakes++; c.Wake(); return nil }
+		agent := runs(t, c, anAgent)
+		id := agent.start("before").GetProcess()
+		before := c.state().GetGeneration()
+		c.Sleep()
+		assert.Equal(t, before, agent.next(isPower(asleep)).GetState().GetGeneration(), "a sleep raises no generation")
+		assert.Equal(t, asleep, c.Description("c", nil).GetState().GetPower())
+		agent.refused(reasonAsleep, start(agent.l, "k"))
+		agent.refused(reasonAsleep, signal(agent.l, id, 10))
+		assert.Equal(t, id, agent.start("before").GetProcess(), "a start that was done is answered")
+
+		agent.must(acquire(roleAgent))
+		assert.Equal(t, 1, wakes)
+		assert.Equal(t, before+1, agent.next(isPower(awake)).GetState().GetGeneration())
+		agent.start("after")
+		agent.must(acquire(roleAgent))
+		assert.Equal(t, 1, wakes, "an awake computer is not woken")
+	})
+}
+
+func TestAComputerThatDoesNotWakeGivesNoLease(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		wakes := 0
+		c.wake = func(context.Context) error { wakes++; return errors.New("there is no room") }
+		agent := openAs(t, c, anAgent, roleAgent)
+		c.Sleep()
+		agent.refused(reasonAsleep, acquire(roleAgent))
+		require.Equal(t, 1, wakes)
+
+		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) { return Refuse, true })
+		agent.refused(reasonForbidden, acquire(roleAgent))
+		assert.Equal(t, 1, wakes, "who may not use the computer does not wake it")
+	})
+}
+
+// askedGuest notes what the guest was asked, in order.
+type askedGuest struct {
+	*commands
+	asked chan string
+}
+
+func (g askedGuest) note(what string) {
+	select {
+	case g.asked <- what:
+	default:
+	}
+}
+
+func (g askedGuest) Start(ctx context.Context, ref ProcessRef, spec *computerv1alpha1.StartProcess) error {
+	g.note("start")
+	return g.commands.Start(ctx, ref, spec)
+}
+
+func (g askedGuest) Signal(ctx context.Context, ref ProcessRef, n int32) error {
+	// A guest is slow to answer.
+	time.Sleep(time.Second)
+	g.note("signal")
+	return g.commands.Signal(ctx, ref, n)
+}
+
+func (g askedGuest) WriteInput(ctx context.Context, ref ProcessRef, offset uint64, data []byte, end bool) (uint64, error) {
+	g.note("input")
+	return g.commands.WriteInput(ctx, ref, offset, data, end)
+}
+
+// CC-27: what a halt ended in a computer that sleeps is sent SIGTERM before the guest is asked anything.
+func TestAWakeEndsWhatWasHaltedBeforeAnythingElse(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		agent, person := runs(t, c, anAgent), runs(t, c, aPerson)
+		agent.start("halted")
+		mine := person.start("mine").GetProcess()
+		m := person.media()
+		guest := askedGuest{commands: commandsOf(c), asked: make(chan string, 8)}
+		c.guest, c.processes = guest, whileAwake{Processes: guest, c: c}
+
+		c.Sleep()
+		person.must(halt(computerScope, rolePerson))
+		m.write(person.l, mine, 0, "typed", false)
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		assert.Empty(t, guest.asked, "nothing is asked of a guest that sleeps")
+		assert.Empty(t, guest.signals(0))
+
+		woke := time.Now()
+		done := make(chan struct{})
+		go func() { c.Wake(); close(done) }()
+		synctest.Wait()
+		person.refused(reasonAsleep, start(person.l, "early"))
+		<-done
+		assert.Equal(t, []int32{sigTerm}, guest.signals(0), "it was sent by the time the wake is done")
+		assert.Equal(t, time.Second, time.Since(woke))
+		assert.Equal(t, "signal", <-guest.asked)
+		synctest.Wait()
+		assert.EqualValues(t, "typed", guest.order[1].input, "input that came while it slept is given")
+		person.start("late")
+	})
+}
+
+func TestAWakeWaitsForAGuestOnlySoLong(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		agent := runs(t, c, anAgent)
+		agent.start("k")
+		c.Sleep()
+		agent.must(halt(computerScope, roleAgent))
+		commandsOf(c).set(func() { commandsOf(c).hang = true })
+		woke := time.Now()
+		c.Wake()
+		assert.Equal(t, signalTimeout, time.Since(woke))
+		assert.Equal(t, awake, c.state().GetPower())
+		commandsOf(c).set(func() { commandsOf(c).hang = false })
+		time.Sleep(signalTimeout)
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm}, commandsOf(c).signals(0), "it is sent again")
+	})
+}
+
+// A guest that is kept in a snapshot runs on for a while as another, which ends what the kept one has.
+func TestWhatAGuestDoesAfterItsSleepIsNotTaken(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		agent := runs(t, c, anAgent)
+		id := agent.start("k").GetProcess()
+		m := agent.media()
+		m.read(agent.l, id, 0)
+		commandsOf(c).print(0, "before")
+		assert.Equal(t, "before", string(m.output().GetData()))
+		synctest.Wait()
+
+		c.Sleep()
+		commandsOf(c).print(0, " and after")
+		commandsOf(c).set(func() { commandsOf(c).order[0].end = &computerv1alpha1.ProcessEnd{Code: 143, Signal: sigTerm} })
+		synctest.Wait()
+		status := agent.must(attach(agent.l, "k")).GetProcess()
+		assert.Nil(t, status.GetEnd())
+		assert.EqualValues(t, len("before"), status.GetNextOffset())
+
+		// The other guest has what this one had at its sleep.
+		kept := newCommands()
+		require.NoError(t, kept.Start(t.Context(), ProcessRef{ID: id}, nil))
+		kept.order[0].output = []byte("before")
+		started := time.Now()
+		c.Close()
+		assert.Zero(t, time.Since(started), "nothing is waited for in a guest that sleeps")
+		data, err := c.store.Load()
+		require.NoError(t, err)
+		next, err := NewComputer(p, kept, &memory{data: data}, noWake, slog.New(slog.DiscardHandler))
+		require.NoError(t, err)
+		defer next.Close()
+		next.Wake()
+		again := runs(t, next, anAgent)
+		assert.Equal(t, id, again.start("k").GetProcess())
+		assert.Nil(t, again.must(attach(again.l, "k")).GetProcess().GetEnd())
+	})
+}
+
+func TestWhatEndedWithItsLeaseInASleepingComputerIsEndedByTheNext(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		agent := runs(t, c, anAgent)
+		agent.start("leased", withLease)
+		c.Sleep()
+		time.Sleep(2 * sessionTTL)
+		synctest.Wait()
+		assert.Empty(t, commandsOf(c).signals(0))
+		c.Close()
+		_, guest := restarted(t, c, p)
+		assert.Equal(t, []int32{sigTerm}, guest.signals(0))
+	})
+}
+
+// The SIGKILL of a halt that a sleep cut off is sent after it, however long the sleep was.
+func TestTheEndOfAGroupGoesOnAfterASleep(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		agent := runs(t, c, anAgent)
+		agent.start("k")
+		commandsOf(c).set(func() { commandsOf(c).order[0].members = true })
+		agent.must(halt(computerScope, roleAgent))
+		synctest.Wait()
+		c.Sleep()
+		time.Sleep(keptEnded - time.Minute)
+		synctest.Wait()
+		require.Equal(t, []int32{sigTerm, sigCont}, commandsOf(c).signals(0))
+		c.Wake()
+		time.Sleep(retry)
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm, sigCont, sigKill}, commandsOf(c).signals(0))
+	})
+}

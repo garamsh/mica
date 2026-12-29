@@ -107,8 +107,11 @@ var (
 // Computer is the sessions of one computer and what they share.
 type Computer struct {
 	authority Authority
+	// processes are guest's while the computer is awake.
 	processes Processes
+	guest     Processes
 	store     Store
+	wake      func(context.Context) error
 	log       *slog.Logger
 	// saving is held through a save, and guards saved, the number of the change it holds up to, and
 	// sealed, which is true once the computer is closed and saves nothing more.
@@ -125,13 +128,18 @@ type Computer struct {
 
 	// mu guards what follows and the sessions. No call that can wait is made while it is held, so no
 	// caller's work delays another's halt.
-	mu       sync.Mutex
-	closed   bool
-	sessions map[*Session]struct{}
-	haltedBy computerv1alpha1.Role
-	last     uint64
-	procs    map[string]*process
-	calls    map[*baseCall]struct{}
+	mu     sync.Mutex
+	closed bool
+	power  computerv1alpha1.Power
+	// roused is closed once the guest runs after a sleep, and woken once the computer is awake for
+	// every call. Each sleep has its own.
+	roused, woken chan struct{}
+	generation    uint64
+	sessions      map[*Session]struct{}
+	haltedBy      computerv1alpha1.Role
+	last          uint64
+	procs         map[string]*process
+	calls         map[*baseCall]struct{}
 	// unnamed counts each caller's media connections that have named no session yet.
 	unnamed map[caller]int
 	// lingering are the sessions that are over whose control connection is not closed yet, the
@@ -148,16 +156,18 @@ type Computer struct {
 	changes uint64
 }
 
-// NewComputer makes the sessions' side of a computer, taking up what store holds of it. The caller
+// NewComputer makes the sessions' side of a computer, taking up what store holds of it. It sleeps until
+// Wake is called. wake wakes the computer for an Acquire, with a call of Wake on the way. The caller
 // closes it.
-func NewComputer(authority Authority, processes Processes, store Store, log *slog.Logger) (*Computer, error) {
+func NewComputer(authority Authority, guest Processes, store Store, wake func(context.Context) error, log *slog.Logger) (*Computer, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Computer{
-		authority: authority, processes: processes, store: store, log: log, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
-		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{}, calls: map[*baseCall]struct{}{},
+		authority: authority, guest: guest, store: store, wake: wake, log: log, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
+		made: time.Now(), power: asleep, roused: make(chan struct{}), woken: make(chan struct{}), generation: 1, sessions: map[*Session]struct{}{}, procs: map[string]*process{}, calls: map[*baseCall]struct{}{},
 		unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
 		openTimeout: openTimeout, flushTimeout: flushTimeout,
 	}
+	c.processes = whileAwake{Processes: guest, c: c}
 	if err := c.restore(); err != nil {
 		cancel()
 		return nil, err
@@ -167,7 +177,8 @@ func NewComputer(authority Authority, processes Processes, store Store, log *slo
 }
 
 // Close ends every session, and with it what its leases held. It returns once what is being ended
-// has ended, or when the guest did not do that in closeTimeout, and touches the store no more.
+// has ended, or when the guest did not do that in closeTimeout, and touches the store no more. What it
+// ends of a computer that sleeps is ended by the one that takes up the store, when it wakes.
 func (c *Computer) Close() {
 	c.mu.Lock()
 	c.closed = true
@@ -176,7 +187,7 @@ func (c *Computer) Close() {
 	}
 	var stops []<-chan struct{}
 	for _, p := range c.procs {
-		if p.stopped != nil {
+		if p.stopped != nil && c.power != asleep {
 			stops = append(stops, p.stopped)
 		}
 	}
@@ -284,14 +295,13 @@ func (c *Computer) decideOnce(ctx context.Context, p Principal, known map[Ask]De
 	return worst
 }
 
-// Description is what describe answers of the sessions: the computer's id, its state with the power
-// the caller found it in, and session/v1alpha1 and process/v1alpha1, after base, the capabilities of
-// the base calls (CC-7). It wakes no computer and keeps none awake (CC-8).
-func (c *Computer) Description(id string, power computerv1alpha1.Power, base []string) *computerv1alpha1.Description {
+// Description is what describe answers of the sessions: the computer's id, its state, and
+// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls (CC-7). It
+// wakes no computer and keeps none awake (CC-8).
+func (c *Computer) Description(id string, base []string) *computerv1alpha1.Description {
 	c.mu.Lock()
 	d := &computerv1alpha1.Description{Id: id, State: c.state()}
 	c.mu.Unlock()
-	d.State.Power = power
 	for _, name := range append(slices.Clone(base), computerapi.CapabilitySession) {
 		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
 	}
@@ -307,7 +317,7 @@ func (c *Computer) Description(id string, power computerv1alpha1.Power, base []s
 func (c *Computer) nowNS() uint64 { return uint64(time.Since(c.made)) }
 
 func (c *Computer) state() *computerv1alpha1.State {
-	return &computerv1alpha1.State{Power: computerv1alpha1.Power_POWER_RUNNING, Generation: 1, HaltedBy: c.haltedBy}
+	return &computerv1alpha1.State{Power: c.power, Generation: c.generation, HaltedBy: c.haltedBy}
 }
 
 func (c *Computer) tellState() {

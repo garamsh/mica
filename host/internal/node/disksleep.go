@@ -565,7 +565,9 @@ func (d *DiskSleeper) adopt(ctx context.Context, h heldVM) error {
 	}
 	if paused {
 		d.shim.sleep.paused(h.key, causeUnknown)
+		return nil
 	}
+	h.vm(d.shim).sessions().wake(h.key)
 	return nil
 }
 

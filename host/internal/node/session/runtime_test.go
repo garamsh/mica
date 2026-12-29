@@ -69,7 +69,7 @@ func (n *node) InspectMachine(ctx context.Context, r *v1alpha2.InspectMachineReq
 }
 
 func processesOf(n *node, machine string) session.Processes {
-	return session.NewRuntimeProcesses(func(container string) (session.Place, error) {
+	return session.NewRuntimeProcesses(func(_ context.Context, container string) (session.Place, error) {
 		return session.Place{Runtime: n, Machine: machine, Container: container}, nil
 	})
 }
@@ -145,7 +145,7 @@ func TestRuntimeProcessesEndsACommandByASignal(t *testing.T) {
 
 func TestRuntimeProcessesStartsNothingWithoutProcessGroups(t *testing.T) {
 	for name, change := range map[string]func(*node){
-		"an older node":  func(n *node) { n.release = 19 },
+		"an older node":  func(n *node) { n.release = 25 },
 		"an older guest": func(n *node) { n.features = []string{"terminal/v1"} },
 	} {
 		t.Run(name, func(t *testing.T) {

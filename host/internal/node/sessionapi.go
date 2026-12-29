@@ -74,7 +74,7 @@ func (a *NodeAPI) onComputer(w http.ResponseWriter, r *http.Request, sessions *S
 		return
 	}
 	var err error
-	if call.computer, err = sessions.computer(target.key, call.resource); err == nil {
+	if call.computer, err = sessions.computer(r.Context(), target.key, call.resource); err == nil {
 		err = serve(w, r, call)
 	}
 	a.writeSessionProblem(w, call, err)
@@ -92,15 +92,10 @@ func (a *NodeAPI) mayDescribe(ctx context.Context, sessions *Sessions, c *comput
 
 // describe answers what the computer is and offers. It wakes it not (CC-8).
 func (a *NodeAPI) describe(w http.ResponseWriter, r *http.Request, c *computerCall) error {
-	if err := a.mayDescribe(r.Context(), c.shim.sessions, c); err != nil {
+	if err := a.mayDescribe(r.Context(), c.vm.sessions(), c); err != nil {
 		return err
 	}
-	power, err := powerOf(r.Context(), c.vm)
-	if err != nil {
-		runtimeProblem(w, c.id, "inspect", err)
-		return nil
-	}
-	data, err := protojson.Marshal(c.computer.Description(c.resource.Namespace+"/"+c.resource.Name, power, baseCapabilities))
+	data, err := protojson.Marshal(c.computer.Description(c.resource.Namespace+"/"+c.resource.Name, baseCapabilities))
 	if err != nil {
 		return fmt.Errorf("encode the description: %w", err)
 	}
@@ -153,7 +148,7 @@ func (a *NodeAPI) beginCall(w http.ResponseWriter, r *http.Request, t *callTarge
 	ctx, cancel := context.WithCancelCause(r.Context())
 	var over func()
 	var err error
-	if c.computer, err = sessions.computer(t.key, c.resource); err == nil {
+	if c.computer, err = sessions.computer(r.Context(), t.key, c.resource); err == nil {
 		over, err = c.computer.BeginCall(r.Context(), c.principal, func() { cancel(session.ErrHalted) })
 	}
 	if err != nil {

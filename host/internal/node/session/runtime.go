@@ -16,9 +16,11 @@ import (
 )
 
 const (
-	// processGroupRelease is the release of the runtime API from which a command runs in a process
-	// group of its own, and processGroupFeature what its Guest Agent reports then (RA-204).
-	processGroupRelease = 20
+	// processRelease is the release of the runtime API from which a command is known by its identifier
+	// also after its Machine was restored from a snapshot (RA-212), without which nothing would end it
+	// after a sleep. Its process group is of an earlier one, and processGroupFeature is what the Guest
+	// Agent reports that gives it one (RA-204).
+	processRelease      = 26
 	processGroupFeature = "process-group/v1"
 	// groupKeptBytes is how much output the Guest Agent keeps of a command with a process group.
 	groupKeptBytes = 256 << 10
@@ -37,7 +39,7 @@ type Place struct {
 
 // runtimeProcesses runs commands in one computer's Machine through the runtime API.
 type runtimeProcesses struct {
-	place func(container string) (Place, error)
+	place func(ctx context.Context, container string) (Place, error)
 
 	mu sync.Mutex
 	// unsettled are the commands whose start was never answered: micad may yet record them, so that
@@ -49,7 +51,7 @@ type runtimeProcesses struct {
 // names runs now, as its Machine may be another one after a sleep. It answers ErrNoProcess for one
 // that does not run and of whose commands none is left, ErrAsleep while the computer has no Machine,
 // and any other error where it cannot say.
-func NewRuntimeProcesses(place func(container string) (Place, error)) Processes {
+func NewRuntimeProcesses(place func(ctx context.Context, container string) (Place, error)) Processes {
 	return &runtimeProcesses{place: place, unsettled: map[ProcessRef]bool{}}
 }
 
@@ -62,7 +64,7 @@ func (r *runtimeProcesses) Adopt(ref ProcessRef) {
 
 // InputTaken implements Processes: a write of nothing answers it.
 func (r *runtimeProcesses) InputTaken(ctx context.Context, ref ProcessRef) (uint64, bool, error) {
-	at, err := r.place(ref.Container)
+	at, err := r.place(ctx, ref.Container)
 	if err != nil {
 		return 0, false, err
 	}
@@ -78,7 +80,7 @@ func (r *runtimeProcesses) KeptBytes() uint64 { return groupKeptBytes }
 // Start implements Processes. A start whose answer is lost is repeated until ctx ends, which runs
 // the command once (RA-17).
 func (r *runtimeProcesses) Start(ctx context.Context, ref ProcessRef, spec *computerv1alpha1.StartProcess) error {
-	at, err := r.place(ref.Container)
+	at, err := r.place(ctx, ref.Container)
 	switch {
 	case errors.Is(err, ErrAsleep):
 		return err
@@ -143,7 +145,7 @@ func supported(ctx context.Context, at Place) error {
 	case machine.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		return fmt.Errorf("%w: the Machine does not run", ErrNotStarted)
 	// A node of an earlier release passes on a feature it does not read and drops the field.
-	case info.GetRelease() < processGroupRelease,
+	case info.GetRelease() < processRelease,
 		!slices.Contains(machine.GetGuestAgent().GetFeatures(), processGroupFeature):
 		return ErrUnsupported
 	}
@@ -208,7 +210,7 @@ func runsNoMore(ctx context.Context, at Place, kind v1alpha2.OutcomeKind) bool {
 
 // Signal implements Processes.
 func (r *runtimeProcesses) Signal(ctx context.Context, ref ProcessRef, signal int32) error {
-	at, err := r.place(ref.Container)
+	at, err := r.place(ctx, ref.Container)
 	if err != nil {
 		return err
 	}
@@ -241,7 +243,7 @@ func (r *runtimeProcesses) Signal(ctx context.Context, ref ProcessRef, signal in
 // WriteInput implements Processes. A write that was sent is waited for after ctx ended, so that the
 // offset it answers is what the command took.
 func (r *runtimeProcesses) WriteInput(ctx context.Context, ref ProcessRef, offset uint64, data []byte, end bool) (uint64, error) {
-	at, err := r.place(ref.Container)
+	at, err := r.place(ctx, ref.Container)
 	if err != nil {
 		return offset, err
 	}
@@ -267,7 +269,7 @@ func (r *runtimeProcesses) WriteInput(ctx context.Context, ref ProcessRef, offse
 
 // Output implements Processes.
 func (r *runtimeProcesses) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
-	at, err := r.place(ref.Container)
+	at, err := r.place(ctx, ref.Container)
 	if err != nil {
 		return nil, err
 	}

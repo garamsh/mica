@@ -290,7 +290,7 @@ func (r runner) start(key string, edit ...func(*computerv1alpha1.StartProcess)) 
 	return p
 }
 
-func commandsOf(c *Computer) *commands { return c.processes.(*commands) }
+func commandsOf(c *Computer) *commands { return c.guest.(*commands) }
 
 func TestAProcessStartsOnceForAKey(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {

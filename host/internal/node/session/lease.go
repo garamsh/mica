@@ -69,26 +69,47 @@ func (s *Session) acquire(id uint64, r *computerv1alpha1.Acquire) {
 
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	switch {
-	case s.ended:
-	case reason != 0:
-		s.refuse(id, reason, why)
-	case s.refuseDecision(id, decision):
-	case s.otherRole(r.GetRole()):
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
-	case len(s.leases) >= leasesPerSession:
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many leases")
-	default:
-		s.role = r.GetRole()
-		s.c.last++
-		l := &lease{id: "lease-" + strconv.FormatUint(s.c.last, 10), role: r.GetRole(), ttl: ttlOf(r.GetTtl())}
-		l.until = time.Now().Add(l.ttl)
-		l.timer = time.AfterFunc(l.ttl, func() { s.expireLease(l) })
-		s.leases[l.id] = l
-		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Acquired{
-			Acquired: &computerv1alpha1.Acquired{Lease: l.id, Ttl: durationpb.New(l.ttl)},
-		}})
+	refused := func() bool {
+		switch {
+		case s.ended:
+		case reason != 0:
+			s.refuse(id, reason, why)
+		case s.refuseDecision(id, decision):
+		case s.otherRole(r.GetRole()):
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
+		case len(s.leases) >= leasesPerSession:
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many leases")
+		default:
+			return false
+		}
+		return true
 	}
+	if refused() {
+		return
+	}
+	if s.c.power == asleep {
+		s.c.mu.Unlock()
+		err := s.c.wakeUp(s.ctx)
+		s.c.mu.Lock()
+		// The session went on meanwhile.
+		if refused() {
+			return
+		}
+		if s.c.power == asleep {
+			s.c.log.Warn("a computer does not wake for a lease", "error", err)
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "the computer does not wake")
+			return
+		}
+	}
+	s.role = r.GetRole()
+	s.c.last++
+	l := &lease{id: "lease-" + strconv.FormatUint(s.c.last, 10), role: r.GetRole(), ttl: ttlOf(r.GetTtl())}
+	l.until = time.Now().Add(l.ttl)
+	l.timer = time.AfterFunc(l.ttl, func() { s.expireLease(l) })
+	s.leases[l.id] = l
+	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Acquired{
+		Acquired: &computerv1alpha1.Acquired{Lease: l.id, Ttl: durationpb.New(l.ttl)},
+	}})
 }
 
 func (s *Session) expireLease(l *lease) {
