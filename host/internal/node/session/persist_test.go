@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 )
 
 // memory is a Store in memory. fails keeps it from saving.
@@ -229,7 +231,7 @@ func TestTheEndOfAProcessOutlivesARestart(t *testing.T) {
 		assert.EqualValues(t, 5, end.GetEnd().GetEndOffset())
 		assert.EqualValues(t, 5, end.GetNextOffset())
 		assert.Equal(t, "the command did not start", again.start("bad").GetEnd().GetReason(), "it is not started again")
-		time.Sleep(keptEnded / 2)
+		time.Sleep(keptEnded/2 + time.Second)
 		again = runs(t, after, anAgent)
 		again.refused(reasonGone, attach(again.l, "k"))
 	})
@@ -270,6 +272,22 @@ func TestAReadGoesOnAfterARestart(t *testing.T) {
 	})
 }
 
+func TestAReadBeyondTheEndOfARestoredProcessIsRefusedOnceItEnded(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		s := runs(t, c, anAgent)
+		id := s.start("k").GetProcess()
+		commandsOf(c).print(0, "hello")
+
+		after, guest := restarted(t, c, p)
+		again := runs(t, after, anAgent)
+		again.must(attach(again.l, "k"))
+		m := again.media()
+		m.read(again.l, id, 9)
+		guest.set(func() { guest.order[0].end = &computerv1alpha1.ProcessEnd{} })
+		assert.Equal(t, reasonInvalid, m.refusal().GetReason())
+	})
+}
+
 func TestAComputerThatCannotReadWhatWasSavedDoesNotOpen(t *testing.T) {
 	for _, saved := range []string{"{", "{}", `{"version":2}`} {
 		_, err := NewComputer(&policy{}, newCommands(), &memory{data: []byte(saved)}, slog.New(slog.DiscardHandler))
@@ -280,8 +298,12 @@ func TestAComputerThatCannotReadWhatWasSavedDoesNotOpen(t *testing.T) {
 // What a computer was saved in may be another's, or gone, once Close returned.
 func TestAClosedComputerSavesNothing(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		var logged bytes.Buffer
+		c.log = slog.New(slog.NewTextHandler(&logged, nil))
 		runs(t, c, anAgent).start("k")
 		c.Close()
+		synctest.Wait()
+		assert.Empty(t, logged.String(), "what the close saved is not said to be lost")
 		disk := c.store.(*memory)
 		disk.data = nil
 		c.mu.Lock()

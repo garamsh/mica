@@ -29,6 +29,8 @@ type commands struct {
 	// startErr is what the next starts answer; hold, when set, keeps a start from returning.
 	startErr error
 	hold     chan struct{}
+	// unreachable, when set, keeps a start from the guest until it is closed.
+	unreachable chan struct{}
 	// late is answered by a start whose command began all the same.
 	late error
 	// stall, when set, keeps a read of output from its beginning until it is closed.
@@ -73,10 +75,17 @@ func (f *commands) set(change func()) {
 	f.tell()
 }
 
-func (f *commands) Start(_ context.Context, ref ProcessRef, _ *computerv1alpha1.StartProcess) error {
+func (f *commands) Start(ctx context.Context, ref ProcessRef, _ *computerv1alpha1.StartProcess) error {
 	f.mu.Lock()
-	hold := f.hold
+	hold, unreachable := f.hold, f.unreachable
 	f.mu.Unlock()
+	if unreachable != nil {
+		select {
+		case <-unreachable:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if hold != nil {
 		<-hold
 	}
@@ -453,6 +462,23 @@ func TestHaltWhileStarting(t *testing.T) {
 		require.NotNil(t, s.answer(id).GetProcess())
 		s.next(ended)
 		assert.Equal(t, []int32{sigTerm}, f.signals(0))
+	})
+}
+
+// A start the guest has not answered is given up by the halt, so that the guest cannot run it later.
+func TestAHaltGivesUpAStartThatIsNotAnswered(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		unreachable := make(chan struct{})
+		f.set(func() { f.unreachable = unreachable })
+		id := s.send(start(s.l, "k"))
+		synctest.Wait()
+		s.must(halt(sessionScope, 0))
+		synctest.Wait()
+		close(unreachable)
+		require.NotNil(t, s.answer(id).GetProcess())
+		s.next(ended)
+		assert.Empty(t, f.order)
 	})
 }
 

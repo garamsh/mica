@@ -39,7 +39,9 @@ func (f fileStore) Load() ([]byte, error) {
 
 func (f fileStore) Save(data []byte) error { return atomicfile.Write(string(f), data, 0o600) }
 
-// savedVersion is the format of what is saved. What another one says is not guessed at.
+// savedVersion is the format of what is saved. What another one says is not guessed at. The numbers of
+// the contract's enums and what digest answers for a start are part of the format: a change of either,
+// by a new protobuf encoder too, needs another version.
 const savedVersion = 1
 
 type savedComputer struct {
@@ -92,11 +94,11 @@ func (c *Computer) persist() error {
 	c.mu.Unlock()
 	c.saving.Lock()
 	defer c.saving.Unlock()
-	if c.sealed {
-		return ErrClosed
-	}
 	if c.saved >= want {
 		return nil
+	}
+	if c.sealed {
+		return ErrClosed
 	}
 	c.mu.Lock()
 	saved, at := c.snapshot(), c.changes

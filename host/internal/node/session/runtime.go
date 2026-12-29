@@ -173,10 +173,7 @@ func (r *runtimeProcesses) settle(ctx context.Context, at Place, ref ProcessRef)
 	})
 	never := err == nil && response.GetRecord().GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED
 	if err != nil {
-		// A stopped Machine runs nothing, and one that runs and finds nothing has no such container.
-		state, known := stateOf(ctx, at)
-		never = known && (state == v1alpha2.MachineState_MACHINE_STATE_STOPPED ||
-			state == v1alpha2.MachineState_MACHINE_STATE_RUNNING && v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND)
+		never = runsNoMore(ctx, at, v1alpha2.KindOf(err))
 	}
 	// With a conflict the first request was recorded after all.
 	if never || v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT {
@@ -185,6 +182,25 @@ func (r *runtimeProcesses) settle(ctx context.Context, at Place, ref ProcessRef)
 		delete(r.unsettled, ref)
 	}
 	return never
+}
+
+// runsNoMore answers whether a start that was refused as kind is refused for good: a stopped Machine
+// and a container that exited run nothing, and a Machine that runs and finds nothing has no such
+// container.
+func runsNoMore(ctx context.Context, at Place, kind v1alpha2.OutcomeKind) bool {
+	inspected, err := at.Runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: at.Machine})
+	if err != nil {
+		return v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND
+	}
+	switch inspected.GetMachine().GetState() {
+	case v1alpha2.MachineState_MACHINE_STATE_STOPPED:
+		return true
+	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
+		return kind == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND || slices.ContainsFunc(inspected.GetMachine().GetContainers(), func(c *v1alpha2.Container) bool {
+			return c.GetName() == at.Container && c.GetState() == v1alpha2.ContainerState_CONTAINER_STATE_EXITED
+		})
+	}
+	return false
 }
 
 // Signal implements Processes.

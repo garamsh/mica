@@ -265,3 +265,30 @@ func TestRuntimeProcessesTakesUpACommandAnEarlierRunStarted(t *testing.T) {
 	ofPod.Adopt(nowhere)
 	assert.ErrorIs(t, ofPod.Signal(ctx, nowhere, 15), session.ErrNoProcess)
 }
+
+func TestRuntimeProcessesHasNoProcessInAContainerThatExited(t *testing.T) {
+	n, _ := running(t)
+	ctx := t.Context()
+	machine, err := n.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: testMachine})
+	require.NoError(t, err)
+	image := machine.GetMachine().GetImageDigest()
+	_, err = n.CreateMachine(ctx, &v1alpha2.CreateMachineRequest{MachineId: "pod", RequestId: "q2", Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 28}, RootDiskBytes: 1 << 28, Pod: &v1alpha2.PodForm{}})
+	require.NoError(t, err)
+	_, err = n.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "pod"})
+	require.NoError(t, err)
+	_, err = n.CreateContainer(ctx, &v1alpha2.CreateContainerRequest{MachineId: "pod", RequestId: "q3", Name: "once", KubernetesName: "once", ImageDigest: image, Command: []string{runtimeapifake.ProgramExit, "0"}})
+	require.NoError(t, err)
+
+	p, ref := processesOf(n, "pod"), session.ProcessRef{ID: "unasked", Container: "once"}
+	p.Adopt(ref)
+	output := func() error {
+		_, err := p.Output(ctx, ref, 0, func(uint64, computerv1alpha1.Output, []byte) error { return nil })
+		return err
+	}
+	assert.NotErrorIs(t, output(), session.ErrNoProcess, "the container may yet start")
+	_, err = n.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: "pod", Name: "once"})
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.ErrorIs(c, output(), session.ErrNoProcess)
+	}, 10*time.Second, 10*time.Millisecond)
+}

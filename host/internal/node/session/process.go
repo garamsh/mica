@@ -132,8 +132,9 @@ type process struct {
 
 	// inputUnknown is true of a restored command until the guest said how much input it took.
 	inputUnknown bool
-	// started is true once the command may run.
-	started bool
+	// started is true once the command may run. cancelStart ends the start under way before.
+	started     bool
+	cancelStart context.CancelFunc
 	// stopping is true once its group is being ended, and stopped is closed when that is done.
 	stopping bool
 	stopped  chan struct{}
@@ -284,7 +285,7 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	switch {
 	case err != nil:
 		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
-	case c.isStopping(p):
+	case !c.mayStart(p, cancel):
 		// The halt may have been answered by now, and nothing sent before it is done after it (CC-26).
 		err = fmt.Errorf("%w: it was stopped first", ErrNotStarted)
 	default:
@@ -318,10 +319,13 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	go c.follow(p)
 }
 
-func (c *Computer) isStopping(p *process) bool {
+// mayStart answers whether p was not stopped before it started. cancel is called if it is stopped
+// while the start is under way.
+func (c *Computer) mayStart(p *process, cancel func()) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return p.stopping
+	p.cancelStart = cancel
+	return !p.stopping
 }
 
 // startRefusal is the refusal of a start that failed with err, or nil when it is not refused.
@@ -504,8 +508,12 @@ func (c *Computer) stopProcess(p *process) {
 	c.changed()
 	// Input that still waits is not given to a process that is being ended.
 	p.dropInput(func(*inputPiece) bool { return true })
-	if p.started {
+	switch {
+	case p.started:
 		go c.terminate(p)
+	case p.cancelStart != nil:
+		// A start that waits for an answer is not asked for again.
+		p.cancelStart()
 	}
 }
 

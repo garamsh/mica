@@ -159,7 +159,7 @@ func (m *Media) Handle(req *computerv1alpha1.MediaRequest) {
 	}
 	switch r := req.GetRequest().(type) {
 	case *computerv1alpha1.MediaRequest_ReadProcess:
-		refused = m.read(r.ReadProcess)
+		refused = m.read(req.GetId(), r.ReadProcess)
 	case *computerv1alpha1.MediaRequest_ProcessInput:
 		if m.s.lapsed(nil) {
 			refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
@@ -175,7 +175,7 @@ func (m *Media) Handle(req *computerv1alpha1.MediaRequest) {
 	}
 }
 
-func (m *Media) read(r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal {
+func (m *Media) read(id uint64, r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal {
 	s := m.s
 	if s.lapsed(nil) {
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
@@ -193,21 +193,26 @@ func (m *Media) read(r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal 
 		refused.EarliestOffset = s.c.earliest(p)
 		return refused
 	case r.GetOffset() > p.next && (!p.restored || p.end != nil):
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the output is not that long")
+		return notThatLong()
 	}
 	if cancel := m.reads[p.ref.ID]; cancel != nil {
 		cancel()
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.reads[p.ref.ID] = cancel
-	go m.output(ctx, l, p, r.GetOffset())
+	go m.output(ctx, id, l, p, r.GetOffset())
 	return nil
 }
 
 var errLeaseOver = errors.New("the lease of the read is over")
 
-// output sends the process's output from offset until its end, for as long as l lasts.
-func (m *Media) output(ctx context.Context, l *lease, p *process, from uint64) {
+func notThatLong() *computerv1alpha1.Refusal {
+	return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the output is not that long")
+}
+
+// output sends the process's output from offset until its end, for as long as l lasts, for the request
+// id.
+func (m *Media) output(ctx context.Context, id uint64, l *lease, p *process, from uint64) {
 	c := m.s.c
 	send := func(offset uint64, output computerv1alpha1.Output, data []byte) error {
 		for len(data) > 0 {
@@ -245,6 +250,14 @@ func (m *Media) output(ctx context.Context, l *lease, p *process, from uint64) {
 			continue
 		}
 		if err == nil || errors.Is(err, errLeaseOver) || errors.Is(err, ErrNoProcess) {
+			return
+		}
+		c.mu.Lock()
+		beyond := p.end != nil && from > p.next
+		c.mu.Unlock()
+		if beyond {
+			// What was read before a restart was not known when the read was taken.
+			m.refuse(id, notThatLong())
 			return
 		}
 		select {

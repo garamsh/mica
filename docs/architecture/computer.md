@@ -52,6 +52,7 @@ A client needs a URL and a credential. The base calls, `describe` and the sessio
 | New pools its requests open in a minute, in all its sessions | 8 | `LIMIT`, the same |
 | New pools in the room that is kept for a person, in a minute | 8, beside those | `LIMIT` |
 | Bytes of the key of an action or a process | 128 | `INVALID` |
+| Bytes of the name of the container a process starts in | 63, the longest name Kubernetes gives one | `INVALID` |
 | Bytes that wait to be sent on a control connection | 4 MiB | the connection ends, since its client does not read |
 
 - **A pool that closed with its lease or by a `SetReaders` counts until its session ends**, since the client may still hold its memory. It does not matter how the lease ended: one that expired counts the same. One that the computer replaced by itself, as after a new size or a wake, does not. The memory of an ended session's pools cannot be counted, which is why new ones are bounded by the minute too.
