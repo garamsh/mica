@@ -910,15 +910,26 @@ func TestAHaltEndsAGroupWhoseCommandEnded(t *testing.T) {
 	})
 }
 
-func TestAKillThatIsLostIsSentAgain(t *testing.T) {
-	run(t, func(t *testing.T, c *Computer, _ *policy) {
-		s, f := runs(t, c, anAgent), commandsOf(c)
-		s.start("k")
-		f.set(func() { f.fails = 3 })
-		s.must(halt(sessionScope, 0))
-		e := s.next(ended)
-		assert.Equal(t, int32(sigKill), e.GetProcessEnded().GetEnd().GetSignal())
-	})
+// A guest may not be reached, as while the computer sleeps.
+func TestASignalThatIsLostIsSentAgain(t *testing.T) {
+	for _, lost := range []int32{sigTerm, sigKill} {
+		run(t, func(t *testing.T, c *Computer, _ *policy) {
+			s, f := runs(t, c, anAgent), commandsOf(c)
+			s.start("k")
+			if lost == sigTerm {
+				f.set(func() { f.fails = 10 })
+			} else {
+				f.set(func() { f.order[0].ignores = true })
+			}
+			s.must(halt(sessionScope, 0))
+			synctest.Wait()
+			if lost == sigKill {
+				f.set(func() { f.fails = 3 })
+			}
+			e := s.next(ended)
+			assert.Equal(t, lost, e.GetProcessEnded().GetEnd().GetSignal())
+		})
+	}
 }
 
 func TestCloseEndsWhatItsLeasesHeld(t *testing.T) {

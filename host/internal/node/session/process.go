@@ -138,11 +138,9 @@ type process struct {
 	stopping bool
 	stopped  chan struct{}
 	// gone is true once stopped is closed.
-	gone bool
-	// refused is true for a start that was refused: there is no command to end.
-	refused bool
-	end     *computerv1alpha1.ProcessEnd
-	ended   time.Time
+	gone  bool
+	end   *computerv1alpha1.ProcessEnd
+	ended time.Time
 	// next is the offset of the next byte of output.
 	next uint64
 	// sent is how much of the input came and taken how much of it the command took; input is what
@@ -301,7 +299,6 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 		// Another session may have attached to it meanwhile, and is told that it ended.
 		delete(p.reached, s)
 		delete(s.procs, p.ref.ID)
-		p.refused = true
 		c.finish(p, notStarted)
 		c.drop(p)
 		return
@@ -316,7 +313,7 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	p.started = true
 	// A halt, or the end of its lease, came while it started.
 	if p.stopping {
-		go func() { _ = c.signal(p, sigTerm) }()
+		go c.terminate(p)
 	}
 	go c.follow(p)
 }
@@ -495,8 +492,9 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 	}()
 }
 
-// stopProcess ends the process's group: SIGTERM now, and SIGKILL after killGrace, also when the
-// command ended before the others of its group did. It waits for neither.
+// stopProcess ends the process's group: SIGTERM now, and SIGKILL killGrace after it, also when the
+// command ended before the others of its group did. It waits for neither. One that is still starting
+// is ended once it started.
 func (c *Computer) stopProcess(p *process) {
 	// A command that ended without ever running has no group.
 	if p.stopping || (p.end != nil && !p.started) {
@@ -507,9 +505,35 @@ func (c *Computer) stopProcess(p *process) {
 	// Input that still waits is not given to a process that is being ended.
 	p.dropInput(func(*inputPiece) bool { return true })
 	if p.started {
-		go func() { _ = c.signal(p, sigTerm) }()
+		go c.terminate(p)
+	}
+}
+
+// terminate sends SIGTERM to the group until it was delivered, which waits for the wake of a computer
+// that sleeps, and has it killed killGrace later.
+func (c *Computer) terminate(p *process) {
+	for {
+		err := c.signal(p, sigTerm)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, ErrNoProcess) || c.groupOver(p) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			p.groupGone()
+			return
+		}
+		time.Sleep(retry)
 	}
 	time.AfterFunc(killGrace, func() { c.killGroup(p) })
+}
+
+// groupOver answers whether nothing more is asked of a stopped process's group: it is gone, the
+// computer is closed, or the command ended so long ago that the guest need not know it.
+func (c *Computer) groupOver(p *process) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return p.gone || c.ctx.Err() != nil || (p.end != nil && time.Since(p.ended) >= keptEnded)
 }
 
 func (c *Computer) signal(p *process, signal int32) error {
@@ -521,14 +545,11 @@ func (c *Computer) signal(p *process, signal int32) error {
 // killGroup sends SIGKILL to the group until the command ended and the signal was delivered, or the
 // guest has none of it.
 func (c *Computer) killGroup(p *process) {
-	c.mu.Lock()
-	gone, started, ended := p.gone, p.started, p.end != nil
-	over := p.refused || c.ctx.Err() != nil || (ended && (!started || time.Since(p.ended) >= keptEnded))
-	c.mu.Unlock()
-	if gone {
-		return
-	}
-	if !over && started {
+	over := c.groupOver(p)
+	if !over {
+		c.mu.Lock()
+		ended := p.end != nil
+		c.mu.Unlock()
 		err := c.signal(p, sigKill)
 		over = errors.Is(err, ErrNoProcess) || (ended && err == nil)
 	}

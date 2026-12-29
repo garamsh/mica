@@ -79,6 +79,9 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 			p.dropInput(func(i *inputPiece) bool { return i.role == roleAgent })
 		}
 	}
+	for call := range s.c.calls {
+		go s.c.haltCall(call)
+	}
 	s.c.tellState()
 	s.c.changed()
 	s.c.mu.Unlock()
