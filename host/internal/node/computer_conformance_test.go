@@ -372,6 +372,7 @@ func sessionScenarios(cfg computertest.Config) []computertest.Scenario {
 func TestNodeAPIPassesTheComputerContractWithSessions(t *testing.T) {
 	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newServedComputer(t, true)
 			computertest.RunBase(t, s.policy.config(s.listen(t, onSocket)))
 			for _, scenario := range sessionScenarios(s.policy.config(s.listen(t, onSocket))) {
