@@ -372,12 +372,18 @@ func checkBoundToken(s *suite) {
 		s.problem(wrong, http.MethodGet, computerapi.PathDescribe, "", http.StatusUnauthorized, "unauthenticated")
 	}
 	s.describe(s.Bound)
-	header := s.header(s.Bound, computerapi.PathDescribe)
-	for _, status := range []int{http.StatusOK, http.StatusUnauthorized} {
+	get := func(header http.Header) int {
 		req, err := http.NewRequestWithContext(s.Context(), http.MethodGet, s.Endpoint.Path(computerapi.PathDescribe), nil)
 		require.NoError(s, err)
 		req.Header = header.Clone()
-		assert.Equal(s, status, s.send(req).StatusCode, "a proof is taken once")
+		return s.send(req).StatusCode
+	}
+	bearer := s.header(s.Bound, computerapi.PathDescribe)
+	bearer.Set("Authorization", "Bearer "+s.Bound.Token)
+	assert.Equal(s, http.StatusUnauthorized, get(bearer), "a bound token is no bearer token")
+	header := s.header(s.Bound, computerapi.PathDescribe)
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized} {
+		assert.Equal(s, status, get(header), "a proof is taken once")
 	}
 
 	const forbidden = computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN

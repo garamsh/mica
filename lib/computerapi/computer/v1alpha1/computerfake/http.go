@@ -31,7 +31,7 @@ func refuseHTTP(w http.ResponseWriter, status int, name, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	switch status {
 	case http.StatusUnauthorized:
-		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.Header()["Www-Authenticate"] = []string{"Bearer", `DPoP algs="ES256"`}
 	case http.StatusServiceUnavailable:
 		w.Header().Set("Retry-After", "1")
 	}
@@ -83,10 +83,18 @@ func (c *Computer) authenticate(r *http.Request) (Caller, error) {
 		}
 		return Caller{}, errors.New("no credential")
 	}
-	token, _ := strings.CutPrefix(given, "Bearer ")
+	scheme, token, _ := strings.Cut(given, " ")
 	request := dpop.RequestOf(r)
 	request.Token = token
-	return c.callerOf(r.Header.Get("DPoP"), request)
+	caller, err := c.callerOf(r.Header.Get("DPoP"), request)
+	want := "Bearer"
+	if caller.KeyThumbprint != "" {
+		want = "DPoP"
+	}
+	if err == nil && !strings.EqualFold(scheme, want) && !c.faults[faultTakesABoundBearer] {
+		return Caller{}, errors.New("the token comes by the scheme " + want)
+	}
+	return caller, err
 }
 
 // callerOf answers who the token of r speaks for, once its proof is checked where it is bound to a key.
@@ -237,7 +245,7 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 		return
 	}
 	defer conn.Close()
-	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if late {
 		time.Sleep(50 * time.Millisecond)
 	}

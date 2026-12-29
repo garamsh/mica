@@ -2,6 +2,7 @@ package nodeauth
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,8 +28,8 @@ type Authenticator struct {
 }
 
 var (
-	_ node.Authenticator = (*Authenticator)(nil)
-	_ node.TokenVerifier = (*Authenticator)(nil)
+	_ node.Authenticator      = (*Authenticator)(nil)
+	_ node.CredentialVerifier = (*Authenticator)(nil)
 )
 
 // NewAuthenticator answers the authenticator cfg describes. api is the
@@ -83,9 +84,9 @@ func (a *Authenticator) Authenticate(r *http.Request) (node.Caller, error) {
 	}
 	switch {
 	case tokenGiven && certGiven:
-		return fail("a client certificate and a bearer token together", nil)
+		return fail("a client certificate and a token together", nil)
 	case certGiven:
-		caller, err := a.fromCertificate(r)
+		caller, err := a.VerifyCertificate(r.TLS.PeerCertificates)
 		if err != nil {
 			return fail("the client certificate", err)
 		}
@@ -93,7 +94,7 @@ func (a *Authenticator) Authenticate(r *http.Request) (node.Caller, error) {
 	case tokenGiven:
 		caller, err := a.fromToken(r, authorization)
 		if err != nil {
-			return fail("the bearer token", err)
+			return fail("the token", err)
 		}
 		return caller, nil
 	}
@@ -104,9 +105,10 @@ func (a *Authenticator) fromToken(r *http.Request, authorization []string) (node
 	if len(authorization) != 1 {
 		return node.Caller{}, errors.New("more than one Authorization header")
 	}
-	scheme, raw, ok := strings.Cut(authorization[0], " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {
-		return node.Caller{}, errors.New("the Authorization header is not a bearer token")
+	scheme, raw, _ := strings.Cut(authorization[0], " ")
+	proves := strings.EqualFold(scheme, "DPoP")
+	if raw == "" || (!proves && !strings.EqualFold(scheme, "Bearer")) {
+		return node.Caller{}, errors.New("the Authorization header has no token of the scheme Bearer or DPoP")
 	}
 	proofs := r.Header.Values("DPoP")
 	if len(proofs) > 1 {
@@ -114,39 +116,54 @@ func (a *Authenticator) fromToken(r *http.Request, authorization []string) (node
 	}
 	request := dpop.RequestOf(r)
 	request.Token = strings.TrimSpace(raw)
-	return a.VerifyToken(r.Context(), strings.Join(proofs, ""), request)
+	caller, bound, err := a.verifyToken(r.Context(), strings.Join(proofs, ""), request)
+	switch {
+	case err != nil:
+		return node.Caller{}, err
+	case bound && !proves:
+		return node.Caller{}, errors.New("a token bound to a key comes by the scheme DPoP")
+	case !bound && proves:
+		return node.Caller{}, errors.New("a token by the scheme DPoP is bound to no key")
+	}
+	return caller, nil
 }
 
-// VerifyToken implements node.TokenVerifier.
+// VerifyToken implements node.CredentialVerifier.
 func (a *Authenticator) VerifyToken(ctx context.Context, proof string, r dpop.Request) (node.Caller, error) {
+	caller, _, err := a.verifyToken(ctx, proof, r)
+	return caller, err
+}
+
+// verifyToken is VerifyToken, and answers whether the token is bound to a key.
+func (a *Authenticator) verifyToken(ctx context.Context, proof string, r dpop.Request) (_ node.Caller, bound bool, _ error) {
 	tok, err := parseToken(r.Token)
 	if err != nil {
-		return node.Caller{}, err
+		return node.Caller{}, false, err
 	}
 	var said jwt.Claims
 	if err := tok.UnsafeClaimsWithoutVerification(&said); err != nil {
-		return node.Caller{}, err
+		return node.Caller{}, false, err
 	}
 	issuer, err := a.issuerOf(ctx, said.Issuer)
 	if err != nil {
-		return node.Caller{}, err
+		return node.Caller{}, false, err
 	}
 	caller, err := issuer.authenticate(ctx, tok, a.now())
 	if err != nil {
-		return node.Caller{}, err
+		return node.Caller{}, false, err
 	}
 	// The claims are verified from here on.
 	thumbprint, err := boundKey(tok)
 	if err != nil {
-		return node.Caller{}, err
+		return node.Caller{}, false, err
 	}
 	if thumbprint != "" {
 		if err := a.proofs.Verify(proof, thumbprint, r); err != nil {
-			return node.Caller{}, fmt.Errorf("the token is bound to a key: %w", err)
+			return node.Caller{}, false, fmt.Errorf("the token is bound to a key: %w", err)
 		}
 	}
 	caller.Expires = said.Expiry.Time().Add(jwtLeeway)
-	return caller, nil
+	return caller, thumbprint != "", nil
 }
 
 // issuerOf answers the configured issuer of this name.
@@ -168,8 +185,8 @@ func (a *Authenticator) issuerOf(ctx context.Context, name string) (tokenIssuer,
 	return nil, fmt.Errorf("no configured issuer is %q", name)
 }
 
-func (a *Authenticator) fromCertificate(r *http.Request) (node.Caller, error) {
-	chain := r.TLS.PeerCertificates
+// VerifyCertificate implements node.CredentialVerifier.
+func (a *Authenticator) VerifyCertificate(chain []*x509.Certificate) (node.Caller, error) {
 	now := a.now()
 	if isSPIFFE(chain[0]) {
 		if a.spiffe.empty() {

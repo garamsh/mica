@@ -167,11 +167,16 @@ func (c *decisionCache) put(key decisionKey, allowed bool) {
 	if allowed {
 		ttl = c.allowTTL
 	}
-	if ttl <= 0 {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if ttl <= 0 {
+		// An answer that is not kept still takes the place of the one before it.
+		if e, ok := c.entries[key]; ok {
+			c.order.Remove(e)
+			delete(c.entries, key)
+		}
+		return
+	}
 	d := &cachedDecision{key: key, allowed: allowed, until: c.now().Add(ttl)}
 	if e, ok := c.entries[key]; ok {
 		e.Value = d

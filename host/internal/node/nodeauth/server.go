@@ -3,6 +3,7 @@ package nodeauth
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -96,7 +97,7 @@ func NewServer(ctx context.Context, opts Options) (*Server, error) {
 	s := &Server{opts: opts, proofs: dpop.NewVerifier()}
 	if o := opts.Sessions; o != nil {
 		var err error
-		s.sessions, err = node.NewSessions(opts.Shim, node.SessionOptions{Tokens: s, Authz: s, Pods: opts.Pods, Dir: o.Dir, Origins: o.Origins}, opts.Log)
+		s.sessions, err = node.NewSessions(opts.Shim, node.SessionOptions{Credentials: s, Authz: s, Pods: opts.Pods, Dir: o.Dir, Origins: o.Origins}, opts.Log)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +113,12 @@ func NewServer(ctx context.Context, opts Options) (*Server, error) {
 	return s, nil
 }
 
-// VerifyToken implements node.TokenVerifier by the current configuration.
+// VerifyCertificate implements node.CredentialVerifier by the current configuration.
+func (s *Server) VerifyCertificate(chain []*x509.Certificate) (node.Caller, error) {
+	return s.current.Load().authn.VerifyCertificate(chain)
+}
+
+// VerifyToken implements node.CredentialVerifier by the current configuration.
 func (s *Server) VerifyToken(ctx context.Context, proof string, r dpop.Request) (node.Caller, error) {
 	return s.current.Load().authn.VerifyToken(ctx, proof, r)
 }
@@ -257,13 +263,13 @@ func (s *Server) ServeListener(ctx context.Context, lis net.Listener) error {
 		for {
 			select {
 			case <-ctx.Done():
-				shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
-				defer cancel()
 				// The sessions end while the guest can still be asked to end what
-				// they held.
+				// they held. The time for the open calls begins after it.
 				if s.sessions != nil {
 					s.sessions.Close()
 				}
+				shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+				defer cancel()
 				// Shutdown waits for the open calls, and a call's command may wait
 				// for its client.
 				s.opts.Shim.EndCalls()

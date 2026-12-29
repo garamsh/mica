@@ -168,9 +168,12 @@ func TestAuthenticate_ABoundTokenNeedsAProofForTheRequest(t *testing.T) {
 	a, token, prove := boundSetup(t)
 	with := func(proofs ...string) *http.Request {
 		r := bearer(token)
+		r.Header.Set("Authorization", "DPoP "+token)
 		r.Header["Dpop"] = proofs
 		return r
 	}
+	asBearer := bearer(token)
+	asBearer.Header.Set("DPoP", prove(func(*dpop.Request) {}))
 	same := func(*dpop.Request) {}
 	good := prove(same)
 	caller, err := a.Authenticate(with(good))
@@ -182,7 +185,8 @@ func TestAuthenticate_ABoundTokenNeedsAProofForTheRequest(t *testing.T) {
 	others, err := dpop.Sign(stranger, dpop.Request{Method: http.MethodPost, URL: "http://example.com/v1/namespaces/a/sandboxes/b/wake", Token: token})
 	require.NoError(t, err)
 	for name, r := range map[string]*http.Request{
-		"no proof":            bearer(token),
+		"no proof":            with(),
+		"as a bearer token":   asBearer,
 		"a used proof":        with(good),
 		"two proofs":          with(prove(same), prove(same)),
 		"another key's":       with(others),
@@ -198,6 +202,14 @@ func TestAuthenticate_ABoundTokenNeedsAProofForTheRequest(t *testing.T) {
 	}
 	_, err = a.Authenticate(with(prove(same)))
 	assert.NoError(t, err, "the control: a new proof")
+}
+
+func TestAuthenticate_ATokenBoundToNothingIsABearerToken(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	r := bearer("")
+	r.Header.Set("Authorization", "DPoP "+key.sign(t, stdClaims(issuer.srv.URL, "alice", "node", time.Minute), nil))
+	_, err := a.Authenticate(r)
+	assert.True(t, refusal(t, err).TokenGiven)
 }
 
 func TestVerifyToken_ProvesTheChallengeOfARenewal(t *testing.T) {

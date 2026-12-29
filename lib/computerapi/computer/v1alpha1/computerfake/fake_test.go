@@ -291,6 +291,7 @@ var scenariosThatFail = map[string]string{
 	"a session's resume undoes a later halt":                  "SessionResumeBeforeAnotherHalt",
 	"a resume overtakes the halt before it":                   "ResumeAfterItsHalt",
 	"a session counts only once it is open":                   "SessionLimit",
+	"a bound token is taken as a bearer token":                "BoundToken",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {

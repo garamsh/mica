@@ -45,6 +45,7 @@ func (s *suite) headerFor(cred Credential, method, path string) http.Header {
 		h.Set("Authorization", "Bearer "+cred.Token)
 	}
 	if cred.Key != nil {
+		h.Set("Authorization", "DPoP "+cred.Token)
 		h.Set("DPoP", s.proof(cred, method, path, ""))
 	}
 	return h

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -31,11 +32,22 @@ func (a *recordingAuthz) Authorize(_ context.Context, access Access) (bool, erro
 	return a.allowed, a.err
 }
 
-// recordingTokens answers caller for every token but "bad", and keeps what it was asked.
+// recordingTokens answers caller for every token but "bad", and for a certificate while it trusts one. It
+// keeps what it was asked.
 type recordingTokens struct {
 	caller Caller
 	proof  string
 	asked  dpop.Request
+	trusts bool
+	chain  []*x509.Certificate
+}
+
+func (v *recordingTokens) VerifyCertificate(chain []*x509.Certificate) (Caller, error) {
+	v.chain = chain
+	if !v.trusts {
+		return Caller{}, errors.New("no CA signed it")
+	}
+	return v.caller, nil
 }
 
 func (v *recordingTokens) VerifyToken(_ context.Context, proof string, r dpop.Request) (Caller, error) {
@@ -48,15 +60,17 @@ func (v *recordingTokens) VerifyToken(_ context.Context, proof string, r dpop.Re
 
 func upgrade(token string) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, "https://node/v1/namespaces/team-a/sandboxes/ws-1/session/v1alpha1/control?role=agent", nil)
+	r.TLS = &tls.ConnectionState{}
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
+	} else {
+		r.TLS.PeerCertificates = []*x509.Certificate{{Raw: []byte("alice")}}
 	}
-	r.TLS = &tls.ConnectionState{}
 	return r
 }
 
-func newAuthority(authz *recordingAuthz, tokens TokenVerifier, pods PodReader) *sessionAuthority {
-	return &sessionAuthority{tokens: tokens, authz: authz, pods: newPodPolicy(pods), resource: Resource{Sandbox: testSandbox, PodUID: "uid-1"}, log: testLog()}
+func newAuthority(authz *recordingAuthz, credentials CredentialVerifier, pods PodReader) *sessionAuthority {
+	return &sessionAuthority{credentials: credentials, authz: authz, pods: newPodPolicy(pods), resource: Resource{Sandbox: testSandbox, PodUID: "uid-1"}, log: testLog()}
 }
 
 func TestSessionAuthority_AsksForEachRightAsItsCaller(t *testing.T) {
@@ -136,15 +150,18 @@ func TestSessionAuthority_RenewsByTheTokenGivenNow(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestSessionAuthority_ACertificateIsNotRenewed(t *testing.T) {
-	a := newAuthority(&recordingAuthz{}, &recordingTokens{}, cleanPods())
-	valid := principalOf(upgrade(""), Caller{Name: "alice", Source: "x509", Expires: time.Now().Add(time.Hour)})
-	now, err := a.Renew(t.Context(), valid, session.Renewal{})
+func TestSessionAuthority_ACertificateIsVerifiedAgainByWhatIsTrustedNow(t *testing.T) {
+	verifier := &recordingTokens{trusts: true, caller: Caller{Name: "alice", Groups: []string{"new"}, Source: "x509", Expires: time.Now().Add(time.Hour)}}
+	a := newAuthority(&recordingAuthz{}, verifier, cleanPods())
+	p := principalOf(upgrade(""), Caller{Name: "alice", Source: "x509"})
+	now, err := a.Renew(t.Context(), p, session.Renewal{})
 	require.NoError(t, err)
-	assert.Equal(t, valid, now, "the session goes on for as long as the certificate holds")
-	_, err = a.Renew(t.Context(), valid, session.Renewal{Token: "t"})
+	assert.Equal(t, upgrade("").TLS.PeerCertificates, verifier.chain)
+	assert.Equal(t, p.Name, now.Name)
+	assert.Equal(t, verifier.caller, now.Credential.(credential).caller)
+	_, err = a.Renew(t.Context(), now, session.Renewal{Token: "t"})
 	assert.Error(t, err, "a token in place of the certificate")
-	expired := principalOf(upgrade(""), Caller{Name: "alice", Source: "x509", Expires: time.Now().Add(-time.Second)})
-	_, err = a.Renew(t.Context(), expired, session.Renewal{})
+	verifier.trusts = false
+	_, err = a.Renew(t.Context(), now, session.Renewal{})
 	assert.Error(t, err)
 }

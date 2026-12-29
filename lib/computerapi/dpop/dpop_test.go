@@ -112,6 +112,22 @@ func TestVerify_RemembersAProofForAsLongAsItHolds(t *testing.T) {
 	assert.Empty(t, v.used, "what cannot be taken again is forgotten")
 }
 
+// Another call may forget old proofs between the check of one and the look at those that were used.
+func TestVerify_ReadsTheClockAgainWithTheUsedProofs(t *testing.T) {
+	priv, thumbprint := newKey(t)
+	clock, reads := time.Now(), 0
+	v := newVerifier(func() time.Time {
+		if reads++; reads == 5 {
+			clock = clock.Add(2 * leeway)
+		}
+		return clock
+	})
+	proof := sign(t, priv, request)
+	require.NoError(t, v.Verify(proof, thumbprint, request))
+	reads = 3
+	assert.ErrorContains(t, v.Verify(proof, thumbprint, request), "not of now")
+}
+
 func TestVerify_BoundsWhatAKeyMakesItRemember(t *testing.T) {
 	priv, thumbprint := newKey(t)
 	other, another := newKey(t)
@@ -137,7 +153,12 @@ func TestVerify_RefusesAHeaderItDoesNotUnderstand(t *testing.T) {
 		require.NoError(t, err)
 		assert.ErrorContains(t, NewVerifier().Verify(proof, thumbprint, request), "no dpop+jwt", what)
 	}
-	proof, err := signAs(priv, header{Typ: "dpop+jwt", Alg: "ES256", JWK: k}, request)
+	private := k
+	private.D = json.RawMessage(`"AA"`)
+	proof, err := signAs(priv, header{Typ: "dpop+jwt", Alg: "ES256", JWK: private}, request)
+	require.NoError(t, err)
+	require.ErrorContains(t, NewVerifier().Verify(proof, thumbprint, request), "private key")
+	proof, err = signAs(priv, header{Typ: "dpop+jwt", Alg: "ES256", JWK: k}, request)
 	require.NoError(t, err)
 	assert.NoError(t, NewVerifier().Verify(proof, thumbprint, request))
 }

@@ -90,4 +90,5 @@ const (
 	faultResumeUndoesALaterSessionHalt
 	faultResumeOvertakesItsHalt
 	faultCountsASessionLate
+	faultTakesABoundBearer
 )

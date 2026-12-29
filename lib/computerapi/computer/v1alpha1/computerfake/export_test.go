@@ -103,10 +103,11 @@ var faultNames = map[string]Fault{
 	"a session's resume undoes a later halt":                  faultResumeUndoesALaterSessionHalt,
 	"a resume overtakes the halt before it":                   faultResumeOvertakesItsHalt,
 	"a session counts only once it is open":                   faultCountsASessionLate,
+	"a bound token is taken as a bearer token":                faultTakesABoundBearer,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultCountsASessionLate; f++ {
+	for f := faultLeaseNeverEnds; f <= faultTakesABoundBearer; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f
