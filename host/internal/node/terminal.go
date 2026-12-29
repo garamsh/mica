@@ -52,6 +52,11 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, err.Error(), t.id), false)
 		return
 	}
+	r, end, ok := a.beginCall(w, r, t)
+	if !ok {
+		return
+	}
+	defer end()
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
 	}
@@ -76,7 +81,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 	})
 	if err != nil {
 		a.endUnstarted(execID, err)
-		runtimeProblem(w, t.id, "terminal", err)
+		a.writeStartProblem(w, r, t, "terminal", err)
 		return
 	}
 	w.Header().Set("Content-Type", nodeapi.TerminalContentType)
@@ -124,7 +129,10 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 	wg.Wait()
 	if err != nil {
 		// The client went, or the output broke off: the command is ended as
-		// a closed terminal ends it.
+		// a closed terminal ends it, which one may outlive, or as a halt does.
+		if halted(r) {
+			a.shim.signalCallWith(execID, int32(sigKill))
+		}
 		a.shim.endCallExec(execID)
 		a.log.Info("node API terminal ended before its command", "request_id", t.id, "error", err)
 	}

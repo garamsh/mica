@@ -46,6 +46,17 @@ func (s *Shim) dropCallExec(execID string) {
 	}
 }
 
+// signalCallWith has a node API command ended by signal instead of the one it
+// was held with.
+func (s *Shim) signalCallWith(execID string, signal int32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, held := s.recs.CallExecs[execID]; held {
+		e.Signal = signal
+		s.recs.CallExecs[execID] = e
+	}
+}
+
 // EndCalls ends the commands of the node API's calls in progress, as when their
 // callers leave, for the node agent's stop: nothing would read them after it. A
 // call whose client still reads answers its command's exit.
