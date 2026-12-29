@@ -134,17 +134,17 @@ func NewProblem(name ProblemName, detail, requestID string) Problem {
 
 // WriteProblem answers the problem with its status and the headers its name
 // carries: WWW-Authenticate on unauthenticated (with error="invalid_token"
-// when tokenGiven), Retry-After on authorization-unavailable,
+// when tokenGiven), for a token and for one bound to a key, Retry-After on authorization-unavailable,
 // runtime-unavailable, pod-policy-unavailable and ports-unavailable.
 func WriteProblem(w http.ResponseWriter, p Problem, tokenGiven bool) {
 	h := w.Header()
 	switch p.Type {
 	case ProblemUnauthenticated.TypeURI():
-		challenge := `Bearer realm="mica-node"`
+		challenge := ` realm="mica-node"`
 		if tokenGiven {
 			challenge += `, error="invalid_token"`
 		}
-		h.Set("WWW-Authenticate", challenge)
+		h["Www-Authenticate"] = []string{"Bearer" + challenge, "DPoP" + challenge + `, algs="ES256"`}
 	case ProblemAuthorizationUnavailable.TypeURI(), ProblemRuntimeUnavailable.TypeURI(), ProblemPodPolicyUnavailable.TypeURI(), ProblemPortsUnavailable.TypeURI():
 		h.Set("Retry-After", strconv.Itoa(1))
 	}

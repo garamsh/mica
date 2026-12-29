@@ -105,10 +105,11 @@ var faultNames = map[string]Fault{
 	"a session counts only once it is open":                   faultCountsASessionLate,
 	"a sleeping computer starts a process":                    faultStartsAsleep,
 	"an acquire does not wake the computer":                   faultAcquireDoesNotWake,
+	"a bound token is taken as a bearer token":                faultTakesABoundBearer,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultAcquireDoesNotWake; f++ {
+	for f := faultLeaseNeverEnds; f <= faultTakesABoundBearer; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

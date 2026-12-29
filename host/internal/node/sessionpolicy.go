@@ -2,11 +2,11 @@ package node
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
@@ -15,8 +15,10 @@ import (
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
-// TokenVerifier verifies the token a renewal of a session brings.
-type TokenVerifier interface {
+// CredentialVerifier verifies the credential a session is renewed with.
+type CredentialVerifier interface {
+	// VerifyCertificate answers who the client certificate that chain begins with speaks for.
+	VerifyCertificate(chain []*x509.Certificate) (Caller, error)
 	// VerifyToken answers who r.Token speaks for. proof is the DPoP proof for r, which a token bound to
 	// a key needs.
 	VerifyToken(ctx context.Context, proof string, r dpop.Request) (Caller, error)
@@ -28,16 +30,19 @@ type credential struct {
 	// upgrade is what a renewal's proof is for, but for its token and its nonce. It is the request the
 	// session was opened by.
 	upgrade dpop.Request
-	// byToken says that a token was given, which a renewal needs again.
-	byToken bool
-	remote  string
+	// certificate is the client's, with the chain it sent, where it gave no token. A renewal with a token
+	// brings another.
+	certificate []*x509.Certificate
+	remote      string
 }
 
 // principalOf answers who r, whose credential verified as caller's, speaks for in a session.
 func principalOf(r *http.Request, caller Caller) session.Principal {
-	return (credential{
-		caller: caller, upgrade: dpop.RequestOf(r), byToken: len(r.Header.Values("Authorization")) > 0, remote: r.RemoteAddr,
-	}).principal()
+	c := credential{caller: caller, upgrade: dpop.RequestOf(r), remote: r.RemoteAddr}
+	if r.TLS != nil {
+		c.certificate = r.TLS.PeerCertificates
+	}
+	return c.principal()
 }
 
 // principal names the caller with where its name is from, since two issuers may give the same one.
@@ -55,11 +60,11 @@ func (c credential) principal() session.Principal {
 // sessionAuthority asks the node API's policy for the sessions of one computer. For the right to run
 // commands it checks the Pod's spec too, as the node API's calls into the guest do.
 type sessionAuthority struct {
-	tokens   TokenVerifier
-	authz    Authorizer
-	pods     *podPolicy
-	resource Resource
-	log      *slog.Logger
+	credentials CredentialVerifier
+	authz       Authorizer
+	pods        *podPolicy
+	resource    Resource
+	log         *slog.Logger
 }
 
 var roleNames = map[computerv1alpha1.Role]string{
@@ -117,23 +122,25 @@ func (a *sessionAuthority) mayRunCommands(ctx context.Context) session.Decision 
 	}
 }
 
-// Renew implements session.Authority. A certificate is the connection's and is not given again, so
-// what it gave holds until it expires.
+// Renew implements session.Authority. A certificate is the connection's and is not given again, so the
+// one it was opened with is verified again, by what is trusted now.
 func (a *sessionAuthority) Renew(ctx context.Context, p session.Principal, r session.Renewal) (session.Principal, error) {
 	c, ok := p.Credential.(credential)
-	switch {
-	case !ok:
+	if !ok {
 		return session.Principal{}, errors.New("the session has no credential")
-	case !c.byToken && r.Token != "":
-		return session.Principal{}, errors.New("the session was opened with no token")
-	case !c.byToken && !c.caller.Expires.IsZero() && !time.Now().Before(c.caller.Expires):
-		return session.Principal{}, errors.New("the certificate has expired")
-	case !c.byToken:
-		return p, nil
 	}
-	request := c.upgrade
-	request.Token, request.Nonce = r.Token, r.Nonce
-	caller, err := a.tokens.VerifyToken(ctx, r.Proof, request)
+	var caller Caller
+	var err error
+	switch {
+	case len(c.certificate) == 0:
+		request := c.upgrade
+		request.Token, request.Nonce = r.Token, r.Nonce
+		caller, err = a.credentials.VerifyToken(ctx, r.Proof, request)
+	case r.Token != "":
+		err = errors.New("the session was opened with no token")
+	default:
+		caller, err = a.credentials.VerifyCertificate(c.certificate)
+	}
 	if err != nil {
 		a.log.Info("the credential of a session's renewal does not verify", "caller", c.caller.Name, "error", err)
 		return session.Principal{}, err

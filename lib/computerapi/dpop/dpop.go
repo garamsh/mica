@@ -31,6 +31,8 @@ type key struct {
 	Kty string `json:"kty"`
 	X   string `json:"x"`
 	Y   string `json:"y"`
+	// D is the private key, which no proof carries.
+	D json.RawMessage `json:"d,omitempty"`
 }
 
 type header struct {
@@ -142,10 +144,11 @@ func newVerifier(now func() time.Time) *Verifier {
 	return &Verifier{now: now, since: at.Truncate(time.Second), used: map[string]map[[sha256.Size]byte]time.Time{}, swept: at}
 }
 
+var errNotNow = errors.New("the proof is not of now")
+
 // Verify checks that proof is one for r by the key of thumbprint, which was not used before.
 func (v *Verifier) Verify(proof, thumbprint string, r Request) error {
-	now := v.now()
-	c, err := check(proof, thumbprint, r, now)
+	c, err := check(proof, thumbprint, r, v.now())
 	if err != nil {
 		return err
 	}
@@ -155,6 +158,11 @@ func (v *Verifier) Verify(proof, thumbprint string, r Request) error {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	// The clock is read again: another call may have forgotten the proofs that were too old meanwhile.
+	now := v.now()
+	if now.After(made.Add(leeway)) {
+		return errNotNow
+	}
 	if now.Sub(v.swept) >= leeway {
 		v.sweep(now)
 	}
@@ -205,6 +213,9 @@ func check(proof, thumbprint string, r Request, now time.Time) (claims, error) {
 	if h.Typ != "dpop+jwt" || h.Alg != "ES256" || h.JWK.Kty != "EC" || h.JWK.Crv != "P-256" || h.Crit != nil {
 		return claims{}, errors.New("the proof is no dpop+jwt signed with ES256")
 	}
+	if h.JWK.D != nil {
+		return claims{}, errors.New("the proof carries a private key")
+	}
 	got, err := h.JWK.thumbprint()
 	if err != nil {
 		return claims{}, err
@@ -234,7 +245,7 @@ func check(proof, thumbprint string, r Request, now time.Time) (claims, error) {
 	case c.Nonce != r.Nonce:
 		return claims{}, errors.New("the proof carries another nonce")
 	case age > leeway || age < -leeway:
-		return claims{}, errors.New("the proof is not of now")
+		return claims{}, errNotNow
 	}
 	return c, nil
 }

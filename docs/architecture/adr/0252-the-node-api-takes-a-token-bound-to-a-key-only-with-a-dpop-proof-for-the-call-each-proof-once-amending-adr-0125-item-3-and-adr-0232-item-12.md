@@ -14,7 +14,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 The rules are in [computer.md](../computer.md), CC-5, and [workspace.md](../workspace.md); this records what was chosen.
 
-1. **A token with `cnf.jkt` needs a proof at every call of the node API**, in the header `DPoP`, for the call's method and its URL. It is served by one check, before the caller is known, so no call can leave it out.
+1. **A token with `cnf.jkt` needs a proof at every call of the node API**, in the header `DPoP`, for the call's method and its URL. It is served by one check, before the caller is known, so no call can leave it out. The token comes by the scheme `DPoP` of the header `Authorization`, as RFC 9449 section 7.1 has it: a bound token is refused as `Bearer`, and a token without `cnf` by the scheme `DPoP`.
 2. **A token with any other `cnf` is refused**, one with another member beside `jkt` too: what is not checked is not taken as checked.
 3. **A proof is taken once.** The node agent remembers each until it is too old to be taken, a minute from its `iat`, and refuses one made before the agent started, since it does not know whether that one was used. It remembers at most 4096 for a key.
 4. **A proof is signed with ES256**, and the host in its URL is the one the call names.
@@ -27,6 +27,7 @@ The rules are in [computer.md](../computer.md), CC-5, and [workspace.md](../work
 
 ## Consequences
 
+- An unauthenticated call is answered with a challenge for each of the two schemes.
 - A caller that sent a bound token with no proof is refused, where the claim was not read before. No client in this repository does.
 - After the node agent starts, a caller whose clock is behind is refused until that clock has reached the start.
 - A program between a caller and the node that changes the host has to be named in the proof's URL by the host the node sees.

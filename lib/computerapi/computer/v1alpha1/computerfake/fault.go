@@ -92,4 +92,5 @@ const (
 	faultCountsASessionLate
 	faultStartsAsleep
 	faultAcquireDoesNotWake
+	faultTakesABoundBearer
 )

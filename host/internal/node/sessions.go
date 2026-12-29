@@ -23,8 +23,8 @@ import (
 
 // SessionOptions is what the Sessions are served with.
 type SessionOptions struct {
-	Tokens TokenVerifier
-	Authz  Authorizer
+	Credentials CredentialVerifier
+	Authz       Authorizer
 	// Pods reads a Sandbox's Pod for the check a call that runs in the guest gets too, which a session
 	// that runs commands is refused by. nil refuses every one.
 	Pods PodReader
@@ -109,7 +109,7 @@ func NewSessions(shim *Shim, opts SessionOptions, log *slog.Logger) (*Sessions, 
 // authority asks the policy about the computer that r is.
 func (s *Sessions) authority(r Resource) *sessionAuthority {
 	return &sessionAuthority{
-		tokens: s.opts.Tokens, authz: s.opts.Authz, pods: s.pods, resource: r, log: s.log.With("namespace", r.Namespace, "name", r.Name),
+		credentials: s.opts.Credentials, authz: s.opts.Authz, pods: s.pods, resource: r, log: s.log.With("namespace", r.Namespace, "name", r.Name),
 	}
 }
 

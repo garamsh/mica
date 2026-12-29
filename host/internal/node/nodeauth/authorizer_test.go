@@ -150,6 +150,29 @@ func TestAuthorizer_AFreshAccessIsDecidedPastTheCache(t *testing.T) {
 	assert.Error(t, err, "no decision is not answered by the one kept")
 }
 
+func TestAuthorizer_AFreshAnswerThatIsNotKeptEndsTheOneBeforeIt(t *testing.T) {
+	for name, ttl := range map[string][2]time.Duration{"a refusal": {time.Minute, 0}, "an allow": {0, time.Minute}} {
+		t.Run(name, func(t *testing.T) {
+			answer := name == "a refusal"
+			authz := newAuthorizer(deciderFunc(func(context.Context, node.Access) (bool, error) { return answer, nil }),
+				nil, time.Second, cacheConfig(ttl[0], ttl[1], 10))
+			kept := access("alice", nodeapi.Action(computerapi.ActionProcess))
+			fresh := kept
+			fresh.Fresh = true
+			ask := func(a node.Access) bool {
+				allowed, err := authz.Authorize(t.Context(), a)
+				require.NoError(t, err)
+				return allowed
+			}
+			before := ask(kept)
+			answer = !answer
+			require.Equal(t, before, ask(kept), "the control: the first answer is kept")
+			require.Equal(t, answer, ask(fresh))
+			assert.Equal(t, answer, ask(kept))
+		})
+	}
+}
+
 func TestAuthorizer_CachesADecisionByItsRole(t *testing.T) {
 	authz := newAuthorizer(deciderFunc(func(_ context.Context, a node.Access) (bool, error) {
 		return a.Resource.Role == computerapi.RoleAgent, nil

@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -219,6 +220,11 @@ func (p *suitePolicy) VerifyToken(_ context.Context, _ string, r dpop.Request) (
 	return suiteAuthn{}.Authenticate(&http.Request{Header: http.Header{"Authorization": {"Bearer " + r.Token}}})
 }
 
+// VerifyCertificate is not asked: the suite's callers have tokens.
+func (p *suitePolicy) VerifyCertificate([]*x509.Certificate) (Caller, error) {
+	return Caller{}, errors.New("no caller of the suite has a certificate")
+}
+
 // change changes the policy, and answers what puts it back.
 func (p *suitePolicy) change(to func()) func() {
 	p.mu.Lock()
@@ -304,7 +310,7 @@ func (s *servedComputer) serve(t *testing.T, shim *Shim, sessions bool) {
 	t.Helper()
 	s.shim = shim
 	if sessions {
-		served, err := NewSessions(shim, SessionOptions{Tokens: s.policy, Authz: s.policy, Pods: cleanPods(), Dir: filepath.Join(filepath.Dir(s.state), "sessions")}, testLog())
+		served, err := NewSessions(shim, SessionOptions{Credentials: s.policy, Authz: s.policy, Pods: cleanPods(), Dir: filepath.Join(filepath.Dir(s.state), "sessions")}, testLog())
 		require.NoError(t, err)
 		t.Cleanup(served.Close)
 	}

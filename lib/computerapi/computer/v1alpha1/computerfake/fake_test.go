@@ -293,6 +293,7 @@ var scenariosThatFail = map[string]string{
 	"a session counts only once it is open":                   "SessionLimit",
 	"a sleeping computer starts a process":                    "ProcessesOverASleep",
 	"an acquire does not wake the computer":                   "ProcessesOverASleep",
+	"a bound token is taken as a bearer token":                "BoundToken",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
