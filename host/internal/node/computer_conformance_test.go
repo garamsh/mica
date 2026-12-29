@@ -281,6 +281,14 @@ type servedComputer struct {
 
 func newServedComputer(t *testing.T, sessions bool) *servedComputer {
 	t.Helper()
+	s, shim := newComputer(t)
+	s.serve(t, shim, sessions)
+	return s
+}
+
+// newComputer answers a Shim with one Sandbox, testSandbox, which nothing serves yet.
+func newComputer(t *testing.T) (*servedComputer, *Shim) {
+	t.Helper()
 	s := &servedComputer{rt: newComputerRuntime(t), policy: &suitePolicy{}, state: filepath.Join(t.TempDir(), "state.json")}
 	s.client = serveRuntime(t, s.rt)
 	path, shim := serveShim(t, s.state, s.rt.fakeRuntime, s.client)
@@ -288,8 +296,7 @@ func newServedComputer(t *testing.T, sessions bool) *servedComputer {
 	s.rt.mu.Lock()
 	s.rt.inspect["pod-1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
 	s.rt.mu.Unlock()
-	s.serve(t, shim, sessions)
-	return s
+	return s, shim
 }
 
 // serve makes the node API of shim, with sessions or without.
