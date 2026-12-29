@@ -222,14 +222,15 @@ func run() error {
 	apiEndpoint := ""
 	if *configPath != "" {
 		nodeAPI, err = nodeauth.NewServer(ctx, nodeauth.Options{
-			ConfigPath: *configPath,
-			Address:    *apiAddress,
-			NodeName:   *nodeName,
-			Shim:       shim,
-			APIServer:  func() (*nodeauth.APIServer, error) { return api, apiErr },
-			Pods:       pods,
-			Log:        log,
-			Middleware: nodeAPIMiddleware(tel, *apiAddress),
+			ConfigPath:  *configPath,
+			Address:     *apiAddress,
+			NodeName:    *nodeName,
+			Shim:        shim,
+			APIServer:   func() (*nodeauth.APIServer, error) { return api, apiErr },
+			Pods:        pods,
+			Log:         log,
+			Middleware:  nodeAPIMiddleware(tel, *apiAddress),
+			SessionsDir: filepath.Join(filepath.Dir(*statePath), "sessions"),
 		})
 		if err != nil {
 			return fmt.Errorf("the node API: %w", err)

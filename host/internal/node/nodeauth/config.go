@@ -49,6 +49,26 @@ type Config struct {
 	Authentication Authentication `yaml:"authentication"`
 	Authorization  Authorization  `yaml:"authorization"`
 	Preview        Preview        `yaml:"preview"`
+	Sessions       Sessions       `yaml:"sessions"`
+}
+
+// Sessions sets whether the node API serves describe and the sessions of the
+// Computer contract. It is read once at start.
+type Sessions struct {
+	Enabled bool `yaml:"enabled"`
+	// Origins are those whose pages in a browser may open a session, such as
+	// https://screen.example.com; none may by default (CC-43).
+	Origins []string `yaml:"origins"`
+}
+
+func (s Sessions) check() error {
+	for i, origin := range s.Origins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Scheme+"://"+u.Host != origin || strings.ToLower(origin) != origin {
+			return fmt.Errorf("origins[%d]: %q is not an origin as a browser sends it, such as https://screen.example.com", i, origin)
+		}
+	}
+	return nil
 }
 
 // Preview sets how an exposed port's preview URL is made (ADR 0166).
@@ -301,6 +321,9 @@ func (c *Config) complete() error {
 	}
 	if err := c.Authorization.AuthZEN.complete(); err != nil {
 		return fmt.Errorf("authorization.authzen: %w", err)
+	}
+	if err := c.Sessions.check(); err != nil {
+		return fmt.Errorf("sessions.%w", err)
 	}
 	urls, err := nodeapi.ParseURLTemplate(c.Preview.URLTemplate)
 	if err != nil {

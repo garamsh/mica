@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -46,9 +47,11 @@ const (
 type cluster struct {
 	t      *testing.T
 	policy *node.SuitePolicy
-	url    string
-	caFile string
-	key    *ecdsa.PrivateKey
+	// sessions is that section of the node API's configuration.
+	sessions string
+	url      string
+	caFile   string
+	key      *ecdsa.PrivateKey
 	// self is the node agent's own token, and serving the certificate both servers are served with.
 	self    string
 	serving tls.Certificate
@@ -58,7 +61,7 @@ func newCluster(t *testing.T) *cluster {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	c := &cluster{t: t, policy: &node.SuitePolicy{}, key: key}
+	c := &cluster{t: t, policy: &node.SuitePolicy{}, sessions: "{enabled: true}", key: key}
 	c.self = c.token("mica-node", nil)
 	answer := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 	mux := http.NewServeMux()
@@ -242,15 +245,15 @@ func (c *cluster) serve(by policyBy, agentHolds, keeps time.Duration) computerte
 	}
 	key, err := x509.MarshalPKCS8PrivateKey(c.serving.PrivateKey)
 	require.NoError(t, err)
-	config := c.file("mica-node.yaml", fmt.Sprintf("nodeAPI:\n  tls: {certFile: %s, keyFile: %s}\n  authorization: {%s}\n",
-		c.caFile, c.file("tls.key", pemOf("PRIVATE KEY", key)), decisions))
+	config := c.file("mica-node.yaml", fmt.Sprintf("nodeAPI:\n  tls: {certFile: %s, keyFile: %s}\n  authorization: {%s}\n  sessions: %s\n",
+		c.caFile, c.file("tls.key", pemOf("PRIVATE KEY", key)), decisions, c.sessions))
 	api, err := nodeauth.NewAPIServer(c.url, c.caFile, c.file("token", c.self), "team-a")
 	require.NoError(t, err)
 	shim, pods := node.NewTestComputer(t)
 	server, err := nodeauth.NewServer(t.Context(), nodeauth.Options{
 		ConfigPath: config, NodeName: "node-1", Shim: shim, Pods: pods, Log: slog.New(slog.DiscardHandler),
-		APIServer: func() (*nodeauth.APIServer, error) { return api, nil },
-		Sessions:  &nodeauth.SessionOptions{Dir: t.TempDir()},
+		APIServer:   func() (*nodeauth.APIServer, error) { return api, nil },
+		SessionsDir: t.TempDir(),
 	})
 	require.NoError(t, err)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -301,5 +304,53 @@ func TestTheNodeAPIsServerPassesTheComputerContract(t *testing.T) {
 				scenario.Check(t, newCluster(t).serve(by, holds, keeps))
 			})
 		}
+	}
+}
+
+// Sessions are served where the configuration turns them on, to a browser's page only where it lists
+// the page's origin, and a node agent without them answers their paths as any it does not know.
+func TestTheNodeAPIsServerServesSessionsAsItsConfigurationSays(t *testing.T) {
+	const page = "https://screen.example.com"
+	for _, tc := range []struct {
+		name, sessions string
+		described      int
+		opened         map[string]int
+	}{
+		{"by default", "{}", http.StatusBadRequest, map[string]int{"": http.StatusBadRequest, page: http.StatusBadRequest}},
+		{"off with an origin", "{origins: [" + page + "]}", http.StatusBadRequest, map[string]int{"": http.StatusBadRequest, page: http.StatusBadRequest}},
+		{"on", "{enabled: true}", http.StatusOK, map[string]int{"": 0, page: http.StatusForbidden}},
+		{"on with an origin", "{enabled: true, origins: [" + page + "]}", http.StatusOK, map[string]int{"": 0, page: 0, "https://other.example.com": http.StatusForbidden}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newCluster(t)
+			c.sessions = tc.sessions
+			cfg := c.serve(byRBAC, 50*time.Minute, 0)
+			header := http.Header{"Authorization": {"Bearer " + cfg.Agent.Token}}
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, cfg.Endpoint.Path(computerapi.PathDescribe), nil)
+			require.NoError(t, err)
+			req.Header = header.Clone()
+			resp, err := (&http.Client{Transport: cfg.Endpoint.Transport()}).Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, tc.described, resp.StatusCode, "describe")
+
+			for origin, status := range tc.opened {
+				from := header.Clone()
+				if origin != "" {
+					from.Set("Origin", origin)
+				}
+				conn, err := cfg.Endpoint.Dial(t.Context(), computerapi.PathControl, from, wire.MaxControl)
+				if status == 0 {
+					require.NoError(t, err, "a session from the origin %q", origin)
+					require.NoError(t, conn.Close())
+					continue
+				}
+				refused, ok := errors.AsType[*wire.RefusedError](err)
+				require.True(t, ok, "a session from the origin %q gave %v", origin, err)
+				assert.Equal(t, status, refused.Status, "a session from the origin %q", origin)
+			}
+		})
 	}
 }
