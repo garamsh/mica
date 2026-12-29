@@ -103,10 +103,12 @@ var faultNames = map[string]Fault{
 	"a session's resume undoes a later halt":                  faultResumeUndoesALaterSessionHalt,
 	"a resume overtakes the halt before it":                   faultResumeOvertakesItsHalt,
 	"a session counts only once it is open":                   faultCountsASessionLate,
+	"a sleeping computer starts a process":                    faultStartsAsleep,
+	"an acquire does not wake the computer":                   faultAcquireDoesNotWake,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultCountsASessionLate; f++ {
+	for f := faultLeaseNeverEnds; f <= faultAcquireDoesNotWake; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

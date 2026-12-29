@@ -468,7 +468,9 @@ func (c *Computer) acquire(s *session, id uint64, r *computerv1alpha1.Acquire) {
 			c.loseLease(holder, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_EXPIRED)
 		}
 	}
-	c.wake()
+	if !c.faults[faultAcquireDoesNotWake] {
+		c.wake()
+	}
 	s.role = l.role
 	l.until = time.Now().Add(l.ttl)
 	s.leases[l.id] = l

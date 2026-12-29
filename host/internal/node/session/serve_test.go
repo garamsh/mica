@@ -465,7 +465,7 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 }
 
 // needBaseCalls are the scenarios that make a base call, which the node API serves.
-var needBaseCalls = []string{"DescribeDoesNotWake", "HaltOutlivesSleep", "HaltOfASleepingComputer", "ComputerHaltOfBaseCalls"}
+var needBaseCalls = []string{"DescribeDoesNotWake", "HaltOutlivesSleep", "HaltOfASleepingComputer", "ProcessesOverASleep", "ComputerHaltOfBaseCalls"}
 
 // TestTheSessionsPassTheComputerContract runs, over both bindings, the scenarios of the contract's
 // suite that need no device and no base call.

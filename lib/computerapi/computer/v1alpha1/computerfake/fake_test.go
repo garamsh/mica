@@ -291,6 +291,8 @@ var scenariosThatFail = map[string]string{
 	"a session's resume undoes a later halt":                  "SessionResumeBeforeAnotherHalt",
 	"a resume overtakes the halt before it":                   "ResumeAfterItsHalt",
 	"a session counts only once it is open":                   "SessionLimit",
+	"a sleeping computer starts a process":                    "ProcessesOverASleep",
+	"an acquire does not wake the computer":                   "ProcessesOverASleep",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {

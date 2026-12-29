@@ -1,0 +1,260 @@
+package node
+
+import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/workspaceapi"
+)
+
+const countsLines = "echo began; while read -r l; do echo got $l; done; echo over"
+
+// asPerson is the lease on processes and the media connection of a person.
+func asPerson(c *sessionClient) *sessionClient {
+	c.t.Helper()
+	a := c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{Capability: "process/v1alpha1", Role: rolePerson}}})
+	c.lease = a.GetAcquired().GetLease()
+	return c
+}
+
+// endOf answers how the caller's process under key ended, or nil while it runs.
+func (c *sessionClient) endOf(key string) *computerv1alpha1.ProcessEnd {
+	c.t.Helper()
+	for _, p := range c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ListProcesses{ListProcesses: &computerv1alpha1.ListProcesses{Lease: c.lease}}}).GetProcesses().GetProcesses() {
+		if p.GetKey() == key {
+			return p.GetEnd()
+		}
+	}
+	c.t.Fatalf("no process has the key %s", key)
+	return nil
+}
+
+// signalled answers the signals the guest was sent for a command, in order.
+func (s *servedComputer) signalled(id string) []uint32 {
+	s.rt.host.mu.Lock()
+	defer s.rt.host.mu.Unlock()
+	return s.rt.host.run[id].signals
+}
+
+func TestProcessesGoOnOverASleepOnTheNodesDisk(t *testing.T) {
+	s := newServedComputer(t, true)
+	at := s.listen(t, false)
+	person := asPerson(openSession(t, at, suitePerson))
+	goesOn := person.start("goes-on", countsLines, byItself).GetProcess()
+	m := person.media()
+	m.read(goesOn, 0)
+	m.input(goesOn, 0, "one\n", false)
+	m.prints("began\ngot one\n")
+	agent := openSession(t, at, suiteAgent)
+	halted := agent.start("halted", "exec sleep 600", byItself).GetProcess()
+
+	require.Equal(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "pause", "").StatusCode)
+	_, _, inUse := s.shim.sleep.asleep("pod-1")
+	assert.False(t, inUse, "a command of a VM that sleeps is no use of it")
+	_, err := s.shim.sleepToDisk(t.Context(), "pod-1", "test")
+	require.NoError(t, err)
+	person.halt(ofComputer, rolePerson)
+	assert.Equal(t, computerv1alpha1.Power_POWER_ASLEEP.String(), describeComputer(t, at).GetState().GetPower().String())
+
+	generation := person.welcome.GetState().GetGeneration()
+	asPerson(person)
+	state := describeComputer(t, at).GetState()
+	assert.Equal(t, computerv1alpha1.Power_POWER_RUNNING.String(), state.GetPower().String(), "an Acquire wakes it")
+	assert.Greater(t, state.GetGeneration(), generation)
+	assert.Equal(t, rolePerson.String(), state.GetHaltedBy().String())
+	assert.Equal(t, []uint32{sigTerm}, s.signalled(halted), "before the wake is over")
+	require.Eventually(t, func() bool { return agent.endOf("halted") != nil }, sessionWait, 10*time.Millisecond)
+	_, _, inUse = s.shim.sleep.asleep("pod-1")
+	assert.True(t, inUse, "and what runs is a use again")
+	m.input(goesOn, 4, "two\n", true)
+	m.prints("got two\nover\n")
+}
+
+// suspendable is a served computer whose Sandbox can be suspended.
+type suspendable struct {
+	*servedComputer
+	suspends *suspendFixture
+}
+
+func newSuspendable(t *testing.T) *suspendable {
+	t.Helper()
+	s := &servedComputer{rt: newComputerRuntime(t), policy: &suitePolicy{}, state: filepath.Join(t.TempDir(), "state.json")}
+	s.client = serveRuntime(t, s.rt)
+	f := &suspendFixture{rt: s.rt.fakeRuntime, api: &fakeSuspendAPI{fakeSandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
+		ws1: {UID: "sb-uid", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running", TemplateDigest: madeFrom},
+	}}}, cluster: newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})}
+	c := &suspendable{servedComputer: s, suspends: f}
+	c.begin(t)
+	startPod(t, f.client, "pod-1", "ctr-1")
+	return c
+}
+
+// begin begins a node agent on what an earlier one left.
+func (s *suspendable) begin(t *testing.T) {
+	t.Helper()
+	path, shim := serveShim(t, s.state, s.rt.fakeRuntime, s.client)
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, s.suspends.cluster))
+	s.suspends.shim, s.suspends.client = shim, shimClient(t, path)
+	s.suspends.sp = NewSuspender(shim, s.suspends.api, s.suspends.cluster, testNode, 0, 0, testLog())
+	s.serve(t, shim, true)
+}
+
+func (s *suspendable) mode(m string) { s.suspends.sandbox().OperatingMode = m }
+
+// suspend has the VM kept, which runs on until endSuspended.
+func (s *suspendable) suspend(t *testing.T) {
+	t.Helper()
+	s.mode(workspaceapi.OperatingModeSuspended)
+	_, err := s.suspends.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
+	require.NoError(t, err)
+	require.Contains(t, s.rt.heldSnapshots(), "suspend-pod-1")
+}
+
+func (s *suspendable) endSuspended(t *testing.T) {
+	t.Helper()
+	api := s.suspends.client
+	waitFor(t, api, "ctr-1", "")
+	_, err := api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
+	require.NoError(t, err)
+	_, err = api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "pod-1", Signal: 9})
+	require.NoError(t, err)
+	waitFor(t, api, "pod-1", "")
+	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "pod-1"})
+	require.NoError(t, err)
+}
+
+// checkSuspend checks that a halt and the processes of a Sandbox go on in the VM of its next Pod. between
+// runs while it has none.
+func checkSuspend(t *testing.T, s *suspendable, between func()) {
+	at := s.listen(t, false)
+	person := asPerson(openSession(t, at, suitePerson))
+	goesOn := person.start("goes-on", countsLines, byItself).GetProcess()
+	person.start("ended", "exit 3", byItself)
+	m := person.media()
+	m.read(goesOn, 0)
+	m.input(goesOn, 0, "one\n", false)
+	m.prints("began\ngot one\n")
+	agent := openSession(t, at, suiteAgent)
+	halted := agent.start("halted", "trap '' TERM; echo ignores; while :; do sleep 0.1; done", byItself).GetProcess()
+	ignores := agent.media()
+	ignores.read(halted, 0)
+	ignores.prints("ignores\n")
+	require.Eventually(t, func() bool { return person.endOf("ended") != nil }, sessionWait, 10*time.Millisecond)
+
+	s.suspend(t)
+	assert.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP.String(), agent.acquire().GetRefusal().GetReason().String(),
+		"nothing is begun in a VM whose snapshot is taken")
+	person.halt(ofComputer, rolePerson)
+	assert.Empty(t, s.signalled(halted), "the halt is the next VM's to carry out")
+	s.endSuspended(t)
+	between()
+
+	s.mode("Running")
+	ctx := t.Context()
+	create := func(id string, kind v1alpha1.ContainerKind) {
+		_, err := s.suspends.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: id, SandboxId: "pod-2", Kind: kind, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+		require.NoError(t, err)
+		_, err = s.suspends.client.Start(ctx, &v1alpha1.StartRequest{ContainerId: id})
+		require.NoError(t, err)
+	}
+	create("pod-2", v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX)
+	assert.Equal(t, []uint32{sigTerm}, s.signalled(halted), "by the time the VM runs, and before its Pod has a container")
+	create("ctr-2", v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER)
+	s.suspends.sp.pass(ctx)
+	require.NotContains(t, s.suspends.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
+	assert.NoFileExists(t, s.shim.sessions.path("suspend-pod-1"), "what the snapshot kept goes with it")
+
+	at = s.listen(t, false)
+	assert.Equal(t, rolePerson.String(), describeComputer(t, at).GetState().GetHaltedBy().String())
+	assert.Equal(t, http.StatusConflict, callComputer(t, at, suiteAgent, http.MethodPost, "exec", `{"command":["echo","ran"]}`).StatusCode)
+	agent = openSession(t, at, suiteAgent)
+	agent.acquire()
+	assert.Equal(t, halted, agent.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_AttachProcess{AttachProcess: &computerv1alpha1.AttachProcess{Lease: agent.lease, Process: &computerv1alpha1.AttachProcess_Key{Key: "halted"}}}}).GetProcess().GetProcess())
+	require.Eventually(t, func() bool { return agent.endOf("halted").GetSignal() == int32(sigKill) }, sessionWait, 50*time.Millisecond, "SIGKILL follows")
+	person = asPerson(openSession(t, at, suitePerson))
+	assert.EqualValues(t, 3, person.endOf("ended").GetCode())
+	assert.Equal(t, goesOn, person.start("goes-on", countsLines, byItself).GetProcess())
+	m = person.media()
+	m.read(goesOn, 0)
+	m.input(goesOn, 4, "two\n", true)
+	m.prints("began\ngot one\ngot two\nover\n")
+}
+
+func TestAHaltAndTheProcessesGoOnOverASuspend(t *testing.T) {
+	s := newSuspendable(t)
+	checkSuspend(t, s, func() {})
+}
+
+func TestAHaltAndTheProcessesGoOnOverASuspendWhileTheNodeAgentRestarts(t *testing.T) {
+	s := newSuspendable(t)
+	checkSuspend(t, s, func() {
+		s.shim.sessions.Close()
+		s.shim.Close()
+		s.begin(t)
+	})
+}
+
+// A node agent that ended between the end of a VM and what follows it left the VM's file as it was.
+func TestTheNextNodeAgentKeepsAnEndedVMsSessionsWithItsSuspendSnapshot(t *testing.T) {
+	s := newSuspendable(t)
+	openSession(t, s.listen(t, false), suitePerson).halt(ofComputer, rolePerson)
+	s.suspend(t)
+	s.shim.sessions.Close()
+	s.endSuspended(t)
+	s.shim.Close()
+	require.FileExists(t, s.shim.sessions.path("pod-1"))
+	s.begin(t)
+	assert.NoFileExists(t, s.shim.sessions.path("pod-1"))
+	assert.FileExists(t, s.shim.sessions.path("suspend-pod-1"))
+
+	s.mode("Running")
+	startPod(t, s.suspends.client, "pod-2", "ctr-2")
+	assert.Equal(t, rolePerson.String(), describeComputer(t, s.listen(t, false)).GetState().GetHaltedBy().String())
+}
+
+func TestASuspendThatFailsWakesTheSessionsAgain(t *testing.T) {
+	s := newSuspendable(t)
+	at := s.listen(t, false)
+	agent := openSession(t, at, suiteAgent)
+	agent.start("goes-on", "exec cat", byItself)
+	s.mode(workspaceapi.OperatingModeSuspended)
+	s.rt.set(func() { s.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "no room") })
+	_, err := s.suspends.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
+	require.Error(t, err)
+	require.Eventually(t, func() bool {
+		return describeComputer(t, at).GetState().GetPower() == computerv1alpha1.Power_POWER_RUNNING
+	}, sessionWait, 10*time.Millisecond)
+	agent.start("after", "exec cat", byItself)
+	assert.Nil(t, agent.endOf("goes-on"))
+}
+
+// A node agent that begins while its runtime does not answer takes up the halt once it does.
+func TestAHaltIsTakenUpOnceTheRuntimeAnswers(t *testing.T) {
+	s := newServedComputer(t, true)
+	agent := openSession(t, s.listen(t, false), suiteAgent)
+	halted := agent.start("halted", "exec sleep 600", byItself).GetProcess()
+	require.Equal(t, http.StatusOK, callComputer(t, s.listen(t, false), suitePerson, http.MethodPost, "pause", "").StatusCode)
+	agent.halt(ofComputer, roleAgent)
+	s.shim.sessions.Close()
+	s.shim.Close()
+	_, err := s.client.ResumeMachine(context.Background(), &v1alpha2.ResumeMachineRequest{MachineId: "pod-1"})
+	require.NoError(t, err)
+	s.rt.set(func() { s.rt.inspectErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "micad begins") })
+	shim, err := NewShim(s.state, Runtimes{testHandler: s.client}, testLog(), 10*time.Millisecond)
+	require.NoError(t, err)
+	t.Cleanup(shim.Close)
+	s.serve(t, shim, true)
+	assert.Empty(t, s.signalled(halted))
+	s.rt.set(func() { s.rt.inspectErr = nil })
+	require.Eventually(t, func() bool { return len(s.signalled(halted)) > 0 }, sessionWait, 10*time.Millisecond)
+}

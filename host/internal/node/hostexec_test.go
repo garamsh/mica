@@ -33,6 +33,9 @@ type hostExec struct {
 	// writing is held by the one write of input under way.
 	writing sync.Mutex
 
+	// signals are those it was sent, guarded by the lock of hostExecs.
+	signals []uint32
+
 	mu      sync.Mutex
 	changed chan struct{}
 	chunks  []*v1alpha2.OutputChunk
@@ -208,6 +211,9 @@ func (h *hostExecs) SignalExec(_ context.Context, req *v1alpha2.SignalExecReques
 	if e.group == 0 || errors.Is(syscall.Kill(-e.group, syscall.Signal(req.GetSignal())), syscall.ESRCH) {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the command has ended")
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e.signals = append(e.signals, uint32(req.GetSignal()))
 	return &v1alpha2.SignalExecResponse{}, nil
 }
 
