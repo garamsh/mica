@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const stdout = computerv1alpha1.Output_OUTPUT_STDOUT
@@ -1065,4 +1066,11 @@ func TestInputOfAClientThatDoesNotRead(t *testing.T) {
 		assert.Len(t, f.order[0].input, mediaQueue+8)
 		assert.Equal(t, uint64(mediaQueue+8), m.taken())
 	})
+}
+
+// The guest says why a command was cut short, and it is kept and saved.
+func TestTheReasonOfAGuestIsKeptShort(t *testing.T) {
+	end, err := endOf(&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "a" + strings.Repeat("é", reasonBytes)})
+	require.NoError(t, err)
+	assert.Equal(t, "a"+strings.Repeat("é", (reasonBytes-1)/2), end.GetReason(), "no character is cut in two")
 }

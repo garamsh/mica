@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,8 @@ const (
 	processGroupFeature = "process-group/v1"
 	// guestKeptBytes is how much output of a command the Guest Agent keeps by default.
 	guestKeptBytes = 16 << 20
+	// reasonBytes is the most that is kept of the guest's word on why a command was cut short.
+	reasonBytes = 256
 	// inputCallTimeout bounds one write of input, which the Guest Agent answers within its own wait.
 	inputCallTimeout = 30 * time.Second
 )
@@ -297,7 +300,9 @@ func endOf(record *v1alpha2.ExecRecord) (*computerv1alpha1.ProcessEnd, error) {
 	case v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED:
 		return &computerv1alpha1.ProcessEnd{Code: 127, Reason: "the command did not start"}, nil
 	case v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
-		return &computerv1alpha1.ProcessEnd{Code: 128 + sigKill, Signal: sigKill, Reason: record.GetReason()}, nil
+		reason := record.GetReason()
+		reason = strings.ToValidUTF8(reason[:min(len(reason), reasonBytes)], "")
+		return &computerv1alpha1.ProcessEnd{Code: 128 + sigKill, Signal: sigKill, Reason: reason}, nil
 	}
 	return nil, errors.New("the output ended without the command's end")
 }
