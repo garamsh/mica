@@ -272,5 +272,6 @@ Decisions:
 - [ADR 0250](./adr/0250-a-pod-containers-additional-groups-are-the-ones-containerd-puts-in-its-oci-spec-carried-to-the-guest-as-a-list.md) — a Pod container's additional groups are the ones containerd puts in its OCI spec, carried to the guest as a list (release 25)
 - [ADR 0251](./adr/0251-the-cloud-hypervisor-licence-texts-are-kept-in-the-tree-and-checked-against-their-pins-amending-adr-0090-item-2.md) — the Cloud Hypervisor licence texts are kept in the tree and checked against their pins, amending ADR 0090 item 2
 - [ADR 0252](./adr/0252-the-node-api-takes-a-token-bound-to-a-key-only-with-a-dpop-proof-for-the-call-each-proof-once-amending-adr-0125-item-3-and-adr-0232-item-12.md) — the node API takes a token bound to a key only with a DPoP proof for the call, each proof once, and refuses one bound in another way (it amends ADR 0125 item 3 and ADR 0232 item 12)
+- [ADR 0253](./adr/0253-a-machine-restored-from-a-snapshot-answers-for-the-commands-that-ran-in-it-by-asking-the-guest-under-the-exec-identifiers-they-were-started-by.md) — a Machine restored from a snapshot answers for the commands that ran in it, by asking the guest under the exec identifiers they were started by
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

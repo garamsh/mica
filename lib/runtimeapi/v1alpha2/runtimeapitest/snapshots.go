@@ -90,6 +90,63 @@ func Snapshots(t *testing.T, cfg Config) {
 	assert.False(t, slices.ContainsFunc(list.GetSnapshots(), func(s *v1alpha2.Snapshot) bool { return s.GetId() == snap }), "a deleted snapshot is not listed")
 }
 
+// RestoredCommands checks that the commands a snapshot holds go on in a Machine restored from it,
+// under the exec identifiers they were started by (RA-212): their output is read from its start, an
+// input is written on after what they took, a signal ends one, and an identifier of no command is not
+// found. The source Machine is gone by then. On a node without the snapshot capability it checks
+// nothing.
+func RestoredCommands(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	if !r.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {
+		return
+	}
+	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(26), "a restored Machine answers for the snapshot's commands from release 26")
+	r.arm()
+	source := r.name("rat-cmd-src")
+	r.create(source)
+	r.start(source)
+	copies, waits := r.name("rat-cmd-copy"), r.name("rat-cmd-wait")
+	req := r.execRequest(source, copies, r.program("copy"))
+	req.Stdin = true
+	_, err := r.c.Exec(r.ctx(), req)
+	require.NoError(t, err)
+	_, err = r.c.Exec(r.ctx(), r.execRequest(source, waits, r.program("wait")))
+	require.NoError(t, err)
+	_, err = r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: source, ExecId: copies, Data: []byte("before ")})
+	require.NoError(t, err)
+	require.Equal(t, "before ", string(r.readExecUntil(source, copies, "before ")))
+
+	snap := r.name("rat-cmd-snap")
+	_, err = r.c.SnapshotMachine(r.ctx(), &v1alpha2.SnapshotMachineRequest{SnapshotId: snap, RequestId: "req-" + snap, MachineId: source})
+	require.NoError(t, err, "a snapshot of a Running Machine")
+	t.Cleanup(func() { _, _ = r.c.DeleteSnapshot(r.ctx(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: snap}) })
+	r.remove(source)
+	restored := r.name("rat-cmd-dst")
+	_, err = r.c.RestoreMachine(r.ctx(), &v1alpha2.RestoreMachineRequest{MachineId: restored, RequestId: "req-" + restored, SnapshotId: snap})
+	require.NoError(t, err, "restore")
+	t.Cleanup(func() { r.remove(restored) })
+
+	taken, err := r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: restored, ExecId: copies})
+	require.NoError(t, err, "ask what the command took")
+	assert.EqualValues(t, len("before "), taken.GetAcceptedOffset())
+	_, err = r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: restored, ExecId: copies, Offset: taken.GetAcceptedOffset(), Data: []byte("after"), Close: true})
+	require.NoError(t, err, "write on")
+	out, _, record := r.readExec(restored, copies)
+	assert.Equal(t, "before after", string(out), "the output from its start")
+	assert.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), record.GetStatus().String())
+	assert.Equal(t, copies, record.GetExecId())
+
+	_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: restored, ExecId: waits, Signal: 15})
+	require.NoError(t, err, "SIGTERM")
+	_, _, record = r.readExec(restored, waits)
+	assert.Equal(t, int32(15), record.GetTermSignal(), "the command ended by the signal")
+
+	_, err = r.readExecFrom(restored, r.name("unknown"), 0, 0)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a read of no command")
+	_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: restored, ExecId: r.name("unknown"), Signal: 15})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a signal to no command")
+}
+
 // RestoreCgroup checks Restore's cgroup (RA-170). A restore naming text of neither form of
 // Create Machine's cgroup is refused as invalid and makes no Machine. One naming a cgroup reports
 // it as given in its answer, in Inspect and in List, and its repeat returns it; the same request ID

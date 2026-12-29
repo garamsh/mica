@@ -21,6 +21,9 @@ type snapshot struct {
 	env  map[string]string
 	// containers are the requests that made the source Machine's containers, by name.
 	containers map[string]*v1alpha2.CreateContainerRequest
+	// execs are the commands of the guest and of each container, by its name, which go on in a Machine
+	// restored from the snapshot.
+	execs map[string]map[string]*guestExec
 	// claims are the disk and generation of each claim volume, by name.
 	claims  map[string]claimMark
 	created proto.Message
@@ -83,8 +86,24 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	for name, c := range m.containers {
 		requests[name] = proto.CloneOf(c.created)
 	}
-	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), user: m.user, env: maps.Clone(m.env), containers: requests, claims: s.markClaims(m.pb), created: proto.CloneOf(req), request: req.GetRequestId()}
+	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), user: m.user, env: maps.Clone(m.env), containers: requests, execs: heldExecs(m), claims: s.markClaims(m.pb), created: proto.CloneOf(req), request: req.GetRequestId()}
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: pb.GetId(), Digest: pb.GetDigest()}, nil
+}
+
+// heldExecs answers the commands a snapshot of m holds, as they are now. s.mu is held.
+func heldExecs(m *machine) map[string]map[string]*guestExec {
+	held := map[string]map[string]*guestExec{}
+	hold := func(container string, sc *guestScope) {
+		held[container] = map[string]*guestExec{}
+		for id, e := range sc.execs {
+			held[container][id] = e.clone()
+		}
+	}
+	hold("", &m.guestScope)
+	for name, c := range m.containers {
+		hold(name, &c.guestScope)
+	}
+	return held
 }
 
 // RestoreMachine implements v1alpha2.RuntimeServiceServer: a new Machine, Running, with the
@@ -179,6 +198,15 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	pb.LastFailureReason = ""
 	m := &machine{pb: pb, guestScope: newScope(snap.user, maps.Clone(snap.env), pb.GetWorkingDir(), pb.GetImageDigest()), created: proto.CloneOf(req), request: req.GetRequestId()}
 	s.restoreContainers(m, snap.containers)
+	for container, execs := range snap.execs {
+		if sc, err := m.scope(container); err == nil {
+			for id, e := range execs {
+				if id != entrypointExec {
+					sc.execs[id] = e.clone()
+				}
+			}
+		}
+	}
 	s.machines[pb.GetId()] = m
 	s.disks[root] = &disk{pb: &v1alpha2.Disk{Id: root, SizeBytes: pb.GetRootDiskBytes(), HolderMachineId: pb.GetId(), Filesystem: v1alpha2.Filesystem_FILESYSTEM_EXT4}}
 	for _, a := range pb.GetDisks() {
