@@ -468,7 +468,7 @@ func (s *Shim) placeOf(ctx context.Context, key, container string) (session.Plac
 		container = s.mainLocked(sb)
 	}
 	c := s.recs.containerNamed(sb.ID, container)
-	at := session.Place{Runtime: s.runtimes[sb.Handler], Machine: sb.MachineID}
+	at := session.Place{Runtime: s.runtimes[sb.Handler], Machine: sb.MachineID, Name: container}
 	switch {
 	case c != nil && c.Proc.Status == statusRunning:
 		at.Container = c.Name

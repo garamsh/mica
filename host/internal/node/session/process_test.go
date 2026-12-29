@@ -227,6 +227,8 @@ func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, bool, 
 
 func (f *commands) KeptBytes() uint64 { return f.kept }
 
+func (f *commands) MainContainer(context.Context) (string, error) { return "main", nil }
+
 func (f *commands) signals(n int) []int32 {
 	f.mu.Lock()
 	defer f.mu.Unlock()

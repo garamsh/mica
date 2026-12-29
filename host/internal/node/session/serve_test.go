@@ -232,6 +232,8 @@ func (h *hostCommands) InputTaken(_ context.Context, ref session.ProcessRef) (ui
 
 func (h *hostCommands) KeptBytes() uint64 { return keptBytes }
 
+func (h *hostCommands) MainContainer(context.Context) (string, error) { return "main", nil }
+
 func (h *hostCommands) killAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
