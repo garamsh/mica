@@ -122,7 +122,7 @@ func (d *driven) Unchanged(picture uint64, _ *monitorv1alpha1.Rect) (same, known
 	return !d.changed, picture > 0
 }
 
-// last answers the keys of the actions that were given to a device, and end ends the latest of all.
+// keys answers those of the actions that were given to a device, and end ends the latest of all.
 func (d *driven) keys(capability string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -312,11 +312,15 @@ func TestAPersonTakesTheDevices(t *testing.T) {
 		agent, person := open(t, c, anAgent), open(t, c, aPerson)
 		agents, persons := agent.controls(keyboard), person.controls(keyboard)
 		agent.must(agent.act(agents, "runs", typing("a")))
+		d.set(func() { d.refuse = devices.ErrDown })
+		agent.must(agent.act(agents, "waits", typing("a")))
 		before := c.generation
 
 		person.must(person.act(persons, "first", typing("b")))
+		d.set(func() { d.refuse = nil })
 		assert.Equal(t, []string{"runs"}, d.keys(keyboard), "the person's waits until the devices are neutral")
 		agent.refused(reasonHeld, agent.act(agents, "late", typing("a")))
+		assert.Equal(t, cancelled, agent.end("waits"))
 		state := agent.stateIs((*computerv1alpha1.State).GetPersonActive)
 		assert.Equal(t, before+1, state.GetGeneration())
 		assert.Equal(t, cancelled, agent.end("runs"))
@@ -413,6 +417,14 @@ func TestADeviceThatCannotTakeAnActionYet(t *testing.T) {
 		time.Sleep(pumpAgain)
 		agent.must(agent.act(lease, "4", typing("a")))
 		assert.Equal(t, []string{"3", "4"}, d.keys(keyboard))
+
+		d.set(func() { d.refuse = devices.ErrDown })
+		agent.must(agent.act(lease, "5", typing("a")))
+		agent.must(release(lease))
+		assert.Equal(t, cancelled, agent.end("5"))
+		d.set(func() { d.refuse = nil })
+		time.Sleep(time.Second)
+		assert.Equal(t, []string{"3", "4"}, d.keys(keyboard), "nothing is done under a lease that ended")
 	})
 }
 
@@ -794,5 +806,32 @@ func TestADeviceThatDoesNotAnswer(t *testing.T) {
 		d.set(func() { d.silent = true })
 		agent.must(halt(sessionScope, 0))
 		assert.False(t, agent.next(neutralOf(keyboard)).GetDeviceNeutral().GetConfirmed())
+	})
+}
+
+func TestADeviceOfAComputerThatSleeps(t *testing.T) {
+	onDevices(t, func(t *testing.T, c *Computer, d *driven) {
+		agent := open(t, c, anAgent)
+		lease := agent.controls(keyboard)
+		before := c.generation
+		c.Sleep()
+		agent.refused(reasonAsleep, agent.act(lease, "asleep", typing("a")))
+		for _, name := range served {
+			d.to.Down(name)
+		}
+		up := func(name string) {
+			time.Sleep(time.Second)
+			d.to.Up(name)
+		}
+		c.wake = func(context.Context) error { c.Wake(); go up(pointer); return nil }
+		agent.controls(pointer)
+		assert.True(t, agent.next(func(e *computerv1alpha1.ControlEvent) bool {
+			return neutralOf(pointer)(e) && e.GetDeviceNeutral().GetConfirmed()
+		}) != nil, "its driver let everything go")
+		assert.Greater(t, c.generation, before)
+		agent.refused(reasonDown, agent.act(lease, "not up yet", typing("a")))
+		up(keyboard)
+		agent.must(agent.act(lease, "up", typing("a")))
+		assert.Equal(t, []string{"up"}, d.keys(keyboard), "a lease outlives a sleep")
 	})
 }

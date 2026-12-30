@@ -96,7 +96,8 @@ func (w *monitorWatch) shown(f devices.Frame) {
 	}
 	if f.Pool != nil {
 		if err := w.take(f.Pool); err != nil {
-			c.log.Error("a pool of pictures is not given to its client", "error", err)
+			c.log.Error("a watch ends, as its pool of pictures cannot be given to its client", "error", err)
+			w.s.loseLease(w.l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_DEVICE_GONE)
 			return
 		}
 	}
