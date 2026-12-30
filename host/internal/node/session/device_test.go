@@ -688,11 +688,13 @@ func TestAWatchOfASlowClient(t *testing.T) {
 		assert.Equal(t, reasonGone, m.refusal().GetReason())
 
 		// The slots of a connection that is gone are given back, and the pool is given again.
-		wholes := w.wholes
+		wholes, old := w.wholes, m.m
 		m = agent.media()
 		assert.Equal(t, slot{1, 2}, w.freed[3])
 		assert.Greater(t, w.wholes, wholes)
 		w.picture(t, 0, size(100, 50), at(3))
+		late, _ := old.next()
+		assert.Nil(t, late, "a Receive that began before gets none of it")
 		assert.Equal(t, uint64(1), m.receive().GetPoolOpened().GetPool())
 		assert.Empty(t, m.picture().GetFrame().GetDamage())
 

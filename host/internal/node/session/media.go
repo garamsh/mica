@@ -136,7 +136,8 @@ func (m *Media) next() (*computerv1alpha1.MediaMessage, *os.File) {
 	m.s.c.mu.Lock()
 	defer m.s.c.mu.Unlock()
 	msg, file := m.taking(), (*os.File)(nil)
-	if msg == nil && !m.s.ended {
+	// One that was replaced meanwhile would keep the slot of a picture for ever.
+	if msg == nil && !m.s.ended && m.s.media == m {
 		msg, file = m.watched()
 	}
 	if msg != nil {
