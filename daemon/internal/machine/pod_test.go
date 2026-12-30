@@ -249,6 +249,11 @@ func TestContainers_AnEndedContainersOutputIsReadWhileItsMachineRuns(t *testing.
 	out = read(7, 0)
 	assert.Empty(t, out, "a read goes on after what an earlier one gave")
 
+	e.guest.FailAt("read-exec-output", machine.ErrGuestUnreachable)
+	out = read(0, 0)
+	assert.Empty(t, out, "the guest that holds it does not answer, and the end stands")
+	e.guest.FailAt("read-exec-output", nil)
+
 	require.NoError(t, e.svc.Stop(t.Context(), "p", 0))
 	out = read(0, 0)
 	assert.Empty(t, out, "the guest that held it is gone, and the end stands")

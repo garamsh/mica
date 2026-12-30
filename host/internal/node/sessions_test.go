@@ -294,6 +294,18 @@ func TestAComputerThatIsNotHereIsToldOnlyToThoseWhoMayDescribeIt(t *testing.T) {
 	}
 }
 
+func TestACallerWhoMayNotDescribeAComputerMakesNothingOfIt(t *testing.T) {
+	s := newServedComputer(t, true)
+	at := s.listen(t, false)
+	for _, path := range []string{computerapi.PathDescribe, computerapi.PathControl, computerapi.PathMedia} {
+		assert.Equal(t, http.StatusForbidden, callComputer(t, at, "outsider", http.MethodGet, path, "").StatusCode, path)
+	}
+	assert.False(t, s.shim.sessions.has("pod-1"))
+	assert.NoFileExists(t, s.shim.sessions.path("pod-1"))
+	describeComputer(t, at)
+	assert.True(t, s.shim.sessions.has("pod-1"), "the control: one who may")
+}
+
 func TestTheSessionsOfAVMEndWithIt(t *testing.T) {
 	s := newServedComputer(t, true)
 	c := openSession(t, s.listen(t, false), suiteAgent)
