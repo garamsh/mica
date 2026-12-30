@@ -76,7 +76,9 @@ func startRealPod(t *testing.T, client v1alpha2.RuntimeServiceClient, shim *Shim
 			}
 		}
 	})
-	spec := []byte(`{"process":{"args":["sleep","infinity"],"env":["PATH=/bin"],"cwd":"/","user":{"uid":0,"gid":0}},"annotations":{` +
+	// The path is the one images have: a plugin's services start with the container's environment, and theirs
+	// are in /usr/local/bin.
+	spec := []byte(`{"process":{"args":["sleep","infinity"],"env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],"cwd":"/","user":{"uid":0,"gid":0}},"annotations":{` +
 		`"io.kubernetes.cri.image-name":"` + image + `","io.kubernetes.cri.container-name":"ws",` +
 		`"io.kubernetes.cri.sandbox-namespace":"team-a","io.kubernetes.cri.sandbox-name":"ws-1","io.kubernetes.cri.sandbox-uid":"uid-1"}}`)
 	kinds := map[string]v1alpha1.ContainerKind{pod: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, pod + "-ws": v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER}
