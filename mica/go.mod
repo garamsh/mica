@@ -121,6 +121,7 @@ require (
 )
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/garamsh/mica/lib/atomicfile v0.0.0-00010101000000-000000000000
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	golang.org/x/crypto v0.62.0 // indirect

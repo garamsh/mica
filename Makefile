@@ -18,10 +18,10 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-kubernetes, test-controller and
-# test-display-plugin.
+# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes, test-controller
+# and test-display-plugin.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,plugins_real,xvfb_real,ffmpeg_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,plugins_real,xvfb_real,ffmpeg_real,chrome_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -686,6 +686,13 @@ test-devices:
 .PHONY: test-h264
 test-h264:
 	cd host && go test -tags ffmpeg_real -count=1 ./internal/devices/h264
+
+# test-screen opens the page of mica computer screen in Chrome and works a fake computer with its mouse and
+# keyboard (mica/internal/screen/). It needs Chrome, which CHROME names (google-chrome without it), and it
+# is not part of ci: the pipeline runs it in the job of the mica Go module.
+.PHONY: test-screen
+test-screen:
+	cd mica && go test -tags chrome_real -count=10 -run '^TestChrome' -v ./internal/screen
 
 # test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build
 # made, in VMs of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: its drivers
