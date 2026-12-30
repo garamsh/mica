@@ -177,8 +177,6 @@ type MonitorWatch interface {
 	SetReaders(readers uint32) (pool uint64, err error)
 	// Release gives a slot back. One of a pool that is closed does nothing.
 	Release(pool uint64, slot uint32)
-	// ReleaseAll counts every slot as given back, for a client whose connection ended.
-	ReleaseAll()
 }
 
 // Pool is sealed memory a client may map and not write.

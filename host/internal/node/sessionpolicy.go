@@ -57,8 +57,8 @@ func (c credential) principal() session.Principal {
 	return p
 }
 
-// sessionAuthority asks the node API's policy for the sessions of one computer. For the right to run
-// commands it checks the Pod's spec too, as the node API's calls into the guest do.
+// sessionAuthority asks the node API's policy for the sessions of one computer. For the rights on
+// processes and devices it checks the Pod's spec too, as the node API's calls into the guest do.
 type sessionAuthority struct {
 	credentials CredentialVerifier
 	authz       Authorizer
@@ -101,8 +101,9 @@ func (a *sessionAuthority) Decide(ctx context.Context, p session.Principal, ask 
 		log.Info("a session was refused a right")
 		return session.Refuse
 	}
-	if ask.Action == computerapi.ActionProcess {
-		if d := a.mayRunCommands(ctx); d != session.Allow {
+	switch ask.Action {
+	case computerapi.ActionProcess, computerapi.ActionDeviceWatch, computerapi.ActionDeviceControl:
+		if d := a.mayEnter(ctx); d != session.Allow {
 			return d
 		}
 	}
@@ -112,7 +113,9 @@ func (a *sessionAuthority) Decide(ctx context.Context, p session.Principal, ask 
 	return session.Allow
 }
 
-func (a *sessionAuthority) mayRunCommands(ctx context.Context) session.Decision {
+// mayEnter answers whether calls may enter the Pod's guest. A device is held to what a command is: who
+// has the keyboard can run one.
+func (a *sessionAuthority) mayEnter(ctx context.Context) session.Decision {
 	switch name, detail := a.pods.check(ctx, a.resource.Sandbox, a.resource.PodUID); name {
 	case "":
 		return session.Allow
@@ -120,7 +123,7 @@ func (a *sessionAuthority) mayRunCommands(ctx context.Context) session.Decision 
 		a.log.Warn("the Pod of a computer cannot be checked", "detail", detail)
 		return session.Unavailable
 	default:
-		a.log.Info("a session may run no command", "detail", detail)
+		a.log.Info("a session may not enter the guest", "detail", detail)
 		return session.Refuse
 	}
 }

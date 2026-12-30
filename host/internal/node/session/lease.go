@@ -148,10 +148,10 @@ func (s *Session) refuseDevice(id uint64, r *computerv1alpha1.Acquire) bool {
 	switch {
 	case d == nil:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "no such capability")
-	case r.GetMode() == computerv1alpha1.Mode_MODE_CONTROL && d.held[r.GetRole()] != nil:
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD, "another client controls it")
 	case s.c.power != asleep && !d.up:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN, "")
+	case r.GetMode() == computerv1alpha1.Mode_MODE_CONTROL && d.held[r.GetRole()] != nil:
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD, "another client controls it")
 	default:
 		return false
 	}

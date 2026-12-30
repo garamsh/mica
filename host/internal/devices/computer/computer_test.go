@@ -204,6 +204,13 @@ func pixels(t *testing.T, p *devices.Pool, f devices.Frame) []byte {
 	return append([]byte(nil), mem[at:at+f.Message.GetSlot().GetLength()]...)
 }
 
+// release gives every slot back of the pool that a frame was in.
+func (x *fixture) release(w devices.MonitorWatch, in devices.Frame) {
+	for slot := range uint32(3) {
+		w.Release(in.Message.GetSlot().GetPool(), slot)
+	}
+}
+
 func TestComputer_TheScreen(t *testing.T) {
 	each(t, []string{monitor, keyboard}, func(t *testing.T, x *fixture) {
 		_, err := x.WatchMonitor(devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_H264}, Readers: 1}, x.frame)
@@ -248,7 +255,7 @@ func TestComputer_TheScreen(t *testing.T) {
 		assert.Equal(t, first.Message.GetSlot().GetSlot(), last.Message.GetSlot().GetSlot())
 		assert.Greater(t, last.Picture, third.Picture)
 
-		w.ReleaseAll()
+		x.release(w, first)
 		require.NoError(t, x.Perform(resize(2, 100, 80)))
 		size := next[resized](x.told)
 		assert.Equal(t, uint32(100), (*monitorv1alpha1.Size)(size).GetWidth())
@@ -259,7 +266,7 @@ func TestComputer_TheScreen(t *testing.T) {
 
 		_, err = w.SetReaders(5)
 		require.ErrorIs(t, err, devices.ErrLimit)
-		w.ReleaseAll()
+		x.release(w, first)
 		w.Whole()
 		assert.Nil(t, next[devices.Frame](x.told).Pool, "the old pool goes on")
 		pool, err := w.SetReaders(1)

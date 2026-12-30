@@ -406,25 +406,6 @@ func (w *screenWatch) Release(pool uint64, slot uint32) {
 	}
 }
 
-// ReleaseAll implements devices.MonitorWatch.
-func (w *screenWatch) ReleaseAll() {
-	w.c.mu.Lock()
-	defer w.c.mu.Unlock()
-	if w.pool == nil {
-		return
-	}
-	var held []uint32
-	for slot, busy := range w.pool.busy {
-		if busy {
-			held = append(held, uint32(slot))
-		}
-	}
-	clear(w.pool.busy)
-	if len(held) > 0 {
-		w.c.proc.send(&readerapi.ReleaseSlots{Pool: w.pool.id, Slots: held})
-	}
-}
-
 // Whole implements devices.Watch. Sound has no whole.
 func (w *soundWatch) Whole() {}
 

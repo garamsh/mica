@@ -639,6 +639,12 @@ rules:
     resources: [sandboxes/{{ $role }}, sandboxes/process]
     verbs: [create]
   - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/monitor]
+    verbs: [get, update]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/pointer, sandboxes/keyboard]
+    verbs: [update]
+  - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes/halt]
     verbs: [create, delete]
 {{- end }}
