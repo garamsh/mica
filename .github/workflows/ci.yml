@@ -622,13 +622,13 @@ jobs:
         env:
           WS: ${{ matrix.ws }}
         run: make audit "RUST_WORKSPACES=$WS"
-      # The drivers of a computer's devices on real X screens, which Xvfb of the runner's archive
-      # makes. In this job, so that they build on what it has built.
-      - name: Install Xvfb
+      # The drivers of a computer's devices on real X screens and sound servers, which programs of the
+      # runner's archive make. In this job, so that they build on what it has built.
+      - name: Install Xvfb and PipeWire
         if: ${{ matrix.name == 'drivers' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb
+          sudo apt-get install -y --no-install-recommends xvfb pipewire pipewire-pulse wireplumber pulseaudio-utils
       - name: Test the device drivers
         if: ${{ matrix.name == 'drivers' }}
         run: make test-devices

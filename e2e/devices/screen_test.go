@@ -1,14 +1,11 @@
-//go:build xvfb_real
+//go:build devices_real
 
 package devices
 
 import (
 	"bufio"
-	"context"
-	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,42 +244,7 @@ func (s *screen) buttons() []uint32 {
 	return down
 }
 
-// driver is a running mica-device-driver-unix.
-type driver struct {
-	cmd    *exec.Cmd
-	socket string
-	// log is the file that holds what the program writes to its standard error.
-	log string
-}
-
 func (s *screen) drive(kind string) *driver {
 	s.t.Helper()
-	program := os.Getenv("MICA_DEVICE_DRIVER")
-	require.NotEmpty(s.t, program, "MICA_DEVICE_DRIVER names no program: make test-devices builds it and sets it")
-	// A socket's path is at most 107 bytes, and a test's own directory may be longer.
-	dir, err := os.MkdirTemp("", "drv")
-	require.NoError(s.t, err)
-	s.t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	d := &driver{socket: filepath.Join(dir, "s"), log: filepath.Join(dir, "log")}
-	log, err := os.Create(d.log)
-	require.NoError(s.t, err)
-	defer log.Close()
-	name, _, _ := strings.Cut(kind, "/")
-	d.cmd = exec.Command(program, name, d.socket)
-	d.cmd.Env = append(os.Environ(), "DISPLAY="+s.display)
-	d.cmd.Stderr = log
-	require.NoError(s.t, d.cmd.Start())
-	s.t.Cleanup(func() {
-		_ = d.cmd.Process.Signal(syscall.SIGTERM)
-		_ = d.cmd.Wait()
-		if said, err := os.ReadFile(d.log); err == nil && len(said) > 0 {
-			s.t.Logf("the driver of the %s said:\n%s", name, said)
-		}
-	})
-	require.Eventually(s.t, func() bool { _, err := os.Stat(d.socket); return err == nil }, 10*time.Second, 5*time.Millisecond, "the driver listens")
-	return d
-}
-
-func (d *driver) dial(ctx context.Context) (net.Conn, error) {
-	return new(net.Dialer).DialContext(ctx, "unix", d.socket)
+	return drive(s.t, kind, "DISPLAY="+s.display)
 }

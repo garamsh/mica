@@ -394,6 +394,25 @@ func checkWatch(s *suite) {
 	assert.Empty(s, h.all(from, isEvent), "nothing is observed after Off")
 }
 
+// checkSound looks at the positions of what a host that reads everything gets: they have no gap.
+func checkSound(s *suite) {
+	h := s.open()
+	format := h.ready.GetSpeaker().GetFormats()[0]
+	h.watch()
+	frame := 2 * int(format.GetChannels())
+	s.eventually("half a second of sound", func() bool {
+		require.False(s, h.isOver(), "the connection ended instead of a sound")
+		end := uint64(0)
+		for _, m := range h.all(0, isEvent) {
+			sound := m.GetEvent().GetSound()
+			require.Zero(s, len(sound.GetSamples())%frame, "a piece has as many samples of each channel")
+			require.Equal(s, end, sound.GetPosition(), "a piece begins where the one before it ended")
+			end += uint64(len(sound.GetSamples()) / frame)
+		}
+		return end >= uint64(format.GetRate())/2
+	})
+}
+
 func checkSlots(s *suite) {
 	s.need(s.Change != nil, "Change")
 	h := s.open()

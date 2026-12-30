@@ -30,6 +30,8 @@ pub const SAMPLE: usize = 2;
 const ANSWER: Duration = Duration::from_millis(500);
 /// The channel of a packet that is no sound.
 const CONTROL: u32 = u32::MAX;
+/// The bytes of the secret a client shows. PipeWire takes any, and asks for this many.
+const COOKIE: usize = 256;
 /// Longer than any packet of the server.
 const LONGEST: u32 = 4 << 20;
 
@@ -149,6 +151,7 @@ fn named(what: Prop) -> Props {
 fn greet(mut to: &UnixStream, from: &mut BufReader<UnixStream>) -> Result<u16, ProtocolError> {
     let auth = Command::Auth(AuthParams {
         version: MAX_VERSION,
+        cookie: vec![0; COOKIE],
         ..AuthParams::default()
     });
     write_command_message(&mut to, 0, &auth, MAX_VERSION)?;

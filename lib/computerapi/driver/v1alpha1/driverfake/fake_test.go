@@ -73,8 +73,9 @@ func TestTheFakePassesTheSuite(t *testing.T) {
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
 	const (
-		monitor, keyboard    = computerapi.CapabilityMonitor, computerapi.CapabilityKeyboard
-		microphone, elements = computerapi.CapabilityMicrophone, computerapi.CapabilityElements
+		monitor, keyboard   = computerapi.CapabilityMonitor, computerapi.CapabilityKeyboard
+		speaker, microphone = computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone
+		elements            = computerapi.CapabilityElements
 	)
 	broken := map[driverfake.Fault]struct{ kind, scenario string }{
 		driverfake.KeepsTheOldHost:       {keyboard, "OneHost"},
@@ -108,6 +109,7 @@ func TestABrokenFakeFailsTheSuite(t *testing.T) {
 		driverfake.DeclaresAShortSilence: {keyboard, "Open"},
 		driverfake.DeclaresALongSide:     {monitor, "Open"},
 		driverfake.NamesTooMany:          {elements, "ManyActions"},
+		driverfake.CountsEveryChannel:    {speaker, "Sound"},
 	}
 	require.Len(t, broken, int(driverfake.LastFault), "every fault has a scenario")
 	for fault, found := range broken {

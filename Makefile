@@ -20,7 +20,7 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 # The build tags of the tests that need real infrastructure: test-firecracker,
 # test-cloud-hypervisor, test-e2e, test-devices, test-kubernetes, test-controller and test-display-plugin.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,plugins_real,xvfb_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,plugins_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -665,18 +665,19 @@ display-driver:
 	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
 	install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/display/bin/mica-device-driver
 
-# test-devices runs the drivers of a computer's devices (drivers/) on real X screens: the tests of
-# e2e/devices/, the Driver contract's suite among them. It needs Xvfb and neither root nor a VM, and
-# it is not part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
+# test-devices runs the drivers of a computer's devices (drivers/) on real X screens and sound
+# servers: the tests of e2e/devices/, the Driver contract's suite among them. It needs Xvfb,
+# PipeWire with WirePlumber 0.4 and pacat, and neither root nor a VM, and it is not part of ci: the
+# pipeline runs it in the job of the drivers' Rust workspace.
 .PHONY: test-devices
 test-devices:
 	cd drivers && cargo build --locked --bin mica-device-driver-unix
 	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	export MICA_DEVICE_DRIVER=$(CURDIR)/drivers/target/debug/mica-device-driver-unix; \
-	if ! (cd e2e && go test -tags xvfb_real -count=1 -v -timeout 5m ./devices) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd e2e && go test -tags devices_real -count=1 -v -timeout 5m ./devices) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	grep '^ *--- ' "$$log"; \
 	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by the xvfb_real tag in e2e/devices"; \
+	echo "$@: $$n test(s) passed, selected by the devices_real tag in e2e/devices"; \
 	[ "$$n" -gt 0 ]
 
 # test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build

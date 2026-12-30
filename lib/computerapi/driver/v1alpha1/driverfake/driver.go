@@ -225,8 +225,12 @@ func (d *Driver) tick(now time.Time) {
 	d.pump(now)
 	if d.watching && d.kind == computerapi.CapabilitySpeaker {
 		for ; d.sounds < uint64(now.Sub(d.since)/(10*time.Millisecond)); d.sounds++ {
+			position := d.sounds * soundRate / 100
+			if d.faults[faultCountsEveryChannel] {
+				position *= 2
+			}
 			d.event(&driverv1alpha1.DriverEvent{Event: &driverv1alpha1.DriverEvent_Sound{Sound: &speakerv1alpha1.Sound{
-				Position: d.sounds * soundRate / 100, Samples: make([]byte, soundRate/100*4),
+				Position: position, Samples: make([]byte, soundRate/100*4),
 			}}})
 		}
 	}
