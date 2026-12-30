@@ -141,3 +141,20 @@ func TestVideo_GivesWhatCanBeRead(t *testing.T) {
 	assert.False(t, encode.Encode.GetOn())
 	assert.Empty(t, x.ch)
 }
+
+// The computer may close first: what a watch is asked after that, or was before, does nothing.
+func TestComputer_AWatchOutlivesTheComputer(t *testing.T) {
+	x, _ := started(t, monitor, elements)
+	w, err := x.WatchMonitor(inH264(), x.frame)
+	require.NoError(t, err)
+	el, err := x.WatchElements(x.tree)
+	require.NoError(t, err)
+	w.Behind()
+	x.Close()
+	time.Sleep(1100 * time.Millisecond) // What Behind left for a second later.
+	w.Behind()
+	w.Whole()
+	w.Close()
+	el.Whole()
+	el.Close()
+}
