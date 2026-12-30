@@ -2,7 +2,7 @@
 // time by the clock of the machine it runs on:
 //
 //	sound play            plays every mark of e2e/plugins/mark, one each 20 ms and a little, and writes how
-//	                      many samples the sound server keeps ahead, and for each mark when it gave it
+//	                      many samples the sound server kept of it, and for each mark when it gave it
 //	sound record SECONDS  writes "records", and then for each mark it hears how many samples and when
 //	sound clock PORT      answers each byte that comes to the vsock port with the time
 package main
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jfreymuth/pulse"
+	"github.com/jfreymuth/pulse/proto"
 	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/mica/e2e/plugins/mark"
@@ -89,6 +90,16 @@ func play() error {
 		return err
 	}
 	stream.Start()
+	// What the server keeps goes up and down by a period, and the most is what a new sample waits behind.
+	var kept int64
+	for range 20 {
+		time.Sleep(3 * time.Millisecond)
+		var has proto.GetPlaybackLatencyReply
+		if err := client.RawRequest(&proto.GetPlaybackLatency{StreamIndex: stream.StreamIndex()}, &has); err != nil {
+			return err
+		}
+		kept = max(kept, (has.WriteIndex-has.ReadIndex)/4)
+	}
 	stream.Drain()
 	for stream.Running() {
 		time.Sleep(10 * time.Millisecond)
@@ -97,7 +108,7 @@ func play() error {
 		return err
 	}
 	out := bufio.NewWriter(os.Stdout)
-	fmt.Fprintln(out, stream.BufferSize()/2)
+	fmt.Fprintln(out, kept)
 	for i, at := range given {
 		fmt.Fprintln(out, i+1, int64(at))
 	}

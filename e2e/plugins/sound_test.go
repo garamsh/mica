@@ -148,7 +148,7 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 		took = append(took, heard[i].At-(at-(before.ahead+after.ahead)/2))
 	}
 	require.Len(t, took, mark.Count)
-	t.Logf("from a program in the guest that plays until the host has it: %s; the sound server keeps %.1f ms of it ahead",
+	t.Logf("from a program in the guest that plays until the host has it: %s; %.1f ms of it the sound server keeps for the program",
 		delays(before, after, took), float64(kept)*1000/rate)
 }
 
