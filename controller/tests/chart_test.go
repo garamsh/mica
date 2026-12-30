@@ -250,36 +250,79 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 // sandbox-capabilities specification): the verb on each Sandbox subresource the node API's calls are
 // authorized as, and no binding of it, so no one holds the rights until the operator binds them.
 func TestChart_NodeAPIClusterRoleIsBoundToNobody(t *testing.T) {
+	want := []string{"get sandboxes/files", "update sandboxes/files"}
+	for _, sub := range []string{"wake", "pause", "exec", "terminal", "proxy"} {
+		want = append(want, "create sandboxes/"+sub)
+	}
+	for _, verb := range []string{"create", "get", "delete"} {
+		want = append(want, verb+" sandboxes/ports")
+	}
+	requireUnboundClusterRole(t, render(t), "sandbox-node-api", want)
+}
+
+// TestChart_EachRoleOfASessionHasAClusterRoleBoundToNobody holds the rights of computer.md §Rights
+// that the node agent serves, and that neither role's grants the other.
+func TestChart_EachRoleOfASessionHasAClusterRoleBoundToNobody(t *testing.T) {
 	objs := render(t)
-	role := find(t, objs, "ClusterRole", "sandbox-node-api")
-	rules, found, err := unstructured.NestedSlice(role.Object, "rules")
+	for _, role := range []string{"agent", "person"} {
+		requireUnboundClusterRole(t, objs, "sandbox-sessions-"+role, []string{
+			"get sandboxes/describe", "create sandboxes/" + role, "create sandboxes/process", "create sandboxes/halt", "delete sandboxes/halt",
+			"get sandboxes/monitor", "update sandboxes/monitor", "update sandboxes/pointer", "update sandboxes/keyboard",
+		})
+	}
+}
+
+// requireUnboundClusterRole holds that the ClusterRole grants want, each a verb and a subresource of
+// agents.x-k8s.io, and nothing else, and that no binding of objs names it.
+func requireUnboundClusterRole(t *testing.T, objs []*unstructured.Unstructured, name string, want []string) {
+	t.Helper()
+	rules, found, err := unstructured.NestedSlice(find(t, objs, "ClusterRole", name).Object, "rules")
 	require.NoError(t, err)
 	require.True(t, found)
-	got := map[string]bool{}
+	var got []string
 	for _, r := range rules {
 		rule := r.(map[string]any)
 		assert.Equal(t, []any{"agents.x-k8s.io"}, rule["apiGroups"])
 		for _, res := range rule["resources"].([]any) {
 			for _, verb := range rule["verbs"].([]any) {
-				got[verb.(string)+" "+res.(string)] = true
+				got = append(got, verb.(string)+" "+res.(string))
 			}
 		}
 	}
-	want := map[string]bool{}
-	for _, sub := range []string{"wake", "pause", "exec", "terminal", "proxy"} {
-		want["create sandboxes/"+sub] = true
-	}
-	for _, vs := range []string{"create ports", "get ports", "delete ports", "get files", "update files"} {
-		verb, sub, _ := strings.Cut(vs, " ")
-		want[verb+" sandboxes/"+sub] = true
-	}
-	assert.Equal(t, want, got)
+	assert.ElementsMatch(t, want, got, name)
 	for _, o := range objs {
 		if o.GetKind() == "ClusterRoleBinding" || o.GetKind() == "RoleBinding" {
 			ref, _, _ := unstructured.NestedString(o.Object, "roleRef", "name")
-			assert.NotEqual(t, "sandbox-node-api", ref, "%s %s binds it", o.GetKind(), o.GetName())
+			assert.NotEqual(t, name, ref, "%s %s binds it", o.GetKind(), o.GetName())
 		}
 	}
+}
+
+// TestChart_SessionsAreOffUntilSetAndAChangeRestartsTheNodeAgent holds that the configuration carries
+// nodeAPI.sessions, which mica-node reads when it starts, and that the DaemonSet's Pods change with it
+// and with no other section, which mica-node reads again by itself.
+func TestChart_SessionsAreOffUntilSetAndAChangeRestartsTheNodeAgent(t *testing.T) {
+	node := func(args ...string) (sessions map[string]any, annotations map[string]string) {
+		objs := render(t, append([]string{"--set", "node.nodeAPI.tlsSecretName=tls"}, args...)...)
+		raw, _, err := unstructured.NestedString(find(t, objs, "ConfigMap", "mica-node-config").Object, "data", "config.yaml")
+		require.NoError(t, err)
+		var file struct {
+			NodeAPI struct {
+				Sessions map[string]any `json:"sessions"`
+			} `json:"nodeAPI"`
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(raw), &file))
+		annotations, _, err = unstructured.NestedStringMap(find(t, objs, "DaemonSet", "mica-node").Object, "spec", "template", "metadata", "annotations")
+		require.NoError(t, err)
+		return file.NodeAPI.Sessions, annotations
+	}
+	off, before := node()
+	assert.Equal(t, map[string]any{"enabled": false, "origins": []any{}}, off)
+	on, after := node("--set", "node.nodeAPI.sessions.enabled=true", "--set", "node.nodeAPI.sessions.origins={https://screen.example.com}")
+	assert.Equal(t, map[string]any{"enabled": true, "origins": []any{"https://screen.example.com"}}, on)
+	assert.NotEqual(t, before, after)
+	_, same := node("--set", "node.nodeAPI.authorization.cache.size=10")
+	assert.Equal(t, before, same)
 }
 
 // TestChart_NamespacesCarryPodSecurityLabels holds the Pod Security Admission labels of the two

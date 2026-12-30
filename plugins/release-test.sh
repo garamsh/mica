@@ -76,7 +76,7 @@ mkdir -p "$work/node"
 echo '{"socket": {"mode": "0600"}, "image_store": {}, "network": {}}' >"$work/node/template.json"
 "$here/release.sh" node-config "$work/node" 192.0.2.1 192.0.2.2
 jq -e --arg d "$work/node" '.socket.path == $d + "/micad.sock" and .state_dir == $d + "/state" and .layers.directory == $d + "/layers"
-  and .network.resolvers == ["192.0.2.1", "192.0.2.2"] and .socket.mode == "0600"' "$work/node/config.json" >/dev/null \
+  and .shared_memory.directory == $d + "/shared-memory" and .network.resolvers == ["192.0.2.1", "192.0.2.2"] and .socket.mode == "0600"' "$work/node/config.json" >/dev/null \
   || fail "node-config wrote $(cat "$work/node/config.json")"
 : >"$work/node/template.json"
 if "$here/release.sh" node-config "$work/node" 192.0.2.1 >/dev/null 2>&1; then

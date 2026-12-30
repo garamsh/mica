@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
@@ -82,6 +83,116 @@ func TestAuthorizer_CachesAllowAndDenyButNotFailure(t *testing.T) {
 
 	_, _ = authz.Authorize(t.Context(), access("alice", nodeapi.ActionPause))
 	assert.Equal(t, int32(4), fake.sarCalls.Load(), "another action is another decision")
+}
+
+func TestSubjectAccessReview_AsksTheComputerContractsTable(t *testing.T) {
+	fake, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
+	fake.setAllow(func(sarBody) bool { return true })
+	d := &subjectAccessReview{api: api}
+	for _, tc := range []struct {
+		action            computerapi.Action
+		role, device      string
+		verb, subresource string
+	}{
+		{computerapi.ActionDescribe, "", "", "get", "describe"},
+		{computerapi.ActionRoleAssume, computerapi.RolePerson, "", "create", "person"},
+		{computerapi.ActionRoleAssume, computerapi.RoleAgent, "", "create", "agent"},
+		{computerapi.ActionDeviceWatch, "", "monitor", "get", "monitor"},
+		{computerapi.ActionDeviceControl, "", "keyboard", "update", "keyboard"},
+		{computerapi.ActionProcess, "", "", "create", "process"},
+		{computerapi.ActionHalt, "", "", "create", "halt"},
+		{computerapi.ActionResume, "", "", "delete", "halt"},
+	} {
+		a := access("alice", nodeapi.Action(tc.action))
+		a.Resource.Role = tc.role
+		a.ActionProperties = map[string]string{computerapi.PropertyDevice: tc.device}
+		allowed, err := d.decide(t.Context(), a)
+		require.NoError(t, err)
+		assert.True(t, allowed)
+		got := fake.reviews[len(fake.reviews)-1].Spec.ResourceAttributes
+		assert.Equal(t, &sarResource{Namespace: "team-a", Verb: tc.verb, Group: "agents.x-k8s.io", Resource: "sandboxes", Subresource: tc.subresource, Name: "ws-1"}, got)
+	}
+
+	asked := len(fake.reviews)
+	for _, a := range []struct {
+		action       computerapi.Action
+		role, device string
+	}{
+		{computerapi.ActionRoleAssume, "", ""}, {computerapi.ActionRoleAssume, "exec", ""}, {computerapi.ActionProcess, computerapi.RoleAgent, ""},
+		{computerapi.ActionDeviceWatch, "", ""}, {computerapi.ActionDeviceControl, "", "exec"},
+	} {
+		wrong := access("alice", nodeapi.Action(a.action))
+		wrong.Resource.Role = a.role
+		wrong.ActionProperties = map[string]string{computerapi.PropertyDevice: a.device}
+		_, err := d.decide(t.Context(), wrong)
+		assert.Error(t, err, "%s on the role %q", a.action, a.role)
+	}
+	assert.Len(t, fake.reviews, asked, "what has no verb is not asked")
+}
+
+func TestAuthorizer_AFreshAccessIsDecidedPastTheCache(t *testing.T) {
+	fake, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
+	fake.setAllow(func(sarBody) bool { return true })
+	authz := newAuthorizer(&subjectAccessReview{api: api}, nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	kept := access("alice", nodeapi.Action(computerapi.ActionProcess))
+	fresh := kept
+	fresh.Fresh = true
+	allowed, err := authz.Authorize(t.Context(), kept)
+	require.NoError(t, err)
+	require.True(t, allowed)
+
+	fake.setAllow(func(sarBody) bool { return false })
+	allowed, err = authz.Authorize(t.Context(), kept)
+	require.NoError(t, err)
+	assert.True(t, allowed, "the control: the allow is kept")
+	allowed, err = authz.Authorize(t.Context(), fresh)
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	allowed, err = authz.Authorize(t.Context(), kept)
+	require.NoError(t, err)
+	assert.False(t, allowed, "the fresh refusal took the place of the allow")
+
+	fake.setAllow(nil)
+	_, err = authz.Authorize(t.Context(), fresh)
+	assert.Error(t, err, "no decision is not answered by the one kept")
+}
+
+func TestAuthorizer_AFreshAnswerThatIsNotKeptEndsTheOneBeforeIt(t *testing.T) {
+	for name, ttl := range map[string][2]time.Duration{"a refusal": {time.Minute, 0}, "an allow": {0, time.Minute}} {
+		t.Run(name, func(t *testing.T) {
+			answer := name == "a refusal"
+			authz := newAuthorizer(deciderFunc(func(context.Context, node.Access) (bool, error) { return answer, nil }),
+				nil, time.Second, cacheConfig(ttl[0], ttl[1], 10))
+			kept := access("alice", nodeapi.Action(computerapi.ActionProcess))
+			fresh := kept
+			fresh.Fresh = true
+			ask := func(a node.Access) bool {
+				allowed, err := authz.Authorize(t.Context(), a)
+				require.NoError(t, err)
+				return allowed
+			}
+			before := ask(kept)
+			answer = !answer
+			require.Equal(t, before, ask(kept), "the control: the first answer is kept")
+			require.Equal(t, answer, ask(fresh))
+			assert.Equal(t, answer, ask(kept))
+		})
+	}
+}
+
+func TestAuthorizer_CachesADecisionByItsRole(t *testing.T) {
+	authz := newAuthorizer(deciderFunc(func(_ context.Context, a node.Access) (bool, error) {
+		return a.Resource.Role == computerapi.RoleAgent, nil
+	}), nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	for role, want := range map[string]bool{computerapi.RoleAgent: true, computerapi.RolePerson: false} {
+		a := access("alice", nodeapi.Action(computerapi.ActionRoleAssume))
+		a.Resource.Role = role
+		for range 2 {
+			allowed, err := authz.Authorize(t.Context(), a)
+			require.NoError(t, err)
+			assert.Equal(t, want, allowed, role)
+		}
+	}
 }
 
 func TestDecisionCache_ExpiresAndStaysBounded(t *testing.T) {
@@ -241,6 +352,21 @@ func TestAuthZEN_ContextCarriesTheCallersActorWhenItHasOne(t *testing.T) {
 	assert.Equal(t, "alice", p.asked[1].Subject.ID)
 }
 
+func TestAuthZEN_ARoleIsAResourceOfItsOwn(t *testing.T) {
+	p := newFakePDP(t)
+	z := newTestAuthZEN(t, p)
+	a := access("alice", nodeapi.Action(computerapi.ActionRoleAssume))
+	a.Resource.Role = computerapi.RolePerson
+	a.Resource.Labels = map[string]string{"tier": "gold"}
+	_, err := z.decide(t.Context(), a)
+	require.NoError(t, err)
+	require.Len(t, p.asked, 1)
+	assert.Equal(t, entity{Type: "sandbox-role", ID: "team-a/ws-1/person", Properties: map[string]any{
+		"namespace": "team-a", "name": "ws-1", "uid": "uid-1", "labels": map[string]any{"tier": "gold"}, "role": "person",
+	}}, p.asked[0].Resource)
+	assert.Equal(t, action{Name: "sandbox.role.assume"}, p.asked[0].Action)
+}
+
 func TestAuthZEN_FileActionCarriesItsPath(t *testing.T) {
 	p := newFakePDP(t)
 	z := newTestAuthZEN(t, p)
@@ -271,6 +397,19 @@ func TestAuthorizer_CachesAFileDecisionByItsPath(t *testing.T) {
 	assert.False(t, allowed, "an allow for one path is not reused for another")
 	_, _ = authz.Authorize(t.Context(), at("/work/ok"))
 	assert.Equal(t, int32(2), asked.Load())
+}
+
+func TestAuthorizer_CachesADeviceDecisionByItsDevice(t *testing.T) {
+	authz := newAuthorizer(deciderFunc(func(_ context.Context, a node.Access) (bool, error) {
+		return a.ActionProperties[computerapi.PropertyDevice] == "pointer", nil
+	}), nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	for device, want := range map[string]bool{"pointer": true, "keyboard": false} {
+		a := access("alice", nodeapi.Action(computerapi.ActionDeviceControl))
+		a.ActionProperties = map[string]string{computerapi.PropertyDevice: device}
+		allowed, err := authz.Authorize(t.Context(), a)
+		require.NoError(t, err)
+		assert.Equal(t, want, allowed, "an allow for one device is not reused for another")
+	}
 }
 
 func TestAuthorizer_CachesAPortDecisionByItsPort(t *testing.T) {

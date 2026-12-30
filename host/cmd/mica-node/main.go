@@ -221,21 +221,23 @@ func run() error {
 	var nodeAPI *nodeauth.Server
 	apiEndpoint := ""
 	if *configPath != "" {
+		if apiEndpoint, err = nodeAPIEndpoint(*endpoint, *apiAddress, os.Getenv("NODE_IP")); err != nil {
+			log.Warn("the node API's endpoint is not written on Sandboxes", "error", err)
+		}
 		nodeAPI, err = nodeauth.NewServer(ctx, nodeauth.Options{
-			ConfigPath: *configPath,
-			Address:    *apiAddress,
-			NodeName:   *nodeName,
-			Shim:       shim,
-			APIServer:  func() (*nodeauth.APIServer, error) { return api, apiErr },
-			Pods:       pods,
-			Log:        log,
-			Middleware: nodeAPIMiddleware(tel, *apiAddress),
+			ConfigPath:  *configPath,
+			Address:     *apiAddress,
+			Endpoint:    apiEndpoint,
+			NodeName:    *nodeName,
+			Shim:        shim,
+			APIServer:   func() (*nodeauth.APIServer, error) { return api, apiErr },
+			Pods:        pods,
+			Log:         log,
+			Middleware:  nodeAPIMiddleware(tel, *apiAddress),
+			SessionsDir: filepath.Join(filepath.Dir(*statePath), "sessions"),
 		})
 		if err != nil {
 			return fmt.Errorf("the node API: %w", err)
-		}
-		if apiEndpoint, err = nodeAPIEndpoint(*endpoint, *apiAddress, os.Getenv("NODE_IP")); err != nil {
-			log.Warn("the node API's endpoint is not written on Sandboxes", "error", err)
 		}
 	} else {
 		log.Warn("no --node-api-config is given: the node API is not served")

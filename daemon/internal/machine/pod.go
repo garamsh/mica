@@ -1003,9 +1003,12 @@ func (s *service) containerKnown(ctx context.Context, id MachineID, call string)
 }
 
 // readContainerEntrypoint is ReadExecOutput of the exec "entrypoint" of a
-// container: the container's process. A running container's is the guest's; one
-// that has ended, or a Machine whose VM has, answers the end the record holds,
-// with no output.
+// container: the container's process. While the VM runs, the guest answers it,
+// for a container that has ended too: the guest holds its output until the
+// container is deleted, and a process that ends at once is read only after its
+// end is recorded. The end answered is then the record's, and the record alone
+// answers where the guest no longer holds the process or cannot be reached, or
+// the VM has ended.
 func (s *service) readContainerEntrypoint(ctx context.Context, id MachineID, after, tail uint64, send func(OutputChunk) error) (ExecRecord, error) {
 	if err := s.containerKnown(ctx, id, "read exec output"); err != nil {
 		return ExecRecord{}, err
@@ -1038,6 +1041,11 @@ func (s *service) readContainerEntrypoint(ctx context.Context, id MachineID, aft
 		return ExecRecord{}, fail(ErrPreconditionFailed, "container %q of Machine %q is not running and has not started", name, id)
 	}
 	if c.Exit != nil {
+		if m.State == StateRunning {
+			if _, unreached, err := s.execs.readGuest(ctx, id, entrypointExec, OutputRead{After: after, Tail: tail}, send); err != nil && !unreached && !errors.Is(err, ErrNotFound) {
+				return ExecRecord{}, err
+			}
+		}
 		return *c.Exit, nil
 	}
 	return ExecRecord{ID: entrypointExec, Status: ExecCutShort, Reason: "the Machine ended and holds no end of the container's process"}, nil

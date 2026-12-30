@@ -76,6 +76,10 @@ func TestWriteProblem(t *testing.T) {
 		if got := rec.Header().Get("Content-Type"); got != nodeapi.ProblemContentType {
 			t.Errorf("%s: content type %q", tc.name, got)
 		}
+		if bound := rec.Header().Values("WWW-Authenticate"); tc.name == nodeapi.ProblemUnauthenticated &&
+			(len(bound) != 2 || bound[1] != strings.Replace(tc.value, "Bearer", "DPoP", 1)+`, algs="ES256"`) {
+			t.Errorf("%s: the challenges are %q", tc.name, bound)
+		}
 		if tc.header != "" && rec.Header().Get(tc.header) != tc.value {
 			t.Errorf("%s: %s is %q, want %q", tc.name, tc.header, rec.Header().Get(tc.header), tc.value)
 		}

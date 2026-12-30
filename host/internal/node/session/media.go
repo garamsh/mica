@@ -3,8 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
-	"time"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
@@ -26,8 +26,10 @@ type Media struct {
 	cancel context.CancelFunc
 	drop   func()
 	out    chan *computerv1alpha1.MediaMessage
-	// wake has Receive look at taken.
+	// wake has Receive look at what next answers.
 	wake chan struct{}
+	// opened is true once the first message was received, and is Receive's own.
+	opened bool
 
 	// What follows is guarded by s.c.mu.
 
@@ -37,6 +39,10 @@ type Media struct {
 	// client that does not read holds up no one's input.
 	taken     map[string]uint64
 	sequences map[string]uint64
+	// given are the pools the client was given and not told to be closed, by their ids, and held the
+	// slots it has not given back.
+	given map[uint64]bool
+	held  map[slot]bool
 }
 
 // OpenMedia makes the session's media connection, in place of one it had (CC-6).
@@ -56,39 +62,55 @@ func (s *Session) openMedia(drop func()) (*Media, error) {
 		if s.media.drop != nil {
 			go s.media.drop()
 		}
+		for at := range s.media.held {
+			if l := s.leaseOf(at.pool); l != nil {
+				l.watch.driven.Release(at.pool, at.slot)
+			}
+		}
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	m := &Media{
 		s: s, ctx: ctx, cancel: cancel, out: make(chan *computerv1alpha1.MediaMessage, mediaQueue), wake: make(chan struct{}, 1),
 		drop: drop, reads: map[string]context.CancelFunc{}, taken: map[string]uint64{}, sequences: map[string]uint64{},
+		given: map[uint64]bool{}, held: map[slot]bool{},
 	}
 	s.media = m
-	m.out <- &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaOpened{MediaOpened: &computerv1alpha1.MediaOpened{}}}
+	for _, l := range s.leases {
+		if l.watch != nil {
+			l.watch.anew()
+		}
+	}
+	m.look()
 	return m, nil
 }
 
 // Close ends the connection. It ends no lease and no process.
 func (m *Media) Close() { m.cancel() }
 
-// Receive waits for the next message of the media connection.
-func (m *Media) Receive(ctx context.Context) (*computerv1alpha1.MediaMessage, error) {
+// Receive waits for the next message of the media connection. A pool's comes with its file, which the
+// caller closes.
+func (m *Media) Receive(ctx context.Context) (*computerv1alpha1.MediaMessage, *os.File, error) {
+	if !m.opened {
+		m.opened = true
+		return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaOpened{MediaOpened: &computerv1alpha1.MediaOpened{}}}, nil, nil
+	}
 	for {
 		if m.ctx.Err() != nil {
-			return nil, ErrEnded
+			return nil, nil, ErrEnded
 		}
 		select {
 		case msg := <-m.out:
 			if m.stamp(msg.GetEvent()) {
-				return msg, nil
+				return msg, nil, nil
 			}
 		case <-m.wake:
-			if msg := m.takenNext(); msg != nil {
-				return msg, nil
+			if msg, file := m.next(); msg != nil {
+				return msg, file, nil
 			}
 		case <-m.ctx.Done():
-			return nil, ErrEnded
+			return nil, nil, ErrEnded
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 	}
 }
@@ -109,15 +131,24 @@ func (m *Media) stamp(e *computerv1alpha1.MediaEvent) bool {
 	return true
 }
 
-// takenNext answers one of what waits to be told of the input, or nil.
-func (m *Media) takenNext() *computerv1alpha1.MediaMessage {
+// next answers one of what waits besides out, or nil: how far an input was taken, or what a watch has.
+func (m *Media) next() (*computerv1alpha1.MediaMessage, *os.File) {
 	m.s.c.mu.Lock()
 	defer m.s.c.mu.Unlock()
+	msg, file := m.taking(), (*os.File)(nil)
+	// One that was replaced meanwhile would keep the slot of a picture for ever.
+	if msg == nil && !m.s.ended && m.s.media == m {
+		msg, file = m.watched()
+	}
+	if msg != nil {
+		m.look() // There may be more.
+	}
+	return msg, file
+}
+
+func (m *Media) taking() *computerv1alpha1.MediaMessage {
 	for process, offset := range m.taken {
 		delete(m.taken, process)
-		if len(m.taken) > 0 {
-			m.tellTaken()
-		}
 		return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_ProcessInputTaken{
 			ProcessInputTaken: &computerv1alpha1.ProcessInputTaken{Process: process, Offset: offset},
 		}}
@@ -125,7 +156,11 @@ func (m *Media) takenNext() *computerv1alpha1.MediaMessage {
 	return nil
 }
 
-func (m *Media) tellTaken() {
+// look has Receive look at what next answers. A session with no media connection has nil.
+func (m *Media) look() {
+	if m == nil {
+		return
+	}
 	select {
 	case m.wake <- struct{}{}:
 	default:
@@ -159,13 +194,15 @@ func (m *Media) Handle(req *computerv1alpha1.MediaRequest) {
 	}
 	switch r := req.GetRequest().(type) {
 	case *computerv1alpha1.MediaRequest_ReadProcess:
-		refused = m.read(r.ReadProcess)
+		refused = m.read(req.GetId(), r.ReadProcess)
 	case *computerv1alpha1.MediaRequest_ProcessInput:
 		if m.s.lapsed(nil) {
 			refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
 			break
 		}
 		refused = m.input(r.ProcessInput)
+	case *computerv1alpha1.MediaRequest_ReleaseSlot:
+		refused = m.release(r.ReleaseSlot)
 	default:
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "")
 	}
@@ -175,7 +212,7 @@ func (m *Media) Handle(req *computerv1alpha1.MediaRequest) {
 	}
 }
 
-func (m *Media) read(r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal {
+func (m *Media) read(id uint64, r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal {
 	s := m.s
 	if s.lapsed(nil) {
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
@@ -192,22 +229,27 @@ func (m *Media) read(r *computerv1alpha1.ReadProcess) *computerv1alpha1.Refusal 
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_EXPIRED, "the output is no longer kept")
 		refused.EarliestOffset = s.c.earliest(p)
 		return refused
-	case r.GetOffset() > p.next:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the output is not that long")
+	case r.GetOffset() > p.next && (!p.restored || p.end != nil):
+		return notThatLong()
 	}
 	if cancel := m.reads[p.ref.ID]; cancel != nil {
 		cancel()
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.reads[p.ref.ID] = cancel
-	go m.output(ctx, l, p, r.GetOffset())
+	go m.output(ctx, id, l, p, r.GetOffset())
 	return nil
 }
 
 var errLeaseOver = errors.New("the lease of the read is over")
 
-// output sends the process's output from offset until its end, for as long as l lasts.
-func (m *Media) output(ctx context.Context, l *lease, p *process, from uint64) {
+func notThatLong() *computerv1alpha1.Refusal {
+	return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the output is not that long")
+}
+
+// output sends the process's output from offset until its end, for as long as l lasts, for the request
+// id.
+func (m *Media) output(ctx context.Context, id uint64, l *lease, p *process, from uint64) {
 	c := m.s.c
 	send := func(offset uint64, output computerv1alpha1.Output, data []byte) error {
 		for len(data) > 0 {
@@ -247,10 +289,15 @@ func (m *Media) output(ctx context.Context, l *lease, p *process, from uint64) {
 		if err == nil || errors.Is(err, errLeaseOver) || errors.Is(err, ErrNoProcess) {
 			return
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(retry):
+		c.mu.Lock()
+		beyond := p.end != nil && from > p.next
+		c.mu.Unlock()
+		if beyond {
+			// What was read before a restart was not known when the read was taken.
+			m.refuse(id, notThatLong())
+			return
 		}
+		c.again(ctx, err)
 	}
 }
 
@@ -329,7 +376,7 @@ func (c *Computer) write(p *process) {
 			p.taken = max(taken, p.taken)
 			if m := p.writer.media; m != nil {
 				m.taken[p.ref.ID] = p.taken
-				m.tellTaken()
+				m.look()
 			}
 		}
 		if err == nil && closing && taken == offset+uint64(len(data)) {
@@ -338,10 +385,8 @@ func (c *Computer) write(p *process) {
 		p.settle()
 		c.mu.Unlock()
 		if err != nil && !dropped {
-			select {
-			case <-c.ctx.Done():
+			if c.again(c.ctx, err); c.ctx.Err() != nil {
 				return
-			case <-time.After(retry):
 			}
 		}
 	}

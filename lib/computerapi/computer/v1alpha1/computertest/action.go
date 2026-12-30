@@ -337,6 +337,8 @@ func checkUnchanged(s *suite) {
 	}
 	a := checked(first.GetObservation())
 	c.done(a)
+	// What the click changed is on the screen once a frame shows it.
+	after := c.frameShowing(a.GetKey(), first.GetObservation())
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(checked(first.GetObservation())))
-	c.done(checked(c.frameShowing(a.GetKey(), first.GetObservation()).GetObservation()))
+	c.done(checked(after.GetObservation()))
 }

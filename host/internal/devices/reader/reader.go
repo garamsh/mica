@@ -50,13 +50,15 @@ type reader struct {
 	shown  *driver.Link
 	// watched is the monitor's while its pictures are asked for.
 	watched *driver.Link
+	video   video
 }
 
 // Serve serves one computer, once the process gave up its rights, until its connection to mica-node ends, and closes it.
 func Serve(conn net.Conn) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &reader{node: wire.NewConn(conn, driver.MaxRelayed), ctx: ctx, devices: map[string]*driver.Link{}, pools: map[uint64]*pool{}}
+	r := &reader{node: wire.NewConn(conn, driver.MaxRelayed), ctx: ctx, devices: map[string]*driver.Link{}, pools: map[uint64]*pool{}, video: video{wake: make(chan struct{}, 1)}}
 	r.node.TakeFiles()
+	r.all.Go(r.film)
 	err := r.serve()
 	cancel()
 	_ = r.node.Close()
@@ -160,6 +162,8 @@ func (r *reader) take(m *readerapi.ToReader, files []*os.File) error {
 		return r.closePool(m.ClosePool.GetPool())
 	case *readerapi.ToReader_ReleaseSlots:
 		return r.releaseSlots(m.ReleaseSlots)
+	case *readerapi.ToReader_Encode:
+		r.encode(m.Encode.GetOn(), m.Encode.GetAgain())
 	case *readerapi.ToReader_SendPicture:
 		return r.sendPicture(m.SendPicture.GetPool())
 	default:
@@ -325,6 +329,7 @@ func (r *reader) observe(device string, w *driverv1alpha1.Watch) error {
 func (r *reader) forget(link *driver.Link) {
 	if r.shown == link {
 		r.newest, r.shown = screen{}, nil
+		r.video.all, r.video.whole = true, true
 	}
 }
 
@@ -463,6 +468,7 @@ func (l *listener) Observed(e *driverv1alpha1.DriverEvent, _ uint64) {
 		return
 	}
 	r.shown, frame.Damage = l.link, changed
+	r.video.show(e.GetSequence(), changed, same)
 	r.send(event(same))
 	for _, p := range r.pools {
 		r.give(p)

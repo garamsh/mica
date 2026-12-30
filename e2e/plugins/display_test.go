@@ -133,6 +133,13 @@ func start(t *testing.T, image string) *machine {
 	})
 	_, err = m.client.StartMachine(t.Context(), &v1alpha2.StartMachineRequest{MachineId: m.id})
 	require.NoError(t, err)
+	// A Pod's VM has these names from the Guest Agent, and this one, which is no Pod's, has none. x11vnc
+	// and a driver whose screen is gone look for localhost, and would wait for a resolver that this VM
+	// does not reach: 5 seconds each time.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		_, err := m.run(`printf '127.0.0.1\tlocalhost\n::1\tlocalhost\n' >/etc/hosts`)
+		assert.NoError(c, err)
+	}, ready, 200*time.Millisecond)
 	return m
 }
 

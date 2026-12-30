@@ -137,6 +137,9 @@ func (d *Driver) pump(now time.Time) {
 		}
 		d.after = append(d.after, p.msg.GetId())
 		d.end(p, driverv1alpha1.Outcome_OUTCOME_DONE, applied, "")
+		if d.acted != nil {
+			d.acted(p.msg)
+		}
 		d.tell()
 	}
 }

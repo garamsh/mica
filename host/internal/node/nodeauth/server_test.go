@@ -1,7 +1,11 @@
 package nodeauth
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -12,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -163,6 +169,72 @@ func TestServer_AConfigurationChangeEmptiesTheDecisionCache(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "the new configuration's cache holds nothing")
 	assert.Equal(t, nodeapi.ProblemForbidden.TypeURI(), p.Type)
 	assert.Len(t, s.pdp.asked, 2)
+}
+
+func TestServer_AUsedProofStaysUsedOverAReload(t *testing.T) {
+	s := newServerSetup(t)
+	issuer := newSigner(t, "sa")
+	const clusterIssuer = "https://kubernetes.default.svc"
+	_, api := newFakeAPIServer(t, clusterIssuer, issuer.public())
+	s.server.api = api
+	s.server.opts.Endpoint, s.server.proofs = "https://node:7443", dpop.NewFirstVerifier()
+	withTokens := strings.Replace(s.config, "serviceAccount: {enabled: false}", "serviceAccount: {audiences: [node]}", 1)
+	load := func(config string) {
+		require.NoError(t, os.WriteFile(s.configPath, []byte(config), 0o600))
+		s.server.reload(t.Context())
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	thumbprint, err := dpop.Thumbprint(&key.PublicKey)
+	require.NoError(t, err)
+	r := dpop.Request{Method: http.MethodGet, URL: "https://node/x", Token: issuer.sign(t, stdClaims(clusterIssuer, "system:serviceaccount:team-a:agent", "node", time.Minute), map[string]any{
+		"cnf": map[string]any{"jkt": thumbprint}, "kubernetes.io": map[string]any{"namespace": "team-a", "serviceaccount": map[string]string{"name": "agent"}},
+	})}
+	proof, err := dpop.Sign(key, r)
+	require.NoError(t, err)
+
+	load(withTokens)
+	_, err = s.server.VerifyToken(t.Context(), proof, r)
+	require.NoError(t, err)
+	before := s.server.current.Load()
+	load(withTokens + "# changed\n")
+	require.NotSame(t, before, s.server.current.Load())
+	_, err = s.server.VerifyToken(t.Context(), proof, r)
+	assert.ErrorContains(t, err, "used before")
+}
+
+func TestServer_AChangeOfSessionsHoldsFromTheNextStartAndIsLogged(t *testing.T) {
+	s := newServerSetup(t)
+	var logged bytes.Buffer
+	opts := s.server.opts
+	opts.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	server, err := NewServer(t.Context(), opts)
+	require.NoError(t, err)
+	load := func(config string) string {
+		require.NoError(t, os.WriteFile(s.configPath, []byte(config), 0o600))
+		logged.Reset()
+		server.reload(t.Context())
+		require.Contains(t, logged.String(), "configuration reloaded")
+		return logged.String()
+	}
+	const warning = "nodeAPI.sessions changed, which holds from the next start"
+	assert.Contains(t, load(s.config+"  sessions: {enabled: true}\n"), warning)
+	assert.Nil(t, server.sessions)
+	assert.Contains(t, load(s.config+"  sessions: {origins: [\"https://screen.example.com\"]}\n"), warning)
+	assert.NotContains(t, load(s.config+"# as at the start\n"), warning)
+}
+
+func TestServer_IsServedAsItsCertificatesNamesAndItsEndpoint(t *testing.T) {
+	s := newServerSetup(t)
+	pair := s.server.current.Load().pair
+	assert.True(t, s.server.servedAs(pair, "127.0.0.1"), "the certificate's")
+	for _, host := range []string{"", "node", "127.0.0.2"} {
+		assert.False(t, s.server.servedAs(pair, host), host)
+	}
+	s.server.opts.Endpoint = "https://Node:7443"
+	assert.True(t, s.server.servedAs(pair, "node"), "the endpoint's")
+	assert.False(t, s.server.servedAs(pair, "other"))
+	assert.False(t, s.server.servedAs(pair, ""))
 }
 
 func TestServer_ABrokenConfigurationKeepsTheOldOne(t *testing.T) {

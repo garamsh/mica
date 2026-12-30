@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -221,15 +222,17 @@ func (h *hostCommands) Output(ctx context.Context, ref session.ProcessRef, from 
 
 func (h *hostCommands) Adopt(session.ProcessRef) {}
 
-func (h *hostCommands) InputTaken(_ context.Context, ref session.ProcessRef) (uint64, error) {
+func (h *hostCommands) InputTaken(_ context.Context, ref session.ProcessRef) (uint64, bool, error) {
 	c := h.command(ref)
 	if c == nil {
-		return 0, session.ErrNoProcess
+		return 0, false, session.ErrNoProcess
 	}
-	return c.takenNow(), nil
+	return c.takenNow(), false, nil
 }
 
 func (h *hostCommands) KeptBytes() uint64 { return keptBytes }
+
+func (h *hostCommands) MainContainer(context.Context) (string, error) { return "main", nil }
 
 func (h *hostCommands) killAll() {
 	h.mu.Lock()
@@ -253,7 +256,7 @@ type policy struct {
 }
 
 func (p *policy) Decide(_ context.Context, who session.Principal, a session.Ask) session.Decision {
-	asked := computertest.Right{Action: a.Action, Role: a.Role, Person: who.Actor == ""}
+	asked := computertest.Right{Action: a.Action, Role: a.Role, Device: a.Device, Person: who.Actor == ""}
 	p.mu.Lock()
 	wait := p.delayed[asked]
 	p.mu.Unlock()
@@ -381,7 +384,7 @@ func handler(c *session.Computer, p *policy) http.Handler {
 			answer(w, session.ErrForbidden)
 			return
 		}
-		data, err := protojson.Marshal(c.Description("computer", nil))
+		data, err := protojson.Marshal(c.Description("computer", nil, wire.OnSocket(r)))
 		if err != nil {
 			refuse(w, http.StatusBadGateway, "runtime-failed")
 			return
@@ -398,6 +401,9 @@ func handler(c *session.Computer, p *policy) http.Handler {
 	return mux
 }
 
+// noWake is how a computer that nobody puts to sleep wakes.
+func noWake(context.Context) error { return errors.New("nothing wakes this computer") }
+
 func serve(t *testing.T, onSocket bool, set ...func(*session.Computer)) computertest.Config {
 	t.Helper()
 	return serveOn(t, onSocket, func(l net.Listener) net.Listener { return l }, set...)
@@ -408,8 +414,9 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 	t.Helper()
 	commands := &hostCommands{run: map[string]*hostCommand{}}
 	p := &policy{}
-	c, err := session.NewComputer(p, commands, session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")))
+	c, err := session.NewComputer(p, commands, session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")), noWake, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
+	c.Wake()
 	for _, s := range set {
 		s(c)
 	}
@@ -426,10 +433,13 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 		},
 		PolicyDown: func() func() { return p.change(func() { p.down = true }) },
 		Delayed:    p.delay,
-		Expire: func() func() {
+		Expire: func() func() computertest.Credential {
 			restore := p.change(func() { p.expired = true })
 			c.Expire("alice", "bot")
-			return restore
+			return func() computertest.Credential {
+				restore()
+				return computertest.Credential{Token: "agent"}
+			}
 		},
 	}
 	if onSocket {
@@ -457,7 +467,7 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 }
 
 // needBaseCalls are the scenarios that make a base call, which the node API serves.
-var needBaseCalls = []string{"DescribeDoesNotWake", "HaltOutlivesSleep", "HaltOfASleepingComputer", "ComputerHaltOfBaseCalls"}
+var needBaseCalls = []string{"DescribeDoesNotWake", "HaltOutlivesSleep", "HaltOfASleepingComputer", "ProcessesOverASleep", "SleepAndWake", "ComputerHaltOfBaseCalls"}
 
 // TestTheSessionsPassTheComputerContract runs, over both bindings, the scenarios of the contract's
 // suite that need no device and no base call.
@@ -469,6 +479,9 @@ func TestTheSessionsPassTheComputerContract(t *testing.T) {
 				t.Parallel()
 				if slices.Contains(needBaseCalls, s.Name) {
 					t.Skip("it makes a base call")
+				}
+				if strings.HasPrefix(s.Name, "BoundToken") {
+					t.Skip("it needs what verifies a token, which is the node API's")
 				}
 				cfg := serve(t, onSocket)
 				if !s.Applies(cfg, capabilities) {

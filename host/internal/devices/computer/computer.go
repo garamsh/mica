@@ -130,8 +130,8 @@ type Computer struct {
 
 	proc *process
 	devs map[string]*device
-	// acts are the devices of the actions that have no end.
-	acts map[uint64]*device
+	// acts are the actions that have no end.
+	acts map[uint64]begun
 	last uint64
 
 	screens  []*screenWatch
@@ -141,6 +141,15 @@ type Computer struct {
 	lastPool uint64
 	accounts accounts
 	record   record
+	video    video
+	// naming says that name is to be called.
+	naming bool
+}
+
+// begun is an action a device was given, and the number of the newest picture then.
+type begun struct {
+	device  *device
+	picture uint64
 }
 
 // device is one device. Its fields are the Computer's mu's.
@@ -167,7 +176,7 @@ type device struct {
 
 // New makes the devices of a computer that is awake. The caller closes it.
 func New(cfg Config) *Computer {
-	c := &Computer{cfg: cfg, awake: true, woken: make(chan struct{}), devs: map[string]*device{}, acts: map[uint64]*device{}, pools: map[uint64]*pool{}}
+	c := &Computer{cfg: cfg, awake: true, woken: make(chan struct{}), devs: map[string]*device{}, acts: map[uint64]begun{}, pools: map[uint64]*pool{}}
 	c.ctx, c.stop = context.WithCancel(context.Background())
 	c.changed = sync.NewCond(&c.mu)
 	for _, d := range cfg.Devices {
@@ -366,7 +375,7 @@ func (c *Computer) Perform(a devices.Action) error {
 		return err
 	}
 	c.last = a.ID
-	c.acts[a.ID] = d
+	c.acts[a.ID] = begun{d, c.record.last}
 	c.proc.send(m)
 	return nil
 }
@@ -375,7 +384,7 @@ func (c *Computer) Perform(a devices.Action) error {
 func (c *Computer) Cancel(id uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if d := c.acts[id]; d != nil {
+	if d := c.acts[id].device; d != nil {
 		c.proc.send(&readerapi.Cancel{Device: d.Capability, Id: id})
 	}
 }
@@ -384,7 +393,7 @@ func (c *Computer) Cancel(id uint64) {
 func (c *Computer) Sound(id uint64, sound *microphonev1alpha1.Sound) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d := c.acts[id]
+	d := c.acts[id].device
 	if d == nil {
 		return nil
 	}
@@ -471,7 +480,7 @@ func (c *Computer) wentUp(d *device, ready *driverv1alpha1.Ready) {
 	switch r := ready.GetDescription().(type) {
 	case *driverv1alpha1.Ready_Monitor:
 		// The formats and the readers are this side's to offer.
-		m := &monitorv1alpha1.Description{Size: r.Monitor.GetSize(), MaxSize: r.Monitor.GetMaxSize(), Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, MaxReaders: maxReaders}
+		m := &monitorv1alpha1.Description{Size: r.Monitor.GetSize(), MaxSize: r.Monitor.GetMaxSize(), Formats: formats, MaxReaders: maxReaders}
 		if d.largest = m.GetMaxSize(); d.largest == nil {
 			d.largest = m.GetSize()
 		}
@@ -496,6 +505,7 @@ func (c *Computer) wentUp(d *device, ready *driverv1alpha1.Ready) {
 		for _, w := range c.screens {
 			c.openPool(w)
 		}
+		c.encode()
 	}
 }
 
@@ -524,6 +534,7 @@ func (c *Computer) wentDown(d *device) {
 	clear(d.neutrals)
 	if d.Capability == computerapi.CapabilityMonitor {
 		c.record.forget()
+		c.otherScreen()
 		for _, w := range c.screens {
 			c.closePool(w)
 		}

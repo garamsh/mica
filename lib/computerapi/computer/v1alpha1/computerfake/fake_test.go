@@ -25,8 +25,8 @@ import (
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computerfake"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/computerapi/internal/conformance"
-	"github.com/garamsh/mica/lib/computerapi/internal/dpop"
 	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
@@ -136,9 +136,15 @@ func serve(t *testing.T, onSocket bool, s computertest.Scenario, broken ...compu
 		Undecided: func(r computertest.Right) func() {
 			return p.change(func() { p.undecided = append(slices.Clone(p.undecided), r) })
 		},
-		Delayed:     p.delay,
-		PolicyDown:  func() func() { return p.change(func() { p.down = true }) },
-		Expire:      func() func() { c.SetExpired("agent", true); return func() { c.SetExpired("agent", false) } },
+		Delayed:    p.delay,
+		PolicyDown: func() func() { return p.change(func() { p.down = true }) },
+		Expire: func() func() computertest.Credential {
+			c.SetExpired("agent", true)
+			return func() computertest.Credential {
+				c.SetExpired("agent", false)
+				return computertest.Credential{Token: "agent"}
+			}
+		},
 		EndDevice:   c.EndDevice,
 		StallDevice: c.StallDevice,
 		ClickAt:     &pointerv1alpha1.Position{X: 20, Y: 40},
@@ -223,6 +229,7 @@ var scenariosThatFail = map[string]string{
 	"an action ends twice":                   "OneEnd",
 	"the guest's word is told as the host's": "OneEnd",
 	"a bound token needs no proof":           "BoundToken",
+	"a proof is taken twice":                 "BoundToken",
 
 	"the end of a device keeps the generation":                "DeviceEnds",
 	"a halt leaves a detached process":                        "ComputerHaltOfDetachedProcesses",
@@ -284,6 +291,10 @@ var scenariosThatFail = map[string]string{
 	"a session's resume undoes a later halt":                  "SessionResumeBeforeAnotherHalt",
 	"a resume overtakes the halt before it":                   "ResumeAfterItsHalt",
 	"a session counts only once it is open":                   "SessionLimit",
+	"a sleeping computer starts a process":                    "ProcessesOverASleep",
+	"an acquire does not wake the computer":                   "ProcessesOverASleep",
+	"a bound token is taken as a bearer token":                "BoundToken",
+	"a proof is taken for any host":                           "BoundTokenElsewhere",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
@@ -297,7 +308,7 @@ func TestABrokenFakeFailsTheSuite(t *testing.T) {
 				})
 				require.GreaterOrEqual(t, i, 0, "there is no such scenario")
 				failures := conformance.Record(t.Context(), func(r conformance.T) {
-					scenarios()[i].Check(r, serve(t, true, scenarios()[i], fault))
+					scenarios()[i].Check(r, serve(t, scenarios()[i].Binding != wire.BindingWebSocket, scenarios()[i], fault))
 				})
 				require.NotEmpty(t, failures, "the suite passes a computer with the fault")
 				t.Log(failures[0])

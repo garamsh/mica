@@ -165,6 +165,8 @@ func (n *node) say(m any, files ...*os.File) {
 		to.Message = &readerapi.ToReader_ReleaseSlots{ReleaseSlots: m}
 	case *readerapi.SendPicture:
 		to.Message = &readerapi.ToReader_SendPicture{SendPicture: m}
+	case *readerapi.Encode:
+		to.Message = &readerapi.ToReader_Encode{Encode: m}
 	default:
 		require.Fail(n.t, "not a message", "%T", m)
 	}

@@ -64,8 +64,8 @@ type Config struct {
 	Delayed func(Right) (restore func())
 	// PolicyDown makes the policy give no decision until restore.
 	PolicyDown func() (restore func())
-	// Expire makes Agent's token one that has expired, until restore.
-	Expire func() (restore func())
+	// Expire makes Agent's token one that has expired. fresh answers the credential Agent has after it.
+	Expire func() (fresh func() Credential)
 	// EndDevice ends the program of a device, as a crash does.
 	EndDevice func(capability string)
 	// StallDevice makes the program of a device answer nothing, as one that is stopped, until the

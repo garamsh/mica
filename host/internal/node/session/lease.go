@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"crypto/rand"
 	"slices"
 	"strconv"
@@ -26,11 +27,25 @@ func (s *Session) refuseDecision(id uint64, d Decision) bool {
 	return true
 }
 
-func leaseAsks(role computerv1alpha1.Role, fresh bool) []Ask {
-	return []Ask{
-		{Action: computerapi.ActionRoleAssume, Role: role, Fresh: fresh},
-		{Action: computerapi.ActionProcess, Fresh: fresh},
+// leaseAsks are the rights a lease on capability needs (CC-9).
+func leaseAsks(capability string, mode computerv1alpha1.Mode, role computerv1alpha1.Role, fresh bool) []Ask {
+	use := Ask{Action: computerapi.ActionProcess, Fresh: fresh}
+	if capability != computerapi.CapabilityProcess {
+		use.Device, _, _ = strings.Cut(capability, "/")
+		use.Action = computerapi.ActionDeviceWatch
+		if mode == computerv1alpha1.Mode_MODE_CONTROL {
+			use.Action = computerapi.ActionDeviceControl
+		}
 	}
+	return []Ask{{Action: computerapi.ActionRoleAssume, Role: role, Fresh: fresh}, use}
+}
+
+func (l *lease) asks(fresh bool) []Ask {
+	mode := computerv1alpha1.Mode_MODE_WATCH
+	if l.control {
+		mode = computerv1alpha1.Mode_MODE_CONTROL
+	}
+	return leaseAsks(l.capability, mode, l.role, fresh)
 }
 
 func validRole(r computerv1alpha1.Role) bool { return r == roleAgent || r == rolePerson }
@@ -52,42 +67,149 @@ func (s *Session) principalNow() Principal {
 }
 
 func (s *Session) acquire(id uint64, r *computerv1alpha1.Acquire) {
-	var reason computerv1alpha1.RefusalReason
-	var why string
-	switch {
-	case r.GetCapability() != computerapi.CapabilityProcess:
-		reason, why = computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "no such capability"
-	case !validRole(r.GetRole()):
-		reason, why = computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "role is required"
-	case r.GetMode() != computerv1alpha1.Mode_MODE_UNSPECIFIED || r.GetStill() != nil || r.GetWatch() != nil:
-		reason, why = computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "a lease on processes has no mode, still or watch"
-	}
+	s.c.mu.Lock()
+	refused := s.refusedAcquire(r)
+	s.c.mu.Unlock()
 	decision := Allow
-	if reason == 0 {
-		decision = s.c.decide(s.ctx, s.principalNow(), leaseAsks(r.GetRole(), false)...)
+	if refused == nil {
+		decision = s.c.decide(s.ctx, s.principalNow(), leaseAsks(r.GetCapability(), r.GetMode(), r.GetRole(), false)...)
 	}
 
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	switch {
 	case s.ended:
-	case reason != 0:
-		s.refuse(id, reason, why)
-	case s.refuseDecision(id, decision):
+	case refused != nil:
+		s.refuse(id, refused.GetReason(), refused.GetDetail())
+	case s.refuseLease(id, r, decision):
+	case s.c.power == asleep:
+		s.waking++
+		go s.acquireAwake(id, r)
+	default:
+		s.grant(id, r)
+	}
+}
+
+// refusedAcquire answers why nobody gets the lease that r asks for, or nil.
+func (s *Session) refusedAcquire(r *computerv1alpha1.Acquire) *computerv1alpha1.Refusal {
+	const invalid = computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID
+	const unsupported = computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED
+	capability, control := r.GetCapability(), r.GetMode() == computerv1alpha1.Mode_MODE_CONTROL
+	process := capability == computerapi.CapabilityProcess
+	switch {
+	case !process && s.c.device(capability) == nil:
+		return refusal(unsupported, "no such capability")
+	case !validRole(r.GetRole()):
+		return refusal(invalid, "role is required")
+	case process && (r.GetMode() != computerv1alpha1.Mode_MODE_UNSPECIFIED || r.GetStill() != nil || r.GetWatch() != nil):
+		return refusal(invalid, "a lease on processes has no mode, still or watch")
+	case process:
+		return nil
+	case !control && r.GetMode() != computerv1alpha1.Mode_MODE_WATCH:
+		return refusal(invalid, "mode is required")
+	case r.GetStill() != nil && (!control || r.GetRole() != rolePerson || r.GetStill().AsDuration() <= 0):
+		return refusal(invalid, "still is for a person who controls")
+	case control && r.GetWatch() != nil:
+		return refusal(invalid, "only a watch has what a watch needs")
+	case control:
+		return nil
+	case capability != computerapi.CapabilityMonitor:
+		return refusal(unsupported, "its state comes with its control")
+	case r.GetMonitor() == nil:
+		return refusal(invalid, "a watch of the monitor names its formats")
+	case r.GetMonitor().GetReaders() > s.c.maxReaders():
+		return refusal(invalid, "too many readers")
+	}
+	return nil
+}
+
+// refuseLease refuses the lease r asks for unless d allows it and the session may have it, and answers
+// whether it did. A lease that waits for the computer to wake is counted as one the session has.
+func (s *Session) refuseLease(id uint64, r *computerv1alpha1.Acquire, d Decision) bool {
+	switch {
+	case s.refuseDecision(id, d):
 	case s.otherRole(r.GetRole()):
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
-	case len(s.leases) >= leasesPerSession:
+	case len(s.leases)+s.waking >= leasesPerSession:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many leases")
 	default:
-		s.role = r.GetRole()
-		s.c.last++
-		l := &lease{id: "lease-" + strconv.FormatUint(s.c.last, 10), role: r.GetRole(), ttl: ttlOf(r.GetTtl())}
-		l.until = time.Now().Add(l.ttl)
-		l.timer = time.AfterFunc(l.ttl, func() { s.expireLease(l) })
-		s.leases[l.id] = l
-		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Acquired{
-			Acquired: &computerv1alpha1.Acquired{Lease: l.id, Ttl: durationpb.New(l.ttl)},
-		}})
+		return s.refuseDevice(id, r)
+	}
+	return true
+}
+
+// refuseDevice refuses a lease on a device that another client controls, or that is down, and answers
+// whether it did. One of a computer that sleeps is down until it woke for the lease.
+func (s *Session) refuseDevice(id uint64, r *computerv1alpha1.Acquire) bool {
+	if r.GetCapability() == computerapi.CapabilityProcess {
+		return false
+	}
+	d := s.c.device(r.GetCapability())
+	switch {
+	case d == nil:
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "no such capability")
+	case s.c.power != asleep && !d.up:
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN, "")
+	case r.GetMode() == computerv1alpha1.Mode_MODE_CONTROL && d.held[r.GetRole()] != nil:
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD, "another client controls it")
+	default:
+		return false
+	}
+	return true
+}
+
+// acquireAwake grants the lease r asks for once the computer woke for it. A wake takes its time, in
+// which the session's other requests go on and a right may be lost, so the policy is asked again.
+func (s *Session) acquireAwake(id uint64, r *computerv1alpha1.Acquire) {
+	ctx, cancel := context.WithTimeout(s.ctx, wakeTimeout)
+	defer cancel()
+	err := s.c.wake(ctx)
+	s.c.whenUp(ctx, r.GetCapability())
+	// Also where that failed: the computer may be awake all the same.
+	decision := s.c.decide(s.ctx, s.principalNow(), leaseAsks(r.GetCapability(), r.GetMode(), r.GetRole(), true)...)
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.waking--
+	switch {
+	case s.ended:
+	case s.lapsed(nil):
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+	case s.refuseLease(id, r, decision):
+	case s.c.power == asleep:
+		s.c.log.Warn("a computer does not wake for a lease", "error", err)
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "the computer does not wake")
+	default:
+		s.grant(id, r)
+	}
+}
+
+// grant gives the lease that nothing refuses any more, but a watch whose device cannot begin it.
+func (s *Session) grant(id uint64, r *computerv1alpha1.Acquire) {
+	s.c.last++
+	l := &lease{
+		id: "lease-" + strconv.FormatUint(s.c.last, 10), s: s, capability: r.GetCapability(), control: r.GetMode() == computerv1alpha1.Mode_MODE_CONTROL,
+		role: r.GetRole(), still: r.GetStill().AsDuration(), ttl: ttlOf(r.GetTtl()),
+	}
+	got := &computerv1alpha1.Acquired{Lease: l.id, Ttl: durationpb.New(l.ttl)}
+	if r.GetMode() == computerv1alpha1.Mode_MODE_WATCH {
+		w, refused := s.watch(l, r)
+		if refused != nil {
+			s.refuse(id, refused.GetReason(), refused.GetDetail())
+			return
+		}
+		l.watch, got.Format = w, w.driven.Format()
+	}
+	if l.control {
+		got.MaxPending = maxPending
+	}
+	s.role = l.role
+	l.until = time.Now().Add(l.ttl)
+	l.timer = time.AfterFunc(l.ttl, func() { s.expireLease(l) })
+	s.leases[l.id] = l
+	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Acquired{Acquired: got}})
+	if d := s.c.device(l.capability); l.control && d != nil && s.leases[l.id] == l {
+		s.c.hold(d, l)
+		s.tellDevice(l, d)
 	}
 }
 
@@ -114,6 +236,13 @@ func (s *Session) loseLease(l *lease, reason computerv1alpha1.LeaseLostReason) {
 func (s *Session) endLease(l *lease) {
 	l.timer.Stop()
 	delete(s.leases, l.id)
+	if l.watch != nil {
+		l.watch.close()
+	}
+	if d := s.c.device(l.capability); d != nil && l.control {
+		s.c.unhold(d, l)
+		s.c.settlePerson()
+	}
 	for _, p := range s.c.procs {
 		if p.lease == l && p.endOfLife == computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE {
 			s.c.stopProcess(p)
@@ -154,10 +283,12 @@ func (s *Session) renew(id uint64, r *computerv1alpha1.Renew) {
 	if s.named != computerv1alpha1.Role_ROLE_UNSPECIFIED {
 		asks = append(asks, Ask{Action: computerapi.ActionRoleAssume, Role: s.named, Fresh: true})
 	}
-	session := s.c.decide(s.ctx, now, asks...)
+	// Leases ask the same questions, and a policy that is slow to answer is not to outlast them.
+	known := map[Ask]Decision{}
+	session := s.c.decideOnce(s.ctx, now, known, asks...)
 	decisions, unavailable := map[*lease]Decision{}, session == Unavailable
 	for _, l := range leases {
-		decisions[l] = s.c.decide(s.ctx, now, leaseAsks(l.role, true)...)
+		decisions[l] = s.c.decideOnce(s.ctx, now, known, l.asks(true)...)
 		unavailable = unavailable || decisions[l] == Unavailable
 	}
 
@@ -177,7 +308,7 @@ func (s *Session) renew(id uint64, r *computerv1alpha1.Renew) {
 			lost = append(lost, l)
 		}
 	}
-	slices.SortFunc(lost, func(a, b *lease) int { return strings.Compare(a.id, b.id) })
+	slices.SortFunc(lost, byID)
 	if unavailable {
 		s.refuseDecision(id, Unavailable)
 	} else {

@@ -2,6 +2,9 @@ package computertest
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/url"
@@ -18,6 +21,7 @@ import (
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/internal/script"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
@@ -30,7 +34,8 @@ func sessionScenarios() []Scenario {
 		{Name: "UnsupportedCapability", Part: PartSession, Covers: []string{"CC-7"}, run: checkUnsupported},
 		{Name: "UnknownFields", Part: PartSession, Covers: []string{"CC-2"}, Needs: needsKeyboard, run: checkUnknownFields},
 		{Name: "Bounds", Part: PartSession, Covers: []string{"CC-4"}, run: checkBounds},
-		{Name: "BoundToken", Part: PartSession, Covers: []string{"CC-5"}, Needs: needsKeyboard, run: checkBoundToken},
+		{Name: "BoundToken", Part: PartSession, Covers: []string{"CC-5"}, run: checkBoundToken},
+		{Name: "BoundTokenElsewhere", Part: PartSession, Covers: []string{"CC-5"}, Binding: wire.BindingWebSocket, run: checkBoundTokenElsewhere},
 		{Name: "Origin", Part: PartSession, Covers: []string{"CC-43"}, run: checkOrigin},
 		{Name: "MediaConnection", Part: PartSession, Covers: []string{"CC-6"}, Needs: needsKeyboard, run: checkMediaConnection},
 		{Name: "Roles", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsKeyboard, run: checkRoles},
@@ -213,7 +218,7 @@ func checkCredentialExpired(s *suite) {
 	s.need(s.Expire != nil, "Expire")
 	c := s.open(s.Agent)
 	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
-	restore := s.Expire()
+	fresh := s.Expire()
 	c.refused(expired, acting(c.act(lease, typing("a"))))
 	c.refused(expired, acquire(computerapi.CapabilityKeyboard, agent, controlling))
 	c.refused(expired, halting(computerv1alpha1.Scope_SCOPE_COMPUTER, agent))
@@ -223,7 +228,7 @@ func checkCredentialExpired(s *suite) {
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, cancelling("none"))
 	c.release(lease)
 	c.refused(expired, resuming(computerv1alpha1.Scope_SCOPE_SESSION, 0))
-	restore()
+	c.cred = fresh()
 	c.renew()
 	c.resume(computerv1alpha1.Scope_SCOPE_SESSION, 0)
 	c.done(c.act(c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease(), typing("a")))
@@ -234,12 +239,12 @@ func checkMediaExpired(s *suite) {
 	s.need(s.Expire != nil, "Expire")
 	c, lease := s.runs(s.Agent, agent)
 	id := c.start(lease, script.Copy(), withLease).GetProcess()
-	restore := s.Expire()
+	fresh := s.Expire()
 	c.read(70, lease, id, 0)
 	assert.Equal(s, expired, c.refusal(70).GetReason().String())
 	c.input(71, lease, id, 0, []byte("no"), false)
 	assert.Equal(s, expired, c.refusal(71).GetReason().String())
-	restore()
+	c.cred = fresh()
 	c.renew()
 	c.input(72, lease, id, 0, []byte("yes"), false)
 	c.printed(lease, id, 0, "yes")
@@ -362,22 +367,62 @@ func checkBounds(s *suite) {
 
 func checkBoundToken(s *suite) {
 	s.need(s.Bound.Key != nil, "Bound")
-	without := Credential{Token: s.Bound.Token}
-	s.upgradeRefused(without, http.StatusUnauthorized)
-	s.problem(without, http.MethodGet, computerapi.PathDescribe, "", http.StatusUnauthorized, "unauthenticated")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(s, err)
+	for _, wrong := range []Credential{{Token: s.Bound.Token}, {Token: s.Bound.Token, Key: key}} {
+		s.upgradeRefused(wrong, http.StatusUnauthorized)
+		s.problem(wrong, http.MethodGet, computerapi.PathDescribe, "", http.StatusUnauthorized, "unauthenticated")
+	}
 	s.describe(s.Bound)
+	get := func(header http.Header) int {
+		req, err := http.NewRequestWithContext(s.Context(), http.MethodGet, s.Endpoint.Path(computerapi.PathDescribe), nil)
+		require.NoError(s, err)
+		req.Header = header.Clone()
+		return s.send(req).StatusCode
+	}
+	bearer := s.header(s.Bound, computerapi.PathDescribe)
+	bearer.Set("Authorization", "Bearer "+s.Bound.Token)
+	assert.Equal(s, http.StatusUnauthorized, get(bearer), "a bound token is no bearer token")
+	header := s.header(s.Bound, computerapi.PathDescribe)
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized} {
+		assert.Equal(s, status, get(header), "a proof is taken once")
+	}
 
+	const forbidden = computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN
+	s.need(s.PolicyDown != nil, "PolicyDown")
 	c := s.open(s.Bound)
-	c.acquire(computerapi.CapabilityKeyboard, agent, controlling)
 	first := c.renewal()
 	c.renew()
-	const forbidden = computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN
-	// The proof of an earlier renewal answers a challenge that is over.
+	// The proof answers a challenge that is over.
 	c.refused(forbidden, first)
 	missing := c.renewal()
 	missing.GetRenew().Proof = ""
 	c.refused(forbidden, missing)
+	another := c.renewal()
+	another.GetRenew().Proof = c.proof(Credential{Token: s.Bound.Token, Key: key}, http.MethodGet, computerapi.PathControl, c.nonce)
+	c.refused(forbidden, another)
+	// A renewal that got no decision leaves the challenge, and still used its proof up.
+	used := c.renewal()
+	restore := s.PolicyDown()
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE, used)
+	restore()
+	c.refused(forbidden, used)
 	c.renew()
+}
+
+func checkBoundTokenElsewhere(s *suite) {
+	s.need(s.Bound.Key != nil, "Bound")
+	at, err := url.Parse(s.Endpoint.Path(computerapi.PathDescribe))
+	require.NoError(s, err)
+	for host, status := range map[string]int{at.Host: http.StatusOK, "another.example": http.StatusUnauthorized} {
+		at.Host = host
+		proof, err := dpop.Sign(s.Bound.Key, dpop.Request{Method: http.MethodGet, URL: at.String(), Token: s.Bound.Token})
+		require.NoError(s, err)
+		req, err := http.NewRequestWithContext(s.Context(), http.MethodGet, s.Endpoint.Path(computerapi.PathDescribe), nil)
+		require.NoError(s, err)
+		req.Host, req.Header = host, http.Header{"Authorization": {"DPoP " + s.Bound.Token}, "Dpop": {proof}}
+		assert.Equal(s, status, s.send(req).StatusCode, "a call and its proof that name the host %s", host)
+	}
 }
 
 func checkMediaConnection(s *suite) {

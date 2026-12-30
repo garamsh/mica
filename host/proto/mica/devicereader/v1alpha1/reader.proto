@@ -27,6 +27,7 @@ message ToReader {
     ClosePool close_pool = 10;
     ReleaseSlots release_slots = 11;
     SendPicture send_picture = 12;
+    Encode encode = 13;
   }
 }
 
@@ -43,6 +44,7 @@ message FromReader {
     PoolOpened pool_opened = 8;
     PoolFrame pool_frame = 9;
     Hello hello = 10;
+    Encoded encoded = 11;
   }
 }
 
@@ -142,6 +144,15 @@ message SendPicture {
   uint64 pool = 1;
 }
 
+// Encode has every picture from now on be written as H.264 too, as fast as that goes, beginning with
+// one that can be read alone. Asked again it has the next one be such a one, and of the picture there is.
+message Encode {
+  // Whether to go on at all.
+  bool on = 1;
+  // Has the picture there is be written once more instead, which need not be read alone.
+  bool again = 2;
+}
+
 // Hello is the first message. The process sends it once it gave up every right it does not need, and
 // mica-node sends nothing before it, so no descriptor reaches a process that could not.
 message Hello {}
@@ -210,4 +221,16 @@ message PoolOpened {
 message PoolFrame {
   uint64 pool = 1;
   uint32 slot = 2;
+}
+
+// Encoded is a piece of a picture in H.264, one access unit. The pieces of one come one after another,
+// with other messages between them.
+message Encoded {
+  // The sequence of the Event that told of the picture, which came before.
+  uint64 sequence = 1;
+  // Whether the picture can be read without those before it.
+  bool whole = 2;
+  bytes data = 3;
+  // Whether another piece follows.
+  bool more = 4;
 }

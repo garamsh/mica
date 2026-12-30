@@ -1,0 +1,304 @@
+//go:build e2e_real && plugins_real
+
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/garamsh/mica/host/internal/devices/confine"
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/plugin"
+	"github.com/garamsh/mica/lib/trust"
+)
+
+// layoutRegistry serves the plugins of an OCI image layout on the disk, as a registry would, unsigned.
+type layoutRegistry string
+
+func (l layoutRegistry) path(d trust.Digest) string {
+	return filepath.Join(string(l), "blobs", "sha256", strings.TrimPrefix(d.String(), "sha256:"))
+}
+
+func (l layoutRegistry) Manifest(_ context.Context, _ string, d trust.Digest) ([]byte, error) {
+	return os.ReadFile(l.path(d))
+}
+
+func (l layoutRegistry) Blob(_ context.Context, _ string, b PluginBlob) (io.ReadCloser, error) {
+	return os.Open(l.path(b.Digest))
+}
+
+func (l layoutRegistry) Signatures(context.Context, string, trust.Digest) ([]trust.Signature, error) {
+	return nil, nil
+}
+
+// first answers the digest of the layout's first plugin, and the image it was built on.
+func (l layoutRegistry) first(t *testing.T) (digest, image string) {
+	t.Helper()
+	type descriptor struct {
+		Digest string `json:"digest"`
+	}
+	read := func(path string, to any) {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(data, to), path)
+	}
+	at := func(d descriptor) string {
+		parsed, err := trust.ParseDigest(d.Digest)
+		require.NoError(t, err)
+		return l.path(parsed)
+	}
+	var index struct {
+		Manifests []descriptor `json:"manifests"`
+	}
+	read(filepath.Join(string(l), "index.json"), &index)
+	require.NotEmpty(t, index.Manifests, "the layout holds no plugin")
+	var manifest struct {
+		Config descriptor `json:"config"`
+	}
+	read(at(index.Manifests[0]), &manifest)
+	var config plugin.Config
+	read(at(manifest.Config), &config)
+	return index.Manifests[0].Digest, config.Base.Image
+}
+
+// realDisplays makes computers whose monitor, pointer and keyboard the display plugin drives, each a Pod
+// with a VM of its own on a micad that runs.
+type realDisplays struct {
+	socket, layers, window string
+	plugins                layoutRegistry
+	starter                *confine.Starter
+}
+
+func newRealDisplays(t *testing.T) *realDisplays {
+	t.Helper()
+	input := func(name string) string {
+		value := os.Getenv(name)
+		require.NotEmpty(t, value, "%s is not set: make test-display-plugin says what it is", name)
+		return value
+	}
+	d := &realDisplays{socket: input("MICAD_SOCKET"), layers: input("MICAD_LAYERS"), window: input("DISPLAY_WINDOW"), plugins: layoutRegistry(input("DISPLAY_LAYOUT"))}
+	var err error
+	d.starter, err = confine.New(confine.Config{
+		Program: input("DEVICE_READER"), Cgroup: "/sys/fs/cgroup/mica-display-test", MemoryBytes: 1 << 30, Users: confine.Users{First: 200000, Count: 64},
+	})
+	require.NoError(t, err)
+	t.Cleanup(d.starter.Close)
+	return d
+}
+
+// deviceWait is how long a VM's devices may take from its start until they are up.
+const deviceWait = 2 * time.Minute
+
+// computer is a Sandbox whose list turns the devices on, each with its driver's defaults, and whose screen
+// shows a program that changes with each click and key.
+func (d *realDisplays) computer(t *testing.T) *servedComputer {
+	t.Helper()
+	digest, image := d.plugins.first(t)
+	s, shim := newRealShim(t, d.socket)
+	startRealPod(t, s.client, shim, image)
+	t.Cleanup(shim.Close)
+
+	computers := NewComputers(shim, ComputerOptions{Start: Confined(d.starter), MemoryBytes: 64 << 20, Sockets: map[string]string{testHandler: d.socket}}, testLog())
+	t.Cleanup(computers.Close)
+	on := map[string]any{}
+	for _, device := range deskDevices {
+		on[device] = map[string]any{}
+	}
+	list, err := json.Marshal([]any{map[string]any{"name": "display", "ref": "registry.example/display@" + digest, "devices": on}})
+	require.NoError(t, err)
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
+		testSandbox: {ResourceVersion: "1", Annotations: map[string]string{annotationPlugins: string(list)}},
+	}}
+	// micad attaches the layers of one directory, where the plugins of each of these node agents go.
+	dir, err := os.MkdirTemp(filepath.Dir(d.layers), "plugins-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	require.NoError(t, os.Symlink(d.layers, filepath.Join(dir, "sha256")))
+	plugins, err := NewPlugins(shim, sandboxes, &fakeTemplates{}, PluginOptions{Registry: d.plugins, Policies: &fakePolicy{}, Dir: dir, Computers: computers}, testLog())
+	require.NoError(t, err)
+	clear(plugins.known) // The others' VMs use what is there.
+
+	key := shim.heldVMs()[testSandbox].key
+	up := func() bool {
+		states := computers.states(key)
+		for _, device := range deskDevices {
+			if !states[device].Up {
+				return false
+			}
+		}
+		return true
+	}
+	for end := time.Now().Add(deviceWait); !up(); time.Sleep(100 * time.Millisecond) {
+		plugins.pass(t.Context())
+		require.True(t, time.Now().Before(end), "the devices are not up: %v\n%s", computers.states(key), sandboxes.objects[testSandbox].Annotations[AnnotationPluginsStatus])
+	}
+	plugins.puller.wait()
+
+	s.serve(t, shim, true)
+	guest := s.listen(t, true)
+	program, err := os.ReadFile(d.window)
+	require.NoError(t, err)
+	put := callComputer(t, guest, suitePerson, http.MethodPut, "file?path="+url.QueryEscape("/tmp/window"), string(program))
+	require.Equal(t, http.StatusNoContent, put.StatusCode)
+	runs := startInGuest(t, guest, "chmod +x /tmp/window && DISPLAY=:1 exec /tmp/window")
+	require.Equal(t, "shown\n", runs.stdout(1))
+	s.give = func(cfg *computertest.Config) {
+		cfg.ClickAt, cfg.KnowsCauses = &pointerv1alpha1.Position{X: 20, Y: 40}, true
+		cfg.EndDevice = func(capability string) {
+			kind, _, _ := strings.Cut(capability, "/")
+			require.Equal(t, "ended\n", startInGuest(t, guest, fmt.Sprintf(endsDriver, kind)).stdout(1), "the driver of the %s", kind)
+		}
+	}
+	return s
+}
+
+// endsDriver kills the program that drives a kind of device, and none of those it started.
+const endsDriver = `for p in /proc/[0-9]*; do
+  read -r _ comm _ parent _ <$p/stat || continue
+  case $comm in "(mica-device-dri)") ;; *) continue ;; esac
+  grep -qzx %s $p/cmdline || continue
+  read -r _ of _ </proc/$parent/stat
+  [ "$of" = "$comm" ] || { kill -9 ${p#/proc/} && echo ended; }
+done 2>/dev/null`
+
+// inGuest is a shell script that runs in a computer.
+type inGuest struct {
+	t      *testing.T
+	events *json.Decoder
+}
+
+func startInGuest(t *testing.T, at wire.Endpoint, script string) *inGuest {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"command": []string{"/bin/sh", "-c", script}})
+	require.NoError(t, err)
+	resp := callComputer(t, at, suitePerson, http.MethodPost, "exec", string(body))
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	return &inGuest{t, json.NewDecoder(resp.Body)}
+}
+
+// stdout answers what the script prints until it printed that many lines.
+func (g *inGuest) stdout(lines int) string {
+	g.t.Helper()
+	printed := map[string]string{}
+	for strings.Count(printed["stdout"], "\n") < lines {
+		var e struct {
+			Stream string          `json:"stream"`
+			Data   []byte          `json:"data"`
+			Exit   json.RawMessage `json:"exit"`
+		}
+		require.NoError(g.t, g.events.Decode(&e))
+		require.Nil(g.t, e.Exit, "it ended with %s after %q", e.Exit, printed)
+		printed[e.Stream] += string(e.Data)
+	}
+	return printed["stdout"]
+}
+
+// The whole way, from a Sandbox's list to a picture of its screen: the display plugin's own drivers, in a
+// VM, pass the contract's suite for a computer with a monitor, a pointer and a keyboard on both bindings.
+func TestDisplayPlugin_PassesTheComputerContract(t *testing.T) {
+	displays := newRealDisplays(t)
+	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
+		t.Run(name, func(t *testing.T) { checkSessions(t, onSocket, displays.computer, deskDevices...) })
+	}
+}
+
+// times are how long something took, each time it was done.
+type times []time.Duration
+
+func (d times) String() string {
+	slices.Sort(d)
+	at := func(percent int) time.Duration { return d[(len(d)*percent+99)/100-1].Round(100 * time.Microsecond) }
+	return fmt.Sprintf("p50 %v, p95 %v, p99 %v, most %v, of %d", at(50), at(95), at(99), at(100), len(d))
+}
+
+// How long a click takes until the client has a picture that names it, and a wake until the client has the
+// first picture after it. It holds no bound, since the machines it runs on do other work too: the lines it
+// logs are for a quiet one.
+func TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T) {
+	displays := newRealDisplays(t)
+	for _, way := range []struct {
+		name     string
+		onSocket bool
+		format   monitorv1alpha1.Format
+	}{
+		{"unix", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
+		{"websocket", false, monitorv1alpha1.Format_FORMAT_H264},
+	} {
+		t.Run(way.name, func(t *testing.T) {
+			s := displays.computer(t)
+			at := s.listen(t, way.onSocket)
+			c, opened := openSession(t, at, suiteAgent), time.Now()
+			m := c.media()
+			acquire := func(a *computerv1alpha1.Acquire) string {
+				a.Role, a.Ttl = roleAgent, durationpb.New(time.Minute)
+				return c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: a}}).GetAcquired().GetLease()
+			}
+			pointer := acquire(&computerv1alpha1.Acquire{Capability: aPointer, Mode: computerv1alpha1.Mode_MODE_CONTROL})
+			acquire(&computerv1alpha1.Acquire{Capability: aMonitor, Mode: computerv1alpha1.Mode_MODE_WATCH, Watch: &computerv1alpha1.Acquire_Monitor{Monitor: &monitorv1alpha1.Watch{Formats: []monitorv1alpha1.Format{way.format}}}})
+			// picture waits for one that shows what it is asked for, and answers it as an observation.
+			picture := func(shows func(*computerv1alpha1.EventHeader) bool) uint64 {
+				for {
+					e := m.receive().GetEvent()
+					if e.GetFrame() == nil {
+						continue
+					}
+					if slot := e.GetFrame().GetSlot(); slot != nil {
+						m.send(&computerv1alpha1.MediaRequest{Id: 2, Request: &computerv1alpha1.MediaRequest_ReleaseSlot{ReleaseSlot: &computerv1alpha1.ReleaseSlot{Pool: slot.GetPool(), Slot: slot.GetSlot()}}})
+					}
+					if shows(e.GetHeader()) {
+						return e.GetObservation()
+					}
+				}
+			}
+			seen := picture(func(*computerv1alpha1.EventHeader) bool { return true })
+
+			var clicks times
+			for n := range uint32(200) {
+				key := fmt.Sprint("click-", n)
+				act := &computerv1alpha1.Act{Lease: pointer, Key: key, Observation: seen, Epoch: c.welcome.GetEpoch(), ExpiresNs: c.welcome.GetNowNs() + uint64(time.Since(opened)+sessionWait), Action: &computerv1alpha1.Act_Pointer{Pointer: &pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Click{Click: &pointerv1alpha1.Click{
+					At: &pointerv1alpha1.Position{X: 20 + n%40*10, Y: 40 + n/40*10}, Button: 272,
+				}}}}}
+				began := time.Now()
+				c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Act{Act: act}})
+				seen = picture(func(h *computerv1alpha1.EventHeader) bool {
+					return slices.ContainsFunc(h.GetCauses(), func(cause *computerv1alpha1.Cause) bool { return cause.GetAction() == key })
+				})
+				clicks = append(clicks, time.Since(began))
+				if n%20 == 0 {
+					c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Renew{Renew: &computerv1alpha1.Renew{Token: suiteAgent}}})
+				}
+			}
+			t.Logf("%s: from a click until the client has its picture: %v", way.name, clicks)
+
+			var wakes times
+			for range 10 {
+				slept := describeComputer(t, at).GetState().GetGeneration()
+				require.Equal(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "pause", "").StatusCode)
+				c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Renew{Renew: &computerv1alpha1.Renew{Token: suiteAgent}}})
+				began := time.Now()
+				require.Equal(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "wake", "").StatusCode)
+				picture(func(h *computerv1alpha1.EventHeader) bool { return h.GetGeneration() > slept })
+				wakes = append(wakes, time.Since(began))
+			}
+			t.Logf("%s: from a wake until the client has the first picture after it: %v", way.name, wakes)
+		})
+	}
+}

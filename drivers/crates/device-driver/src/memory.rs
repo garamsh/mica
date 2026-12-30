@@ -138,7 +138,9 @@ mod tests {
     fn file(name: &str, content: &[u8]) -> io::Result<File> {
         let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         std::fs::write(&path, content)?;
-        OpenOptions::new().read(true).write(true).open(path)
+        let file = OpenOptions::new().read(true).write(true).open(&path);
+        std::fs::remove_file(path)?;
+        file
     }
 
     #[test]
