@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ type Authenticator struct {
 	cas     []*caSource
 	spiffe  *spiffeBundles
 	proofs  *dpop.Verifier
+	served  func(host string) bool
 	now     func() time.Time
 }
 
@@ -36,8 +38,10 @@ var (
 // cluster's API server, needed only for its ServiceAccount issuer; log takes
 // what a SPIFFE Workload API stream reports. proofs outlives the
 // authenticator, so that a proof used at one configuration is used at the next.
-func NewAuthenticator(ctx context.Context, cfg Authentication, api *APIServer, proofs *dpop.Verifier, log *slog.Logger) (*Authenticator, error) {
-	a := &Authenticator{now: time.Now, proofs: proofs}
+// served answers whether the node agent is served as a host, which a proof has
+// to name.
+func NewAuthenticator(ctx context.Context, cfg Authentication, api *APIServer, proofs *dpop.Verifier, served func(host string) bool, log *slog.Logger) (*Authenticator, error) {
+	a := &Authenticator{now: time.Now, proofs: proofs, served: served}
 	for _, j := range cfg.JWT {
 		issuer, err := newOIDCIssuer(j)
 		if err != nil {
@@ -158,6 +162,9 @@ func (a *Authenticator) verifyToken(ctx context.Context, proof string, r dpop.Re
 		return node.Caller{}, false, err
 	}
 	if thumbprint != "" {
+		if at, err := url.Parse(r.URL); err != nil || !a.served(at.Hostname()) {
+			return node.Caller{}, false, errors.New("the token is bound to a key: the call names a host the node agent is not served as")
+		}
 		if err := a.proofs.Verify(proof, thumbprint, r); err != nil {
 			return node.Caller{}, false, fmt.Errorf("the token is bound to a key: %w", err)
 		}

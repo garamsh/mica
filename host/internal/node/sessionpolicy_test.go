@@ -301,7 +301,12 @@ func TestTheNodeAPIsServerPassesTheComputerContract(t *testing.T) {
 						t.Skip("it has a decision wait, and one of RBAC is waited for a quarter of a second")
 					}
 				}
-				scenario.Check(t, newCluster(t).serve(by, holds, keeps))
+				cfg := newCluster(t).serve(by, holds, keeps)
+				if strings.HasPrefix(scenario.Name, "BoundToken") {
+					// A node agent that just began refuses the proofs an earlier one may have taken.
+					time.Sleep(7 * time.Second)
+				}
+				scenario.Check(t, cfg)
 			})
 		}
 	}

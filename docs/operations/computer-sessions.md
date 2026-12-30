@@ -29,7 +29,7 @@ Each Sandbox then answers below `/v1/namespaces/<namespace>/sandboxes/<name>/`:
 
 Without sessions these paths answer as any path the node API does not have, with status 400.
 
-**`origins` is for a page that opens a session from a browser**, and is empty by default: an upgrade that carries an `Origin` header is refused unless the list has that origin, written as the browser sends it, such as `https://screen.example.com`, with no path. A page cannot send a token, so it normally reaches a computer through a program of its own server, and that program needs no entry here.
+**`origins` is for a page that opens a session from a browser**, and is empty by default: an upgrade that carries an `Origin` header is refused unless the list has that origin, written as the browser sends it, such as `https://screen.example.com`, with no path, no port where it is the scheme's own, and a name with other letters in its `xn--` form. A page cannot send a token, so it normally reaches a computer through a program of its own server, and that program needs no entry here.
 
 ## The rights
 
@@ -57,6 +57,7 @@ subjects: [{kind: ServiceAccount, name: runner, namespace: team-a}]
 ```
 
 - `sandbox-node-api`, the ClusterRole of the node API's other calls, grants none of this, and these two grant none of its calls.
+- **A role of your own that grants `sandboxes/*` or `*` in `agents.x-k8s.io` grants all of these as well**, `person` among them. Look for such roles before you turn sessions on.
 - **A person's program that calls `exec` or `terminal` needs `create` `person` too**, or a halt of the computer holds its calls as an agent's.
 - **RBAC does not see on whose behalf a token acts.** A token with an actor (`act`) is judged by its subject alone, so a program that acts for a person by such a token has what the person has, the role `person` too. Use a decision server where the two must be told apart.
 
@@ -81,6 +82,10 @@ A process in a session is refused for a Pod whose spec asks for more than the no
 
 A caller may hold a token bound to a key of its own (`cnf.jkt`), which nobody else can use. It is sent by `Authorization: DPoP <token>` with a proof in the header `DPoP`, and refused by `Bearer`. An unbound token is sent by `Bearer`. Nothing is set for this: the issuer decides which tokens are bound.
 
+- **The caller reaches the node by a name in the node API's certificate**, or by the host of the endpoint that `mica-node` writes on its Sandboxes. At another name a bound token is refused.
+- **The caller's clock is right**: a proof is taken from 5 seconds before its time to a minute after it.
+- **For about 5 seconds after `mica-node` starts nearly every bound token is refused** with status 401. The caller tries again with a new proof.
+
 ## What outlives what
 
 | | A halt of the computer | A process | A session |
@@ -92,5 +97,7 @@ A caller may hold a token bound to a key of its own (`cnf.jkt`), which nobody el
 | The next VM boots anew, as where its snapshot does not match its Pod | is gone | is gone | ends |
 
 **A halt holds agents only while sessions are on.** Turned off, `mica-node` holds nothing back: `exec` and `terminal` run again in a computer that was halted, and what a halt had stopped is not asked to end. Before you turn sessions off, look for the computers that are halted: `describe` names the role that halted one in `state.halted_by`. Turned on again, the halts of the VMs that ran on meanwhile hold again.
+
+**A suspended VM runs on until its Pod has ended.** Once its memory is kept nothing new is begun in it, but what runs there goes on until the Pod's containers ended, `terminationGracePeriodSeconds` at most. A halt meanwhile ends the agents' processes there, and again in the VM that goes on from the memory. An outside effect of such a process, such as a request it sends, can so happen in both.
 
 A watch or an open session does not keep a VM awake. A process that runs does.

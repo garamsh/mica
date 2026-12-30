@@ -69,38 +69,59 @@ func (s *Session) acquire(id uint64, r *computerv1alpha1.Acquire) {
 
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	refused := func() bool {
-		switch {
-		case s.ended:
-		case reason != 0:
-			s.refuse(id, reason, why)
-		case s.refuseDecision(id, decision):
-		case s.otherRole(r.GetRole()):
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
-		case len(s.leases) >= leasesPerSession:
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many leases")
-		default:
-			return false
-		}
-		return true
+	switch {
+	case s.ended:
+	case reason != 0:
+		s.refuse(id, reason, why)
+	case s.refuseLease(id, r, decision):
+	case s.c.power == asleep:
+		s.waking++
+		go s.acquireAwake(id, r)
+	default:
+		s.grant(id, r)
 	}
-	if refused() {
-		return
+}
+
+// refuseLease refuses the lease r asks for unless d allows it and the session may have it, and answers
+// whether it did. A lease that waits for the computer to wake is counted as one the session has.
+func (s *Session) refuseLease(id uint64, r *computerv1alpha1.Acquire, d Decision) bool {
+	switch {
+	case s.refuseDecision(id, d):
+	case s.otherRole(r.GetRole()):
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
+	case len(s.leases)+s.waking >= leasesPerSession:
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many leases")
+	default:
+		return false
 	}
-	if s.c.power == asleep {
-		s.c.mu.Unlock()
-		err := s.c.wakeUp(s.ctx)
-		s.c.mu.Lock()
-		// The session went on meanwhile.
-		if refused() {
-			return
-		}
-		if s.c.power == asleep {
-			s.c.log.Warn("a computer does not wake for a lease", "error", err)
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "the computer does not wake")
-			return
-		}
+	return true
+}
+
+// acquireAwake grants the lease r asks for once the computer woke for it. A wake takes its time, in
+// which the session's other requests go on and a right may be lost, so the policy is asked again.
+func (s *Session) acquireAwake(id uint64, r *computerv1alpha1.Acquire) {
+	err := s.c.wakeUp(s.ctx)
+	decision := Allow
+	if err == nil {
+		decision = s.c.decide(s.ctx, s.principalNow(), leaseAsks(r.GetRole(), true)...)
 	}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.waking--
+	switch {
+	case s.ended:
+	case s.lapsed(nil):
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+	case s.refuseLease(id, r, decision):
+	case s.c.power == asleep:
+		s.c.log.Warn("a computer does not wake for a lease", "error", err)
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "the computer does not wake")
+	default:
+		s.grant(id, r)
+	}
+}
+
+func (s *Session) grant(id uint64, r *computerv1alpha1.Acquire) {
 	s.role = r.GetRole()
 	s.c.last++
 	l := &lease{id: "lease-" + strconv.FormatUint(s.c.last, 10), role: r.GetRole(), ttl: ttlOf(r.GetTtl())}

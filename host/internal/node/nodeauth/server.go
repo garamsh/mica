@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,6 +35,9 @@ type Options struct {
 	ConfigPath string
 	// Address is the TCP address the node API listens on.
 	Address string
+	// Endpoint is the node API's URL as Sandboxes are given it, or empty where
+	// it is not known.
+	Endpoint string
 	// NodeName is the node's name, in each decision's context.
 	NodeName string
 	// Shim holds the VMs the node API acts on.
@@ -131,6 +136,16 @@ func (s *Server) Authorize(ctx context.Context, access node.Access) (bool, error
 	return s.current.Load().authz.Authorize(ctx, access)
 }
 
+// servedAs answers whether host names the node agent: its serving certificate
+// is for it, or it is the endpoint's.
+func (s *Server) servedAs(pair *watchedFiles[*tls.Certificate], host string) bool {
+	if at, err := url.Parse(s.opts.Endpoint); err == nil && host != "" && strings.EqualFold(at.Hostname(), host) {
+		return true
+	}
+	cert, err := pair.get()
+	return err == nil && cert.Leaf.VerifyHostname(host) == nil
+}
+
 func (s *Server) apiServer() (*APIServer, error) {
 	s.apiOnce.Do(func() {
 		s.api, s.apiErr = s.opts.APIServer()
@@ -162,7 +177,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 		return nil, fmt.Errorf("the node API needs the cluster's API server: %w", err)
 	}
 	z := cfg.Authorization.AuthZEN
-	authn, err := NewAuthenticator(ctx, cfg.Authentication, api, s.proofs, s.opts.Log)
+	authn, err := NewAuthenticator(ctx, cfg.Authentication, api, s.proofs, func(host string) bool { return s.servedAs(pair, host) }, s.opts.Log)
 	if err != nil {
 		return nil, err
 	}

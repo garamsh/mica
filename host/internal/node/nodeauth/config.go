@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -64,11 +65,21 @@ type Sessions struct {
 func (s Sessions) check() error {
 	for i, origin := range s.Origins {
 		u, err := url.Parse(origin)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Scheme+"://"+u.Host != origin || strings.ToLower(origin) != origin {
+		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Scheme+"://"+u.Host != origin || !asBrowserWrites(u) {
 			return fmt.Errorf("origins[%d]: %q is not an origin as a browser sends it, such as https://screen.example.com", i, origin)
 		}
 	}
 	return nil
+}
+
+// asBrowserWrites answers whether an origin's host and port are written as a
+// browser does: a name in lower case and ASCII, in its xn-- form where it has
+// other letters, and no port that is the scheme's own.
+func asBrowserWrites(origin *url.URL) bool {
+	if strings.HasSuffix(origin.Host, ":") || origin.Port() == map[string]string{"https": "443", "http": "80"}[origin.Scheme] {
+		return false
+	}
+	return !strings.ContainsFunc(origin.Host, func(r rune) bool { return r > unicode.MaxASCII || unicode.IsUpper(r) })
 }
 
 // Preview sets how an exposed port's preview URL is made (ADR 0166).

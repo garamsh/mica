@@ -147,9 +147,11 @@ type process struct {
 	// told is closed once the group was sent SIGTERM, or is gone. It is nil until stopping is true.
 	told chan struct{}
 	// gone is true once stopped is closed.
-	gone  bool
-	end   *computerv1alpha1.ProcessEnd
-	ended time.Time
+	gone bool
+	// departed is true while the group is being ended in the guest that the computer departs from.
+	departed bool
+	end      *computerv1alpha1.ProcessEnd
+	ended    time.Time
 	// next is the offset of the next byte of output.
 	next uint64
 	// sent is how much of the input came and taken how much of it the command took; input is what
@@ -593,11 +595,20 @@ func (c *Computer) stopProcess(p *process) {
 // computer that sleeps it is the first thing asked of the guest at the wake (CC-27).
 func (c *Computer) terminate(p *process) {
 	defer close(p.told)
+	c.mu.Lock()
+	if c.departed {
+		c.endDeparted(p)
+	}
+	c.mu.Unlock()
 	for {
 		if !c.whenRoused() {
 			return
 		}
 		err := c.signal(c.guest, p, sigTerm)
+		if c.sleeps() {
+			// What the guest said is not taken: the one that wakes may go on from before.
+			continue
+		}
 		if err == nil {
 			break
 		}

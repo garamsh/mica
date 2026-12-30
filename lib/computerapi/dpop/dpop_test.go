@@ -40,7 +40,7 @@ func TestVerify(t *testing.T) {
 	proof := sign(t, priv, request)
 
 	// A refused proof is not a used one.
-	v := NewVerifier()
+	v := NewFirstVerifier()
 	assert.Error(t, v.Verify(proof, another, request), "another key")
 	for what, change := range map[string]func(*Request){
 		"another method": func(r *Request) { r.Method = "POST" },
@@ -68,7 +68,7 @@ func TestVerify(t *testing.T) {
 
 func TestVerify_TakesAProofOnce(t *testing.T) {
 	priv, thumbprint := newKey(t)
-	v := NewVerifier()
+	v := NewFirstVerifier()
 	first := sign(t, priv, request)
 	require.NoError(t, v.Verify(first, thumbprint, request))
 	assert.Error(t, v.Verify(first, thumbprint, request), "a used proof")
@@ -77,7 +77,7 @@ func TestVerify_TakesAProofOnce(t *testing.T) {
 
 func TestVerify_ByTheClock(t *testing.T) {
 	priv, thumbprint := newKey(t)
-	start := time.Now()
+	start := time.Now().Truncate(time.Second)
 	at := func(since, now time.Duration) error {
 		clock := start.Add(since)
 		v := newVerifier(func() time.Time { return clock })
@@ -86,23 +86,43 @@ func TestVerify_ByTheClock(t *testing.T) {
 	}
 	assert.NoError(t, at(-time.Hour, 0))
 	assert.NoError(t, at(-time.Hour, 50*time.Second))
-	assert.NoError(t, at(-time.Hour, -50*time.Second))
+	assert.NoError(t, at(-time.Hour, -3*time.Second), "a proof whose maker's clock is a little ahead")
 	assert.Error(t, at(-time.Hour, 70*time.Second), "an old proof")
-	assert.Error(t, at(-time.Hour, -70*time.Second), "a proof of later")
-	assert.NoError(t, at(0, 0), "a proof made in the second the program started")
-	assert.Error(t, at(10*time.Second, 10*time.Second), "a proof made before the program started, which may have been used")
+	assert.Error(t, at(-time.Hour, -7*time.Second), "a proof of later")
+	assert.NoError(t, at(-7*time.Second, 0), "a proof no earlier program could have taken")
+	assert.Error(t, at(0, 0), "a proof made in the second the program started")
+}
+
+// Whatever an earlier Verifier took, up to the moment the next one was made, that one refuses.
+func TestVerify_TakesAProofOnceOverARestart(t *testing.T) {
+	priv, thumbprint := newKey(t)
+	made := time.Now()
+	for ahead := -leeway; ahead <= early+time.Second; ahead += 500 * time.Millisecond {
+		proof := sign(t, priv, request)
+		clock := made.Add(-ahead)
+		now := func() time.Time { return clock }
+		before := newVerifier(now)
+		before.after = time.Time{}
+		if before.Verify(proof, thumbprint, request) != nil {
+			continue
+		}
+		after := newVerifier(now)
+		for range 80 {
+			require.Error(t, after.Verify(proof, thumbprint, request), "%s ahead, %s after the start", ahead, clock.Sub(made.Add(-ahead)))
+			clock = clock.Add(time.Second)
+		}
+	}
 }
 
 func TestVerify_RemembersAProofForAsLongAsItHolds(t *testing.T) {
 	priv, thumbprint := newKey(t)
-	clock := time.Now()
-	v := newVerifier(func() time.Time { return clock })
 	// Its maker's clock is ahead.
-	clock = clock.Add(-50 * time.Second)
-	v.since = clock
+	clock := time.Now().Add(-3 * time.Second)
+	v := newVerifier(func() time.Time { return clock })
+	v.after = time.Time{}
 	proof := sign(t, priv, request)
 	require.NoError(t, v.Verify(proof, thumbprint, request))
-	for range 21 {
+	for range 11 {
 		clock = clock.Add(5 * time.Second)
 		require.ErrorContains(t, v.Verify(proof, thumbprint, request), "used before")
 	}
@@ -122,6 +142,7 @@ func TestVerify_ReadsTheClockAgainWithTheUsedProofs(t *testing.T) {
 		}
 		return clock
 	})
+	v.after = time.Time{}
 	proof := sign(t, priv, request)
 	require.NoError(t, v.Verify(proof, thumbprint, request))
 	reads = 3
@@ -131,7 +152,7 @@ func TestVerify_ReadsTheClockAgainWithTheUsedProofs(t *testing.T) {
 func TestVerify_BoundsWhatAKeyMakesItRemember(t *testing.T) {
 	priv, thumbprint := newKey(t)
 	other, another := newKey(t)
-	v := NewVerifier()
+	v := NewFirstVerifier()
 	v.used[thumbprint] = map[[sha256.Size]byte]time.Time{}
 	for range proofsPerKey {
 		v.used[thumbprint][sha256.Sum256([]byte(rand.Text()))] = time.Now().Add(time.Minute)
@@ -151,16 +172,16 @@ func TestVerify_RefusesAHeaderItDoesNotUnderstand(t *testing.T) {
 	} {
 		proof, err := signAs(priv, h, request)
 		require.NoError(t, err)
-		assert.ErrorContains(t, NewVerifier().Verify(proof, thumbprint, request), "no dpop+jwt", what)
+		assert.ErrorContains(t, NewFirstVerifier().Verify(proof, thumbprint, request), "no dpop+jwt", what)
 	}
 	private := k
 	private.D = json.RawMessage(`"AA"`)
 	proof, err := signAs(priv, header{Typ: "dpop+jwt", Alg: "ES256", JWK: private}, request)
 	require.NoError(t, err)
-	require.ErrorContains(t, NewVerifier().Verify(proof, thumbprint, request), "private key")
+	require.ErrorContains(t, NewFirstVerifier().Verify(proof, thumbprint, request), "private key")
 	proof, err = signAs(priv, header{Typ: "dpop+jwt", Alg: "ES256", JWK: k}, request)
 	require.NoError(t, err)
-	assert.NoError(t, NewVerifier().Verify(proof, thumbprint, request))
+	assert.NoError(t, NewFirstVerifier().Verify(proof, thumbprint, request))
 }
 
 func TestSameURL(t *testing.T) {

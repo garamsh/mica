@@ -51,13 +51,13 @@ nodeAPI:
       timeout: 100ms
       client: {oauth2: {tokenURL: "https://idp.example.com/token", clientID: mica-node, clientSecretFile: /s, scopes: [authzen]}}
     cache: {allowTTL: 0s, denyTTL: 30s, size: 10}
-  sessions: {enabled: true, origins: ["https://screen.example.com", "http://localhost:8080"]}
+  sessions: {enabled: true, origins: ["https://screen.example.com", "http://localhost:8080", "https://xn--bcher-kva.example", "http://localhost:443"]}
 `))
 	require.NoError(t, err)
 	assert.False(t, c.Authentication.ServiceAccount.On())
 	assert.Equal(t, 15*time.Minute, c.Authentication.JWT[0].MaxTokenLifetime)
 	assert.Equal(t, "idp:", *c.Authentication.JWT[0].ClaimMappings.Groups.Prefix)
-	assert.Equal(t, Sessions{Enabled: true, Origins: []string{"https://screen.example.com", "http://localhost:8080"}}, c.Sessions)
+	assert.Equal(t, Sessions{Enabled: true, Origins: []string{"https://screen.example.com", "http://localhost:8080", "https://xn--bcher-kva.example", "http://localhost:443"}}, c.Sessions)
 	assert.Equal(t, FromCommonName, c.Authentication.X509[0].Username.From)
 	assert.Equal(t, 100*time.Millisecond, c.Authorization.AuthZEN.Timeout)
 	assert.Equal(t, time.Duration(0), *c.Authorization.Cache.AllowTTL, "an explicit 0 is no caching")
@@ -100,6 +100,10 @@ func TestParse_Refusals(t *testing.T) {
 		{"origin of any site", minimalConfig + "  sessions: {origins: [\"*\"]}\n"},
 		{"origin of a page with none", minimalConfig + "  sessions: {origins: [\"null\"]}\n"},
 		{"origin with no scheme", minimalConfig + "  sessions: {origins: [screen.example.com]}\n"},
+		{"origin with its scheme's port", minimalConfig + "  sessions: {origins: [\"https://screen.example.com:443\"]}\n"},
+		{"origin with http's port", minimalConfig + "  sessions: {origins: [\"http://localhost:80\"]}\n"},
+		{"origin with an empty port", minimalConfig + "  sessions: {origins: [\"https://screen.example.com:\"]}\n"},
+		{"origin with letters beyond ASCII", minimalConfig + "  sessions: {origins: [\"https://bücher.example\"]}\n"},
 		{"origin in capitals", minimalConfig + "  sessions: {origins: [\"https://Screen.example.com\"]}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

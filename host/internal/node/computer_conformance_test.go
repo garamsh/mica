@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -373,7 +374,7 @@ func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *serve
 	has := []string{computerapi.CapabilitySession, computerapi.CapabilityProcess}
 	for _, scenario := range computertest.Scenarios(computertest.PartSession) {
 		// What verifies a token here is the test's own, which binds none to a key.
-		if !scenario.Applies(computertest.Config{Endpoint: at}, has) || scenario.Name == "BoundToken" {
+		if !scenario.Applies(computertest.Config{Endpoint: at}, has) || strings.HasPrefix(scenario.Name, "BoundToken") {
 			continue
 		}
 		t.Run(scenario.Name, func(t *testing.T) {

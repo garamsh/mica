@@ -437,6 +437,7 @@ func (sp *Suspender) abandon(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 	if err := sp.shim.runOn(wakeCtx, ref); err != nil {
 		sp.log.Warn("wake a VM whose suspend did not finish", "namespace", ref.Namespace, "name", ref.Name, "error", err)
 	}
+	sp.shim.outdated(ref, rec)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
 	defer cancel()
 	if err := sp.discard(ctx, ref, rec, true); err != nil {
@@ -589,6 +590,22 @@ func (s *Shim) putSuspend(ref nodeapi.Sandbox, rec *suspendSnapshot) error {
 	return s.recs.save(s.path)
 }
 
+// outdated records that the VM rec was taken of runs on, so that its sessions
+// go on while the snapshot cannot be taken off the Sandbox.
+func (s *Shim) outdated(ref nodeapi.Sandbox, rec suspendSnapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.recs.Suspended[suspendKey(ref)]
+	if !ok || cur.Snapshot.ID != rec.Snapshot.ID {
+		return
+	}
+	cur.Outdated = true
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
+	s.sessions.wakeLater(rec.ContainerID)
+}
+
 // suspendFailed records one more failed suspend of the Sandbox's VM
 // containerID at now and answers how many there have been since the first,
 // and when that was.
@@ -727,7 +744,7 @@ func (s *Shim) restoredSuspend(c *container) error {
 		return status.Error(codes.Unavailable, err.Error())
 	}
 	if rec, ok := s.recs.Suspended[suspendKey(nodeapi.Sandbox{Namespace: sandbox.Pod.Namespace, Name: sandbox.Pod.Name})]; ok && rec.Snapshot == *c.FromSnapshot {
-		rec.Restored = true
+		rec.Restored, rec.RestoredTo = true, sandbox.ID
 	}
 	return nil
 }

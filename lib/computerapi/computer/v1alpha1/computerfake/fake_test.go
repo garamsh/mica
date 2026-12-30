@@ -294,6 +294,7 @@ var scenariosThatFail = map[string]string{
 	"a sleeping computer starts a process":                    "ProcessesOverASleep",
 	"an acquire does not wake the computer":                   "ProcessesOverASleep",
 	"a bound token is taken as a bearer token":                "BoundToken",
+	"a proof is taken for any host":                           "BoundTokenElsewhere",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {
@@ -307,7 +308,7 @@ func TestABrokenFakeFailsTheSuite(t *testing.T) {
 				})
 				require.GreaterOrEqual(t, i, 0, "there is no such scenario")
 				failures := conformance.Record(t.Context(), func(r conformance.T) {
-					scenarios()[i].Check(r, serve(t, true, scenarios()[i], fault))
+					scenarios()[i].Check(r, serve(t, scenarios()[i].Binding != wire.BindingWebSocket, scenarios()[i], fault))
 				})
 				require.NotEmpty(t, failures, "the suite passes a computer with the fault")
 				t.Log(failures[0])

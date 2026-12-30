@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -54,6 +55,11 @@ func refusal(t *testing.T, err error) *node.AuthenticationError {
 	return authErr
 }
 
+// servedAs is a node agent that is served as these hosts.
+func servedAs(hosts ...string) func(string) bool {
+	return func(host string) bool { return slices.Contains(hosts, host) }
+}
+
 // oidcSetup is an authenticator over one fake OIDC issuer.
 func oidcSetup(t *testing.T, groupsPrefix string) (*Authenticator, *fakeIssuer, signer) {
 	t.Helper()
@@ -70,7 +76,7 @@ func oidcSetup(t *testing.T, groupsPrefix string) (*Authenticator, *fakeIssuer, 
 			},
 			MaxTokenLifetime: time.Hour,
 		}},
-	}, nil, dpop.NewVerifier(), slog.New(slog.DiscardHandler))
+	}, nil, dpop.NewFirstVerifier(), servedAs("example.com", "node"), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.Close() })
 	return a, issuer, key
@@ -200,6 +206,10 @@ func TestAuthenticate_ABoundTokenNeedsAProofForTheRequest(t *testing.T) {
 			assert.True(t, refusal(t, err).TokenGiven)
 		})
 	}
+	elsewhere := with(prove(func(r *dpop.Request) { r.URL = "http://other.example/v1/namespaces/a/sandboxes/b/wake" }))
+	elsewhere.Host = "other.example"
+	_, err = a.Authenticate(elsewhere)
+	require.ErrorContains(t, refusal(t, err), "not served as", "a call and its proof that name another host")
 	_, err = a.Authenticate(with(prove(same)))
 	assert.NoError(t, err, "the control: a new proof")
 }
@@ -318,7 +328,7 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	_, api := newFakeAPIServer(t, clusterIssuer, key.public())
 	a, err := NewAuthenticator(t.Context(), Authentication{
 		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
-	}, api, dpop.NewVerifier(), slog.New(slog.DiscardHandler))
+	}, api, dpop.NewFirstVerifier(), servedAs("example.com", "node"), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	claims := stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute)
@@ -365,7 +375,7 @@ func TestAuthenticate_ServiceAccountIssuerNotReadSaysWhy(t *testing.T) {
 	var logged bytes.Buffer
 	a, err := NewAuthenticator(t.Context(), Authentication{
 		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
-	}, api, dpop.NewVerifier(), slog.New(slog.NewTextHandler(&logged, nil)))
+	}, api, dpop.NewFirstVerifier(), servedAs("example.com", "node"), slog.New(slog.NewTextHandler(&logged, nil)))
 	require.NoError(t, err)
 
 	token := key.sign(t, stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute), map[string]any{"kubernetes.io": map[string]any{
@@ -395,7 +405,7 @@ func saIssuerSetup(t *testing.T) (*Authenticator, *fakeAPIServer, signer, *time.
 	var logged bytes.Buffer
 	a, err := NewAuthenticator(t.Context(), Authentication{
 		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
-	}, api, dpop.NewVerifier(), slog.New(slog.NewTextHandler(&logged, nil)))
+	}, api, dpop.NewFirstVerifier(), servedAs("example.com", "node"), slog.New(slog.NewTextHandler(&logged, nil)))
 	require.NoError(t, err)
 	clock := time.Now()
 	a.issuers[0].(*serviceAccountIssuer).keys.now = func() time.Time { return clock }
@@ -506,7 +516,7 @@ func certSetup(t *testing.T) (*Authenticator, *testCA, *testCA) {
 			Username:             X509Username{From: FromCommonName, Prefix: new("corp:")},
 		}},
 		SPIFFE: []SPIFFESource{{TrustDomain: "example.org", BundleFile: writeFile(t, dir, "bundle.pem", certPEM(spiffe.cert))}},
-	}, nil, dpop.NewVerifier(), slog.New(slog.DiscardHandler))
+	}, nil, dpop.NewFirstVerifier(), servedAs("example.com", "node"), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.Close() })
 	return a, corp, spiffe

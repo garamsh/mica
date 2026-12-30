@@ -131,6 +131,8 @@ type Computer struct {
 	mu     sync.Mutex
 	closed bool
 	power  computerv1alpha1.Power
+	// departed is true from Depart to Wake.
+	departed bool
 	// roused is closed once the guest runs after a sleep, and woken once the computer is awake for
 	// every call. Each sleep has its own.
 	roused, woken chan struct{}

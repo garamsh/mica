@@ -177,6 +177,7 @@ func TestServer_AUsedProofStaysUsedOverAReload(t *testing.T) {
 	const clusterIssuer = "https://kubernetes.default.svc"
 	_, api := newFakeAPIServer(t, clusterIssuer, issuer.public())
 	s.server.api = api
+	s.server.opts.Endpoint, s.server.proofs = "https://node:7443", dpop.NewFirstVerifier()
 	withTokens := strings.Replace(s.config, "serviceAccount: {enabled: false}", "serviceAccount: {audiences: [node]}", 1)
 	load := func(config string) {
 		require.NoError(t, os.WriteFile(s.configPath, []byte(config), 0o600))
@@ -221,6 +222,19 @@ func TestServer_AChangeOfSessionsHoldsFromTheNextStartAndIsLogged(t *testing.T) 
 	assert.Nil(t, server.sessions)
 	assert.Contains(t, load(s.config+"  sessions: {origins: [\"https://screen.example.com\"]}\n"), warning)
 	assert.NotContains(t, load(s.config+"# as at the start\n"), warning)
+}
+
+func TestServer_IsServedAsItsCertificatesNamesAndItsEndpoint(t *testing.T) {
+	s := newServerSetup(t)
+	pair := s.server.current.Load().pair
+	assert.True(t, s.server.servedAs(pair, "127.0.0.1"), "the certificate's")
+	for _, host := range []string{"", "node", "127.0.0.2"} {
+		assert.False(t, s.server.servedAs(pair, host), host)
+	}
+	s.server.opts.Endpoint = "https://Node:7443"
+	assert.True(t, s.server.servedAs(pair, "node"), "the endpoint's")
+	assert.False(t, s.server.servedAs(pair, "other"))
+	assert.False(t, s.server.servedAs(pair, ""))
 }
 
 func TestServer_ABrokenConfigurationKeepsTheOldOne(t *testing.T) {
