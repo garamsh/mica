@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,18 +53,9 @@ type Options struct {
 	// mica-node's measure and trace of each call does; nil serves the calls
 	// as they are.
 	Middleware func(http.Handler) http.Handler
-	// Sessions, when set, has the node API serve describe and the sessions of
-	// the Computer contract too; nil serves neither.
-	Sessions *SessionOptions
-}
-
-// SessionOptions are what the sessions of the Computer contract are served
-// with, besides what the rest of the node API is.
-type SessionOptions struct {
-	// Dir keeps what of the sessions outlives the node agent.
-	Dir string
-	// Origins are those whose pages in a browser may open a session.
-	Origins []string
+	// SessionsDir keeps what of the sessions of the Computer contract outlives
+	// the node agent, where the configuration has them served.
+	SessionsDir string
 }
 
 // Server serves the node API over TLS 1.3 by its configuration (ADR 0125
@@ -83,6 +75,8 @@ type Server struct {
 	// sessions are nil where none are served. They outlive a reload, and ask
 	// the current configuration.
 	sessions *node.Sessions
+	// serves is what the configuration said of them at the start.
+	serves Sessions
 
 	current atomic.Pointer[generation]
 }
@@ -94,15 +88,24 @@ type generation struct {
 	handler http.Handler
 	authn   *Authenticator
 	authz   *Authorizer
+	// sessions is what this reading says of them. Only the one at the start
+	// sets whether and to whom they are served.
+	sessions Sessions
 }
 
 // NewServer reads the configuration and builds what it names, failing if it
 // does not load.
 func NewServer(ctx context.Context, opts Options) (*Server, error) {
 	s := &Server{opts: opts, proofs: dpop.NewVerifier()}
-	if o := opts.Sessions; o != nil {
-		var err error
-		s.sessions, err = node.NewSessions(opts.Shim, node.SessionOptions{Credentials: s, Authz: s, Pods: opts.Pods, Dir: o.Dir, Origins: o.Origins}, opts.Log)
+	cfg, err := Load(opts.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	s.serves = cfg.Sessions
+	if cfg.Sessions.Enabled {
+		s.sessions, err = node.NewSessions(opts.Shim, node.SessionOptions{
+			Credentials: s, Authz: s, Pods: opts.Pods, Dir: opts.SessionsDir, Origins: cfg.Sessions.Origins,
+		}, opts.Log)
 		if err != nil {
 			return nil, err
 		}
@@ -196,7 +199,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 		pair:    pair,
 		handler: node.NewNodeAPI(s.opts.Shim, authn, authz, s.opts.Pods, node.PortOptions{Book: s.ports, URLs: cfg.Preview.URLs}, s.opts.Log),
 		authn:   authn,
-		authz:   authz,
+		authz:   authz, sessions: cfg.Sessions,
 	}, nil
 }
 
@@ -216,6 +219,9 @@ func (s *Server) reload(ctx context.Context) {
 	s.current.Store(g)
 	if err := old.authn.Close(); err != nil {
 		s.opts.Log.Warn("close the old node API authenticator", "error", err)
+	}
+	if g.sessions.Enabled != s.serves.Enabled || !slices.Equal(g.sessions.Origins, s.serves.Origins) {
+		s.opts.Log.Warn("nodeAPI.sessions changed, which holds from the next start of mica-node", "serves", s.serves, "configured", g.sessions)
 	}
 	s.opts.Log.Info("node API configuration reloaded", "path", s.opts.ConfigPath)
 }

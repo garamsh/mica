@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -49,6 +50,36 @@ type Config struct {
 	Authentication Authentication `yaml:"authentication"`
 	Authorization  Authorization  `yaml:"authorization"`
 	Preview        Preview        `yaml:"preview"`
+	Sessions       Sessions       `yaml:"sessions"`
+}
+
+// Sessions sets whether the node API serves describe and the sessions of the
+// Computer contract. It is read once at start.
+type Sessions struct {
+	Enabled bool `yaml:"enabled"`
+	// Origins are those whose pages in a browser may open a session, such as
+	// https://screen.example.com; none may by default (CC-43).
+	Origins []string `yaml:"origins"`
+}
+
+func (s Sessions) check() error {
+	for i, origin := range s.Origins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Scheme+"://"+u.Host != origin || !asBrowserWrites(u) {
+			return fmt.Errorf("origins[%d]: %q is not an origin as a browser sends it, such as https://screen.example.com", i, origin)
+		}
+	}
+	return nil
+}
+
+// asBrowserWrites answers whether an origin's host and port are written as a
+// browser does: a name in lower case and ASCII, in its xn-- form where it has
+// other letters, and no port that is the scheme's own.
+func asBrowserWrites(origin *url.URL) bool {
+	if strings.HasSuffix(origin.Host, ":") || origin.Port() == map[string]string{"https": "443", "http": "80"}[origin.Scheme] {
+		return false
+	}
+	return !strings.ContainsFunc(origin.Host, func(r rune) bool { return r > unicode.MaxASCII || unicode.IsUpper(r) })
 }
 
 // Preview sets how an exposed port's preview URL is made (ADR 0166).
@@ -301,6 +332,9 @@ func (c *Config) complete() error {
 	}
 	if err := c.Authorization.AuthZEN.complete(); err != nil {
 		return fmt.Errorf("authorization.authzen: %w", err)
+	}
+	if err := c.Sessions.check(); err != nil {
+		return fmt.Errorf("sessions.%w", err)
 	}
 	urls, err := nodeapi.ParseURLTemplate(c.Preview.URLTemplate)
 	if err != nil {

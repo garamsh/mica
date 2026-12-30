@@ -173,7 +173,10 @@ node:
   # which the operator's CA issues, and the nodeAPI sections of mica-node's configuration by the
   # same names. authorization.authzen.url is the AuthZEN decision server, optional; without it a
   # call is authorized by a SubjectAccessReview. preview.urlTemplate is the preview URL of an
-  # exposed port, optional ({port} and {sandbox}).
+  # exposed port, optional ({port} and {sandbox}). sessions.enabled has each Sandbox serve the sessions
+  # of the Computer contract too (docs/operations/computer-sessions.md), off by default, and
+  # sessions.origins lists the origins whose pages in a browser may open one, none by default. A
+  # change to sessions restarts the node agent's Pods, over which the VMs run on.
   nodeAPI:
     port: 7443
     endpoint: ""
@@ -182,6 +185,9 @@ node:
     authorization: {}
     preview:
       urlTemplate: ""
+    sessions:
+      enabled: false
+      origins: []
 
 # mica-controller and its admission webhooks.
 controller:

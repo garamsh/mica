@@ -1,6 +1,7 @@
 package nodeauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -200,6 +201,27 @@ func TestServer_AUsedProofStaysUsedOverAReload(t *testing.T) {
 	require.NotSame(t, before, s.server.current.Load())
 	_, err = s.server.VerifyToken(t.Context(), proof, r)
 	assert.ErrorContains(t, err, "used before")
+}
+
+func TestServer_AChangeOfSessionsHoldsFromTheNextStartAndIsLogged(t *testing.T) {
+	s := newServerSetup(t)
+	var logged bytes.Buffer
+	opts := s.server.opts
+	opts.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	server, err := NewServer(t.Context(), opts)
+	require.NoError(t, err)
+	load := func(config string) string {
+		require.NoError(t, os.WriteFile(s.configPath, []byte(config), 0o600))
+		logged.Reset()
+		server.reload(t.Context())
+		require.Contains(t, logged.String(), "configuration reloaded")
+		return logged.String()
+	}
+	const warning = "nodeAPI.sessions changed, which holds from the next start"
+	assert.Contains(t, load(s.config+"  sessions: {enabled: true}\n"), warning)
+	assert.Nil(t, server.sessions)
+	assert.Contains(t, load(s.config+"  sessions: {origins: [\"https://screen.example.com\"]}\n"), warning)
+	assert.NotContains(t, load(s.config+"# as at the start\n"), warning)
 }
 
 func TestServer_IsServedAsItsCertificatesNamesAndItsEndpoint(t *testing.T) {
