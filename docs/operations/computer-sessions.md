@@ -109,4 +109,4 @@ A caller may hold a token bound to a key of its own (`cnf.jkt`), which nobody el
 
 **A suspended VM runs on until its Pod has ended.** Once its memory is kept nothing new is begun in it, but what runs there goes on until the Pod's containers ended, `terminationGracePeriodSeconds` at most. A halt meanwhile ends the agents' processes there, and again in the VM that goes on from the memory. An outside effect of such a process, such as a request it sends, can so happen in both.
 
-A watch or an open session does not keep a VM awake. A process that runs does.
+A watch or an open session does not keep a VM awake. A process that runs does, and each action on a device counts as a use of the VM.
