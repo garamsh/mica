@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -72,7 +73,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // short cuts what goes into the last message of a WebSocket.
 func short(err error) string {
 	text := err.Error()
-	return text[:min(len(text), 120)]
+	return strings.ToValidUTF8(text[:min(len(text), 120)], "")
 }
 
 const (

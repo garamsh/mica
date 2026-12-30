@@ -111,25 +111,33 @@ func (p *page) does(input map[string]any) {
 	require.NoError(p.t, p.ws.Write(p.t.Context(), websocket.MessageText, b))
 }
 
-// shows reads the computer's elements, as another client, until one has the text.
-func (x *fixture) shows(text string) {
+// watch gives another client's look at a device of the computer, which ends with the test.
+func (x *fixture) watch(a *computerv1alpha1.Acquire) (control, media *wire.Conn) {
 	x.t.Helper()
 	header := http.Header{"Authorization": {"Bearer agent"}}
 	control, err := x.at.Dial(x.t.Context(), computerapi.PathControl, header, wire.MaxControl)
 	require.NoError(x.t, err)
-	defer func() { _ = control.Close() }()
+	x.t.Cleanup(func() { _ = control.Close() })
 	first := &computerv1alpha1.ControlMessage{}
 	_, err = control.Receive(first)
 	require.NoError(x.t, err)
-	media, err := x.at.Dial(x.t.Context(), computerapi.PathMedia, header, wire.MaxMedia)
+	media, err = x.at.Dial(x.t.Context(), computerapi.PathMedia, header, wire.MaxMedia)
 	require.NoError(x.t, err)
-	defer func() { _ = media.Close() }()
+	x.t.Cleanup(func() { _ = media.Close() })
 	require.NoError(x.t, media.Send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
 		OpenMedia: &computerv1alpha1.OpenMedia{Session: first.GetWelcome().GetSession(), MediaToken: first.GetWelcome().GetMediaToken()},
 	}}))
-	require.NoError(x.t, control.Send(&computerv1alpha1.ControlRequest{Id: 1, Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
-		Capability: computerapi.CapabilityElements, Role: computerv1alpha1.Role_ROLE_AGENT, Mode: computerv1alpha1.Mode_MODE_WATCH, Watch: &computerv1alpha1.Acquire_Elements{Elements: &elementsv1alpha1.Watch{}},
-	}}}))
+	a.Role = computerv1alpha1.Role_ROLE_AGENT
+	require.NoError(x.t, control.Send(&computerv1alpha1.ControlRequest{Id: 1, Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: a}}))
+	return control, media
+}
+
+// shows waits until the text field of the computer has the text.
+func (x *fixture) shows(text string) {
+	x.t.Helper()
+	_, media := x.watch(&computerv1alpha1.Acquire{
+		Capability: computerapi.CapabilityElements, Mode: computerv1alpha1.Mode_MODE_WATCH, Watch: &computerv1alpha1.Acquire_Elements{Elements: &elementsv1alpha1.Watch{}},
+	})
 	late := time.AfterFunc(wait, func() { _ = media.Close() })
 	defer late.Stop()
 	for {
@@ -142,6 +150,37 @@ func (x *fixture) shows(text string) {
 	}
 }
 
+// held gives the buttons that are down on the computer each time they change.
+func (x *fixture) held() <-chan []uint32 {
+	x.t.Helper()
+	control, _ := x.watch(&computerv1alpha1.Acquire{Capability: computerapi.CapabilityPointer, Mode: computerv1alpha1.Mode_MODE_CONTROL})
+	states := make(chan []uint32, 16)
+	begun := make(chan struct{})
+	go func() {
+		defer close(states)
+		var last []uint32
+		for first := true; ; {
+			m := &computerv1alpha1.ControlMessage{}
+			if _, err := control.Receive(m); err != nil {
+				return
+			}
+			s := m.GetEvent().GetPointer()
+			if s == nil {
+				continue
+			}
+			if first {
+				close(begun)
+				first = false
+			} else if !slices.Equal(s.GetHeld(), last) {
+				states <- s.GetHeld()
+			}
+			last = s.GetHeld()
+		}
+	}()
+	<-begun
+	return states
+}
+
 func TestThePageShowsTheScreenAndWorksIt(t *testing.T) {
 	x := serve(t, computerfake.Options{})
 	p := x.open()
@@ -151,10 +190,12 @@ func TestThePageShowsTheScreenAndWorksIt(t *testing.T) {
 	assert.Positive(t, first.width*first.height)
 	assert.Equal(t, []byte{0, 0, 0, 1, 0x67}, first.data[:5], "the page reads the stream's profile there")
 
-	// A click on the text field, and what is typed there.
 	p.does(map[string]any{"do": "move", "x": 20, "y": 12, "seen": first.seen})
+	held := x.held()
 	p.does(map[string]any{"do": "press", "button": 272})
+	assert.Equal(t, []uint32{272}, <-held)
 	p.does(map[string]any{"do": "release", "button": 272})
+	assert.Empty(t, <-held)
 	p.does(map[string]any{"do": "down", "code": 30, "text": "a"})
 	p.does(map[string]any{"do": "up", "code": 30})
 	long := strings.Repeat("한", 700)
