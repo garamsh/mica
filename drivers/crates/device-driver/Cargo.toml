@@ -21,6 +21,7 @@ memmap2 = "0.9.12"
 prost = "0.14.6"
 prost-reflect = "0.16.5"
 prost-types = "0.14.6"
+pulseaudio = "0.3.2"
 rustix = { version = "1.1.7", features = ["fs", "time"] }
 thiserror = "2.0.24"
 vsock = "0.5.5"

@@ -56,7 +56,7 @@ func (c Config) wait() time.Duration {
 // Scenario is one check of the suite.
 type Scenario struct {
 	Name string
-	// Covers are the requirements it looks at.
+	// Covers are the requirements it looks at; none when it looks at what a message of a device says.
 	Covers []string
 	// Kinds are the devices it is for; all when it is empty.
 	Kinds []string
@@ -107,6 +107,7 @@ func Scenarios() []Scenario {
 		{Name: "ManyActions", Covers: []string{"DC-12"}, Kinds: []string{computerapi.CapabilityElements}, run: checkManyActions},
 		{Name: "Tree", Covers: []string{"DC-17"}, Kinds: []string{computerapi.CapabilityElements}, run: checkTree},
 		{Name: "Watch", Covers: []string{"DC-11"}, Kinds: watched, run: checkWatch},
+		{Name: "Sound", Kinds: []string{computerapi.CapabilitySpeaker}, run: checkSound},
 		{Name: "Slots", Covers: []string{"DC-13"}, Kinds: monitors, run: checkSlots},
 		{Name: "Redraw", Covers: []string{"DC-14"}, Kinds: monitors, run: checkRedraw},
 		{Name: "SendWhole", Covers: []string{"DC-15"}, Kinds: shown, run: checkSendWhole},

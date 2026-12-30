@@ -2,6 +2,8 @@
 //! came, and between two of them does one step of an action, so a stop waits for no more than a step.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,14 +11,13 @@ use std::time::{Duration, Instant};
 use rustix::time::{ClockId, clock_gettime};
 use x11rb::protocol::Event as ScreenEvent;
 
-use crate::device::{Device, Kind, Step};
+use crate::device::{Device, Kind, Lost, Step};
 use crate::listen::Stream;
 use crate::messages::driver::{
     ActionEnd, Applied, Channel, DriverEvent, DriverMessage, Fault, HostMessage, Open, Outcome,
     Perform, Ready, StopAnswer, WentNeutral, applied, driver_message, host_message, watch,
 };
 use crate::messages::framed;
-use crate::screen::Lost;
 
 /// How long the first connection of a pair waits for the second.
 const PARTNER: Duration = Duration::from_secs(5);
@@ -26,6 +27,8 @@ const MAX_SILENCE: Duration = Duration::from_secs(2);
 const KEPT_PAIRS: usize = 8;
 /// How many messages wait for a host that does not read; one more ends its pair.
 const UNREAD: usize = 1024;
+/// How many messages wait before sound is kept back, which the device then leaves out in time.
+const LATE: usize = 8;
 /// How many actions an event names; of more it names the latest.
 const AFTER: usize = 4096;
 /// How many inputs are taken before the next step.
@@ -49,8 +52,10 @@ pub enum Input {
     /// A connection ended.
     Left(u64),
     Screen(Box<ScreenEvent>),
+    /// The device has something new to tell.
+    Woken,
     /// The driver cannot go on, with why.
-    Broken(String),
+    Broken(Lost),
     /// The guard is gone.
     Close,
 }
@@ -60,6 +65,8 @@ struct Side {
     id: u64,
     stream: Box<dyn Stream>,
     out: SyncSender<Vec<u8>>,
+    /// How many messages wait in `out`.
+    unread: Arc<AtomicUsize>,
     joined: SyncSender<()>,
 }
 
@@ -99,11 +106,12 @@ pub struct Driver {
     observe_at: Option<Instant>,
 }
 
-fn write(mut stream: Box<dyn Stream>, messages: Receiver<Vec<u8>>) {
+fn write(mut stream: Box<dyn Stream>, messages: Receiver<Vec<u8>>, unread: &AtomicUsize) {
     for message in messages {
         if stream.write_all(&message).is_err() {
             break;
         }
+        unread.fetch_sub(1, Ordering::Relaxed);
     }
     stream.end();
 }
@@ -151,7 +159,7 @@ impl Driver {
             };
             for input in first.into_iter().chain(inputs.try_iter().take(INPUTS)) {
                 match input {
-                    Input::Broken(why) => return Err(Lost::new(why)),
+                    Input::Broken(why) => return Err(why),
                     Input::Close => return Ok(()),
                     input => self.take(input)?,
                 }
@@ -214,7 +222,7 @@ impl Driver {
                 Ok(())
             }
             Input::Screen(event) => self.device.event(&event, now),
-            Input::Broken(_) | Input::Close => Ok(()),
+            Input::Woken | Input::Broken(_) | Input::Close => Ok(()),
         }
     }
 
@@ -272,11 +280,14 @@ impl Driver {
             return Ok(());
         };
         let (out, messages) = sync_channel(UNREAD);
-        thread::spawn(move || write(writer, messages));
+        let unread = Arc::new(AtomicUsize::new(0));
+        let waiting = unread.clone();
+        thread::spawn(move || write(writer, messages, &waiting));
         *place = Some(Side {
             id,
             stream,
             out,
+            unread,
             joined,
         });
         if let (Some(actions), Some(stop)) = (&pair.actions, &pair.stop) {
@@ -311,8 +322,18 @@ impl Driver {
 
     /// Queues bytes for a connection, and answers false when its host does not read.
     fn send(&self, channel: Channel, data: Vec<u8>) -> bool {
-        self.side(channel)
-            .is_none_or(|side| !matches!(side.out.try_send(data), Err(TrySendError::Full(_))))
+        let Some(side) = self.side(channel) else {
+            return true;
+        };
+        // Before it is sent, since the writer counts it off after.
+        side.unread.fetch_add(1, Ordering::Relaxed);
+        !matches!(side.out.try_send(data), Err(TrySendError::Full(_)))
+    }
+
+    /// Whether the host is behind with what it reads.
+    fn late(&self) -> bool {
+        self.side(Channel::Actions)
+            .is_some_and(|side| side.unread.load(Ordering::Relaxed) >= LATE)
     }
 
     fn say(&mut self, message: driver_message::Message) -> Result<(), Lost> {
@@ -388,6 +409,7 @@ impl Driver {
             Some(Message::Watch(asked)) => self.device.watch(matches!(
                 (self.kind, asked.watch),
                 (Kind::Monitor, Some(watch::Watch::Monitor(_)))
+                    | (Kind::Speaker, Some(watch::Watch::Speaker(_)))
             )),
             Some(Message::SendWhole(whole)) => {
                 self.device.send_whole(whole.id);
@@ -549,6 +571,10 @@ impl Driver {
     }
 
     fn observe(&mut self, now: Instant) -> Result<(), Lost> {
+        if self.kind == Kind::Speaker && self.late() {
+            // The next sound asks again.
+            return Ok(());
+        }
         let (observed, again) = self.device.observe(now)?;
         self.observe_at = again;
         let (Some(observed), Some(pair)) = (observed, &mut self.pair) else {

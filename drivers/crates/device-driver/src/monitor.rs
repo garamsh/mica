@@ -13,13 +13,13 @@ use x11rb::protocol::shm::{ConnectionExt as _, Seg};
 use x11rb::protocol::xfixes::{ConnectionExt as _, Region};
 use x11rb::protocol::xproto::{ImageFormat, ImageOrder};
 
-use crate::device::{Device, Observed, Step};
+use crate::device::{Device, Lost, Observed, Step};
 use crate::memory::{Memory, Slots};
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
 use crate::messages::monitor::{
     Applied, Description, Format, Frame, Rect, Size, Slot, action::Action, frame::Pixels,
 };
-use crate::screen::{Lost, Screen};
+use crate::screen::{Screen, lost};
 
 /// The parts of one redraw come one after another. A frame waits until none came for `QUIET`, and no
 /// longer than `LONGEST` after the first.
@@ -127,7 +127,7 @@ fn message((width, height): (u32, u32)) -> Size {
 }
 
 fn picture(screen: &Screen, bytes: usize) -> Result<Picture, Lost> {
-    let failed = |e: std::io::Error| Lost::new(format!("memory for the picture: {e}"));
+    let failed = |e: std::io::Error| lost(format_args!("memory for the picture: {e}"));
     let file: OwnedFd =
         memfd_create("mica-monitor", MemfdFlags::CLOEXEC).map_err(|e| failed(e.into()))?;
     ftruncate(&file, bytes as u64).map_err(|e| failed(e.into()))?;
@@ -164,7 +164,7 @@ impl Monitor {
             .roots
             .iter()
             .find(|root| root.root == screen.root)
-            .ok_or_else(|| Lost::new("it has no root window"))?;
+            .ok_or_else(|| lost("it has no root window"))?;
         let format = setup
             .pixmap_formats
             .iter()
@@ -180,7 +180,7 @@ impl Monitor {
             || setup.image_byte_order != ImageOrder::LSB_FIRST
             || !blue_first
         {
-            return Err(Lost::new("its pixels are not four bytes, blue first"));
+            return Err(lost("its pixels are not four bytes, blue first"));
         }
         let region = conn.generate_id()?;
         conn.xfixes_create_region(region, &[])?.check()?;
@@ -241,7 +241,7 @@ impl Monitor {
         let (conn, root) = (&self.screen.conn, self.screen.root);
         let have = conn.randr_get_screen_resources(root)?.reply()?;
         let (Some(&crtc), Some(&output)) = (have.crtcs.first(), have.outputs.first()) else {
-            return Err(Lost::new("it has no output"));
+            return Err(lost("it has no output"));
         };
         let (width, height) = (to.0 as u16, to.1 as u16);
         let known = have
@@ -285,7 +285,7 @@ impl Monitor {
             if set.status == randr::SetConfig::SUCCESS {
                 Ok(())
             } else {
-                Err(Lost::new("it does not take the size"))
+                Err(lost("it does not take the size"))
             }
         };
         // A screen cannot be smaller than what its output shows.

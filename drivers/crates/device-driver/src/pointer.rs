@@ -2,13 +2,12 @@
 
 use std::time::{Duration, Instant};
 
-use x11rb::protocol::Event as ScreenEvent;
 use x11rb::protocol::xproto::ConnectionExt as _;
 
-use crate::device::{Device, Kind, Observed, Step};
+use crate::device::{Device, Kind, Lost, Observed, Step};
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
 use crate::messages::pointer::{Applied, Description, Position, State, action::Action};
-use crate::screen::{Lost, Screen};
+use crate::screen::Screen;
 
 /// The buttons by their evdev codes, left, right, middle, side and extra, and what X calls them.
 const BUTTONS: [(u32, u8); 5] = [(272, 1), (273, 3), (274, 2), (275, 8), (276, 9)];
@@ -225,10 +224,6 @@ impl Device for Pointer {
         };
         let event = driver_event::Event::Pointer(state);
         Ok((Some(Observed { event, answers: 0 }), None))
-    }
-
-    fn event(&mut self, _: &ScreenEvent, _: Instant) -> Result<(), Lost> {
-        Ok(())
     }
 }
 

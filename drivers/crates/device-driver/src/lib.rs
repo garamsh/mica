@@ -1,6 +1,6 @@
 //! The driver of one device of a computer, in the guest: the monitor, the pointer or the keyboard of
-//! an X screen. It serves the Driver contract, version v1alpha1, to the computer's host
-//! (docs/architecture/device-driver.md).
+//! an X screen, or the speaker of a sound server. It serves the Driver contract, version v1alpha1, to
+//! the computer's host (docs/architecture/device-driver.md).
 
 mod device;
 mod guard;
@@ -12,13 +12,17 @@ mod messages;
 mod monitor;
 mod pointer;
 mod screen;
+mod sound;
+mod speaker;
 
 use std::process::ExitCode;
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{SyncSender, sync_channel};
 
 pub use listen::Listener;
 
-use device::{Device, Kind};
+use device::{Device, Kind, Lost};
+use host::Input;
+use screen::Screen;
 
 /// Says that the process is the inner one of the two a holding device runs as (`guard`).
 const GUARDED: &str = "--guarded";
@@ -37,7 +41,7 @@ pub fn main(
     let guarded = args.first().is_some_and(|a| a == GUARDED);
     let own = &args[usize::from(guarded)..];
     let Some(kind) = own.first().and_then(|a| Kind::named(a)) else {
-        eprintln!("usage: {name} monitor|pointer|keyboard {usage}");
+        eprintln!("usage: {name} monitor|pointer|keyboard|speaker {usage}");
         return ExitCode::from(2);
     };
     let ran = if kind.holds() && !guarded {
@@ -54,17 +58,26 @@ pub fn main(
     }
 }
 
-/// Serves one device until its screen or its guard is gone.
-fn serve(kind: Kind, listener: Listener, guarded: bool) -> Result<(), String> {
-    let screen = screen::Screen::connect().map_err(|e| e.to_string())?;
-    let device: Box<dyn Device> = match kind {
-        Kind::Monitor => monitor::Monitor::new(screen.clone()).map(|d| Box::new(d) as _),
-        Kind::Pointer => pointer::Pointer::new(screen.clone()).map(|d| Box::new(d) as _),
-        Kind::Keyboard => keyboard::Keyboard::new(screen.clone()).map(|d| Box::new(d) as _),
+/// The device, which tells `inputs` what happens to it.
+fn device(kind: Kind, inputs: &SyncSender<Input>) -> Result<Box<dyn Device>, Lost> {
+    let on_screen = |make: fn(Screen) -> Result<Box<dyn Device>, Lost>| {
+        let screen = Screen::connect()?;
+        let device = make(screen.clone())?;
+        screen.listen(inputs.clone());
+        Ok(device)
+    };
+    match kind {
+        Kind::Monitor => on_screen(|screen| Ok(Box::new(monitor::Monitor::new(screen)?))),
+        Kind::Pointer => on_screen(|screen| Ok(Box::new(pointer::Pointer::new(screen)?))),
+        Kind::Keyboard => on_screen(|screen| Ok(Box::new(keyboard::Keyboard::new(screen)?))),
+        Kind::Speaker => Ok(Box::new(speaker::Speaker::new(inputs.clone())?)),
     }
-    .map_err(|e| e.to_string())?;
+}
+
+/// Serves one device until what it lives on or its guard is gone.
+fn serve(kind: Kind, listener: Listener, guarded: bool) -> Result<(), String> {
     let (inputs, received) = sync_channel(WAITING);
-    screen.listen(inputs.clone());
+    let device = device(kind, &inputs).map_err(|e| e.to_string())?;
     listener.listen(kind, inputs.clone());
     if guarded {
         guard::end_with_the_guard(inputs);

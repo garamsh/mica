@@ -1,4 +1,4 @@
-//go:build xvfb_real
+//go:build devices_real
 
 package devices
 
@@ -7,7 +7,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,6 +35,47 @@ const (
 	pointer  = computerapi.CapabilityPointer
 	keyboard = computerapi.CapabilityKeyboard
 )
+
+// driver is a running mica-device-driver-unix.
+type driver struct {
+	cmd    *exec.Cmd
+	socket string
+	// log is the file that holds what the program writes to its standard error.
+	log string
+}
+
+// drive runs the driver of a device, with env added to its environment, until the test ends.
+func drive(t *testing.T, kind string, env ...string) *driver {
+	t.Helper()
+	program := os.Getenv("MICA_DEVICE_DRIVER")
+	require.NotEmpty(t, program, "MICA_DEVICE_DRIVER names no program: make test-devices builds it and sets it")
+	// A socket's path is at most 107 bytes, and a test's own directory may be longer.
+	dir, err := os.MkdirTemp("", "drv")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	d := &driver{socket: filepath.Join(dir, "s"), log: filepath.Join(dir, "log")}
+	log, err := os.Create(d.log)
+	require.NoError(t, err)
+	defer log.Close()
+	name, _, _ := strings.Cut(kind, "/")
+	d.cmd = exec.Command(program, name, d.socket)
+	d.cmd.Env = append(os.Environ(), env...)
+	d.cmd.Stderr = log
+	require.NoError(t, d.cmd.Start())
+	t.Cleanup(func() {
+		_ = d.cmd.Process.Signal(syscall.SIGTERM)
+		_ = d.cmd.Wait()
+		if said, err := os.ReadFile(d.log); err == nil && len(said) > 0 {
+			t.Logf("the driver of the %s said:\n%s", name, said)
+		}
+	})
+	require.Eventually(t, func() bool { _, err := os.Stat(d.socket); return err == nil }, 10*time.Second, 5*time.Millisecond, "the driver listens")
+	return d
+}
+
+func (d *driver) dial(ctx context.Context) (net.Conn, error) {
+	return new(net.Dialer).DialContext(ctx, "unix", d.socket)
+}
 
 // memory is a file both sides map, as they map the shared memory of a virtual machine.
 func memory(t *testing.T, pool uint64) (*driverv1alpha1.SharedMemory, *os.File) {

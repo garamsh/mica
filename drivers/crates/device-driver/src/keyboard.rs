@@ -8,10 +8,10 @@ use x11rb::protocol::Event as ScreenEvent;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, KeyButMask, PropMode};
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::device::{Device, Kind, Observed, Step};
+use crate::device::{Device, Kind, Lost, Observed, Step};
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
 use crate::messages::keyboard::{Applied, Description, State, action::Action};
-use crate::screen::{Lost, Screen};
+use crate::screen::Screen;
 
 const MAX_TEXT: usize = 4096;
 /// An X key is this much above the evdev code of the same place.

@@ -35,4 +35,5 @@ const (
 	faultDeclaresAShortSilence
 	faultDeclaresALongSide
 	faultNamesTooMany
+	faultCountsEveryChannel
 )
