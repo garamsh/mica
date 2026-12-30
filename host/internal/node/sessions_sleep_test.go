@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
@@ -80,6 +81,44 @@ func TestProcessesGoOnOverASleepOnTheNodesDisk(t *testing.T) {
 	assert.True(t, inUse, "and what runs is a use again")
 	m.input(goesOn, 4, "two\n", true)
 	m.prints("got two\nover\n")
+}
+
+// A halt that came while the VM was thought to sleep reaches it once it is found to run.
+func TestAVMThatRunsWithoutAWakeWakesItsSessions(t *testing.T) {
+	for name, runs := range map[string]func(*testing.T, *servedComputer, wire.Endpoint, func()){
+		"a pause that failed": func(t *testing.T, s *servedComputer, at wire.Endpoint, halt func()) {
+			s.rt.set(func() { s.rt.onPause = func(string) error { halt(); return failed("it does not pause") } })
+			assert.NotEqual(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "pause", "").StatusCode)
+		},
+		"a restore the records lost": func(t *testing.T, s *servedComputer, at wire.Endpoint, halt func()) {
+			require.Equal(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "pause", "").StatusCode)
+			_, err := s.shim.sleepToDisk(t.Context(), "pod-1", "test")
+			require.NoError(t, err)
+			halt()
+			s.shim.update("pod-1", func(c *container) {
+				c.Restores++
+				c.Disk.Restoring = restoredID(c)
+			})
+			_, err = s.client.RestoreMachine(t.Context(), &v1alpha2.RestoreMachineRequest{MachineId: "pod-1-r1", RequestId: "lost", SnapshotId: "pod-1-s0", SnapshotDigest: fakeDigest("pod-1-s0")})
+			require.NoError(t, err)
+			NewDiskSleeper(s.shim, DiskSleeperOptions{Interval: time.Hour}, testLog()).pass(t.Context())
+			require.Nil(t, record(t, s.shim, "pod-1").Disk, "the setup: the pass found it")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServedComputer(t, true)
+			at := s.listen(t, false)
+			agent := openSession(t, at, suiteAgent)
+			halted := agent.start("halted", "exec sleep 600", byItself).GetProcess()
+			person := openSession(t, at, suitePerson)
+			runs(t, s, at, func() {
+				person.halt(ofComputer, rolePerson)
+				assert.Empty(t, s.signalled(halted))
+			})
+			assert.Equal(t, []uint32{sigTerm}, s.signalled(halted))
+			assert.Equal(t, computerv1alpha1.Power_POWER_RUNNING.String(), describeComputer(t, at).GetState().GetPower().String())
+		})
+	}
 }
 
 // suspendable is a served computer whose Sandbox can be suspended.
