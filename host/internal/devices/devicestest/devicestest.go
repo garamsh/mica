@@ -11,14 +11,17 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/reader"
 	"github.com/garamsh/mica/lib/computerapi"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/driverfake"
+	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 )
 
 const (
@@ -88,6 +91,38 @@ type Guest struct {
 func NewGuest(t *testing.T, acted func(capability string, action *driverv1alpha1.Perform)) *Guest {
 	t.Helper()
 	return &Guest{t: t, dir: t.TempDir(), acted: acted, fakes: map[string]*driverfake.Driver{}}
+}
+
+// redraw is how long the program of a desk takes to show what an action did.
+const redraw = 10 * time.Millisecond
+
+// NewDesk makes a guest whose screen shows what its pointer and its keyboard do.
+func NewDesk(t *testing.T) *Guest {
+	t.Helper()
+	var g *Guest
+	g = NewGuest(t, func(_ string, action *driverv1alpha1.Perform) {
+		at := action.GetPointer().GetClick().GetAt()
+		if at == nil && action.GetKeyboard() == nil {
+			return
+		}
+		time.AfterFunc(redraw, func() {
+			switch screen := g.Fake(computerapi.CapabilityMonitor); {
+			case screen == nil:
+			case at != nil:
+				screen.Paint(at.GetX(), at.GetY())
+			default:
+				screen.Change()
+			}
+		})
+	})
+	return g
+}
+
+// Give sets what the conformance suite of the Computer contract does to the devices of a desk.
+func (g *Guest) Give(cfg *computertest.Config) {
+	cfg.ClickAt, cfg.KnowsCauses = &pointerv1alpha1.Position{X: 20, Y: 40}, true
+	cfg.EndDevice = func(capability string) { g.Fake(capability).Close() }
+	cfg.StallDevice = func(capability string) { g.Fake(capability).Stall() }
 }
 
 // Open implements computer.Guest.

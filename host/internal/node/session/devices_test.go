@@ -15,33 +15,9 @@ import (
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
 )
 
 var onDevices = []string{computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard}
-
-// redraw is how long the program of the desk takes to show what an action did.
-const redraw = 10 * time.Millisecond
-
-// desk is a guest whose screen shows what the pointer and the keyboard do.
-func desk(t *testing.T) *devicestest.Guest {
-	var guest *devicestest.Guest
-	guest = devicestest.NewGuest(t, func(_ string, action *driverv1alpha1.Perform) {
-		at := action.GetPointer().GetClick().GetAt()
-		if at == nil && action.GetKeyboard() == nil {
-			return
-		}
-		time.AfterFunc(redraw, func() {
-			if at != nil {
-				guest.Fake(computerapi.CapabilityMonitor).Paint(at.GetX(), at.GetY())
-			} else {
-				guest.Fake(computerapi.CapabilityMonitor).Change()
-			}
-		})
-	})
-	return guest
-}
 
 // turnOn has the sessions have the devices of the guest, once each is up.
 func turnOn(t *testing.T, c *session.Computer, guest *devicestest.Guest) *computer.Computer {
@@ -81,11 +57,9 @@ func TestTheDevicesPassTheComputerContract(t *testing.T) {
 				if strings.HasPrefix(s.Name, "BoundToken") {
 					t.Skip("it needs what verifies a token, which is the node API's")
 				}
-				guest := desk(t)
+				guest := devicestest.NewDesk(t)
 				cfg := serve(t, onSocket, func(c *session.Computer) { turnOn(t, c, guest) })
-				cfg.ClickAt, cfg.KnowsCauses = &pointerv1alpha1.Position{X: 20, Y: 40}, true
-				cfg.EndDevice = func(capability string) { guest.Fake(capability).Close() }
-				cfg.StallDevice = func(capability string) { guest.Fake(capability).Stall() }
+				guest.Give(&cfg)
 				if !s.Applies(cfg, capabilities) {
 					t.Skip("it needs what this computer does not offer")
 				}
