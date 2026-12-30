@@ -119,20 +119,19 @@ func (s *slice) intra(p place) {
 	chromaCoded := s.chroma(p)
 
 	w := &s.w
-	began := *w
 	kind := uint32(1 + mode + 4*chromaCoded)
 	if coded != 0 {
 		kind += 12
 	}
 	if !s.whole {
 		w.ue(s.skipped)
+		s.skipped = 0
 		kind += 5
 	}
 	w.ue(kind)
 	w.ue(uint32([3]int{fromAbove: 2, fromLeft: 1, fromMean: 0}[chroma])) // intra_chroma_pred_mode
 	w.se(0)                                                              // mb_qp_delta
 	s.blocks(p, coded|chromaCoded<<4, 1)
-	s.over(p, began)
 }
 
 // chromaMean is the mean for one of the four squares of a chroma plane, from the edges of the

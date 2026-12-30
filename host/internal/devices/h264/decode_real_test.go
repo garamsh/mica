@@ -1,3 +1,5 @@
+//go:build ffmpeg_real
+
 package h264
 
 import (
@@ -36,18 +38,9 @@ func (e *Encoder) shown() []byte {
 	return out
 }
 
-func noise(r *rand.Rand, pixels []byte, width, x0, y0, w, h, most int) {
-	for y := y0; y < y0+h; y++ {
-		for x := x0; x < x0+w; x++ {
-			for c := range 3 {
-				pixels[(y*width+x)*4+c] = byte(r.IntN(most))
-			}
-		}
-	}
-}
-
 func TestADecoderHasWhatTheEncoderHas(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
+	// Every entry of the tables of codes is used by these pictures.
 	for _, size := range [][2]int{{16, 16}, {2, 2}, {200, 98}, {320, 240}, {640, 530}} {
 		w, h := size[0], size[1]
 		e := New(w, h, 1<<30)

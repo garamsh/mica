@@ -53,8 +53,6 @@ func (w *writer) trail() {
 	w.align()
 }
 
-func (w *writer) length() int { return len(w.out)*8 + int(w.n) }
-
 // appendNAL appends a NAL unit in Annex B form, with the bytes that keep a start code out of its body.
 func appendNAL(out []byte, head byte, body []byte) []byte {
 	out = append(out, 0, 0, 0, 1, head)

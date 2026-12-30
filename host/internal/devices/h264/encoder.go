@@ -18,7 +18,8 @@ const (
 	// once, and nothing in one is predicted from another of the same picture.
 	sliceRows = 8
 	// quantizer is how coarse a picture is written, of 0 to 51. Letters are as readable at it as they
-	// were.
+	// were. No macroblock has more bits at it than the 3200 a level allows (A.3.1): of 384 levels, which are
+	// 22 in the mean when every sample is as wrong as it can be, each takes 7.
 	quantizer    = 24
 	maxQuantizer = 51
 	// coarser is how much coarser a picture that was too large is written again.

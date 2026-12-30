@@ -223,8 +223,8 @@ func (s *slice) inter(p place, m, skip, predicted motion, differs bool) {
 		return
 	}
 	w := &s.w
-	began := *w
 	w.ue(s.skipped)
+	s.skipped = 0
 	w.ue(0) // mb_type: P_L0_16x16
 	w.se(4 * (m.x - predicted.x))
 	w.se(4 * (m.y - predicted.y))
@@ -233,7 +233,6 @@ func (s *slice) inter(p place, m, skip, predicted motion, differs bool) {
 		w.se(0) // mb_qp_delta
 		s.blocks(p, pattern, 0)
 	}
-	s.over(p, began)
 }
 
 // moved copies the chroma of a macroblock from where it was, which may be between two samples
@@ -251,39 +250,4 @@ func moved(to, last []byte, at, stride int, m motion) {
 			to[i] = byte((int(from[i]) + int(from[i+right]) + int(from[i+below]) + int(from[i+below+right]) + 2) >> 2)
 		}
 	}
-}
-
-// mostBits is the most bits a macroblock may have (A.3.1).
-const mostBits = 3200
-
-// over writes a macroblock as plain samples when it took more bits than it may, in place of what was
-// written since began.
-func (s *slice) over(p place, began writer) {
-	w := &s.w
-	if w.length()-began.length() <= mostBits {
-		s.skipped = 0
-		return
-	}
-	w.out, w.held, w.n = w.out[:len(began.out)], began.held, began.n
-	if s.whole {
-		w.ue(25) // mb_type: I_PCM
-	} else {
-		w.ue(s.skipped)
-		w.ue(30)
-	}
-	s.skipped = 0
-	w.align()
-	e := s.e
-	stride, half := e.strides()
-	copied := func(to, from []byte, at, stride, side int) {
-		for range side {
-			copy(to[at:at+side], from[at:])
-			w.out = append(w.out, from[at:at+side]...)
-			at += stride
-		}
-	}
-	copied(e.made.y, e.source.y, p.luma, stride, block)
-	copied(e.made.u, e.source.u, p.chroma, half, block/2)
-	copied(e.made.v, e.source.v, p.chroma, half, block/2)
-	*p.info = info{intra: true, y: [16]uint8{16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16}, u: [4]uint8{16, 16, 16, 16}, v: [4]uint8{16, 16, 16, 16}}
 }
