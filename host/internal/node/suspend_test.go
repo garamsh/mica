@@ -316,6 +316,29 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 	})
 }
 
+// A VM that ran on after its snapshot was named on the Sandbox outdates it, also
+// once it ended while the snapshot could not be taken off: no Pod is restored
+// from it, and the next boots once a pass took it off.
+func TestASnapshotWhoseVMRanOnIsNotRestoredOnceTheVMEnded(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+	from, _, err := f.sp.toRestore(t.Context(), ws1, "uid-2", testHandler, nil, nil, nil)
+	require.NoError(t, err)
+	require.NotNil(t, from, "the control: one whose VM did not run on")
+
+	f.shim.outdated(ws1, *f.shim.suspendRecord(ws1))
+	_, _, err = f.sp.toRestore(t.Context(), ws1, "uid-2", testHandler, nil, nil, nil)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+
+	f.sp.pass(t.Context())
+	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "though its Sandbox is Suspended and within the grace")
+	from, discarded, err := f.sp.toRestore(t.Context(), ws1, "uid-2", testHandler, nil, nil, nil)
+	require.NoError(t, err)
+	assert.Nil(t, from)
+	assert.True(t, discarded, "and it is not restored from an older SandboxSnapshot")
+}
+
 // A suspend snapshot is recorded before it is taken, so one a restart cut
 // short, never annotated and its digest never answered, is still found and
 // deleted.

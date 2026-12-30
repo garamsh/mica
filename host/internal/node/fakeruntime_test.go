@@ -42,6 +42,8 @@ type fakeRuntime struct {
 	inspectErr error
 	// inspectHold, when set, keeps InspectMachine from answering until it is closed.
 	inspectHold chan struct{}
+	// inspected counts the calls of InspectMachine.
+	inspected int
 	// inspectFails fails InspectMachine of the machines it names.
 	inspectFails map[string]error
 	execs        map[string]*fakeExec
@@ -488,6 +490,7 @@ func (f *fakeRuntime) runIn(id, version string) {
 func (f *fakeRuntime) InspectMachine(ctx context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
 	f.mu.Lock()
 	hold := f.inspectHold
+	f.inspected++
 	f.mu.Unlock()
 	if hold != nil {
 		select {

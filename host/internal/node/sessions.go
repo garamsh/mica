@@ -57,6 +57,9 @@ type Sessions struct {
 type servedSessions struct {
 	*session.Computer
 	processes *usingProcesses
+	// waking is true while a wakeLater runs, and wakeAgain once another was asked for meanwhile. Both
+	// are guarded by the lock of Sessions.
+	waking, wakeAgain bool
 }
 
 // NewSessions serves the sessions of shim's VMs, on the node API made after it. It takes up what an
@@ -270,22 +273,39 @@ func (s *Sessions) wakeWithVM(ctx context.Context, key string) error {
 	return err
 }
 
-// wakeLater is wakeWithVM apart from the caller, again until it is known whether the VM runs.
+// wakeLater is wakeWithVM apart from the caller, again until it is known whether the VM runs. One asks
+// for each VM, however many are called.
 func (s *Sessions) wakeLater(key string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.open[key] == nil {
+	c := s.open[key]
+	if s.closed || c == nil {
 		return
+	}
+	if c.waking {
+		c.wakeAgain = true
+		return
+	}
+	c.waking = true
+	over := func(known bool) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.open[key] == c && (c.wakeAgain || !known) {
+			c.wakeAgain = false
+			return false
+		}
+		c.waking = false
+		return true
 	}
 	s.wg.Go(func() {
 		for {
 			unlock := s.shim.sleep.turning(key)
 			err := s.wakeWithVM(s.ctx, key)
 			unlock()
-			if c, _ := s.held(key); err == nil || c == nil {
+			if over(err == nil) {
 				return
 			}
 			select {

@@ -380,6 +380,38 @@ func TestAHaltOfARestoredVMHoldsInTheNextFromTheSameSnapshot(t *testing.T) {
 	}
 }
 
+func TestWhetherAVMRunsIsAskedOnceForAllWhoWait(t *testing.T) {
+	s := newServedComputer(t, true)
+	s.shim.sessions.Close()
+	s.shim.Close()
+	// One whose own watch asks the runtime nothing meanwhile.
+	shim, err := NewShim(s.state, Runtimes{testHandler: s.client}, testLog(), time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(shim.Close)
+	s.serve(t, shim, true)
+	at := s.listen(t, false)
+	describeComputer(t, at)
+	s.rt.set(func() { s.rt.inspectErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "micad begins") })
+	s.shim.sessions.sleep("pod-1")
+	var before int
+	s.rt.set(func() { before = s.rt.inspected })
+	for range 10 {
+		s.shim.sessions.wakeLater("pod-1")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	s.rt.set(func() {
+		assert.LessOrEqual(t, s.rt.inspected-before, 3, "one asks again each second")
+		s.rt.inspectErr = nil
+	})
+	awake := func() bool {
+		return describeComputer(t, at).GetState().GetPower() == computerv1alpha1.Power_POWER_RUNNING
+	}
+	require.Eventually(t, awake, sessionWait, 10*time.Millisecond)
+	s.shim.sessions.sleep("pod-1")
+	s.shim.sessions.wakeLater("pod-1")
+	require.Eventually(t, awake, sessionWait, 10*time.Millisecond, "a later one is asked for again")
+}
+
 func TestANodeAgentServesBeforeItsRuntimeAnswers(t *testing.T) {
 	t.Parallel()
 	s := newServedComputer(t, true)

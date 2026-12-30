@@ -372,6 +372,10 @@ type suspendSnapshot struct {
 	TermsKept     bool                      `json:"termsKept,omitempty"`
 }
 
+// unfinished answers whether the suspend that took the snapshot did not
+// finish, so that no Pod is restored from it: it was cut off, or its VM ran on.
+func (r suspendSnapshot) unfinished() bool { return !r.Annotated || r.Outdated }
+
 // suspendFailures counts the suspends of the VM ContainerID that failed, the
 // first at Since; GaveUp says its Pod ends without its memory.
 type suspendFailures struct {

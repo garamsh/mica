@@ -105,6 +105,20 @@ func TestASessionGoesOnWhileAnAcquireWakesTheComputer(t *testing.T) {
 	})
 }
 
+// Another may have woken the computer though this wake failed.
+func TestAWakeThatFailedGivesNoLeaseByTheFirstDecision(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		c.wake = func(context.Context) error {
+			c.Wake()
+			p.set(func(context.Context, Principal, Ask) (Decision, bool) { return Refuse, true })
+			return errors.New("the answer was lost")
+		}
+		agent := openAs(t, c, anAgent, roleAgent)
+		c.Sleep()
+		agent.refused(reasonForbidden, acquire(roleAgent))
+	})
+}
+
 func TestACredentialThatExpiredWhileTheComputerWokeGivesNoLease(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		c.wake = func(context.Context) error { time.Sleep(10 * time.Second); c.Wake(); return nil }

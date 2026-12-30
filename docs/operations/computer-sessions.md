@@ -82,7 +82,7 @@ A process in a session is refused for a Pod whose spec asks for more than the no
 
 A caller may hold a token bound to a key of its own (`cnf.jkt`), which nobody else can use. It is sent by `Authorization: DPoP <token>` with a proof in the header `DPoP`, and refused by `Bearer`. An unbound token is sent by `Bearer`. Nothing is set for this: the issuer decides which tokens are bound.
 
-- **The caller reaches the node by a name in the node API's certificate**, or by the host of the endpoint that `mica-node` writes on its Sandboxes. At another name a bound token is refused.
+- **The caller reaches the node by a name in the node API's certificate**, or by the host of the endpoint that `mica-node` writes on its Sandboxes. At another name a bound token is refused. Name each node in the certificate, and use no wildcard, so that a proof holds for the node it was made for.
 - **The caller's clock is right**: a proof is taken from 5 seconds before its time to a minute after it.
 - **For about 5 seconds after `mica-node` starts nearly every bound token is refused** with status 401. The caller tries again with a new proof.
 
