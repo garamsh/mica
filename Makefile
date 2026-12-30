@@ -690,7 +690,8 @@ test-h264:
 # test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build
 # made, in VMs of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: its drivers
 # answer in e2e/plugins, and with the node agent of host/internal/node, which turns them on by a Sandbox's
-# list, they pass the Computer contract's suite. It runs as root. It is not part of ci:
+# list, they pass the Computer contract's suite. The log says how long a click and a wake take until a
+# client has their picture. It runs as root. It is not part of ci:
 # .github/workflows/plugins.yml runs it on the plugin it built.
 DISPLAY_TEST := $(CURDIR)/e2e/target/display
 .PHONY: test-display-plugin
@@ -703,7 +704,7 @@ test-display-plugin:
 	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
 	if ! (cd $(DISPLAY_TEST) && ./node.test -test.run '^TestDisplayPlugin_' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
 	cat $$log; \
-	for test in TestTheDisplayPluginServesItsScreenAndItsDrivers TestDisplayPlugin_PassesTheComputerContract; do \
+	for test in TestTheDisplayPluginServesItsScreenAndItsDrivers TestDisplayPlugin_PassesTheComputerContract TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen; do \
 	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
 	done; \
 	echo "$@: the display plugin passed its test and the Computer contract's"
