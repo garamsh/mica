@@ -32,6 +32,7 @@ jobs:
       - uses: ./.github/actions/build-plugins
         with:
           packages: build/packages
+          ids: display
       - name: Install Cloud Hypervisor
         run: sudo apt-get install -y --no-install-recommends "$(realpath build/packages/mica-vmm-cloud-hypervisor_*.deb)"
       # A micad of its own for each VMM, on a state of its own: the action stopped the one that built.
