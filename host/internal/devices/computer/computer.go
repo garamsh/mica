@@ -141,6 +141,7 @@ type Computer struct {
 	lastPool uint64
 	accounts accounts
 	record   record
+	video    video
 }
 
 // device is one device. Its fields are the Computer's mu's.
@@ -471,7 +472,7 @@ func (c *Computer) wentUp(d *device, ready *driverv1alpha1.Ready) {
 	switch r := ready.GetDescription().(type) {
 	case *driverv1alpha1.Ready_Monitor:
 		// The formats and the readers are this side's to offer.
-		m := &monitorv1alpha1.Description{Size: r.Monitor.GetSize(), MaxSize: r.Monitor.GetMaxSize(), Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, MaxReaders: maxReaders}
+		m := &monitorv1alpha1.Description{Size: r.Monitor.GetSize(), MaxSize: r.Monitor.GetMaxSize(), Formats: formats, MaxReaders: maxReaders}
 		if d.largest = m.GetMaxSize(); d.largest == nil {
 			d.largest = m.GetSize()
 		}
@@ -496,6 +497,7 @@ func (c *Computer) wentUp(d *device, ready *driverv1alpha1.Ready) {
 		for _, w := range c.screens {
 			c.openPool(w)
 		}
+		c.encode()
 	}
 }
 
@@ -524,6 +526,7 @@ func (c *Computer) wentDown(d *device) {
 	clear(d.neutrals)
 	if d.Capability == computerapi.CapabilityMonitor {
 		c.record.forget()
+		c.videoAnew()
 		for _, w := range c.screens {
 			c.closePool(w)
 		}

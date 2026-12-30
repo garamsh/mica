@@ -97,7 +97,7 @@ func (s *Session) refusedAcquire(r *computerv1alpha1.Acquire) *computerv1alpha1.
 	capability, control := r.GetCapability(), r.GetMode() == computerv1alpha1.Mode_MODE_CONTROL
 	process := capability == computerapi.CapabilityProcess
 	switch {
-	case !process && (s.c.device(capability) == nil || !offered(capability, s.onHost)):
+	case !process && s.c.device(capability) == nil:
 		return refusal(unsupported, "no such capability")
 	case !validRole(r.GetRole()):
 		return refusal(invalid, "role is required")

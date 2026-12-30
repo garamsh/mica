@@ -1,0 +1,100 @@
+package computer_test
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mica/host/internal/devices"
+	"github.com/garamsh/mica/host/internal/devices/devicestest"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+)
+
+const h264 = monitorv1alpha1.Format_FORMAT_H264
+
+func inH264() devices.MonitorOptions {
+	return devices.MonitorOptions{Formats: []monitorv1alpha1.Format{h264, monitorv1alpha1.Format_FORMAT_XRGB8888}, Caller: "alice", Session: "1"}
+}
+
+// alone says whether a picture is one that is read without those before it, by its first unit.
+func alone(f devices.Frame) bool {
+	return bytes.HasPrefix(f.Message.GetData(), []byte{0, 0, 0, 1, 0x67})
+}
+
+func TestComputer_TheScreenInH264(t *testing.T) {
+	each(t, []string{monitor, keyboard}, func(t *testing.T, x *fixture) {
+		w, err := x.WatchMonitor(inH264(), x.frame)
+		require.NoError(t, err)
+		assert.Equal(t, h264, w.Format())
+		first := next[devices.Frame](x.told)
+		assert.Nil(t, first.Pool)
+		assert.True(t, first.Message.GetWhole() && alone(first))
+		assert.Equal(t, h264, first.Message.GetFormat())
+		_, err = w.SetReaders(1)
+		require.Error(t, err)
+
+		require.NoError(t, x.Perform(press(1)))
+		next[devices.End](x.told)
+		x.guest.Fake(monitor).Change()
+		second := next[devices.Frame](x.told)
+		assert.False(t, second.Message.GetWhole() || alone(second))
+		assert.Greater(t, second.Picture, first.Picture)
+		assert.Equal(t, []uint64{1}, second.After)
+		assert.NotEmpty(t, second.Message.GetDamage())
+		assert.Less(t, len(second.Message.GetData()), len(first.Message.GetData()))
+
+		// Another watch begins with a whole one, which every watch gets.
+		others := &told{t: t, ch: make(chan any, 100)}
+		other, err := x.WatchMonitor(inH264(), others.frame)
+		require.NoError(t, err)
+		third := next[devices.Frame](others)
+		assert.True(t, third.Message.GetWhole() && alone(third))
+		assert.Equal(t, third.Message.GetData(), next[devices.Frame](x.told).Message.GetData())
+		other.Close()
+
+		w.Whole()
+		assert.True(t, next[devices.Frame](x.told).Message.GetWhole(), "nothing changed, and it is made all the same")
+
+		// The one of the new size is whole, and none of the old one follows it.
+		require.NoError(t, x.Perform(resize(2, 100, 80)))
+		next[resized](x.told)
+		smaller := next[devices.Frame](x.told)
+		assert.Equal(t, uint32(100), smaller.Message.GetSize().GetWidth())
+		assert.True(t, smaller.Message.GetWhole() && alone(smaller))
+
+		x.guest.Fake(monitor).Close()
+		next[down](x.told)
+		next[up](x.told)
+		assert.True(t, next[devices.Frame](x.told).Message.GetWhole())
+		w.Close()
+		x.guest.Fake(monitor).Change()
+		time.Sleep(100 * time.Millisecond)
+		assert.Empty(t, x.ch)
+		_, err = x.WatchMonitor(inH264(), x.frame)
+		require.NoError(t, err)
+		assert.True(t, next[devices.Frame](x.told).Message.GetWhole())
+	})
+}
+
+func TestComputer_MakesWholePicturesForSlowClientsOnceASecond(t *testing.T) {
+	x := awake(t, devicestest.Start(t), monitor)
+	x.wait(monitor)
+	w, err := x.WatchMonitor(inH264(), x.frame)
+	require.NoError(t, err)
+	next[devices.Frame](x.told)
+	began, wholes := time.Now(), 0
+	for time.Since(began) < 2500*time.Millisecond {
+		w.Behind()
+		x.guest.Fake(monitor).Change()
+		time.Sleep(10 * time.Millisecond)
+	}
+	for len(x.ch) > 0 {
+		if f := (<-x.ch).(devices.Frame); f.Message.GetWhole() {
+			wholes++
+		}
+	}
+	assert.Equal(t, 2, wholes)
+}

@@ -25,9 +25,9 @@ const processBytes = 512 << 20
 
 // MemoryLimit is the limit of a computer's process whose monitor has slots of a size, 0 without one:
 // the pools of the callers and of a person, whose slots count for it while a client keeps them, and
-// the copies of the newest picture.
+// the copies of the newest picture, those that its H.264 is written from among them.
 func MemoryLimit(slotBytes uint64) uint64 {
-	const pools, copies = allPools + 1, 3
+	const pools, copies = allPools + 1, 5
 	return processBytes + (pools*uint64(slotsOf(1))+copies)*slotBytes
 }
 

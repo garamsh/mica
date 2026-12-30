@@ -455,7 +455,7 @@ func turnOnDesk(t *testing.T, shim *Shim, guest *devicestest.Guest) {
 var deskDevices = []string{computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard}
 
 // TestNodeAPIPassesTheComputerContractWithDevices runs the parts of the suite for the monitor, the
-// pointer and the keyboard. The network has no picture.
+// pointer and the keyboard.
 func TestNodeAPIPassesTheComputerContractWithDevices(t *testing.T) {
 	at := func(t *testing.T) *servedComputer {
 		s, shim := newComputer(t)
@@ -469,6 +469,6 @@ func TestNodeAPIPassesTheComputerContractWithDevices(t *testing.T) {
 	})
 	t.Run("websocket", func(t *testing.T) {
 		t.Parallel()
-		checkSessions(t, false, at, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard)
+		checkSessions(t, false, at, deskDevices...)
 	})
 }

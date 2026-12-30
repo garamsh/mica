@@ -38,6 +38,10 @@ type screenWatch struct {
 	// sent is the number of the picture of its last frame.
 	sent uint64
 	done done
+	// format is what its frames are in: those in H.264 come in no pool. waits says of such a watch that it
+	// is given nothing before a whole one.
+	format monitorv1alpha1.Format
+	waits  bool
 }
 
 // pool is a pool the process was asked for.
@@ -69,15 +73,30 @@ type treeWatch struct {
 // done is the actions done since the last frame or tree of a watch.
 type done struct {
 	ids []uint64
+	// after has for each the number of the picture there was when it ended, so that it shows on a later
+	// one.
+	after []uint64
 	// before is above every one that was left out, and 0 when none was.
 	before uint64
 }
 
-func (d *done) add(id uint64) {
-	if d.ids = append(d.ids, id); len(d.ids) > maxAfter {
+func (d *done) add(id, picture uint64) {
+	d.ids, d.after = append(d.ids, id), append(d.after, picture)
+	if len(d.ids) > maxAfter {
 		d.before = max(d.before, d.ids[0]+1)
-		d.ids = slices.Delete(d.ids, 0, 1)
+		d.ids, d.after = slices.Delete(d.ids, 0, 1), slices.Delete(d.after, 0, 1)
 	}
+}
+
+// shownBy takes those that a picture shows.
+func (d *done) shownBy(picture uint64) done {
+	n := 0
+	for n < len(d.after) && d.after[n] < picture {
+		n++
+	}
+	shown := done{ids: slices.Clone(d.ids[:n]), before: d.before}
+	*d = done{ids: slices.Clone(d.ids[n:]), after: slices.Clone(d.after[n:])}
+	return shown
 }
 
 // watch notifies a watch of something unless it is closed by then. c.mu is held.
@@ -94,7 +113,8 @@ func (c *Computer) watch(closed *bool, f func()) {
 
 // WatchMonitor implements devices.Computer.
 func (c *Computer) WatchMonitor(o devices.MonitorOptions, fn func(devices.Frame)) (devices.MonitorWatch, error) {
-	if !slices.Contains(o.Formats, monitorv1alpha1.Format_FORMAT_XRGB8888) {
+	i := slices.IndexFunc(o.Formats, func(f monitorv1alpha1.Format) bool { return slices.Contains(formats, f) })
+	if i < 0 {
 		return nil, devices.ErrFormat
 	}
 	c.mu.Lock()
@@ -103,15 +123,20 @@ func (c *Computer) WatchMonitor(o devices.MonitorOptions, fn func(devices.Frame)
 	if err != nil {
 		return nil, err
 	}
-	w := &screenWatch{c: c, opts: o, fn: fn}
-	if w.share, err = c.openShare(o); err != nil {
-		return nil, err
+	w := &screenWatch{c: c, opts: o, fn: fn, format: o.Formats[i], waits: true}
+	if w.format == monitorv1alpha1.Format_FORMAT_XRGB8888 {
+		if w.share, err = c.openShare(o); err != nil {
+			return nil, err
+		}
 	}
 	c.screens = append(c.screens, w)
 	if len(c.screens) == 1 {
 		c.observe(d)
 	}
 	c.openPool(w)
+	if w.share == nil {
+		c.encode()
+	}
 	return w, nil
 }
 
@@ -188,10 +213,10 @@ func (c *Computer) observe(d *device) {
 	c.proc.send(&readerapi.Observe{Device: d.Capability, Watch: encoded(w)})
 }
 
-// openPool asks for a pool of the watch's share when the monitor is up. c.mu is held.
+// openPool asks for a pool of the watch's share, where it has one, when the monitor is up. c.mu is held.
 func (c *Computer) openPool(w *screenWatch) {
 	d := c.devs[computerapi.CapabilityMonitor]
-	if !d.up {
+	if !d.up || w.share == nil {
 		return // wentUp opens it.
 	}
 	c.lastPool++
@@ -268,6 +293,7 @@ func (c *Computer) resized(d *device, size *monitorv1alpha1.Size) {
 	if proto.Equal(d.desc.GetMonitor().GetSize(), size) {
 		return
 	}
+	c.videoAnew()
 	// A new one, since Ready's may be what somebody was given.
 	d.desc = proto.CloneOf(d.desc)
 	d.desc.GetMonitor().Size = size
@@ -282,7 +308,7 @@ func (c *Computer) observed(d *device, e *driverv1alpha1.DriverEvent, same bool)
 	switch o := e.GetEvent().(type) {
 	case *driverv1alpha1.DriverEvent_Frame:
 		c.resized(d, o.Frame.GetSize())
-		c.record.add(o.Frame, same, e.GetHappenedNs())
+		c.record.add(o.Frame, same, e.GetSequence(), e.GetHappenedNs())
 	case *driverv1alpha1.DriverEvent_Sound:
 		for _, w := range c.sounds {
 			c.watch(&w.closed, func() { w.fn(o.Sound) })
@@ -327,11 +353,11 @@ func (c *Computer) poolFrame(m *readerapi.PoolFrame) error {
 	p.busy[slot] = true
 
 	w := p.w
-	f := devices.Frame{Picture: c.record.last, After: w.done.ids, Before: w.done.before, GuestNs: c.record.at, Message: &monitorv1alpha1.Frame{
+	f := devices.Frame{Picture: c.record.last, After: w.done.ids, Before: w.done.before, GuestNs: c.record.pictures[len(c.record.pictures)-1].at, Message: &monitorv1alpha1.Frame{
 		Size: size, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: uint32(stride), Whole: true,
 		Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: p.id, Slot: slot, Length: length}},
 	}}
-	f.Message.Damage, f.Message.Skipped = c.record.between(w.sent)
+	f.Message.Damage, f.Message.Skipped = c.record.between(w.sent, c.record.last)
 	w.sent, w.done = c.record.last, done{}
 	if !p.told {
 		p.told = true
@@ -341,13 +367,18 @@ func (c *Computer) poolFrame(m *readerapi.PoolFrame) error {
 	return nil
 }
 
-func (w *screenWatch) Format() monitorv1alpha1.Format { return monitorv1alpha1.Format_FORMAT_XRGB8888 }
+func (w *screenWatch) Format() monitorv1alpha1.Format { return w.format }
 
 // Whole implements devices.Watch. Every picture in a pool is whole, so the one there is comes again.
 func (w *screenWatch) Whole() {
 	w.c.mu.Lock()
 	defer w.c.mu.Unlock()
-	if w.pool != nil {
+	switch {
+	case w.closed:
+	case w.share == nil:
+		w.waits = true
+		w.c.encode()
+	case w.pool != nil:
 		w.c.proc.send(&readerapi.SendPicture{Pool: w.pool.id})
 	}
 }
@@ -363,6 +394,9 @@ func (w *screenWatch) Close() {
 	w.closed = true
 	c.screens = slices.DeleteFunc(c.screens, func(o *screenWatch) bool { return o == w })
 	c.closePool(w)
+	if w.share == nil && !c.watchesVideo() && c.devs[computerapi.CapabilityMonitor].up {
+		c.proc.send(&readerapi.Encode{})
+	}
 	c.unwatched(computerapi.CapabilityMonitor, len(c.screens))
 }
 
@@ -378,7 +412,7 @@ func (w *screenWatch) SetReaders(readers uint32) (uint64, error) {
 	c := w.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if w.closed {
+	if w.closed || w.share == nil {
 		return 0, devices.ErrDown
 	}
 	if _, err := c.upDevice(computerapi.CapabilityMonitor); err != nil {

@@ -213,7 +213,7 @@ func (x *fixture) release(w devices.MonitorWatch, in devices.Frame) {
 
 func TestComputer_TheScreen(t *testing.T) {
 	each(t, []string{monitor, keyboard}, func(t *testing.T, x *fixture) {
-		_, err := x.WatchMonitor(devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_H264}, Readers: 1}, x.frame)
+		_, err := x.WatchMonitor(devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_UNSPECIFIED}, Readers: 1}, x.frame)
 		require.ErrorIs(t, err, devices.ErrFormat)
 		for _, readers := range []uint32{0, 5} {
 			_, err = x.WatchMonitor(options(readers), x.frame)
