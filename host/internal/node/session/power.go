@@ -16,12 +16,63 @@ const (
 )
 
 // Sleep says that the computer sleeps from now on: until Wake nothing is asked of its guest, and what
-// the guest still says is not taken. It is called before the guest stops running, or before a
-// snapshot is taken that the computer goes on from, so that what is known of the processes is what
-// the guest has when it wakes.
+// the guest still says is not taken. It is called before the guest stops running, so that what is known
+// of the processes is what the guest has when it wakes.
 func (c *Computer) Sleep() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.sleep()
+}
+
+// Depart is Sleep for a computer that goes on from a snapshot which is about to be taken, while the
+// guest it is taken of runs until something else ends it. What a halt or a lease ends is ended in that
+// guest too, which is not taken as its end: the guest that goes on is asked at its wake.
+func (c *Computer) Depart() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sleep()
+	c.departed = true
+	for _, p := range c.procs {
+		if p.stopping && p.started && !p.gone {
+			c.endDeparted(p)
+		}
+	}
+}
+
+// endDeparted ends the group in the guest that the computer departs from, once for each process. The
+// caller holds c.mu.
+func (c *Computer) endDeparted(p *process) {
+	if p.departed {
+		return
+	}
+	p.departed = true
+	go func() {
+		if c.tellDeparted(p, sigTerm) {
+			time.AfterFunc(killGrace, func() { c.tellDeparted(p, sigKill) })
+		}
+	}()
+}
+
+// tellDeparted sends the signal until it was delivered, and answers false when there is nothing left to
+// send one to, or the computer woke.
+func (c *Computer) tellDeparted(p *process, signal int32) bool {
+	for {
+		c.mu.Lock()
+		over := !p.departed || c.ctx.Err() != nil
+		c.mu.Unlock()
+		if over {
+			return false
+		}
+		err := c.signal(c.guest, p, signal)
+		if err == nil || errors.Is(err, ErrNoProcess) {
+			return err == nil
+		}
+		time.Sleep(retry)
+	}
+}
+
+// sleep is Sleep. The caller holds c.mu.
+func (c *Computer) sleep() {
 	if c.power == asleep {
 		return
 	}
@@ -62,7 +113,10 @@ func (c *Computer) Wake() {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.power = awake
+	c.power, c.departed = awake, false
+	for _, p := range c.procs {
+		p.departed = false
+	}
 	c.generation++
 	close(woken)
 	c.tellState()

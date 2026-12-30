@@ -263,6 +263,69 @@ func TestWhatAGuestDoesAfterItsSleepIsNotTaken(t *testing.T) {
 	})
 }
 
+// What is halted is ended in the guest that a snapshot was taken of, which may run for long, and in the
+// one that goes on from it.
+func TestAHaltAfterADepartureReachesBothGuests(t *testing.T) {
+	for name, halted := range map[string]func(*Computer, runner){
+		"after it": func(c *Computer, agent runner) { c.Depart(); agent.must(halt(computerScope, roleAgent)) },
+		"before it": func(c *Computer, agent runner) {
+			agent.must(halt(computerScope, roleAgent))
+			synctest.Wait()
+			c.Depart()
+		},
+		"in a computer that slept before it": func(c *Computer, agent runner) {
+			c.Sleep()
+			agent.must(halt(computerScope, roleAgent))
+			c.Depart()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, func(t *testing.T, c *Computer, p *policy) {
+				agent := runs(t, c, anAgent)
+				agent.start("k")
+				guest := commandsOf(c)
+				guest.set(func() { guest.order[0].ignores, guest.fails = true, 1 })
+				halted(c, agent)
+				c.Depart()
+				time.Sleep(killGrace + 5*time.Second)
+				synctest.Wait()
+				sent := guest.signals(0)
+				require.GreaterOrEqual(t, len(sent), 2)
+				assert.Equal(t, []int32{sigTerm, sigKill}, sent[len(sent)-2:])
+				assert.Nil(t, agent.must(attach(agent.l, "k")).GetProcess().GetEnd(), "its end is the other guest's to tell")
+
+				c.Close()
+				data, err := c.store.Load()
+				require.NoError(t, err)
+				kept := newCommands()
+				require.NoError(t, kept.Start(t.Context(), guest.order[0].ref, nil))
+				next, err := NewComputer(p, kept, &memory{data: data}, noWake, slog.New(slog.DiscardHandler))
+				require.NoError(t, err)
+				defer next.Close()
+				next.Wake()
+				assert.Equal(t, []int32{sigTerm}, kept.signals(0))
+			})
+		})
+	}
+}
+
+// A suspend may be given up after all, and the guest runs on as the computer's.
+func TestAWakeAfterADepartureEndsWhatWasHaltedMeanwhile(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		agent := runs(t, c, anAgent)
+		agent.start("k")
+		commandsOf(c).set(func() { commandsOf(c).order[0].ignores = true })
+		c.Depart()
+		agent.must(halt(computerScope, roleAgent))
+		time.Sleep(time.Second)
+		c.Wake()
+		time.Sleep(killGrace + time.Second)
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm, sigTerm, sigKill}, commandsOf(c).signals(0))
+		assert.EqualValues(t, sigKill, agent.must(attach(agent.l, "k")).GetProcess().GetEnd().GetSignal())
+	})
+}
+
 func TestWhatEndedWithItsLeaseInASleepingComputerIsEndedByTheNext(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, p *policy) {
 		agent := runs(t, c, anAgent)

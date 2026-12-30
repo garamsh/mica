@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -121,6 +122,7 @@ func (s *suspendable) mode(m string) { s.suspends.sandbox().OperatingMode = m }
 func (s *suspendable) suspend(t *testing.T) {
 	t.Helper()
 	s.mode(workspaceapi.OperatingModeSuspended)
+	s.rt.set(func() { s.rt.ignoresTerm = map[string]bool{"ctr-1": true} })
 	_, err := s.suspends.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
 	require.NoError(t, err)
 	require.Contains(t, s.rt.heldSnapshots(), "suspend-pod-1")
@@ -128,8 +130,10 @@ func (s *suspendable) suspend(t *testing.T) {
 
 func (s *suspendable) endSuspended(t *testing.T) {
 	t.Helper()
+	_, err := s.suspends.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 9})
+	require.NoError(t, err)
 	waitFor(t, s.suspends.client, "ctr-1", "")
-	_, err := s.suspends.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
+	_, err = s.suspends.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
 	s.end(t, "pod-1")
 }
@@ -180,13 +184,13 @@ func checkSuspend(t *testing.T, s *suspendable, between func()) {
 	assert.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP.String(), agent.acquire().GetRefusal().GetReason().String(),
 		"nothing is begun in a VM whose snapshot is taken")
 	person.halt(ofComputer, rolePerson)
-	assert.Empty(t, s.signalled(halted), "the halt is the next VM's to carry out")
+	require.Eventually(t, func() bool { return len(s.signalled(halted)) > 0 }, sessionWait, 10*time.Millisecond, "the VM runs until its Pod ended")
 	s.endSuspended(t)
 	between()
 
 	s.mode("Running")
 	s.create(t, "pod-2", "pod-2")
-	assert.Equal(t, []uint32{sigTerm}, s.signalled(halted), "by the time the VM runs, and before its Pod has a container")
+	assert.Equal(t, []uint32{sigTerm, sigTerm}, s.signalled(halted), "again by the time the next VM runs, and before its Pod has a container")
 	s.create(t, "pod-2", "ctr-2")
 	s.suspends.sp.pass(t.Context())
 	require.NotContains(t, s.suspends.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
@@ -239,6 +243,32 @@ func TestTheNextNodeAgentKeepsAnEndedVMsSessionsWithItsSuspendSnapshot(t *testin
 	s.mode("Running")
 	startPod(t, s.suspends.client, "pod-2", "ctr-2")
 	assert.Equal(t, rolePerson.String(), describeComputer(t, s.listen(t, false)).GetState().GetHaltedBy().String())
+}
+
+// A Pod may take long to end once its VM is kept, and the VM runs until then.
+func TestAHaltIsCarriedOutInAVMThatIsKeptAndRunsOn(t *testing.T) {
+	for name, between := range map[string]func(*testing.T, *suspendable){
+		"one node agent": func(*testing.T, *suspendable) {},
+		"the next node agent": func(t *testing.T, s *suspendable) {
+			s.shim.sessions.Close()
+			s.shim.Close()
+			s.begin(t)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSuspendable(t, true)
+			agent := openSession(t, s.listen(t, false), suiteAgent)
+			runs := agent.start("k", "trap '' TERM; echo ignores; while :; do sleep 0.1; done", byItself).GetProcess()
+			m := agent.media()
+			m.read(runs, 0)
+			m.prints("ignores\n")
+			s.suspend(t)
+			between(t, s)
+			openSession(t, s.listen(t, false), suitePerson).halt(ofComputer, rolePerson)
+			require.Eventually(t, func() bool { return slices.Equal([]uint32{sigTerm, uint32(sigKill)}, s.signalled(runs)) }, sessionWait, 50*time.Millisecond)
+		})
+	}
 }
 
 func TestASuspendThatFailsWakesTheSessionsAgain(t *testing.T) {
@@ -307,7 +337,6 @@ func TestAHaltOfARestoredVMHoldsInTheNextFromTheSameSnapshot(t *testing.T) {
 			at := s.listen(t, false)
 			assert.Equal(t, rolePerson.String(), describeComputer(t, at).GetState().GetHaltedBy().String())
 			assert.Equal(t, http.StatusConflict, callComputer(t, at, suiteAgent, http.MethodPost, "exec", `{"command":["echo","ran"]}`).StatusCode)
-			assert.Equal(t, []uint32{sigTerm}, s.signalled(runs), "by the time the VM runs")
 		})
 	}
 }

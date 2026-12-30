@@ -226,23 +226,33 @@ func (s *Sessions) sleep(key string) {
 }
 
 // sleepBeforeSuspend is sleep for a VM whose suspend snapshot is about to be taken and is recorded.
-// What such a VM does until it ended is not in the snapshot, so its sessions take no part in it.
+// What such a VM does until it ended is not in the snapshot, so its sessions only end what is halted
+// there.
 func (s *Sessions) sleepBeforeSuspend(key string) {
 	if s == nil {
 		return
 	}
 	defer s.shim.sleep.turning(key)()
-	s.sleep(key)
+	if c, _ := s.held(key); c != nil {
+		c.Depart()
+		c.processes.sleep(true)
+	}
 }
 
 // wake tells the sessions of the VM of this key that it runs. It returns once what was halted while it
 // slept is being ended, and the caller, who holds the turning lock, asks the guest for nothing before
-// (CC-27). A VM that is kept in its suspend snapshot is not woken by it.
+// (CC-27). A VM that is kept in its suspend snapshot is not woken by it, and what is halted is ended
+// there too.
 func (s *Sessions) wake(key string) {
 	if s == nil {
 		return
 	}
-	if c, _ := s.held(key); c != nil && !s.shim.suspending(key) {
+	c, _ := s.held(key)
+	switch {
+	case c == nil:
+	case s.shim.suspending(key):
+		c.Depart()
+	default:
 		c.processes.sleep(false)
 		c.Wake()
 	}
