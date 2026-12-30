@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Screen</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; background: #222; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+  canvas { max-width: 100vw; max-height: 100vh; cursor: default; }
+  textarea { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
+  output { position: fixed; left: 8px; bottom: 8px; padding: 4px 8px; background: #000c; border-radius: 4px; }
+  output:empty { display: none; }
+</style>
+<canvas width="0" height="0"></canvas>
+<textarea autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Keyboard of the computer"></textarea>
+<output role="status">Opening the screen.</output>
+<script>
+"use strict";
+const canvas = document.querySelector("canvas"), keys = document.querySelector("textarea"), said = document.querySelector("output");
+const draw = canvas.getContext("2d", { alpha: false });
+const socket = new WebSocket(new URL("session", location.href));
+socket.binaryType = "arraybuffer";
+
+let hide = 0;
+function say(text, stays) {
+  clearTimeout(hide);
+  said.textContent = text;
+  if (!stays) hide = setTimeout(() => { said.textContent = ""; }, 4000);
+}
+
+// seen is the observation of the picture that is shown. A decoder gives the pictures back in the order
+// it got them, so waiting has what is to be known of each.
+let decoder, waiting = [], seen = 0, pictures = 0;
+
+function open(data) {
+  // The stream says its profile and level after the head of its first unit.
+  const codec = "avc1." + [...data.subarray(5, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (decoder && decoder.state !== "closed") decoder.close();
+  waiting = [];
+  decoder = new VideoDecoder({ output: show, error: (e) => say("The screen cannot be decoded: " + e.message, true) });
+  decoder.configure({ codec, optimizeForLatency: true });
+  decoder.is = codec;
+}
+
+function show(frame) {
+  const of = waiting.shift();
+  if (canvas.width !== of.width || canvas.height !== of.height) [canvas.width, canvas.height] = [of.width, of.height];
+  draw.drawImage(frame, 0, 0);
+  frame.close();
+  seen = of.observation;
+}
+
+socket.onmessage = ({ data }) => {
+  if (typeof data === "string") return say(JSON.parse(data).note);
+  const head = new DataView(data), whole = head.getUint8(0) === 1, picture = new Uint8Array(data, 17);
+  const width = head.getUint32(9), height = head.getUint32(13), last = waiting.at(-1);
+  if (whole && (!decoder || decoder.state === "closed" || last && (last.width !== width || last.height !== height) || canvas.width !== width || canvas.height !== height)) open(picture);
+  if (!decoder || decoder.state !== "configured") return;
+  if (pictures === 0) say("");
+  waiting.push({ observation: Number(head.getBigUint64(1)), width, height });
+  decoder.decode(new EncodedVideoChunk({ type: whole ? "key" : "delta", timestamp: pictures++, data: picture }));
+};
+socket.onclose = ({ reason }) => say("The session is over: " + (reason || "the program that serves this page ended") + ". Reload the page for another.", true);
+
+function send(input) { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(input)); }
+
+function at(e) {
+  const box = canvas.getBoundingClientRect();
+  const clamp = (v, most) => Math.min(Math.max(Math.floor(v), 0), most - 1);
+  return { x: clamp((e.clientX - box.left) * canvas.width / box.width, canvas.width), y: clamp((e.clientY - box.top) * canvas.height / box.height, canvas.height), seen };
+}
+
+// The browser's buttons, as Linux numbers them.
+const buttons = [272, 274, 273, 275, 276], pressed = new Set(), held = new Set();
+
+canvas.onpointermove = (e) => { if (seen) send({ do: "move", ...at(e) }); };
+canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
+// A second button that goes down beside another makes no pointerdown.
+canvas.onmousedown = (e) => {
+  e.preventDefault();
+  keys.focus();
+  const button = buttons[e.button];
+  if (!seen || !button) return;
+  pressed.add(button);
+  send({ do: "move", ...at(e) });
+  send({ do: "press", button });
+};
+canvas.onmouseup = (e) => {
+  const button = buttons[e.button];
+  if (pressed.delete(button)) send({ do: "release", button });
+};
+canvas.oncontextmenu = (e) => e.preventDefault();
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (!seen) return;
+  // A notch is 120, which browsers say is about 100 pixels or 3 lines.
+  const unit = e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1.2 : e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 40 : 480;
+  send({ do: "scroll", ...at(e), right: Math.round(e.deltaX * unit), up: -Math.round(e.deltaY * unit) });
+}, { passive: false });
+
+// The keys by their places, as Linux numbers them.
+const codes = {};
+[
+  [1, "Escape Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace Tab KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter ControlLeft KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backquote ShiftLeft Backslash KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight NumpadMultiply AltLeft Space CapsLock F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 NumLock ScrollLock Numpad7 Numpad8 Numpad9 NumpadSubtract Numpad4 Numpad5 Numpad6 NumpadAdd Numpad1 Numpad2 Numpad3 Numpad0 NumpadDecimal"],
+  [86, "IntlBackslash F11 F12"],
+  [96, "NumpadEnter ControlRight NumpadDivide PrintScreen AltRight"],
+  [102, "Home ArrowUp PageUp ArrowLeft ArrowRight End ArrowDown PageDown Insert Delete"],
+  [119, "Pause"],
+  [125, "MetaLeft MetaRight ContextMenu"],
+].forEach(([first, names]) => names.split(" ").forEach((name, i) => { codes[name] = first + i; }));
+
+keys.onkeydown = (e) => {
+  // What is composed of several keys, as Hangul is, comes as a text once it is.
+  if (e.isComposing || e.key === "Process" || e.key === "Dead") return;
+  const code = codes[e.code];
+  if (!code) return;
+  e.preventDefault();
+  if (e.repeat || held.has(code)) return;
+  held.add(code);
+  send({ do: "down", code, text: [...e.key].length === 1 ? e.key : "" });
+};
+keys.onkeyup = (e) => {
+  const code = codes[e.code];
+  if (held.delete(code)) send({ do: "up", code });
+};
+keys.oncompositionend = (e) => { if (e.data) send({ do: "type", text: e.data }); };
+keys.oninput = (e) => { if (!e.isComposing) keys.value = ""; };
+
+// What a person holds down as they leave the page they no longer do.
+window.onblur = () => {
+  for (const code of held) send({ do: "up", code });
+  for (const button of pressed) send({ do: "release", button });
+  held.clear();
+  pressed.clear();
+};
+</script>
+</html>
