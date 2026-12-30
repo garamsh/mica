@@ -56,7 +56,7 @@ func openBrowser(t *testing.T, url string) *browser {
 	go func() { _, _ = io.Copy(io.Discard, said) }()
 
 	b := &browser{t: t}
-	b.ws, _, err = websocket.Dial(t.Context(), at, nil) //nolint:bodyclose // A WebSocket's has none.
+	b.ws, _, err = websocket.Dial(t.Context(), at, nil)
 	require.NoError(t, err)
 	b.ws.SetReadLimit(1 << 24)
 	t.Cleanup(func() { _ = b.ws.CloseNow() })
@@ -160,7 +160,6 @@ func TestChromeShowsTheScreenAndWorksIt(t *testing.T) {
 	grey, blue, green := [3]int{0x40, 0x40, 0x40}, [3]int{0x20, 0x20, 0x80}, [3]int{0x20, 0x80, 0x20}
 	b.colour(2, 2, grey)
 	b.colour(24, 40, blue)
-	b.eval("var evs=[]; for (const t of ['compositionstart','compositionupdate','compositionend','input','beforeinput','keydown','blur','focus']) keys.addEventListener(t, (e)=>evs.push(t+':'+e.data+':'+e.isComposing+':'+e.inputType), true)", nil)
 	b.eval("var sent = []; { const send = socket.send.bind(socket); socket.send = (m) => { sent.push(JSON.parse(m)); send(m); }; }", nil)
 
 	// A place is found on a page smaller than the screen too. The fake's button changes when it is scrolled.
@@ -189,14 +188,14 @@ func TestChromeShowsTheScreenAndWorksIt(t *testing.T) {
 	b.call("Input.imeSetComposition", map[string]any{"text": "하", "selectionStart": 1, "selectionEnd": 1}, nil)
 	b.call("Input.imeSetComposition", map[string]any{"text": "한", "selectionStart": 1, "selectionEnd": 1}, nil)
 	b.call("Input.insertText", map[string]any{"text": "한"}, nil)
-	time.Sleep(time.Second); var dbg any; b.eval("[evs, said.textContent, keys.value]", &dbg); t.Log(dbg)
-	x.shows("aA한")
+	b.call("Input.insertText", map[string]any{"text": " "}, nil)
+	x.shows("aA한 ")
 
 	// A key that is down as the person leaves the page is let go, so that it can go down again.
 	b.key("keyDown", "KeyB", "b")
 	b.eval(`window.dispatchEvent(new Event("blur"))`, nil)
 	b.key("keyDown", "KeyB", "b")
-	x.shows("aA한bb")
+	x.shows("aA한 bb")
 
 	var said string
 	b.eval("said.textContent", &said)

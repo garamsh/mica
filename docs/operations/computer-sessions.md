@@ -89,6 +89,23 @@ A process in a session is refused for a Pod whose spec asks for more than the no
 - **`mica-node` makes it on the node's processors**, once for a computer however many clients watch, in the process that `node.devices.readersMemoryLimit` bounds. A screen that does not change costs nothing. These processes together have a small share of a busy node's processors, so a full node shows fewer pictures a second and holds up no VM.
 - **It takes at most about 8 MiB a second** for each client, and that only while the whole screen changes all the time. A client that takes less falls behind, is left out of what it missed, and goes on with a whole picture at most once a second.
 
+### From your own machine
+
+`mica computer screen` shows the screen of one computer in a browser of the machine it runs on, and passes on the mouse and the keyboard:
+
+```sh
+mica computer screen --token-file token --ca-file ca.crt \
+  --url https://node-1.example.com:8443/v1/namespaces/team-a/sandboxes/ws-1
+```
+
+It prints an address of this machine, such as `http://127.0.0.1:41873/…/`, and serves until you interrupt it. Open the address in a browser that decodes H.264 with WebCodecs, such as Chrome.
+
+- **The address is the key**: whoever opens it uses the computer as you. It is reached from this machine alone, and its path is made anew at each start.
+- **`--url` is the node API's prefix of the Sandbox**, at the node that runs it: the address in the Sandbox's annotation `sandbox.garam.sh/node-endpoint`, and the path of the table above. The caller needs the rights of `sandbox-sessions-person`, or those of `sandbox-sessions-agent` with `--role agent`. Without the right to control a device the page only shows, and says so.
+- **The token file is read again every 3 seconds**, so a token that ends soon is renewed by whoever writes the file. A token bound to a key is not taken: the command makes no proofs.
+- **What you do comes before the agents.** Your first input takes the pointer or the keyboard from them, and they have it again 10 seconds after your last one, or what `--still` says.
+- **Text composed of several keys**, as Hangul is, is composed by the input method of your machine and entered as a text once it is.
+
 ## Tokens bound to a key
 
 A caller may hold a token bound to a key of its own (`cnf.jkt`), which nobody else can use. It is sent by `Authorization: DPoP <token>` with a proof in the header `DPoP`, and refused by `Bearer`. An unbound token is sent by `Bearer`. Nothing is set for this: the issuer decides which tokens are bound.

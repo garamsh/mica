@@ -72,7 +72,7 @@ func (x *fixture) open() *page {
 	x.t.Helper()
 	ctx, cancel := context.WithTimeout(x.t.Context(), wait)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, x.url+"session", nil) //nolint:bodyclose // A WebSocket's has none.
+	ws, _, err := websocket.Dial(ctx, x.url+"session", nil)
 	require.NoError(x.t, err)
 	ws.SetReadLimit(wire.MaxMedia)
 	x.t.Cleanup(func() { _ = ws.CloseNow() })
@@ -264,6 +264,6 @@ func TestThePageIsForItsAddressAlone(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, get(root+"/", same))
 	assert.Equal(t, http.StatusNotFound, get(root+"/session", same))
 	assert.Equal(t, http.StatusForbidden, get(x.url, func(r *http.Request) { r.Host = "elsewhere.example.com" }), "a name that leads here")
-	_, _, err := websocket.Dial(t.Context(), x.url+"session", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://elsewhere.example.com"}}}) //nolint:bodyclose // The library closes it.
+	_, _, err := websocket.Dial(t.Context(), x.url+"session", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://elsewhere.example.com"}}})
 	assert.Error(t, err)
 }

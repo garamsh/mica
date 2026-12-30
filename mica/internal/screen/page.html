@@ -108,7 +108,8 @@ const codes = {};
 ].forEach(([first, names]) => names.split(" ").forEach((name, i) => { codes[name] = first + i; }));
 
 keys.onkeydown = (e) => {
-  // What is composed of several keys, as Hangul is, comes as a text once it is.
+  // What is composed of several keys, as Hangul is, comes as a text once it is, and so does the key that
+  // ended it.
   if (e.isComposing || e.key === "Process" || e.key === "Dead") return;
   const code = codes[e.code];
   if (!code) return;
@@ -121,8 +122,21 @@ keys.onkeyup = (e) => {
   const code = codes[e.code];
   if (held.delete(code)) send({ do: "up", code });
 };
-keys.oncompositionend = (e) => { if (e.data) send({ do: "type", text: e.data }); };
-keys.oninput = (e) => { if (!e.isComposing) keys.value = ""; };
+const enter = (text) => { if (text) send({ do: "type", text }); };
+let composing = false;
+keys.addEventListener("compositionstart", () => { composing = true; });
+keys.addEventListener("compositionend", (e) => {
+  composing = false;
+  enter(e.data);
+  // The next letter's composition may be about to begin, which a change of the value would end.
+  setTimeout(() => { if (!composing) keys.value = ""; });
+});
+keys.oninput = (e) => {
+  // Some browsers tell of a composition's text here too, after its end.
+  if (composing || /Composition/.test(e.inputType)) return;
+  enter(e.inputType === "insertLineBreak" ? "\n" : e.data);
+  keys.value = "";
+};
 
 // What a person holds down as they leave the page they no longer do.
 window.onblur = () => {

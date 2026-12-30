@@ -18,7 +18,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica,
 | [cluster-upgrade.md](./cluster-upgrade.md) | Upgrading MICA on a cluster: the order and the window, `mica cluster upgrade-check`, the chart, each node's shim, `suspend-node` and `resume-node` around a reboot, and going back |
 | [move-from-v0-1.md](./move-from-v0-1.md) | Moving a host or a cluster from v0.1.x, whose names were `mvmd`, `mvmctl` and `mvm-*`: what is lost, the steps for a cluster, a k3s node, a Talos node and a single host, and what callers change |
 | [display.md](./display.md) | A workspace with a screen: the `display` plugin's services, building it, and a template that prebakes it, reached through the node API's port proxy |
-| [computer-sessions.md](./computer-sessions.md) | Sessions with a workspace's computer over the node API: turning them on, the rights to grant by RBAC or a decision server, and what a halt and a process outlive |
+| [computer-sessions.md](./computer-sessions.md) | Sessions with a workspace's computer over the node API: turning them on, the rights to grant by RBAC or a decision server, seeing the screen from your own machine, and what a halt and a process outlive |
 | [bench.md](./bench.md) | Measuring a Sandbox's latency with `mica-bench`: building and running it, what each scenario times, and the JSON report |
 
 These are the steps. Why micad behaves as it does is in `docs/architecture/`, which each step names.
