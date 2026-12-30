@@ -23,14 +23,23 @@ ends() {
 }
 trap ends EXIT
 
-rm -f "$run/pipewire-0" "$run/native"
-export HOME=$run PIPEWIRE_RUNTIME_DIR=$run PULSE_RUNTIME_PATH=$run WIREPLUMBER_CONFIG_DIR=$config
+own=$run/server.d
+mkdir -p "$own"
+rm -f {"$run","$own"}/{pipewire-0,native}
+export HOME=$run PIPEWIRE_RUNTIME_DIR=$own PULSE_RUNTIME_PATH=$own WIREPLUMBER_CONFIG_DIR=$config
 # Its sockets are for the programs of every user.
 (umask 0; exec pipewire -c "$config/pipewire.conf") 8>&- 9>&- &
-until [ -S "$run/pipewire-0" ]; do
+until [ -S "$own/pipewire-0" ]; do
   kill -0 $!
   sleep 0.02
 done
 wireplumber 8>&- 9>&- &
 flock 9 &
+# WirePlumber refuses a program that comes before it knows the devices, so programs find the sockets only
+# once it does.
+until [ "$(pw-metadata | grep -c "key:'default.audio.s.* value:.*mica-")" -eq 2 ]; do
+  [ "$(jobs -pr | wc -l)" -eq 3 ]
+  sleep 0.02
+done
+ln "$own/pipewire-0" "$own/native" "$run"
 wait -n

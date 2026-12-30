@@ -3,8 +3,9 @@
 # and WirePlumber. It checks what it installs, and that a base with another WirePlumber and a driver that
 # is missing or does not run fail the install. Then it runs the two services it installed against
 # stand-ins of the driver and the sound server's programs: each starts its driver on the port
-# devcontainer-feature.json names, one sound server serves both, nothing is left once both ended, and a
-# part of the server that ends takes the rest with it.
+# devcontainer-feature.json names, one sound server serves both, whose sockets are there once WirePlumber
+# knows both devices, nothing is left once both ended, and a part of the server that ends takes the rest
+# with it.
 set -euo pipefail
 feature=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=../install-test-lib.sh
@@ -12,7 +13,7 @@ feature=$(cd "$(dirname "$0")" && pwd)
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
 
 check_feature
-for tool in cp install flock sleep env touch; do ln -sf "$(command -v "$tool")" "$work/tools/$tool"; done
+for tool in cp install flock sleep env touch wc; do ln -sf "$(command -v "$tool")" "$work/tools/$tool"; done
 # shellcheck disable=SC2016 # the stand-in expands it when it runs
 printf '#!/bin/sh\nprintf "wireplumber\\nCompiled with libwireplumber 0.4.1\\nLinked with libwireplumber ${WIREPLUMBER:-0.4.13}\\n"\n' >"$work/bin/wireplumber"
 chmod +x "$work/bin/wireplumber"
@@ -38,7 +39,9 @@ stay() { printf '#!/bin/sh\necho "%s $*" >>"$SAID"\n%s\nexec sleep 60.25\n' "$(b
 stay "$p/lib/mica-sound/mica-device-driver"
 stay "$work/bin/wireplumber"
 # shellcheck disable=SC2016 # the stand-in expands it when it runs
-stay "$work/bin/pipewire" 'python3 -I -c "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$PIPEWIRE_RUNTIME_DIR/pipewire-0"'
+stay "$work/bin/pipewire" 'for s in native pipewire-0; do python3 -I -c "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$PIPEWIRE_RUNTIME_DIR/$s"; done'
+printf '#!/bin/sh\ncat "%s/devices"\n' "$work" >"$work/bin/pw-metadata"
+chmod +x "$work/bin/pw-metadata"
 ln -s "$(command -v python3)" "$work/tools/python3"
 sound=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work" "$sound"' EXIT
@@ -66,9 +69,25 @@ server=$'pipewire -c '$p/lib/mica-sound/pipewire.conf$'\nwireplumber '
 speaker='mica-device-driver speaker --port 1104'
 microphone='mica-device-driver microphone --port 1105'
 
+# knows has WirePlumber's stand-in know the devices $@.
+knows() {
+  local device
+  for device; do echo "update: id:0 key:'default.audio.$device' value:'{\"name\":\"mica-$device\"}' type:'Spa:String:JSON'"; done >"$work/devices"
+}
+
+knows sink
 start mica-sound-speaker
 one=$!
 said "$speaker"$'\n'"$server"
+sleep 0.5
+for socket in pipewire-0 native; do
+  [ ! -e "$sound/$socket" ] || fail "programs find $socket before WirePlumber knows both devices"
+done
+knows sink source
+for socket in pipewire-0 native; do
+  for _ in $(seq 100); do [ ! -S "$sound/$socket" ] || break; sleep 0.1; done
+  [ -S "$sound/$socket" ] || fail "programs do not find $socket"
+done
 start mica-sound-microphone
 two=$!
 said "$microphone"$'\n'"$speaker"$'\n'"$server"
