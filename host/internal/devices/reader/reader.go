@@ -163,7 +163,7 @@ func (r *reader) take(m *readerapi.ToReader, files []*os.File) error {
 	case *readerapi.ToReader_ReleaseSlots:
 		return r.releaseSlots(m.ReleaseSlots)
 	case *readerapi.ToReader_Encode:
-		r.encode(m.Encode.GetOn())
+		r.encode(m.Encode.GetOn(), m.Encode.GetAgain())
 	case *readerapi.ToReader_SendPicture:
 		return r.sendPicture(m.SendPicture.GetPool())
 	default:

@@ -149,6 +149,8 @@ message SendPicture {
 message Encode {
   // Whether to go on at all.
   bool on = 1;
+  // Has the picture there is be written once more instead, which need not be read alone.
+  bool again = 2;
 }
 
 // Hello is the first message. The process sends it once it gave up every right it does not need, and

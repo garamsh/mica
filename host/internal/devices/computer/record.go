@@ -33,6 +33,8 @@ type record struct {
 	// last is the number of the last of them, and size its size.
 	last uint64
 	size *monitorv1alpha1.Size
+	// first is the number of the first picture of the screen there is now, which may be to come.
+	first uint64
 }
 
 // forget begins the record again, as when the screen is watched by nobody.

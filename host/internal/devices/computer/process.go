@@ -399,12 +399,13 @@ func (c *Computer) ended(d *device, raw []byte) error {
 	if err != nil {
 		return broken("%v", err)
 	}
+	since := c.acts[e.GetId()].picture
 	delete(c.acts, e.GetId())
 	if size := e.GetApplied().GetMonitor().GetSize(); size != nil {
 		c.resized(d, size)
 	}
 	if e.GetOutcome() == driverv1alpha1.Outcome_OUTCOME_DONE {
-		c.done(e.GetId())
+		c.done(e.GetId(), since)
 	}
 	end := devices.End{ID: e.GetId(), Outcome: outcomes[e.GetOutcome()], Applied: e.GetApplied(), Detail: e.GetDetail(), FromGuest: e.GetOutcome() != driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED}
 	c.notify(func() { c.cfg.Listener.Ended(end) })
@@ -412,8 +413,13 @@ func (c *Computer) ended(d *device, raw []byte) error {
 }
 
 // done has the next frame and tree of each watch name an action. An action of any device may show on
-// the screen, and a driver names only its own. c.mu is held.
-func (c *Computer) done(id uint64) {
+// the screen, and a driver names only its own. What it did may be on a picture that came before its end,
+// one after since, and nothing changes any more. c.mu is held.
+func (c *Computer) done(id, since uint64) {
+	if since < c.record.last && len(c.screens) > 0 && !c.naming {
+		c.naming = true
+		time.AfterFunc(nameTime, c.name)
+	}
 	for _, w := range c.screens {
 		w.done.add(id, c.record.last)
 	}
