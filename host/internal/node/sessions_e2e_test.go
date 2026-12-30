@@ -34,20 +34,28 @@ func newRealComputer(t *testing.T) *servedComputer {
 	socket, image := os.Getenv("MICA_E2E_SOCKET"), os.Getenv("MICA_E2E_IMAGE")
 	require.NotEmpty(t, socket, "the end-to-end test of e2e/ runs this one")
 	require.NotEmpty(t, image, "the end-to-end test of e2e/ runs this one")
+	s, shim := newRealShim(t, socket)
+	startRealPod(t, s.client, shim, image)
+	t.Cleanup(shim.Close)
+	s.serve(t, shim, true)
+	return s
+}
+
+// newRealShim answers a Shim of the micad at socket, which nothing serves yet. The caller closes it, before
+// its Pods end.
+func newRealShim(t *testing.T, socket string) (*servedComputer, *Shim) {
+	t.Helper()
 	conn, err := runtimeapi.Dial(t.Context(), socket)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	s := &servedComputer{policy: &suitePolicy{}, state: filepath.Join(t.TempDir(), "state.json"), client: v1alpha2.NewRuntimeServiceClient(conn)}
 	shim, err := NewShim(s.state, Runtimes{testHandler: s.client}, testLog(), 10*time.Millisecond)
 	require.NoError(t, err)
-	startRealPod(t, s.client, shim)
-	t.Cleanup(shim.Close)
-	s.serve(t, shim, true)
-	return s
+	return s, shim
 }
 
 // startRealPod starts a Pod of testSandbox on a VM of its own, and answers its id.
-func startRealPod(t *testing.T, client v1alpha2.RuntimeServiceClient, shim *Shim) string {
+func startRealPod(t *testing.T, client v1alpha2.RuntimeServiceClient, shim *Shim, image string) string {
 	t.Helper()
 	pod := fmt.Sprintf("computer-%d", realComputers.Add(1))
 	t.Cleanup(func() {
@@ -69,7 +77,7 @@ func startRealPod(t *testing.T, client v1alpha2.RuntimeServiceClient, shim *Shim
 		}
 	})
 	spec := []byte(`{"process":{"args":["sleep","infinity"],"env":["PATH=/bin"],"cwd":"/","user":{"uid":0,"gid":0}},"annotations":{` +
-		`"io.kubernetes.cri.image-name":"` + os.Getenv("MICA_E2E_IMAGE") + `","io.kubernetes.cri.container-name":"ws",` +
+		`"io.kubernetes.cri.image-name":"` + image + `","io.kubernetes.cri.container-name":"ws",` +
 		`"io.kubernetes.cri.sandbox-namespace":"team-a","io.kubernetes.cri.sandbox-name":"ws-1","io.kubernetes.cri.sandbox-uid":"uid-1"}}`)
 	kinds := map[string]v1alpha1.ContainerKind{pod: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, pod + "-ws": v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER}
 	for _, id := range []string{pod, pod + "-ws"} {
@@ -173,7 +181,7 @@ func TestRealVM_SessionsGoOnOverASuspend(t *testing.T) {
 		end(pod + "-ws")
 		end(pod)
 		api.objects[ws1].OperatingMode = "Running"
-		next := startRealPod(t, s.client, s.shim)
+		next := startRealPod(t, s.client, s.shim, os.Getenv("MICA_E2E_IMAGE"))
 		require.True(t, record(t, s.shim, next).FromSuspend, "the VM is restored, not booted")
 		suspender.pass(t.Context())
 	})
