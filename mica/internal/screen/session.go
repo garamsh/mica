@@ -265,22 +265,22 @@ func (s *session) renew(ctx context.Context) {
 	}
 }
 
-// frames gives each picture to show until the session is over, whose reason it answers.
-func (s *session) frames(show func(observation uint64, f *monitorv1alpha1.Frame) error) error {
+// frames gives each picture to show until the session is over.
+func (s *session) frames(show func(observation uint64, f *monitorv1alpha1.Frame) error) {
 	for {
 		m := &computerv1alpha1.MediaMessage{}
 		if _, err := s.media.Receive(m); err != nil {
 			s.close(fmt.Errorf("the media connection is over: %w", err))
-			return s.err
+			return
 		}
 		if r := m.GetMediaRefused(); r != nil {
 			s.close(refusedError{r.GetRefusal()})
-			return s.err
+			return
 		}
 		if f := m.GetEvent().GetFrame(); f != nil {
 			if err := show(m.GetEvent().GetObservation(), f); err != nil {
-				s.close(err)
-				return err
+				s.close(fmt.Errorf("show a picture: %w", err))
+				return
 			}
 		}
 	}

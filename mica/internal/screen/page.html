@@ -114,7 +114,7 @@ keys.onkeydown = (e) => {
   const code = codes[e.code];
   if (!code) return;
   e.preventDefault();
-  if (e.repeat || held.has(code)) return;
+  if (held.has(code)) return; // It repeats.
   held.add(code);
   send({ do: "down", code, text: [...e.key].length === 1 ? e.key : "" });
 };
@@ -132,8 +132,8 @@ keys.addEventListener("compositionend", (e) => {
   setTimeout(() => { if (!composing) keys.value = ""; });
 });
 keys.oninput = (e) => {
-  // Some browsers tell of a composition's text here too, after its end.
-  if (composing || /Composition/.test(e.inputType)) return;
+  // A composition's text is entered at its end.
+  if (/Composition/.test(e.inputType)) return;
   enter(e.inputType === "insertLineBreak" ? "\n" : e.data);
   keys.value = "";
 };

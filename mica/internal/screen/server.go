@@ -102,23 +102,16 @@ type input struct {
 	Text   string `json:"text"`
 }
 
+// serve answers why the session is over, which the page is still to be told.
 func (v *viewer) serve(ctx context.Context, opts Options) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	s, err := open(ctx, opts, func(note string) { v.note(ctx, note) })
 	if err != nil {
 		return err
 	}
 	v.s = s
-	shown := make(chan struct{})
-	go func() {
-		defer close(shown)
-		_ = s.frames(func(observation uint64, f *monitorv1alpha1.Frame) error { return v.show(ctx, observation, f) })
-		cancel()
-	}()
-	err = v.take(ctx)
-	s.close(err)
-	<-shown
+	go s.frames(func(observation uint64, f *monitorv1alpha1.Frame) error { return v.show(ctx, observation, f) })
+	go func() { s.close(v.take(ctx)) }()
+	<-s.over
 	return s.err
 }
 
@@ -165,13 +158,13 @@ func (v *viewer) take(ctx context.Context) error {
 			}
 			select {
 			case inputs <- i:
-			case <-ctx.Done():
-				read <- ctx.Err()
+			case <-v.s.over:
+				read <- v.s.err
 				return
 			}
 		}
 	}()
-	// Fewer than a computer lets wait. A move that waits makes room for the next.
+	// Fewer than a computer lets wait.
 	places := make(chan struct{}, 8)
 	var ahead *input
 	for {
@@ -190,17 +183,24 @@ func (v *viewer) take(ctx context.Context) error {
 		case <-v.s.over:
 			return v.s.err
 		}
-		for i.Do == "move" && ahead == nil && len(inputs) > 0 {
-			if next := <-inputs; next.Do == "move" {
-				i = next
-			} else {
-				ahead = &next
-			}
-		}
+		i, ahead = newest(i, inputs, ahead)
 		if err := v.do(ctx, i, func() { <-places }); err != nil {
 			return err
 		}
 	}
+}
+
+// newest answers the last of the moves that wait in a row, since each makes the one before it useless,
+// and what was read after them.
+func newest(i input, inputs <-chan input, ahead *input) (input, *input) {
+	for i.Do == "move" && ahead == nil && len(inputs) > 0 {
+		if next := <-inputs; next.Do == "move" {
+			i = next
+		} else {
+			ahead = &next
+		}
+	}
+	return i, ahead
 }
 
 // do has one input done, and ended called once it was.

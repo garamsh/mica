@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,11 @@ type fixture struct {
 
 func serve(t *testing.T, opts computerfake.Options) *fixture {
 	t.Helper()
+	return serveAs(t, computerv1alpha1.Role_ROLE_PERSON, opts)
+}
+
+func serveAs(t *testing.T, role computerv1alpha1.Role, opts computerfake.Options) *fixture {
+	t.Helper()
 	opts.Callers = map[string]computerfake.Caller{"person": {Name: "alice"}, "agent": {Name: "alice", Actor: "bot"}}
 	x := &fixture{t: t, computer: computerfake.New(opts)}
 	t.Cleanup(x.computer.Close)
@@ -50,7 +56,7 @@ func serve(t *testing.T, opts computerfake.Options) *fixture {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	server, url := screen.NewServer(lis, screen.Options{
-		Endpoint: x.at, Role: computerv1alpha1.Role_ROLE_PERSON, Still: time.Second, Token: func() (string, error) { return "person", nil },
+		Endpoint: x.at, Role: role, Still: time.Second, Token: func() (string, error) { return "person", nil },
 	})
 	x.url = url
 	ctx, cancel := context.WithCancel(context.Background())
@@ -86,22 +92,39 @@ type shown struct {
 	data          []byte
 }
 
-// picture waits for the next picture.
-func (p *page) picture() shown {
+// read takes one message: a picture, or a note, which it keeps.
+func (p *page) read() (shown, bool) {
 	p.t.Helper()
 	ctx, cancel := context.WithTimeout(p.t.Context(), wait)
 	defer cancel()
-	for {
-		kind, b, err := p.ws.Read(ctx)
-		require.NoError(p.t, err)
-		if kind == websocket.MessageText {
-			var said struct{ Note string }
-			require.NoError(p.t, json.Unmarshal(b, &said))
-			p.notes = append(p.notes, said.Note)
-			continue
-		}
-		return shown{whole: b[0] == 1, seen: binary.BigEndian.Uint64(b[1:]), width: binary.BigEndian.Uint32(b[9:]), height: binary.BigEndian.Uint32(b[13:]), data: b[17:]}
+	kind, b, err := p.ws.Read(ctx)
+	require.NoError(p.t, err)
+	if kind == websocket.MessageText {
+		var said struct{ Note string }
+		require.NoError(p.t, json.Unmarshal(b, &said))
+		p.notes = append(p.notes, said.Note)
+		return shown{}, false
 	}
+	return shown{whole: b[0] == 1, seen: binary.BigEndian.Uint64(b[1:]), width: binary.BigEndian.Uint32(b[9:]), height: binary.BigEndian.Uint32(b[13:]), data: b[17:]}, true
+}
+
+// picture waits for the next picture.
+func (p *page) picture() shown {
+	p.t.Helper()
+	for {
+		if s, is := p.read(); is {
+			return s
+		}
+	}
+}
+
+// noted waits until the page was told as many notes.
+func (p *page) noted(n int) []string {
+	p.t.Helper()
+	for len(p.notes) < n {
+		p.read()
+	}
+	return p.notes
 }
 
 func (p *page) does(input map[string]any) {
@@ -150,35 +173,41 @@ func (x *fixture) shows(text string) {
 	}
 }
 
-// held gives the buttons that are down on the computer each time they change.
-func (x *fixture) held() <-chan []uint32 {
+// other is an agent that controls the pointer beside the page.
+type other struct {
+	t       *testing.T
+	control *wire.Conn
+}
+
+func (x *fixture) other() *other {
 	x.t.Helper()
 	control, _ := x.watch(&computerv1alpha1.Acquire{Capability: computerapi.CapabilityPointer, Mode: computerv1alpha1.Mode_MODE_CONTROL})
-	states := make(chan []uint32, 16)
-	begun := make(chan struct{})
-	go func() {
-		defer close(states)
-		var last []uint32
-		for first := true; ; {
-			m := &computerv1alpha1.ControlMessage{}
-			if _, err := control.Receive(m); err != nil {
-				return
-			}
-			s := m.GetEvent().GetPointer()
-			if s == nil {
-				continue
-			}
-			if first {
-				close(begun)
-				first = false
-			} else if !slices.Equal(s.GetHeld(), last) {
-				states <- s.GetHeld()
-			}
-			last = s.GetHeld()
+	o := &other{t: x.t, control: control}
+	o.told(func(e *computerv1alpha1.ControlEvent) bool { return e.GetPointer() != nil })
+	return o
+}
+
+// told waits for an event.
+func (o *other) told(is func(*computerv1alpha1.ControlEvent) bool) {
+	o.t.Helper()
+	late := time.AfterFunc(wait, func() { _ = o.control.Close() })
+	defer late.Stop()
+	for {
+		m := &computerv1alpha1.ControlMessage{}
+		_, err := o.control.Receive(m)
+		require.NoError(o.t, err)
+		if is(m.GetEvent()) {
+			return
 		}
-	}()
-	<-begun
-	return states
+	}
+}
+
+// held waits until these buttons are down on the computer.
+func (o *other) held(buttons ...uint32) {
+	o.t.Helper()
+	o.told(func(e *computerv1alpha1.ControlEvent) bool {
+		return e.GetPointer() != nil && slices.Equal(e.GetPointer().GetHeld(), buttons)
+	})
 }
 
 func TestThePageShowsTheScreenAndWorksIt(t *testing.T) {
@@ -191,14 +220,14 @@ func TestThePageShowsTheScreenAndWorksIt(t *testing.T) {
 	assert.Equal(t, []byte{0, 0, 0, 1, 0x67}, first.data[:5], "the page reads the stream's profile there")
 
 	p.does(map[string]any{"do": "move", "x": 20, "y": 12, "seen": first.seen})
-	held := x.held()
+	agent := x.other()
 	p.does(map[string]any{"do": "press", "button": 272})
-	assert.Equal(t, []uint32{272}, <-held)
+	agent.held(272)
 	p.does(map[string]any{"do": "release", "button": 272})
-	assert.Empty(t, <-held)
+	agent.held()
 	p.does(map[string]any{"do": "down", "code": 30, "text": "a"})
 	p.does(map[string]any{"do": "up", "code": 30})
-	long := strings.Repeat("한", 700)
+	long := strings.Repeat("한", 1500)
 	p.does(map[string]any{"do": "type", "text": long + "글"})
 	x.shows("a" + long + "글")
 	assert.Greater(t, p.picture().seen, first.seen)
@@ -224,12 +253,7 @@ func TestAPageThatMayNotControlShows(t *testing.T) {
 	}})
 	p := x.open()
 	p.picture()
-	p.does(map[string]any{"do": "type", "text": "x"})
-	require.Eventually(t, func() bool {
-		x.computer.EndDevice(computerapi.CapabilityMonitor)
-		p.picture()
-		return len(p.notes) == 2
-	}, wait, 10*time.Millisecond)
+	p.noted(2)
 	assert.Contains(t, p.notes[0]+p.notes[1], "keyboard/v1alpha1 is not controlled from here")
 }
 
@@ -266,4 +290,108 @@ func TestThePageIsForItsAddressAlone(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, get(x.url, func(r *http.Request) { r.Host = "elsewhere.example.com" }), "a name that leads here")
 	_, _, err := websocket.Dial(t.Context(), x.url+"session", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://elsewhere.example.com"}}})
 	assert.Error(t, err)
+}
+
+func TestAStillPersonGivesTheDevicesBack(t *testing.T) {
+	x := serve(t, computerfake.Options{})
+	p := x.open()
+	p.picture()
+	agent := x.other()
+	p.does(map[string]any{"do": "press", "button": 272})
+	agent.held(272)
+	agent.held() // What the person held down is let go as they give the pointer back.
+}
+
+func TestWhatWasNotDoneIsSaid(t *testing.T) {
+	x := serve(t, computerfake.Options{})
+	p := x.open()
+	p.picture()
+	for range 20 { // More than the inputs that may be under way.
+		p.does(map[string]any{"do": "press", "button": 9999})
+	}
+	for _, note := range p.noted(20) {
+		assert.Contains(t, note, "no such button")
+	}
+}
+
+func TestAnAgentGoesOnAfterAHalt(t *testing.T) {
+	x := serveAs(t, computerv1alpha1.Role_ROLE_AGENT, computerfake.Options{})
+	p := x.open()
+	p.picture()
+	control, _ := x.watch(&computerv1alpha1.Acquire{Capability: computerapi.CapabilityElements, Mode: computerv1alpha1.Mode_MODE_WATCH, Watch: &computerv1alpha1.Acquire_Elements{Elements: &elementsv1alpha1.Watch{}}})
+	agent := &other{t: t, control: control}
+	require.NoError(t, agent.control.Send(&computerv1alpha1.ControlRequest{Id: 2, Request: &computerv1alpha1.ControlRequest_Halt{
+		Halt: &computerv1alpha1.Halt{Scope: computerv1alpha1.Scope_SCOPE_COMPUTER, Role: computerv1alpha1.Role_ROLE_AGENT},
+	}}))
+	assert.Equal(t, []string{"somebody halted the computer"}, p.noted(1))
+	require.NoError(t, agent.control.Send(&computerv1alpha1.ControlRequest{Id: 3, Request: &computerv1alpha1.ControlRequest_Resume{
+		Resume: &computerv1alpha1.Resume{Scope: computerv1alpha1.Scope_SCOPE_COMPUTER, Role: computerv1alpha1.Role_ROLE_AGENT},
+	}}))
+	agent.told(func(e *computerv1alpha1.ControlEvent) bool {
+		return e.GetState() != nil && e.GetState().GetHaltedBy() == 0
+	})
+	p.does(map[string]any{"do": "type", "text": "on"})
+	x.shows("on")
+}
+
+// changing is a policy a test changes.
+type changing struct {
+	mu   sync.Mutex
+	says map[computerapi.Action]computerfake.Decision
+}
+
+func (c *changing) set(says map[computerapi.Action]computerfake.Decision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.says = says
+}
+
+func (c *changing) decide(a computerfake.Ask) computerfake.Decision {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if d, there := c.says[a.Action]; there && a.Caller.Actor == "" {
+		return d
+	}
+	return computerfake.Allow
+}
+
+func TestTheSessionOutlivesAPolicyThatDoesNotAnswer(t *testing.T) {
+	policy := &changing{}
+	x := serve(t, computerfake.Options{Policy: policy.decide})
+	p := x.open()
+	p.picture()
+	policy.set(map[computerapi.Action]computerfake.Decision{computerapi.ActionDescribe: computerfake.Unavailable})
+	time.Sleep(4 * time.Second) // Once a renewal was asked for.
+	policy.set(nil)
+	p.does(map[string]any{"do": "type", "text": "on"})
+	x.shows("on")
+}
+
+func TestARightThatIsTakenAwayEndsThePagesSession(t *testing.T) {
+	policy := &changing{}
+	x := serve(t, computerfake.Options{Policy: policy.decide})
+	p := x.open()
+	p.picture()
+	policy.set(map[computerapi.Action]computerfake.Decision{computerapi.ActionDeviceControl: computerfake.Refuse})
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	var err error
+	for err == nil {
+		_, _, err = p.ws.Read(ctx)
+	}
+	assert.ErrorContains(t, err, "a lease was lost: LEASE_LOST_REASON_FORBIDDEN")
+}
+
+func TestAMoveMakesTheOneBeforeItUseless(t *testing.T) {
+	inputs := make(chan screen.Input, 8)
+	for _, i := range []screen.Input{{Do: "move", X: 2}, {Do: "move", X: 3}, {Do: "press"}, {Do: "move", X: 4}} {
+		inputs <- i
+	}
+	last, ahead := screen.Newest(screen.Input{Do: "move", X: 1}, inputs, nil)
+	assert.Equal(t, screen.Input{Do: "move", X: 3}, last)
+	assert.Equal(t, &screen.Input{Do: "press"}, ahead)
+	press, ahead := screen.Newest(*ahead, inputs, nil)
+	assert.Equal(t, screen.Input{Do: "press"}, press)
+	assert.Nil(t, ahead)
+	assert.Len(t, inputs, 1)
 }

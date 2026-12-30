@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"strings"
@@ -143,9 +144,7 @@ func (b *browser) mouse(kind string, x, y int, more map[string]any) {
 	var at [2]float64
 	b.eval(fmt.Sprintf("(() => { const r = canvas.getBoundingClientRect(); return [r.left + (%d + .5) * r.width / canvas.width, r.top + (%d + .5) * r.height / canvas.height]; })()", x, y), &at)
 	params := map[string]any{"type": kind, "x": at[0], "y": at[1]}
-	for k, v := range more {
-		params[k] = v
-	}
+	maps.Copy(params, more)
 	b.call("Input.dispatchMouseEvent", params, nil)
 }
 
@@ -164,7 +163,7 @@ func TestChromeShowsTheScreenAndWorksIt(t *testing.T) {
 
 	// A place is found on a page smaller than the screen too. The fake's button changes when it is scrolled.
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 160, "height": 200, "deviceScaleFactor": 1, "mobile": false}, nil)
-	b.mouse("mouseWheel", 46, 46, map[string]any{"deltaX": 50, "deltaY": 100})
+	b.mouse("mouseWheel", 10, 34, map[string]any{"deltaX": 50, "deltaY": 100})
 	b.colour(24, 40, green)
 	var scrolled []struct {
 		Seen, Right, Up int
@@ -174,20 +173,31 @@ func TestChromeShowsTheScreenAndWorksIt(t *testing.T) {
 	// Down on the page and to its right are the other way round, and a notch is about 100 pixels.
 	assert.Equal(t, []int{60, -120}, []int{scrolled[0].Right, scrolled[0].Up})
 	assert.Positive(t, scrolled[0].Seen)
+	b.eval("sent = []", nil)
 
-	held := x.held()
+	agent := x.other()
 	b.mouse("mousePressed", 9, 33, map[string]any{"button": "right", "clickCount": 1})
-	assert.Equal(t, []uint32{0x111}, <-held)
+	agent.held(0x111)
 	b.mouse("mouseReleased", 9, 33, map[string]any{"button": "right", "clickCount": 1})
-	assert.Empty(t, <-held)
+	agent.held()
+	var moved []struct{ Seen int }
+	b.eval("sent", &moved)
+	assert.Greater(t, moved[0].Seen, scrolled[0].Seen, "the picture is another since")
 
+	b.eval("sent = []", nil)
 	b.key("keyDown", "KeyA", "a")
+	b.key("keyDown", "KeyA", "a")
+	var downs int
+	b.eval("sent.length", &downs)
+	assert.Equal(t, 1, downs, "it repeats while it is held")
 	b.key("keyUp", "KeyA", "a")
 	b.key("keyDown", "KeyA", "A")
 	b.key("keyUp", "KeyA", "A")
 	b.call("Input.imeSetComposition", map[string]any{"text": "하", "selectionStart": 1, "selectionEnd": 1}, nil)
+	b.key("rawKeyDown", "KeyS", "ㄴ")
 	b.call("Input.imeSetComposition", map[string]any{"text": "한", "selectionStart": 1, "selectionEnd": 1}, nil)
 	b.call("Input.insertText", map[string]any{"text": "한"}, nil)
+	b.until("forget what was entered", func() (is bool) { b.eval(`keys.value === ""`, &is); return is })
 	b.call("Input.insertText", map[string]any{"text": " "}, nil)
 	x.shows("aA한 ")
 
