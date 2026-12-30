@@ -25,8 +25,8 @@ These documents assign authority to two roles. One party may hold both; the rule
 
 ## Who merges
 
-- **The session that wrote a pull request merges it** once its checks passed and it has read the diff again.
-- **The lead, who is the PM here, reviews and merges three kinds**: a change to authentication, authorization or secrets; one that deletes or moves data; and one that is hard to change once released, such as a public contract, a storage format or a migration. A doubtful one counts among them. Its author gives it the label `needs-lead` once its checks passed, the slow ones included, and does not merge it. The lead takes the label off when something is to be fixed, and the author puts it back after the fix.
+- **Ordinary work is merged without the lead**: by the session that wrote it, once its checks passed and it has read the diff again, or by another session that reviewed it.
+- **The lead, who is the PM here, reviews and merges what is hard to take back or to follow**: a change to authentication, authorization or secrets; one that deletes or moves data; one that is hard to change once released, such as a public contract, a storage format or a migration; and a complex one that changes the structure much. A doubtful one counts among them. Its author gives it the label `needs-lead` once its checks passed, the slow ones included, and goes on with the next step on top of that branch. The lead takes the label off when something is to be fixed, and the author puts it back after the fix.
 
 ## What runs before a merge and what after
 
