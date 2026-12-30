@@ -23,7 +23,16 @@ func encodeH264(pixels []byte, width, height int) []byte {
 	sps.ue(uint32((mbw*16 - width) / 2))
 	sps.ue(0)
 	sps.ue(uint32((mbh*16 - height) / 2))
-	sps.u(1, 0) // vui_parameters_present_flag
+	sps.u(1, 1) // vui_parameters_present_flag
+	sps.u(2, 0) // aspect_ratio_info_present_flag, overscan_info_present_flag
+	sps.u(1, 1) // video_signal_type_present_flag
+	sps.u(3, 5) // video_format: unspecified
+	sps.u(1, 0) // video_full_range_flag
+	sps.u(1, 1) // colour_description_present_flag
+	sps.u(8, 6) // BT.601, three times
+	sps.u(8, 6)
+	sps.u(8, 6)
+	sps.u(6, 0) // no chroma location, timing, HRDs, picture structure or restriction
 	sps.trail()
 
 	var pps bits

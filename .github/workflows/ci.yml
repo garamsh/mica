@@ -558,6 +558,10 @@ jobs:
       - name: Decode the H.264 of a screen
         if: ${{ matrix.name == 'host' }}
         run: make test-h264
+      # The page of a computer's screen, in the Chrome of the runner's image.
+      - name: Open the page of a computer's screen in Chrome
+        if: ${{ matrix.name == 'mica' }}
+        run: make test-screen
 
   # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
   # imports another, lib imports no unit, the modules agree on every dependency, the scripts of

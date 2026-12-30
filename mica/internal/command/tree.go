@@ -22,7 +22,7 @@ func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "mica",
 		Short:         "the operator's command of MICA, for its hosts, clusters and plugins",
-		Long:          "MICA (Modular Isolated Computer Architecture) runs isolated computers, each a virtual machine made from a container image. mica is its operator's command: it checks a host and writes the configuration of its daemon, micad, checks a cluster before an upgrade, suspends and resumes a node's computers around a reboot, and builds and pushes plugins.",
+		Long:          "MICA (Modular Isolated Computer Architecture) runs isolated computers, each a virtual machine made from a container image. mica is its operator's command: it checks a host and writes the configuration of its daemon, micad, checks a cluster before an upgrade, suspends and resumes a node's computers around a reboot, shows a computer's screen, and builds and pushes plugins.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ArbitraryArgs,
@@ -41,6 +41,8 @@ func newRoot() *cobra.Command {
 		genCommands(),
 		hostCommands(),
 		clusterCommands(),
+		parent("computer", "use a computer",
+			described(leaf("screen", "show a computer's screen on a page of this machine, with its pointer and keyboard", computerScreen), computerScreenLong, computerScreenExample)),
 		parent("plugin", "build a workspace plugin from a devcontainer Feature and push it to a registry",
 			described(leaf("build <feature>", "build a plugin on each base image into an OCI image layout", pluginBuild), pluginBuildLong, ""),
 			described(leaf("push <layout> <repository>", "push a layout's plugins to a registry, signed with --sign-key", pluginPush), pluginPushLong, "")),
