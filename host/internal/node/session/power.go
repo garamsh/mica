@@ -84,6 +84,13 @@ func closed(c <-chan struct{}) bool {
 	}
 }
 
+// sleeps answers whether the guest does not run, as far as is known.
+func (c *Computer) sleeps() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !closed(c.roused)
+}
+
 // whenRoused waits until the guest runs, and answers false once the computer is closed.
 func (c *Computer) whenRoused() bool {
 	c.mu.Lock()
@@ -145,7 +152,12 @@ func (w whileAwake) Signal(ctx context.Context, ref ProcessRef, signal int32) er
 	if err := w.asleep(); err != nil {
 		return err
 	}
-	return w.Processes.Signal(ctx, ref, signal)
+	err := w.Processes.Signal(ctx, ref, signal)
+	// It may have reached a guest that a snapshot was taken of before, which goes on without it.
+	if asleep := w.asleep(); asleep != nil {
+		return asleep
+	}
+	return err
 }
 
 // WriteInput implements Processes.

@@ -24,6 +24,50 @@ type Store interface {
 	Save(data []byte) error
 }
 
+// KeepHalt has the computer of to be halted, or not, as the one of from was. It changes nothing where
+// nothing was saved of that one.
+func KeepHalt(from, to Store) error {
+	was, err := load(from)
+	if err != nil || was == nil {
+		return err
+	}
+	is, err := load(to)
+	if err != nil {
+		return err
+	}
+	if is == nil {
+		is = &savedComputer{Version: savedVersion}
+	}
+	if was.HaltedBy == is.HaltedBy {
+		return nil
+	}
+	is.HaltedBy = was.HaltedBy
+	data, err := json.Marshal(is)
+	if err != nil {
+		return fmt.Errorf("encode the computer: %w", err)
+	}
+	return to.Save(data)
+}
+
+// load answers the computer that store holds, or nil when it holds none.
+func load(store Store) (*savedComputer, error) {
+	data, err := store.Load()
+	if err != nil {
+		return nil, fmt.Errorf("load the computer: %w", err)
+	}
+	if data == nil {
+		return nil, nil
+	}
+	saved := &savedComputer{}
+	if err := json.Unmarshal(data, saved); err != nil {
+		return nil, fmt.Errorf("decode the saved computer: %w", err)
+	}
+	if saved.Version != savedVersion {
+		return nil, fmt.Errorf("the saved computer has the format %d, not %d", saved.Version, savedVersion)
+	}
+	return saved, nil
+}
+
 type fileStore string
 
 // NewFileStore keeps a computer in the file at path, whose directory exists.
@@ -169,19 +213,9 @@ func (c *Computer) snapshot() savedComputer {
 // ended once the computer wakes, and so is what was being ended and what an agent's halt reaches
 // (CC-27).
 func (c *Computer) restore() error {
-	data, err := c.store.Load()
-	if err != nil {
-		return fmt.Errorf("load the computer: %w", err)
-	}
-	if data == nil {
-		return nil
-	}
-	var saved savedComputer
-	if err := json.Unmarshal(data, &saved); err != nil {
-		return fmt.Errorf("decode the saved computer: %w", err)
-	}
-	if saved.Version != savedVersion {
-		return fmt.Errorf("the saved computer has the format %d, not %d", saved.Version, savedVersion)
+	saved, err := load(c.store)
+	if err != nil || saved == nil {
+		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

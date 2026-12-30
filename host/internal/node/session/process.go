@@ -598,6 +598,10 @@ func (c *Computer) terminate(p *process) {
 			return
 		}
 		err := c.signal(c.guest, p, sigTerm)
+		if c.sleeps() {
+			// What the guest said is not taken: the one that wakes may go on from before.
+			continue
+		}
 		if err == nil {
 			break
 		}

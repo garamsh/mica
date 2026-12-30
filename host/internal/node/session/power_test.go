@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -55,6 +56,63 @@ func TestAComputerThatDoesNotWakeGivesNoLease(t *testing.T) {
 		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) { return Refuse, true })
 		agent.refused(reasonForbidden, acquire(roleAgent))
 		assert.Equal(t, 1, wakes, "who may not use the computer does not wake it")
+	})
+}
+
+// A wake takes as long as a guest does, in which the rest goes on and the right may be taken away.
+func TestASessionGoesOnWhileAnAcquireWakesTheComputer(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		wake := make(chan struct{})
+		c.wake = func(ctx context.Context) error {
+			select {
+			case <-wake:
+				c.Wake()
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		agent := openAs(t, c, anAgent, roleAgent)
+		c.Sleep()
+		for range leasesPerSession {
+			agent.send(acquire(roleAgent))
+		}
+		asked := time.Now()
+		agent.refused(reasonLimit, acquire(roleAgent))
+		agent.must(renew(""))
+		agent.must(halt(sessionScope, 0))
+		assert.Zero(t, time.Since(asked), "none of it waits for the wake")
+
+		var anew atomic.Bool
+		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) {
+			if a.Fresh {
+				anew.Store(true)
+			}
+			return Refuse, a.Fresh
+		})
+		close(wake)
+		for refused := 0; refused < leasesPerSession; {
+			if a := agent.receive().GetAnswer(); a != nil {
+				assert.Equal(t, reasonForbidden, a.GetRefusal().GetReason())
+				refused++
+			}
+		}
+		assert.True(t, anew.Load(), "the policy is asked anew")
+		p.set(nil)
+		for range leasesPerSession {
+			agent.must(acquire(roleAgent))
+		}
+	})
+}
+
+func TestACredentialThatExpiredWhileTheComputerWokeGivesNoLease(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		c.wake = func(context.Context) error { time.Sleep(10 * time.Second); c.Wake(); return nil }
+		who := anAgent
+		who.Expires = time.Now().Add(5 * time.Second)
+		agent := open(t, c, who)
+		c.Sleep()
+		agent.refused(reasonExpired, acquire(roleAgent))
 	})
 }
 
@@ -136,6 +194,34 @@ func TestAWakeWaitsForAGuestOnlySoLong(t *testing.T) {
 		time.Sleep(signalTimeout)
 		synctest.Wait()
 		assert.Equal(t, []int32{sigTerm}, commandsOf(c).signals(0), "it is sent again")
+	})
+}
+
+// A signal that was on its way as a snapshot was taken may have reached a guest that does not go on.
+func TestASignalThatASleepOvertookIsNotTakenAsDone(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		agent := runs(t, c, anAgent)
+		id := agent.start("k").GetProcess()
+		guest := askedGuest{commands: commandsOf(c), asked: make(chan string, 8)}
+		c.guest, c.processes = guest, whileAwake{Processes: guest, c: c}
+		guest.set(func() { guest.order[0].ignores = true })
+
+		signalled := agent.send(signal(agent.l, id, 10))
+		synctest.Wait()
+		c.Sleep()
+		assert.Equal(t, reasonAsleep, agent.answer(signalled).GetRefusal().GetReason())
+		c.Wake()
+
+		agent.must(halt(computerScope, roleAgent))
+		synctest.Wait()
+		c.Sleep()
+		time.Sleep(time.Minute)
+		require.Equal(t, []int32{10, sigTerm}, guest.signals(0))
+		c.Wake()
+		assert.Equal(t, []int32{sigTerm}, guest.signals(0)[2:], "the halt's is sent again")
+		time.Sleep(killGrace + 10*time.Second)
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm, sigKill}, guest.signals(0)[2:])
 	})
 }
 

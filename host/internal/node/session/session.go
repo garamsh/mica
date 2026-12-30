@@ -56,6 +56,8 @@ type Session struct {
 	// waiting holds the ids of the requests that wait for their answer.
 	waiting map[uint64]bool
 	leases  map[string]*lease
+	// waking counts the leases that wait for the computer to wake.
+	waking int
 	// procs are the processes the session started or attached to, and signals how many of its
 	// signals wait for the guest.
 	procs     map[string]*process

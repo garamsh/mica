@@ -93,4 +93,5 @@ const (
 	faultStartsAsleep
 	faultAcquireDoesNotWake
 	faultTakesABoundBearer
+	faultTakesAProofForAnyHost
 )

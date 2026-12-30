@@ -61,11 +61,14 @@ func (a *NodeAPI) onComputer(w http.ResponseWriter, r *http.Request, sessions *S
 	}
 	target, podUID := a.shim.vmOf(sandbox)
 	call := &computerCall{vm: target, principal: principalOf(r, caller), resource: Resource{Sandbox: sandbox, PodUID: podUID}, id: id}
-	if target == nil {
+	if target == nil || !sessions.has(target.key) {
+		// Nothing is told, and nothing is made, for a caller who may not describe it.
 		if err := a.mayDescribe(r.Context(), sessions, call); err != nil {
 			a.writeSessionProblem(w, call, err)
 			return
 		}
+	}
+	if target == nil {
 		name := nodeapi.ProblemSandboxNotFound
 		if a.shim.holdsPod(sandbox) {
 			name = nodeapi.ProblemSandboxNotRunning

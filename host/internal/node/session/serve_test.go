@@ -480,7 +480,7 @@ func TestTheSessionsPassTheComputerContract(t *testing.T) {
 				if slices.Contains(needBaseCalls, s.Name) {
 					t.Skip("it makes a base call")
 				}
-				if s.Name == "BoundToken" {
+				if strings.HasPrefix(s.Name, "BoundToken") {
 					t.Skip("it needs what verifies a token, which is the node API's")
 				}
 				cfg := serve(t, onSocket)

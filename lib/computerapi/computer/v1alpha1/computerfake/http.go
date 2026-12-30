@@ -75,6 +75,20 @@ func onSocket(r *http.Request) bool {
 	return addr != nil && addr.Network() == "unix"
 }
 
+// servedAs answers whether r names the computer by the address it was reached at. On a Unix socket a
+// client names it as it likes.
+func servedAs(r *http.Request) bool {
+	addr, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if addr == nil {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
+	}
+	return addr.IP.Equal(net.ParseIP(host)) || (addr.IP.IsLoopback() && strings.EqualFold(host, "localhost"))
+}
+
 func (c *Computer) authenticate(r *http.Request) (Caller, error) {
 	given := r.Header.Get("Authorization")
 	if given == "" {
@@ -87,6 +101,9 @@ func (c *Computer) authenticate(r *http.Request) (Caller, error) {
 	request := dpop.RequestOf(r)
 	request.Token = token
 	caller, err := c.callerOf(r.Header.Get("DPoP"), request)
+	if err == nil && caller.KeyThumbprint != "" && !servedAs(r) && !c.faults[faultTakesAProofForAnyHost] {
+		return Caller{}, errors.New("the call names a host the computer is not served as")
+	}
 	want := "Bearer"
 	if caller.KeyThumbprint != "" {
 		want = "DPoP"
@@ -104,7 +121,7 @@ func (c *Computer) callerOf(proof string, r dpop.Request) (Caller, error) {
 	ok = ok && !c.expired[r.Token]
 	proofs := c.proofs
 	if c.faults[faultTakesAUsedProof] {
-		proofs = dpop.NewVerifier()
+		proofs = dpop.NewFirstVerifier()
 	}
 	c.mu.Unlock()
 	if !ok {

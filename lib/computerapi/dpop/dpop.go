@@ -21,8 +21,12 @@ import (
 	"time"
 )
 
-// leeway is how far a proof's time may be from the checker's.
-const leeway = time.Minute
+const (
+	// leeway is how long a proof holds after its time, and early how far its time may be ahead of the
+	// checker's.
+	leeway = time.Minute
+	early  = 5 * time.Second
+)
 
 var b64 = base64.RawURLEncoding
 
@@ -121,8 +125,9 @@ type Request struct {
 
 // Verifier checks proofs and takes each of them once. The zero value is not ready.
 type Verifier struct {
-	now   func() time.Time
-	since time.Time
+	now func() time.Time
+	// after is the latest time of a proof that an earlier Verifier may have taken.
+	after time.Time
 
 	mu sync.Mutex
 	// used are the proofs taken of each key, by the digest of their jti, until they are too old to be
@@ -135,13 +140,20 @@ type Verifier struct {
 // often is refused until its earlier proofs are too old.
 const proofsPerKey = 4096
 
-// NewVerifier makes a Verifier that has seen no proof. It refuses one made before the second it was
-// made in, since it does not know whether an earlier Verifier took it.
+// NewVerifier makes the Verifier of a program that may have run before. It refuses each proof that an
+// earlier Verifier may have taken, which it does not know, so for the first seconds nearly all.
 func NewVerifier() *Verifier { return newVerifier(time.Now) }
+
+// NewFirstVerifier makes a Verifier that no other came before.
+func NewFirstVerifier() *Verifier {
+	v := newVerifier(time.Now)
+	v.after = time.Time{}
+	return v
+}
 
 func newVerifier(now func() time.Time) *Verifier {
 	at := now()
-	return &Verifier{now: now, since: at.Truncate(time.Second), used: map[string]map[[sha256.Size]byte]time.Time{}, swept: at}
+	return &Verifier{now: now, after: at.Add(early), used: map[string]map[[sha256.Size]byte]time.Time{}, swept: at}
 }
 
 var errNotNow = errors.New("the proof is not of now")
@@ -153,8 +165,8 @@ func (v *Verifier) Verify(proof, thumbprint string, r Request) error {
 		return err
 	}
 	made := time.Unix(c.IAT, 0)
-	if made.Before(v.since) {
-		return errors.New("the proof was made before the program that checks it started")
+	if !made.After(v.after) {
+		return errors.New("the proof may have been used before the program that checks it started")
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -244,7 +256,7 @@ func check(proof, thumbprint string, r Request, now time.Time) (claims, error) {
 		return claims{}, errors.New("the proof is for another token")
 	case c.Nonce != r.Nonce:
 		return claims{}, errors.New("the proof carries another nonce")
-	case age > leeway || age < -leeway:
+	case age > leeway || age < -early:
 		return claims{}, errNotNow
 	}
 	return c, nil

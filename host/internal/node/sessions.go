@@ -60,8 +60,9 @@ type servedSessions struct {
 }
 
 // NewSessions serves the sessions of shim's VMs, on the node API made after it. It takes up what an
-// earlier node agent left of each, so that a halt holds and what ended with a lease is ended before
-// anyone asks. The caller closes it, before shim.
+// earlier node agent left of each apart from its caller, since the runtime may not answer: a computer
+// that is asked for before is taken up by who asks, so a halt holds from the first call on. The caller
+// closes it, before shim.
 func NewSessions(shim *Shim, opts SessionOptions, log *slog.Logger) (*Sessions, error) {
 	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("the directory of the computers' sessions: %w", err)
@@ -87,10 +88,12 @@ func NewSessions(shim *Shim, opts SessionOptions, log *slog.Logger) (*Sessions, 
 			continue
 		}
 		delete(left, path)
-		// One that does not open is tried again, and refused, when it is asked for.
-		if _, err := s.computer(s.ctx, key, r); err != nil {
-			log.Error("the sessions of a computer are not taken up", "namespace", r.Namespace, "name", r.Name, "error", err)
-		}
+		s.wg.Go(func() {
+			// One that does not open is tried again, and refused, when it is asked for.
+			if _, err := s.computer(s.ctx, key, r); err != nil && s.ctx.Err() == nil {
+				log.Error("the sessions of a computer are not taken up", "namespace", r.Namespace, "name", r.Name, "error", err)
+			}
+		})
 	}
 	for _, key := range shim.suspended() {
 		// The node agent ended between the end of the VM and what follows it.
@@ -99,6 +102,10 @@ func NewSessions(shim *Shim, opts SessionOptions, log *slog.Logger) (*Sessions, 
 		}
 		delete(left, s.path(key))
 		delete(left, s.path(suspendSnapshotID(key)))
+		if to := shim.restoredTo(suspendSnapshotID(key)); left[s.path(to)] {
+			s.putAway(to, nil)
+			delete(left, s.path(to))
+		}
 	}
 	for path := range left {
 		s.forget(path)
@@ -143,6 +150,12 @@ func (s *Sessions) computer(ctx context.Context, key string, r Resource) (*sessi
 	return c.Computer, nil
 }
 
+// has answers whether the sessions of the VM of this key are open.
+func (s *Sessions) has(key string) bool {
+	c, _ := s.held(key)
+	return c != nil
+}
+
 // held answers the sessions that are open of the VM of this key, or nil.
 func (s *Sessions) held(key string) (*servedSessions, error) {
 	s.mu.Lock()
@@ -160,7 +173,7 @@ func (s *Sessions) opened(ctx context.Context, key string, r Resource) (*servedS
 	if err != nil {
 		return nil, err
 	}
-	if err := s.wakeWithVM(ctx, key); err != nil {
+	if err := s.wakeWithVM(ctx, key); err != nil && s.ctx.Err() == nil {
 		s.log.Warn("whether the VM of a computer runs is not known, which is asked again", "namespace", r.Namespace, "name", r.Name, "error", err)
 		s.wakeLater(key)
 	}
@@ -235,8 +248,11 @@ func (s *Sessions) wake(key string) {
 	}
 }
 
-// wakeWithVM is wake where the VM of this key runs. The caller holds its turning lock.
+// wakeWithVM is wake where the VM of this key runs. The caller holds its turning lock, for no longer
+// than the runtime is given to answer.
 func (s *Sessions) wakeWithVM(ctx context.Context, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, sessionAskTimeout)
+	defer cancel()
 	runs, err := s.shim.awake(ctx, key)
 	if err == nil && runs {
 		s.wake(key)
@@ -246,6 +262,9 @@ func (s *Sessions) wakeWithVM(ctx context.Context, key string) error {
 
 // wakeLater is wakeWithVM apart from the caller, again until it is known whether the VM runs.
 func (s *Sessions) wakeLater(key string) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.open[key] == nil {
@@ -253,11 +272,9 @@ func (s *Sessions) wakeLater(key string) {
 	}
 	s.wg.Go(func() {
 		for {
-			ctx, cancel := context.WithTimeout(s.ctx, sessionAskTimeout)
 			unlock := s.shim.sleep.turning(key)
-			err := s.wakeWithVM(ctx, key)
+			err := s.wakeWithVM(s.ctx, key)
 			unlock()
-			cancel()
 			if c, _ := s.held(key); err == nil || c == nil {
 				return
 			}
@@ -296,10 +313,11 @@ func (s *Sessions) ended(key string, c *servedSessions) {
 	s.putAway(key, c)
 }
 
-// putAway moves what was kept of the ended VM of this key to its suspend snapshot, or forgets it. c is
-// its sessions, which are closed, or nil when there were none.
+// putAway moves what was kept of the ended VM of this key to its suspend snapshot, or forgets it. Where
+// the VM was restored from a suspend snapshot that another may be restored from again, its halt goes on
+// with that one. c is its sessions, which are closed, or nil when there were none.
 func (s *Sessions) putAway(key string, c *servedSessions) {
-	suspended := s.shim.suspending(key)
+	suspended, from := s.shim.suspending(key), s.shim.restoredFrom(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Another call may have done it meanwhile. A file is moved once nothing writes it.
@@ -308,6 +326,11 @@ func (s *Sessions) putAway(key string, c *servedSessions) {
 	}
 	delete(s.open, key)
 	if !suspended {
+		if from != "" {
+			if err := session.KeepHalt(session.NewFileStore(s.path(key)), session.NewFileStore(s.path(from))); err != nil {
+				s.log.Error("a computer's halt is not kept with the suspend snapshot it was restored from", "error", err)
+			}
+		}
 		s.forget(s.path(key))
 		return
 	}
@@ -316,8 +339,8 @@ func (s *Sessions) putAway(key string, c *servedSessions) {
 	}
 }
 
-// settleSuspended has what was kept of the VM that the suspend snapshot from is of beside it, before
-// another VM is restored from it.
+// settleSuspended has what was kept of the VM that the suspend snapshot from is of beside it, and the
+// halt of one that was restored from it already, before another VM is restored from it.
 func (s *Sessions) settleSuspended(from string) {
 	if s == nil {
 		return
@@ -326,8 +349,14 @@ func (s *Sessions) settleSuspended(from string) {
 	if !ok {
 		return
 	}
-	if c, err := s.held(key); err == nil {
-		s.ended(key, c)
+	keys := []string{key}
+	if to := s.shim.restoredTo(from); to != "" && !s.shim.runs(to) {
+		keys = append(keys, to)
+	}
+	for _, key := range keys {
+		if c, err := s.held(key); err == nil {
+			s.ended(key, c)
+		}
 	}
 }
 
@@ -412,18 +441,46 @@ func (s *Shim) runs(key string) bool {
 }
 
 // suspending answers whether a suspend snapshot of the VM of this key is recorded, whether or not it is
-// taken yet.
+// taken yet, and is not outdated by the VM.
 func (s *Shim) suspending(key string) bool { return slices.Contains(s.suspended(), key) }
 
-// suspended answers the keys of the VMs whose suspend snapshots are recorded.
+// suspended answers the keys of the VMs whose suspend snapshots are recorded and not outdated.
 func (s *Shim) suspended() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var keys []string
 	for _, rec := range s.recs.Suspended {
-		keys = append(keys, strings.TrimPrefix(rec.Snapshot.ID, suspendSnapshotID("")))
+		if !rec.Outdated {
+			keys = append(keys, strings.TrimPrefix(rec.Snapshot.ID, suspendSnapshotID("")))
+		}
 	}
 	return keys
+}
+
+// restoredTo answers the key of the VM last restored from the suspend snapshot id, while it is recorded,
+// or "".
+func (s *Shim) restoredTo(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rec := range s.recs.Suspended {
+		if rec.Snapshot.ID == id {
+			return rec.RestoredTo
+		}
+	}
+	return ""
+}
+
+// restoredFrom answers the recorded suspend snapshot that the VM of this key was the last to be restored
+// from, or "".
+func (s *Shim) restoredFrom(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rec := range s.recs.Suspended {
+		if rec.RestoredTo == key {
+			return rec.Snapshot.ID
+		}
+	}
+	return ""
 }
 
 // vmOfKey answers the VM of this key, or nil when it does not run.
