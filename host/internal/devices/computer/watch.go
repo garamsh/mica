@@ -400,6 +400,21 @@ func (w *screenWatch) Close() {
 	c.unwatched(computerapi.CapabilityMonitor, len(c.screens))
 }
 
+// endWatches ends what is still watched when the computer is closed, whose calls do nothing from then
+// on. c.mu is held.
+func (c *Computer) endWatches() {
+	for _, w := range c.screens {
+		w.closed = true
+	}
+	for _, w := range c.sounds {
+		w.closed = true
+	}
+	for _, w := range c.trees {
+		w.closed = true
+	}
+	c.screens, c.sounds, c.trees = nil, nil, nil
+}
+
 // unwatched has a device observe nothing once no watch is left. c.mu is held.
 func (c *Computer) unwatched(capability string, left int) {
 	if d := c.devs[capability]; left == 0 && d != nil && d.up {

@@ -75,6 +75,7 @@ func (c *Computer) run() {
 			c.changed.Wait()
 		}
 		if c.closed {
+			c.endWatches()
 			c.devs = nil
 			c.changed.Broadcast()
 			c.mu.Unlock()
