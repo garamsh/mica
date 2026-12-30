@@ -755,7 +755,7 @@ func TestAHaltOfTheComputerLetsTheDevicesGo(t *testing.T) {
 		agent.must(agent.act(agents, "runs", typing("a")))
 		person.must(halt(computerScope, rolePerson))
 		assert.Equal(t, cancelled, agent.end("runs"))
-		agent.next(neutralOf(monitor))
+		person.next(neutralOf(monitor))
 		synctest.Wait()
 		assert.ElementsMatch(t, served, d.takeNeutrals())
 		agent.must(renew(""))
