@@ -51,7 +51,7 @@ func startSoundServer(t *testing.T) *soundServer {
 	s := &soundServer{t: t, env: []string{
 		"PATH=" + os.Getenv("PATH"), "MICA_SOUND_RUN=" + dir, "HOME=" + dir, "PULSE_SERVER=unix:" + filepath.Join(dir, "native"),
 	}}
-	s.process = exec.Command("../../plugins/sound/services/mica-sound-server")
+	s.process = exec.Command("../../plugins/sound/mica-sound/server")
 	s.process.Env, s.process.Stderr = s.env, os.Stderr
 	require.NoError(t, s.process.Start())
 	t.Cleanup(func() {

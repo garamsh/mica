@@ -1,0 +1,26 @@
+# A workspace with sound
+
+How to turn the `sound` plugin on: a speaker that a client hears and a microphone that it speaks into, for the programs of a workspace VM, which has no sound hardware. The Feature is `plugins/sound/`.
+
+## What runs in the VM
+
+- `mica-sound-speaker` and `mica-sound-microphone` — the [drivers](../architecture/device-driver.md) of the two devices, on the vsock ports 1104 and 1105, which only the VM's host reaches. The Guest Agent runs each while its device is on.
+- The sound server, which the first driver starts and which ends with the last: PipeWire with the sink `mica-speaker` and the source `mica-microphone`, and WirePlumber, which connects programs to them. With neither device on nothing runs. When a part of it ends, the drivers end too, and the Guest Agent starts them again with a new server.
+
+A program plays and records by PulseAudio's protocol, by ALSA or by PipeWire's own: `PULSE_SERVER` and `PIPEWIRE_RUNTIME_DIR` in the plugin's environment name the server's sockets in `/run/mica-sound`, and the two devices are its defaults. While neither device is on, a program finds no sound server, as on a machine without sound, and one that was playing when the last was turned off loses it.
+
+The base must be Debian 12 or Ubuntu 24.04: the Feature installs their `pipewire`, `pipewire-alsa` and `wireplumber`, and its configuration is for their WirePlumber 0.4. It does not install on a base with another. It adds about 40 MB to a base that has none of them.
+
+## Building
+
+`make device-driver` builds the drivers' program into the Feature, which does not install without it. The services are named at the build:
+
+```sh
+make device-driver
+mica plugin build ./plugins/sound --base <image>@sha256:<digest> --output ./out \
+  --runtime /run/mica/light/micad.sock \
+  --service mica-sound-speaker --service mica-sound-microphone
+mica plugin push ./out <repository>/sound --sign-key cosign.key
+```
+
+`IDS=sound make test-plugins` installs the Feature in containers of both bases and starts its sound server; it needs docker and the network.

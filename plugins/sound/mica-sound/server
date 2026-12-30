@@ -5,7 +5,7 @@
 # runs. When a part of it ends all of it does, and then the drivers do, which the Guest Agent starts again.
 set -euo pipefail
 run=${MICA_SOUND_RUN:-/run/mica-sound}
-config=$(cd "$(dirname "$0")/../share/mica-sound" && pwd)
+config=$(cd "$(dirname "$0")" && pwd)
 exec 8>"$run/server" 9>"$run/drivers"
 # One that is ending is gone in this time.
 flock -w 5 8 || exit 0

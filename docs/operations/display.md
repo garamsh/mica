@@ -18,10 +18,10 @@ The base must be Debian or Ubuntu: the Feature installs their `xvfb`, `openbox`,
 
 ## Building
 
-`make display-driver` builds the drivers' program into the Feature, which does not install without it. The services are named at the build, in their order, with the ports they listen on, which a template snapshot waits for:
+`make device-driver` builds the drivers' program into the Feature, which does not install without it. The services are named at the build, in their order, with the ports they listen on, which a template snapshot waits for:
 
 ```sh
-make display-driver
+make device-driver
 mica plugin build ./plugins/display --base <image>@sha256:<digest> --output ./out \
   --runtime /run/mica/light/micad.sock --option resolution=1920x1080 \
   --service mica-display-screen --service mica-display-wm \
