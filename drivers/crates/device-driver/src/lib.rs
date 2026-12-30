@@ -1,6 +1,6 @@
 //! The driver of one device of a computer, in the guest: the monitor, the pointer or the keyboard of
-//! an X screen, or the speaker of a sound server. It serves the Driver contract, version v1alpha1, to the computer's host
-//! (docs/architecture/device-driver.md).
+//! an X screen, or the speaker of a sound server. It serves the Driver contract, version v1alpha1, to
+//! the computer's host (docs/architecture/device-driver.md).
 
 mod device;
 mod guard;
