@@ -1,6 +1,6 @@
-//! `mica-device-driver monitor|pointer|keyboard|speaker --port <vsock port>`: the driver of one device
-//! of the X screen that `DISPLAY` names or the sound server that `PULSE_SERVER` names, for the host of
-//! the virtual machine it runs in.
+//! `mica-device-driver monitor|pointer|keyboard|speaker|microphone --port <vsock port>`: the driver of
+//! one device of the X screen that `DISPLAY` names or the sound server that `PULSE_SERVER` names, for
+//! the host of the virtual machine it runs in.
 
 use std::process::ExitCode;
 

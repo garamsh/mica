@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use x11rb::protocol::Event as ScreenEvent;
 
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
+use crate::messages::microphone::Sound;
 
 /// How long the server of a device may take to start.
 const START: Duration = Duration::from_secs(30);
@@ -40,6 +41,7 @@ pub enum Kind {
     Pointer,
     Keyboard,
     Speaker,
+    Microphone,
 }
 
 impl Kind {
@@ -50,6 +52,7 @@ impl Kind {
             "pointer" => Some(Self::Pointer),
             "keyboard" => Some(Self::Keyboard),
             "speaker" => Some(Self::Speaker),
+            "microphone" => Some(Self::Microphone),
             _ => None,
         }
     }
@@ -61,6 +64,7 @@ impl Kind {
             Self::Pointer => "pointer/v1alpha1",
             Self::Keyboard => "keyboard/v1alpha1",
             Self::Speaker => "speaker/v1alpha1",
+            Self::Microphone => "microphone/v1alpha1",
         }
     }
 
@@ -102,6 +106,12 @@ pub trait Device {
     /// What there is to tell now, and when to ask again when that is before anything else happens.
     fn observe(&mut self, now: Instant) -> Result<(Option<Observed>, Option<Instant>), Lost>;
 
+    /// Takes a piece of the sound of the action whose next step follows.
+    fn hear(&mut self, _sound: Sound) {}
+    /// What was done of the action that was last, for one that goes on between its steps.
+    fn applied(&self) -> Option<applied::Applied> {
+        None
+    }
     /// Takes an event of the screen.
     fn event(&mut self, _event: &ScreenEvent, _now: Instant) -> Result<(), Lost> {
         Ok(())

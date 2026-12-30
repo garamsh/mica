@@ -14,10 +14,12 @@ use x11rb::protocol::Event as ScreenEvent;
 use crate::device::{Device, Kind, Lost, Step};
 use crate::listen::Stream;
 use crate::messages::driver::{
-    ActionEnd, Applied, Channel, DriverEvent, DriverMessage, Fault, HostMessage, Open, Outcome,
-    Perform, Ready, StopAnswer, WentNeutral, applied, driver_message, host_message, watch,
+    ActionEnd, ActionProgress, Applied, Channel, DriverEvent, DriverMessage, Fault, HostMessage,
+    Open, Outcome, Perform, Ready, StopAnswer, WentNeutral, applied, driver_message, host_message,
+    watch,
 };
 use crate::messages::framed;
+use crate::messages::microphone::Sound;
 
 /// How long the first connection of a pair waits for the second.
 const PARTNER: Duration = Duration::from_secs(5);
@@ -88,6 +90,8 @@ struct Running {
     expires: Instant,
     at: usize,
     applied: Option<applied::Applied>,
+    /// The sound that came for it since its last step.
+    sound: Vec<Sound>,
     resume: Instant,
 }
 
@@ -366,17 +370,22 @@ impl Driver {
 
     /// Cancels every action and has the device let everything go.
     fn neutral(&mut self) -> Result<(), Lost> {
-        let actions: Vec<_> = self
-            .running
-            .take()
-            .into_iter()
-            .chain(self.queue.drain(..))
-            .collect();
+        let mut running = self.running.take();
+        let waiting: Vec<_> = self.queue.drain(..).collect();
         self.device.neutral()?;
-        self.device.settle()?;
-        for mut action in actions {
+        self.settle(running.as_mut())?;
+        for mut action in running.into_iter().chain(waiting) {
             let applied = action.applied.take();
             self.end(&action, Outcome::Cancelled, applied, String::new())?;
+        }
+        Ok(())
+    }
+
+    /// Settles the device after the action that ran, whose applied then says all that was done.
+    fn settle(&mut self, ran: Option<&mut Running>) -> Result<(), Lost> {
+        self.device.settle()?;
+        if let (Some(ran), Some(applied)) = (ran, self.device.applied()) {
+            ran.applied = Some(applied);
         }
         Ok(())
     }
@@ -419,9 +428,16 @@ impl Driver {
                 self.device.release_slot(slot.slot);
                 Ok(())
             }
-            // No device here has settings or takes sound, and an unknown message is ignored.
-            Some(Message::Configure(_) | Message::KeepAlive(_) | Message::MicrophoneSound(_))
-            | None => Ok(()),
+            Some(Message::MicrophoneSound(sound)) => {
+                let mut actions = self.running.iter_mut().chain(&mut self.queue);
+                if let Some(action) = actions.find(|action| action.perform.id == sound.id) {
+                    action.sound.extend(sound.sound);
+                    action.resume = now;
+                }
+                Ok(())
+            }
+            // No device here has settings, and an unknown message is ignored.
+            Some(Message::Configure(_) | Message::KeepAlive(_)) | None => Ok(()),
         }
     }
 
@@ -469,6 +485,7 @@ impl Driver {
             expires: now + valid.min(Duration::from_secs(3600)),
             at: 0,
             applied: None,
+            sound: Vec::new(),
             resume: now,
         };
         if unknown {
@@ -487,9 +504,9 @@ impl Driver {
     }
 
     fn cancel(&mut self, id: u64) -> Result<(), Lost> {
-        let running = self.running.take_if(|running| running.perform.id == id);
+        let mut running = self.running.take_if(|running| running.perform.id == id);
         if running.is_some() {
-            self.device.settle()?;
+            self.settle(running.as_mut())?;
         }
         let waiting = self
             .queue
@@ -541,15 +558,28 @@ impl Driver {
                 None => return Ok(()),
             },
         };
+        for sound in action.sound.drain(..) {
+            self.device.hear(sound);
+        }
         let step = match &action.perform.action {
             Some(asked) => self.device.step(asked, &mut action.at)?,
             None => Step::Failed("the action is empty".into()),
         };
         match step {
             Step::More(applied, wait) => {
+                let changed = action.applied.as_ref() != Some(&applied);
+                let progress = ActionProgress {
+                    id: action.perform.id,
+                    applied: Some(Applied {
+                        applied: Some(applied),
+                    }),
+                };
                 action.applied = Some(applied);
                 action.resume = now + wait;
                 self.running = Some(action);
+                if self.kind == Kind::Microphone && changed {
+                    self.say(driver_message::Message::ActionProgress(progress))?;
+                }
                 Ok(())
             }
             Step::Done(applied) => {
@@ -563,7 +593,7 @@ impl Driver {
                 self.end(&action, Outcome::Done, Some(applied), String::new())
             }
             Step::Failed(why) => {
-                self.device.settle()?;
+                self.settle(Some(&mut action))?;
                 let applied = action.applied.take();
                 self.end(&action, Outcome::Failed, applied, why)
             }

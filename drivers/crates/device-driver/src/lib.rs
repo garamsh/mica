@@ -1,6 +1,6 @@
 //! The driver of one device of a computer, in the guest: the monitor, the pointer or the keyboard of
-//! an X screen, or the speaker of a sound server. It serves the Driver contract, version v1alpha1, to the computer's host
-//! (docs/architecture/device-driver.md).
+//! an X screen, or the speaker or the microphone of a sound server. It serves the Driver contract,
+//! version v1alpha1, to the computer's host (docs/architecture/device-driver.md).
 
 mod device;
 mod guard;
@@ -9,6 +9,7 @@ mod keyboard;
 mod listen;
 mod memory;
 mod messages;
+mod microphone;
 mod monitor;
 mod pointer;
 mod screen;
@@ -41,7 +42,7 @@ pub fn main(
     let guarded = args.first().is_some_and(|a| a == GUARDED);
     let own = &args[usize::from(guarded)..];
     let Some(kind) = own.first().and_then(|a| Kind::named(a)) else {
-        eprintln!("usage: {name} monitor|pointer|keyboard|speaker {usage}");
+        eprintln!("usage: {name} monitor|pointer|keyboard|speaker|microphone {usage}");
         return ExitCode::from(2);
     };
     let ran = if kind.holds() && !guarded {
@@ -71,6 +72,7 @@ fn device(kind: Kind, inputs: &SyncSender<Input>) -> Result<Box<dyn Device>, Los
         Kind::Pointer => on_screen(|screen| Ok(Box::new(pointer::Pointer::new(screen)?))),
         Kind::Keyboard => on_screen(|screen| Ok(Box::new(keyboard::Keyboard::new(screen)?))),
         Kind::Speaker => Ok(Box::new(speaker::Speaker::new(inputs.clone())?)),
+        Kind::Microphone => Ok(Box::new(microphone::Microphone::new(inputs.clone())?)),
     }
 }
 

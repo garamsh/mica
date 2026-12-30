@@ -125,7 +125,7 @@ impl Screen {
     /// Lets go what is down in a device, whoever pressed it by XTest.
     pub fn let_go(&self, kind: Kind) -> Result<(), Lost> {
         match kind {
-            Kind::Monitor | Kind::Speaker => {}
+            Kind::Monitor | Kind::Speaker | Kind::Microphone => {}
             // The state X gives has no bit for a button above the fifth. Releasing one that is not
             // down does nothing.
             Kind::Pointer => {
