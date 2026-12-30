@@ -20,8 +20,13 @@ When two conventions genuinely disagree, stop and report it. Choosing one yourse
 
 These documents assign authority to two roles. One party may hold both; the rules do not relax when it does.
 
-- **PM** — owns what binds a contributor without implementing anything: `docs/convention/`, `docs/architecture/`, the templates under `.github/`, this file, and the issue tracker. Owning is deciding what they say, not writing every word: anyone may draft these, and the PM decides. Reviews every pull request and is the only role that merges one. Decides the convention questions a pull request raises. Proposes a change to a convention rather than making it alone. Does not implement.
+- **PM** — owns what binds a contributor without implementing anything: `docs/convention/`, `docs/architecture/`, the templates under `.github/`, this file, and the issue tracker. Owning is deciding what they say, not writing every word: anyone may draft these, and the PM decides. Reviews and merges the pull requests that need the lead (§Who merges). Decides the convention questions a pull request raises. Proposes a change to a convention rather than making it alone. Does not implement.
 - **Worker** — implements one issue on one branch and delivers it as a pull request, drafting the architecture documents its change introduces or alters. Applies the conventions and does not change them: a disagreement goes in the pull request's Convention concerns field, never into a silent workaround.
+
+## Who merges
+
+- **The session that wrote a pull request merges it** once its checks passed and it has read the diff again.
+- **The lead, who is the PM here, reviews and merges three kinds**: a change to authentication, authorization or secrets; one that deletes or moves data; and one that is hard to change once released, such as a public contract, a storage format or a migration. A doubtful one counts among them. Its author gives it the label `needs-lead` once its checks passed, the slow ones included, and does not merge it. The lead takes the label off when something is to be fixed, and the author puts it back after the fix.
 
 ## What runs before a merge and what after
 
