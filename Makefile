@@ -692,7 +692,7 @@ test-h264:
 # is not part of ci: the pipeline runs it in the job of the mica Go module.
 .PHONY: test-screen
 test-screen:
-	cd mica && go test -tags chrome_real -count=1 -run '^TestChrome' -v ./internal/screen
+	cd mica && go test -tags chrome_real -count=10 -run '^TestChrome' -v ./internal/screen
 
 # test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build
 # made, in a VM of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS, and has its

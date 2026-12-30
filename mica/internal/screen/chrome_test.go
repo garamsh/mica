@@ -38,7 +38,12 @@ func openBrowser(t *testing.T, url string) *browser {
 	if program == "" {
 		program = "google-chrome"
 	}
-	args := []string{"--headless", "--remote-debugging-port=0", "--user-data-dir=" + t.TempDir(), "--no-first-run", "--disable-gpu", "--window-size=700,500"}
+	// Of a browser with a person it would ask the desktop's keyring and the network for its own sake, and
+	// wait for them.
+	args := []string{
+		"--headless", "--remote-debugging-port=0", "--user-data-dir=" + t.TempDir(), "--no-first-run", "--disable-gpu", "--window-size=700,500",
+		"--password-store=basic", "--disable-background-networking", "--disable-component-update", "--disable-sync",
+	}
 	if os.Getuid() == 0 {
 		args = append(args, "--no-sandbox")
 	}
@@ -49,11 +54,11 @@ func openBrowser(t *testing.T, url string) *browser {
 	require.NoError(t, cmd.Start())
 	t.Cleanup(cancel)
 	late := time.AfterFunc(wait, cancel)
-	at := ""
-	for lines := bufio.NewScanner(said); at == "" && lines.Scan(); {
+	at, before := "", ""
+	for lines := bufio.NewScanner(said); at == "" && lines.Scan(); before += lines.Text() + "\n" {
 		_, at, _ = strings.Cut(lines.Text(), "DevTools listening on ")
 	}
-	require.True(t, late.Stop() && at != "", "%s did not say where it listens", program)
+	require.True(t, late.Stop() && at != "", "%s did not say where it listens within %v, but this:\n%s", program, wait, before)
 	go func() { _, _ = io.Copy(io.Discard, said) }()
 
 	b := &browser{t: t}
