@@ -11,6 +11,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
@@ -98,7 +99,7 @@ func (a *NodeAPI) describe(w http.ResponseWriter, r *http.Request, c *computerCa
 	if err := a.mayDescribe(r.Context(), c.vm.sessions(), c); err != nil {
 		return err
 	}
-	data, err := protojson.Marshal(c.computer.Description(c.resource.Namespace+"/"+c.resource.Name, baseCapabilities))
+	data, err := protojson.Marshal(c.computer.Description(c.resource.Namespace+"/"+c.resource.Name, baseCapabilities, wire.OnSocket(r)))
 	if err != nil {
 		return fmt.Errorf("encode the description: %w", err)
 	}

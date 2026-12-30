@@ -374,23 +374,26 @@ func (c *Computer) unwatched(capability string, left int) {
 }
 
 // SetReaders implements devices.MonitorWatch.
-func (w *screenWatch) SetReaders(readers uint32) error {
+func (w *screenWatch) SetReaders(readers uint32) (uint64, error) {
 	c := w.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if w.closed {
-		return devices.ErrDown
+		return 0, devices.ErrDown
+	}
+	if _, err := c.upDevice(computerapi.CapabilityMonitor); err != nil {
+		return 0, err
 	}
 	o := w.opts
 	o.Readers = readers
 	s, err := c.openShare(o)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	w.opts, w.share = o, s
 	c.closePool(w)
 	c.openPool(w)
-	return nil
+	return w.pool.id, nil
 }
 
 // Release implements devices.MonitorWatch.

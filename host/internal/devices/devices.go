@@ -172,8 +172,9 @@ type MonitorOptions struct {
 type MonitorWatch interface {
 	Watch
 	Format() monitorv1alpha1.Format
-	// SetReaders makes a new pool, or answers ErrLimit and leaves the old one as it is.
-	SetReaders(readers uint32) error
+	// SetReaders makes a new pool and answers its ID, which the first frame in it has too. It answers
+	// ErrLimit, or ErrDown while the monitor is down, and leaves the old one as it is.
+	SetReaders(readers uint32) (pool uint64, err error)
 	// Release gives a slot back. One of a pool that is closed does nothing.
 	Release(pool uint64, slot uint32)
 	// ReleaseAll counts every slot as given back, for a client whose connection ended.

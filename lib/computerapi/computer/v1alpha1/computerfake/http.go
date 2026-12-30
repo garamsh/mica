@@ -70,11 +70,6 @@ func (c *Computer) routes() {
 	c.baseRoutes(handle)
 }
 
-func onSocket(r *http.Request) bool {
-	addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	return addr != nil && addr.Network() == "unix"
-}
-
 // servedAs answers whether r names the computer by the address it was reached at. On a Unix socket a
 // client names it as it likes.
 func servedAs(r *http.Request) bool {
@@ -92,7 +87,7 @@ func servedAs(r *http.Request) bool {
 func (c *Computer) authenticate(r *http.Request) (Caller, error) {
 	given := r.Header.Get("Authorization")
 	if given == "" {
-		if c.opts.SocketCaller != nil && onSocket(r) {
+		if c.opts.SocketCaller != nil && wire.OnSocket(r) {
 			return *c.opts.SocketCaller, nil
 		}
 		return Caller{}, errors.New("no credential")
@@ -137,7 +132,7 @@ func (c *Computer) callerOf(proof string, r dpop.Request) (Caller, error) {
 
 func (c *Computer) serveDescribe(w http.ResponseWriter, r *http.Request, _ Caller) {
 	c.mu.Lock()
-	d := c.describe(onSocket(r))
+	d := c.describe(wire.OnSocket(r))
 	c.mu.Unlock()
 	data, err := protojson.Marshal(d)
 	if err != nil {

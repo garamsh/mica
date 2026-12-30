@@ -10,9 +10,10 @@ import (
 // The bounds of CC-42 and the room above them that is kept for a person, in pools of the computer's
 // largest picture for one reader.
 const (
-	callerPools = 2
+	callerPools = 4
 	allPools    = 2 * callerPools
-	// newPools bounds the pools the requests of one caller open in a minute.
+	// newPools bounds the pools the requests of one caller open in a minute, and as many more in the
+	// room for a person.
 	newPools = 8
 )
 
@@ -42,22 +43,27 @@ type share struct {
 // same size. A pool the computer replaced by itself is the same share.
 type accounts struct {
 	shares []*share
-	opened map[string][]time.Time
+	// opened are when the pools of the last minute were.
+	opened map[opener][]time.Time
+}
+
+// opener is a caller, and whether in the room for a person.
+type opener struct {
+	caller string
+	kept   bool
 }
 
 // open counts a new pool, or answers devices.ErrLimit.
 func (a *accounts) open(o devices.MonitorOptions, now time.Time) (*share, error) {
 	s := &share{caller: o.Caller, session: o.Session, slots: slotsOf(o.Readers)}
-	for caller, times := range a.opened {
+	for by, times := range a.opened {
 		if times = slices.DeleteFunc(times, func(t time.Time) bool { return now.Sub(t) >= time.Minute }); len(times) == 0 {
-			delete(a.opened, caller)
+			delete(a.opened, by)
 		} else {
-			a.opened[caller] = times
+			a.opened[by] = times
 		}
 	}
-	if len(a.opened[o.Caller]) >= newPools {
-		return nil, devices.ErrLimit
-	}
+	by := opener{caller: o.Caller}
 	var callers, all uint32
 	kept := false
 	for _, have := range a.shares {
@@ -71,16 +77,16 @@ func (a *accounts) open(o devices.MonitorOptions, now time.Time) (*share, error)
 			all += have.slots
 		}
 	}
-	if callers+s.slots > callerPools*slotsOf(1) || all+s.slots > allPools*slotsOf(1) {
-		if !o.ForPerson || o.Readers != 1 || kept {
+	if callers+s.slots > callerPools*slotsOf(1) || all+s.slots > allPools*slotsOf(1) || len(a.opened[by]) >= newPools {
+		s.kept, by.kept = true, true
+		if !o.ForPerson || o.Readers != 1 || kept || len(a.opened[by]) >= newPools {
 			return nil, devices.ErrLimit
 		}
-		s.kept = true
 	}
 	if a.opened == nil {
-		a.opened = map[string][]time.Time{}
+		a.opened = map[opener][]time.Time{}
 	}
-	a.opened[o.Caller] = append(a.opened[o.Caller], now)
+	a.opened[by] = append(a.opened[by], now)
 	a.shares = append(a.shares, s)
 	return s, nil
 }

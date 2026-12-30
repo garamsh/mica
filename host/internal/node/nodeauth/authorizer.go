@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
@@ -78,7 +79,7 @@ func (a *Authorizer) labelsOf(ctx context.Context, r node.Resource) (map[string]
 }
 
 // decisionKey is what a decision is cached by: the caller's source, issuer,
-// name, actor, groups and attributes, the action and its guest path or port, and the
+// name, actor, groups and attributes, the action and its guest path, port or device, and the
 // Sandbox or the role on it, by uid where the node runs it and by its labels, so a decision
 // made on groups or labels since changed is not reused (ADR 0125 item 8, ADR
 // 0159). The groups and attributes are what both deciders are given besides
@@ -88,7 +89,7 @@ type decisionKey struct {
 	actorIssuer, actor   string
 	groups, attributes   string
 	action               string
-	path, port           string
+	path, port, device   string
 	namespace, sandbox   string
 	uid                  string
 	labels               string
@@ -113,6 +114,7 @@ func keyOf(a node.Access) decisionKey {
 		action:      string(a.Action),
 		path:        a.ActionProperties[nodeapi.PropertyPath],
 		port:        a.ActionProperties[nodeapi.PropertyPort],
+		device:      a.ActionProperties[computerapi.PropertyDevice],
 		namespace:   a.Resource.Namespace,
 		sandbox:     a.Resource.Name,
 		uid:         a.Resource.PodUID,

@@ -57,12 +57,16 @@ type Options struct {
 	Kind string
 	// MaxSilence is what the driver declares, from 500 milliseconds to 5 seconds; one second when it is 0.
 	MaxSilence time.Duration
+	// Acted is told of each action that was done, as a program in the guest sees one. It waits for
+	// nothing and asks nothing of the driver.
+	Acted func(*driverv1alpha1.Perform)
 }
 
 // Driver is a fake driver.
 type Driver struct {
 	kind    string
 	silence time.Duration
+	acted   func(*driverv1alpha1.Perform)
 	made    time.Time
 
 	mu       sync.Mutex
@@ -77,7 +81,9 @@ type Driver struct {
 	open  bool
 	epoch uint64
 	// deaf says that the device went neutral by itself, and takes no action until a stop.
-	deaf     bool
+	deaf bool
+	// stalled says that it takes nothing any more.
+	stalled  bool
 	heard    time.Time
 	outbox   []*driverv1alpha1.DriverMessage
 	queue    []*perform
@@ -112,7 +118,7 @@ func New(opts Options) *Driver {
 		opts.MaxSilence = time.Second
 	}
 	d := &Driver{
-		kind: opts.Kind, silence: opts.MaxSilence, made: time.Now(), stopping: make(chan struct{}),
+		kind: opts.Kind, silence: opts.MaxSilence, acted: opts.Acted, made: time.Now(), stopping: make(chan struct{}),
 		conns: map[*wire.Conn]struct{}{}, faults: map[fault]bool{},
 	}
 	d.changed = sync.NewCond(&d.mu)
@@ -166,6 +172,21 @@ func (d *Driver) Change() {
 	d.observe()
 }
 
+// Paint is Change of the pixel at a place, and around it.
+func (d *Driver) Paint(x, y uint32) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.screen.paint(x, y)
+	d.observe()
+}
+
+// Stall has the driver answer nothing any more, as a program that is stopped.
+func (d *Driver) Stall() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.stalled = true
+}
+
 // Held answers the codes of the buttons or keys that are down.
 func (d *Driver) Held() []uint32 {
 	d.mu.Lock()
@@ -201,7 +222,7 @@ func (d *Driver) tick(now time.Time) {
 	if p := d.pair; p != nil && !p.complete() && now.Sub(p.born) > partnerWait {
 		d.drop(p)
 	}
-	if !d.open {
+	if !d.open || d.stalled {
 		return
 	}
 	if d.takesActions() && !d.deaf && d.busy() && now.Sub(d.heard) > d.silence && !d.faults[faultIgnoresSilence] {

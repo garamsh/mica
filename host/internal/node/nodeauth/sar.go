@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/lib/computerapi"
@@ -43,7 +44,8 @@ var rbacRules = map[nodeapi.Action]rbacRule{
 }
 
 // ruleOf answers the rule access is checked as. A role is assumed by create on
-// the subresource of its name.
+// the subresource of its name, and a device is watched by get and controlled by
+// update on its.
 func ruleOf(access node.Access) (rbacRule, error) {
 	assumed := access.Action == nodeapi.Action(computerapi.ActionRoleAssume)
 	switch role := access.Resource.Role; {
@@ -52,11 +54,28 @@ func ruleOf(access node.Access) (rbacRule, error) {
 	case assumed || role != "":
 		return rbacRule{}, fmt.Errorf("the action %s on the role %q has no RBAC verb", access.Action, role)
 	}
+	device := access.ActionProperties[computerapi.PropertyDevice]
+	switch access.Action {
+	case nodeapi.Action(computerapi.ActionDeviceWatch):
+		return deviceRule("get", device)
+	case nodeapi.Action(computerapi.ActionDeviceControl):
+		return deviceRule("update", device)
+	}
 	rule, ok := rbacRules[access.Action]
 	if !ok {
 		return rbacRule{}, fmt.Errorf("the action %s has no RBAC verb", access.Action)
 	}
 	return rule, nil
+}
+
+// deviceNames are the devices whose names are subresources of a Sandbox.
+var deviceNames = []string{"monitor", "pointer", "keyboard", "speaker", "microphone", "elements"}
+
+func deviceRule(verb, device string) (rbacRule, error) {
+	if !slices.Contains(deviceNames, device) {
+		return rbacRule{}, fmt.Errorf("the device %q has no RBAC subresource", device)
+	}
+	return rbacRule{verb, device}, nil
 }
 
 // subjectAccessReview decides by Kubernetes RBAC, the built-in rule when no

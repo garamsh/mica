@@ -87,8 +87,11 @@ func (a *sessionAuthority) Decide(ctx context.Context, p session.Principal, ask 
 			return session.Refuse
 		}
 	}
+	if ask.Device != "" {
+		access.ActionProperties = map[string]string{computerapi.PropertyDevice: ask.Device}
+	}
 	log := a.log.With("request_id", access.RequestID, "caller", c.caller.Name, "actor_issuer", c.caller.Actor.Issuer, "actor", c.caller.Actor.Subject,
-		"action", access.Action, "role", access.Resource.Role)
+		"action", access.Action, "role", access.Resource.Role, "device", ask.Device)
 	allowed, err := a.authz.Authorize(ctx, access)
 	switch {
 	case err != nil:
