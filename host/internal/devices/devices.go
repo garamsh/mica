@@ -142,9 +142,7 @@ type End struct {
 
 // Watch is a watch that was begun.
 type Watch interface {
-	// Whole has the next frame or tree be a whole one, for a new generation or a new connection. The
-	// encoder of H.264 is shared by every watch, so for a client that was only slow it is made at most
-	// once a second.
+	// Whole has the next frame or tree be a whole one, for a new generation or a new connection.
 	Whole()
 	Close()
 }
@@ -152,7 +150,8 @@ type Watch interface {
 // MonitorOptions are what a watch of the monitor asks for.
 type MonitorOptions struct {
 	// Formats are in the client's order. Only a client on this host may be given FORMAT_XRGB8888,
-	// which comes in a pool.
+	// which comes in a pool. A frame in FORMAT_H264 has its bytes, which every watch shares and none
+	// changes, and one that is not whole is of the one before it: a watch gets each, from a whole one on.
 	Formats []monitorv1alpha1.Format
 	// Readers is how many slots the client holds at once, 1 or more; for a pool.
 	Readers uint32
@@ -173,8 +172,12 @@ type MonitorWatch interface {
 	Watch
 	Format() monitorv1alpha1.Format
 	// SetReaders makes a new pool and answers its ID, which the first frame in it has too. It answers
-	// ErrLimit, or ErrDown while the monitor is down, and leaves the old one as it is.
+	// ErrLimit, or ErrDown while the monitor is down, and leaves the old one as it is. A watch in H.264
+	// has none.
 	SetReaders(readers uint32) (pool uint64, err error)
+	// Behind is Whole for a client that was only slow and was not given a frame in H.264. The encoder is
+	// shared by every watch, so such a one is made at most once a second. A frame in a pool is whole.
+	Behind()
 	// Release gives a slot back. One of a pool that is closed does nothing.
 	Release(pool uint64, slot uint32)
 }
@@ -196,7 +199,8 @@ type Frame struct {
 	Picture uint64
 	// Pool is set on the first frame in a pool, which takes the place of the one before it.
 	Pool *Pool
-	// Message is as a client gets it. Its slot was copied from the guest's memory and checked.
+	// Message is as a client gets it. Its slot was copied from the guest's memory and checked. What
+	// is in H.264 nobody checked, and only a client decodes it.
 	Message *monitorv1alpha1.Frame
 	// After are the IDs of the actions done since the frame before it. When Before is not 0 there were
 	// more, and the frame shows every action with a lower ID that has ended too.

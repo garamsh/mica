@@ -47,6 +47,7 @@ type ToReader struct {
 	//	*ToReader_ClosePool
 	//	*ToReader_ReleaseSlots
 	//	*ToReader_SendPicture
+	//	*ToReader_Encode
 	Message       isToReader_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -197,6 +198,15 @@ func (x *ToReader) GetSendPicture() *SendPicture {
 	return nil
 }
 
+func (x *ToReader) GetEncode() *Encode {
+	if x != nil {
+		if x, ok := x.Message.(*ToReader_Encode); ok {
+			return x.Encode
+		}
+	}
+	return nil
+}
+
 type isToReader_Message interface {
 	isToReader_Message()
 }
@@ -249,6 +259,10 @@ type ToReader_SendPicture struct {
 	SendPicture *SendPicture `protobuf:"bytes,12,opt,name=send_picture,json=sendPicture,proto3,oneof"`
 }
 
+type ToReader_Encode struct {
+	Encode *Encode `protobuf:"bytes,13,opt,name=encode,proto3,oneof"`
+}
+
 func (*ToReader_Attach) isToReader_Message() {}
 
 func (*ToReader_Observe) isToReader_Message() {}
@@ -273,6 +287,8 @@ func (*ToReader_ReleaseSlots) isToReader_Message() {}
 
 func (*ToReader_SendPicture) isToReader_Message() {}
 
+func (*ToReader_Encode) isToReader_Message() {}
+
 // FromReader is the process's message.
 type FromReader struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -288,6 +304,7 @@ type FromReader struct {
 	//	*FromReader_PoolOpened
 	//	*FromReader_PoolFrame
 	//	*FromReader_Hello
+	//	*FromReader_Encoded
 	Message       isFromReader_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -420,6 +437,15 @@ func (x *FromReader) GetHello() *Hello {
 	return nil
 }
 
+func (x *FromReader) GetEncoded() *Encoded {
+	if x != nil {
+		if x, ok := x.Message.(*FromReader_Encoded); ok {
+			return x.Encoded
+		}
+	}
+	return nil
+}
+
 type isFromReader_Message interface {
 	isFromReader_Message()
 }
@@ -464,6 +490,10 @@ type FromReader_Hello struct {
 	Hello *Hello `protobuf:"bytes,10,opt,name=hello,proto3,oneof"`
 }
 
+type FromReader_Encoded struct {
+	Encoded *Encoded `protobuf:"bytes,11,opt,name=encoded,proto3,oneof"`
+}
+
 func (*FromReader_Up) isFromReader_Message() {}
 
 func (*FromReader_Down) isFromReader_Message() {}
@@ -483,6 +513,8 @@ func (*FromReader_PoolOpened) isFromReader_Message() {}
 func (*FromReader_PoolFrame) isFromReader_Message() {}
 
 func (*FromReader_Hello) isFromReader_Message() {}
+
+func (*FromReader_Encoded) isFromReader_Message() {}
 
 // Attach opens a device that is not up. It comes with the descriptors of the actions connection, of
 // the stop connection and, for a monitor, of the shared memory, which the process only reads and which
@@ -1219,6 +1251,53 @@ func (x *SendPicture) GetPool() uint64 {
 	return 0
 }
 
+// Encode has every picture from now on be written as H.264 too, as fast as that goes, beginning with
+// one that can be read alone. Asked again it has the next one be such a one, and of the picture there is.
+type Encode struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether to go on at all.
+	On            bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Encode) Reset() {
+	*x = Encode{}
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Encode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Encode) ProtoMessage() {}
+
+func (x *Encode) ProtoReflect() protoreflect.Message {
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Encode.ProtoReflect.Descriptor instead.
+func (*Encode) Descriptor() ([]byte, []int) {
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *Encode) GetOn() bool {
+	if x != nil {
+		return x.On
+	}
+	return false
+}
+
 // Hello is the first message. The process sends it once it gave up every right it does not need, and
 // mica-node sends nothing before it, so no descriptor reaches a process that could not.
 type Hello struct {
@@ -1229,7 +1308,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[15]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1241,7 +1320,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[15]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1254,7 +1333,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{15}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{16}
 }
 
 // Up is a device whose driver is ready.
@@ -1269,7 +1348,7 @@ type Up struct {
 
 func (x *Up) Reset() {
 	*x = Up{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[16]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1281,7 +1360,7 @@ func (x *Up) String() string {
 func (*Up) ProtoMessage() {}
 
 func (x *Up) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[16]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1294,7 +1373,7 @@ func (x *Up) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Up.ProtoReflect.Descriptor instead.
 func (*Up) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{16}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Up) GetDevice() string {
@@ -1323,7 +1402,7 @@ type Down struct {
 
 func (x *Down) Reset() {
 	*x = Down{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[17]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1335,7 +1414,7 @@ func (x *Down) String() string {
 func (*Down) ProtoMessage() {}
 
 func (x *Down) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[17]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1348,7 +1427,7 @@ func (x *Down) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Down.ProtoReflect.Descriptor instead.
 func (*Down) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{17}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Down) GetDevice() string {
@@ -1377,7 +1456,7 @@ type Progress struct {
 
 func (x *Progress) Reset() {
 	*x = Progress{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[18]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1389,7 +1468,7 @@ func (x *Progress) String() string {
 func (*Progress) ProtoMessage() {}
 
 func (x *Progress) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[18]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1402,7 +1481,7 @@ func (x *Progress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Progress.ProtoReflect.Descriptor instead.
 func (*Progress) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{18}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Progress) GetDevice() string {
@@ -1431,7 +1510,7 @@ type End struct {
 
 func (x *End) Reset() {
 	*x = End{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[19]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1443,7 +1522,7 @@ func (x *End) String() string {
 func (*End) ProtoMessage() {}
 
 func (x *End) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[19]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1456,7 +1535,7 @@ func (x *End) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use End.ProtoReflect.Descriptor instead.
 func (*End) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{19}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *End) GetDevice() string {
@@ -1483,7 +1562,7 @@ type WentNeutral struct {
 
 func (x *WentNeutral) Reset() {
 	*x = WentNeutral{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[20]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1495,7 +1574,7 @@ func (x *WentNeutral) String() string {
 func (*WentNeutral) ProtoMessage() {}
 
 func (x *WentNeutral) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[20]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1508,7 +1587,7 @@ func (x *WentNeutral) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WentNeutral.ProtoReflect.Descriptor instead.
 func (*WentNeutral) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{20}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *WentNeutral) GetDevice() string {
@@ -1532,7 +1611,7 @@ type IsNeutral struct {
 
 func (x *IsNeutral) Reset() {
 	*x = IsNeutral{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[21]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1544,7 +1623,7 @@ func (x *IsNeutral) String() string {
 func (*IsNeutral) ProtoMessage() {}
 
 func (x *IsNeutral) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[21]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1557,7 +1636,7 @@ func (x *IsNeutral) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IsNeutral.ProtoReflect.Descriptor instead.
 func (*IsNeutral) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{21}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *IsNeutral) GetDevice() string {
@@ -1598,7 +1677,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[22]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1610,7 +1689,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[22]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1623,7 +1702,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{22}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Event) GetDevice() string {
@@ -1657,7 +1736,7 @@ type PoolOpened struct {
 
 func (x *PoolOpened) Reset() {
 	*x = PoolOpened{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[23]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1669,7 +1748,7 @@ func (x *PoolOpened) String() string {
 func (*PoolOpened) ProtoMessage() {}
 
 func (x *PoolOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[23]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1682,7 +1761,7 @@ func (x *PoolOpened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PoolOpened.ProtoReflect.Descriptor instead.
 func (*PoolOpened) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{23}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PoolOpened) GetPool() uint64 {
@@ -1704,7 +1783,7 @@ type PoolFrame struct {
 
 func (x *PoolFrame) Reset() {
 	*x = PoolFrame{}
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[24]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1716,7 +1795,7 @@ func (x *PoolFrame) String() string {
 func (*PoolFrame) ProtoMessage() {}
 
 func (x *PoolFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[24]
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1729,7 +1808,7 @@ func (x *PoolFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PoolFrame.ProtoReflect.Descriptor instead.
 func (*PoolFrame) Descriptor() ([]byte, []int) {
-	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{24}
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *PoolFrame) GetPool() uint64 {
@@ -1746,11 +1825,84 @@ func (x *PoolFrame) GetSlot() uint32 {
 	return 0
 }
 
+// Encoded is a piece of a picture in H.264, one access unit. The pieces of one come one after another,
+// with other messages between them.
+type Encoded struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The sequence of the Event that told of the picture, which came before.
+	Sequence uint64 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	// Whether the picture can be read without those before it.
+	Whole bool   `protobuf:"varint,2,opt,name=whole,proto3" json:"whole,omitempty"`
+	Data  []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	// Whether another piece follows.
+	More          bool `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Encoded) Reset() {
+	*x = Encoded{}
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Encoded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Encoded) ProtoMessage() {}
+
+func (x *Encoded) ProtoReflect() protoreflect.Message {
+	mi := &file_mica_devicereader_v1alpha1_reader_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Encoded.ProtoReflect.Descriptor instead.
+func (*Encoded) Descriptor() ([]byte, []int) {
+	return file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *Encoded) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *Encoded) GetWhole() bool {
+	if x != nil {
+		return x.Whole
+	}
+	return false
+}
+
+func (x *Encoded) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *Encoded) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
 var File_mica_devicereader_v1alpha1_reader_proto protoreflect.FileDescriptor
 
 const file_mica_devicereader_v1alpha1_reader_proto_rawDesc = "" +
 	"\n" +
-	"'mica/devicereader/v1alpha1/reader.proto\x12\x1amica.devicereader.v1alpha1\"\xda\x06\n" +
+	"'mica/devicereader/v1alpha1/reader.proto\x12\x1amica.devicereader.v1alpha1\"\x98\a\n" +
 	"\bToReader\x12<\n" +
 	"\x06attach\x18\x01 \x01(\v2\".mica.devicereader.v1alpha1.AttachH\x00R\x06attach\x12?\n" +
 	"\aobserve\x18\x02 \x01(\v2#.mica.devicereader.v1alpha1.ObserveH\x00R\aobserve\x12F\n" +
@@ -1766,8 +1918,9 @@ const file_mica_devicereader_v1alpha1_reader_proto_rawDesc = "" +
 	"close_pool\x18\n" +
 	" \x01(\v2%.mica.devicereader.v1alpha1.ClosePoolH\x00R\tclosePool\x12O\n" +
 	"\rrelease_slots\x18\v \x01(\v2(.mica.devicereader.v1alpha1.ReleaseSlotsH\x00R\freleaseSlots\x12L\n" +
-	"\fsend_picture\x18\f \x01(\v2'.mica.devicereader.v1alpha1.SendPictureH\x00R\vsendPictureB\t\n" +
-	"\amessage\"\x99\x05\n" +
+	"\fsend_picture\x18\f \x01(\v2'.mica.devicereader.v1alpha1.SendPictureH\x00R\vsendPicture\x12<\n" +
+	"\x06encode\x18\r \x01(\v2\".mica.devicereader.v1alpha1.EncodeH\x00R\x06encodeB\t\n" +
+	"\amessage\"\xda\x05\n" +
 	"\n" +
 	"FromReader\x120\n" +
 	"\x02up\x18\x01 \x01(\v2\x1e.mica.devicereader.v1alpha1.UpH\x00R\x02up\x126\n" +
@@ -1783,7 +1936,8 @@ const file_mica_devicereader_v1alpha1_reader_proto_rawDesc = "" +
 	"\n" +
 	"pool_frame\x18\t \x01(\v2%.mica.devicereader.v1alpha1.PoolFrameH\x00R\tpoolFrame\x129\n" +
 	"\x05hello\x18\n" +
-	" \x01(\v2!.mica.devicereader.v1alpha1.HelloH\x00R\x05helloB\t\n" +
+	" \x01(\v2!.mica.devicereader.v1alpha1.HelloH\x00R\x05hello\x12?\n" +
+	"\aencoded\x18\v \x01(\v2#.mica.devicereader.v1alpha1.EncodedH\x00R\aencodedB\t\n" +
 	"\amessage\"\xa1\x01\n" +
 	"\x06Attach\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x1a\n" +
@@ -1829,7 +1983,9 @@ const file_mica_devicereader_v1alpha1_reader_proto_rawDesc = "" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x14\n" +
 	"\x05slots\x18\x02 \x03(\rR\x05slots\"!\n" +
 	"\vSendPicture\x12\x12\n" +
-	"\x04pool\x18\x01 \x01(\x04R\x04pool\"\a\n" +
+	"\x04pool\x18\x01 \x01(\x04R\x04pool\"\x18\n" +
+	"\x06Encode\x12\x0e\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\"\a\n" +
 	"\x05Hello\"2\n" +
 	"\x02Up\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x14\n" +
@@ -1858,7 +2014,12 @@ const file_mica_devicereader_v1alpha1_reader_proto_rawDesc = "" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\"3\n" +
 	"\tPoolFrame\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x12\n" +
-	"\x04slot\x18\x02 \x01(\rR\x04slotBCZAgithub.com/garamsh/mica/host/internal/devices/readerapi;readerapib\x06proto3"
+	"\x04slot\x18\x02 \x01(\rR\x04slot\"c\n" +
+	"\aEncoded\x12\x1a\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12\x14\n" +
+	"\x05whole\x18\x02 \x01(\bR\x05whole\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x12\n" +
+	"\x04more\x18\x04 \x01(\bR\x04moreBCZAgithub.com/garamsh/mica/host/internal/devices/readerapi;readerapib\x06proto3"
 
 var (
 	file_mica_devicereader_v1alpha1_reader_proto_rawDescOnce sync.Once
@@ -1872,7 +2033,7 @@ func file_mica_devicereader_v1alpha1_reader_proto_rawDescGZIP() []byte {
 	return file_mica_devicereader_v1alpha1_reader_proto_rawDescData
 }
 
-var file_mica_devicereader_v1alpha1_reader_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_mica_devicereader_v1alpha1_reader_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_mica_devicereader_v1alpha1_reader_proto_goTypes = []any{
 	(*ToReader)(nil),        // 0: mica.devicereader.v1alpha1.ToReader
 	(*FromReader)(nil),      // 1: mica.devicereader.v1alpha1.FromReader
@@ -1889,16 +2050,18 @@ var file_mica_devicereader_v1alpha1_reader_proto_goTypes = []any{
 	(*ClosePool)(nil),       // 12: mica.devicereader.v1alpha1.ClosePool
 	(*ReleaseSlots)(nil),    // 13: mica.devicereader.v1alpha1.ReleaseSlots
 	(*SendPicture)(nil),     // 14: mica.devicereader.v1alpha1.SendPicture
-	(*Hello)(nil),           // 15: mica.devicereader.v1alpha1.Hello
-	(*Up)(nil),              // 16: mica.devicereader.v1alpha1.Up
-	(*Down)(nil),            // 17: mica.devicereader.v1alpha1.Down
-	(*Progress)(nil),        // 18: mica.devicereader.v1alpha1.Progress
-	(*End)(nil),             // 19: mica.devicereader.v1alpha1.End
-	(*WentNeutral)(nil),     // 20: mica.devicereader.v1alpha1.WentNeutral
-	(*IsNeutral)(nil),       // 21: mica.devicereader.v1alpha1.IsNeutral
-	(*Event)(nil),           // 22: mica.devicereader.v1alpha1.Event
-	(*PoolOpened)(nil),      // 23: mica.devicereader.v1alpha1.PoolOpened
-	(*PoolFrame)(nil),       // 24: mica.devicereader.v1alpha1.PoolFrame
+	(*Encode)(nil),          // 15: mica.devicereader.v1alpha1.Encode
+	(*Hello)(nil),           // 16: mica.devicereader.v1alpha1.Hello
+	(*Up)(nil),              // 17: mica.devicereader.v1alpha1.Up
+	(*Down)(nil),            // 18: mica.devicereader.v1alpha1.Down
+	(*Progress)(nil),        // 19: mica.devicereader.v1alpha1.Progress
+	(*End)(nil),             // 20: mica.devicereader.v1alpha1.End
+	(*WentNeutral)(nil),     // 21: mica.devicereader.v1alpha1.WentNeutral
+	(*IsNeutral)(nil),       // 22: mica.devicereader.v1alpha1.IsNeutral
+	(*Event)(nil),           // 23: mica.devicereader.v1alpha1.Event
+	(*PoolOpened)(nil),      // 24: mica.devicereader.v1alpha1.PoolOpened
+	(*PoolFrame)(nil),       // 25: mica.devicereader.v1alpha1.PoolFrame
+	(*Encoded)(nil),         // 26: mica.devicereader.v1alpha1.Encoded
 }
 var file_mica_devicereader_v1alpha1_reader_proto_depIdxs = []int32{
 	2,  // 0: mica.devicereader.v1alpha1.ToReader.attach:type_name -> mica.devicereader.v1alpha1.Attach
@@ -1913,22 +2076,24 @@ var file_mica_devicereader_v1alpha1_reader_proto_depIdxs = []int32{
 	12, // 9: mica.devicereader.v1alpha1.ToReader.close_pool:type_name -> mica.devicereader.v1alpha1.ClosePool
 	13, // 10: mica.devicereader.v1alpha1.ToReader.release_slots:type_name -> mica.devicereader.v1alpha1.ReleaseSlots
 	14, // 11: mica.devicereader.v1alpha1.ToReader.send_picture:type_name -> mica.devicereader.v1alpha1.SendPicture
-	16, // 12: mica.devicereader.v1alpha1.FromReader.up:type_name -> mica.devicereader.v1alpha1.Up
-	17, // 13: mica.devicereader.v1alpha1.FromReader.down:type_name -> mica.devicereader.v1alpha1.Down
-	18, // 14: mica.devicereader.v1alpha1.FromReader.progress:type_name -> mica.devicereader.v1alpha1.Progress
-	19, // 15: mica.devicereader.v1alpha1.FromReader.end:type_name -> mica.devicereader.v1alpha1.End
-	20, // 16: mica.devicereader.v1alpha1.FromReader.went_neutral:type_name -> mica.devicereader.v1alpha1.WentNeutral
-	21, // 17: mica.devicereader.v1alpha1.FromReader.is_neutral:type_name -> mica.devicereader.v1alpha1.IsNeutral
-	22, // 18: mica.devicereader.v1alpha1.FromReader.event:type_name -> mica.devicereader.v1alpha1.Event
-	23, // 19: mica.devicereader.v1alpha1.FromReader.pool_opened:type_name -> mica.devicereader.v1alpha1.PoolOpened
-	24, // 20: mica.devicereader.v1alpha1.FromReader.pool_frame:type_name -> mica.devicereader.v1alpha1.PoolFrame
-	15, // 21: mica.devicereader.v1alpha1.FromReader.hello:type_name -> mica.devicereader.v1alpha1.Hello
-	3,  // 22: mica.devicereader.v1alpha1.Attach.memory:type_name -> mica.devicereader.v1alpha1.Memory
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	15, // 12: mica.devicereader.v1alpha1.ToReader.encode:type_name -> mica.devicereader.v1alpha1.Encode
+	17, // 13: mica.devicereader.v1alpha1.FromReader.up:type_name -> mica.devicereader.v1alpha1.Up
+	18, // 14: mica.devicereader.v1alpha1.FromReader.down:type_name -> mica.devicereader.v1alpha1.Down
+	19, // 15: mica.devicereader.v1alpha1.FromReader.progress:type_name -> mica.devicereader.v1alpha1.Progress
+	20, // 16: mica.devicereader.v1alpha1.FromReader.end:type_name -> mica.devicereader.v1alpha1.End
+	21, // 17: mica.devicereader.v1alpha1.FromReader.went_neutral:type_name -> mica.devicereader.v1alpha1.WentNeutral
+	22, // 18: mica.devicereader.v1alpha1.FromReader.is_neutral:type_name -> mica.devicereader.v1alpha1.IsNeutral
+	23, // 19: mica.devicereader.v1alpha1.FromReader.event:type_name -> mica.devicereader.v1alpha1.Event
+	24, // 20: mica.devicereader.v1alpha1.FromReader.pool_opened:type_name -> mica.devicereader.v1alpha1.PoolOpened
+	25, // 21: mica.devicereader.v1alpha1.FromReader.pool_frame:type_name -> mica.devicereader.v1alpha1.PoolFrame
+	16, // 22: mica.devicereader.v1alpha1.FromReader.hello:type_name -> mica.devicereader.v1alpha1.Hello
+	26, // 23: mica.devicereader.v1alpha1.FromReader.encoded:type_name -> mica.devicereader.v1alpha1.Encoded
+	3,  // 24: mica.devicereader.v1alpha1.Attach.memory:type_name -> mica.devicereader.v1alpha1.Memory
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_mica_devicereader_v1alpha1_reader_proto_init() }
@@ -1949,6 +2114,7 @@ func file_mica_devicereader_v1alpha1_reader_proto_init() {
 		(*ToReader_ClosePool)(nil),
 		(*ToReader_ReleaseSlots)(nil),
 		(*ToReader_SendPicture)(nil),
+		(*ToReader_Encode)(nil),
 	}
 	file_mica_devicereader_v1alpha1_reader_proto_msgTypes[1].OneofWrappers = []any{
 		(*FromReader_Up)(nil),
@@ -1961,6 +2127,7 @@ func file_mica_devicereader_v1alpha1_reader_proto_init() {
 		(*FromReader_PoolOpened)(nil),
 		(*FromReader_PoolFrame)(nil),
 		(*FromReader_Hello)(nil),
+		(*FromReader_Encoded)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1968,7 +2135,7 @@ func file_mica_devicereader_v1alpha1_reader_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_devicereader_v1alpha1_reader_proto_rawDesc), len(file_mica_devicereader_v1alpha1_reader_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -495,22 +495,19 @@ func (c *Computer) capabilities(onHost bool) []*computerv1alpha1.Capability {
 	var all []*computerv1alpha1.Capability
 	for _, name := range served {
 		d := c.device(name)
-		if d == nil || !offered(name, onHost) {
+		if d == nil {
 			continue
 		}
 		detail := proto.CloneOf(d.detail)
 		if p := detail.GetPointer(); p != nil {
 			p.ChecksUnchanged = c.checksUnchanged()
 		}
+		if m := detail.GetMonitor(); m != nil {
+			m.Formats = slices.DeleteFunc(m.Formats, func(f monitorv1alpha1.Format) bool { return !readable(f, onHost) })
+		}
 		all = append(all, detail)
 	}
 	return all
-}
-
-// offered answers whether a device is one for a client that is on this host or is not. A picture comes
-// in shared memory only.
-func offered(capability string, onHost bool) bool {
-	return onHost || capability != computerapi.CapabilityMonitor
 }
 
 // checksUnchanged answers whether the computer can tell what changed on the screen (CC-19).

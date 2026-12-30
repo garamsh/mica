@@ -18,9 +18,10 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-devices, test-kubernetes, test-controller and test-display-plugin.
+# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-kubernetes, test-controller and
+# test-display-plugin.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,plugins_real,xvfb_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real,plugins_real,xvfb_real,ffmpeg_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -678,6 +679,13 @@ test-devices:
 	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by the xvfb_real tag in e2e/devices"; \
 	[ "$$n" -gt 0 ]
+
+# test-h264 decodes with ffmpeg what the encoder of a computer's screen writes, and compares every sample
+# with what the encoder takes a decoder to have (host/internal/devices/h264/). It needs ffmpeg, and it is
+# not part of ci: the pipeline runs it in the job of the host's Go module.
+.PHONY: test-h264
+test-h264:
+	cd host && go test -tags ffmpeg_real -count=1 ./internal/devices/h264
 
 # test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build
 # made, in a VM of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS, and has its

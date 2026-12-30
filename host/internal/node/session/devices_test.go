@@ -38,13 +38,10 @@ func turnOn(t *testing.T, c *session.Computer, guest *devicestest.Guest) *comput
 }
 
 // TestTheDevicesPassTheComputerContract runs the scenarios of the contract's suite that need a device
-// against a computer with fake drivers. The network has no picture.
+// against a computer with fake drivers.
 func TestTheDevicesPassTheComputerContract(t *testing.T) {
 	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
 		capabilities := append([]string{computerapi.CapabilitySession, computerapi.CapabilityProcess}, onDevices...)
-		if !onSocket {
-			capabilities = slices.DeleteFunc(capabilities, func(c string) bool { return c == computerapi.CapabilityMonitor })
-		}
 		for _, s := range computertest.Scenarios(computertest.PartSession) {
 			if !slices.ContainsFunc(s.Needs, func(need string) bool { return slices.Contains(onDevices, need) }) {
 				continue

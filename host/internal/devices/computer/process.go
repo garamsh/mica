@@ -75,6 +75,7 @@ func (c *Computer) run() {
 			c.changed.Wait()
 		}
 		if c.closed {
+			c.endWatches()
 			c.devs = nil
 			c.changed.Broadcast()
 			c.mu.Unlock()
@@ -159,7 +160,7 @@ func (c *Computer) serve() error {
 	for _, d := range c.devs {
 		c.wentDown(d)
 	}
-	c.proc = nil
+	c.proc, c.video.data = nil, nil
 	c.mu.Unlock()
 	return errors.Join(p.err, is.Err())
 }
@@ -301,6 +302,9 @@ func (c *Computer) take(p *process, m *readerapi.FromReader, files []*os.File) e
 	if f := m.GetPoolFrame(); f != nil {
 		return c.poolFrame(f)
 	}
+	if e := m.GetEncoded(); e != nil {
+		return c.encoded(e)
+	}
 	name, ok := deviceOf(m)
 	d := c.devs[name]
 	if !ok || d == nil || d.gone == nil {
@@ -411,10 +415,10 @@ func (c *Computer) ended(d *device, raw []byte) error {
 // the screen, and a driver names only its own. c.mu is held.
 func (c *Computer) done(id uint64) {
 	for _, w := range c.screens {
-		w.done.add(id)
+		w.done.add(id, c.record.last)
 	}
 	for _, w := range c.trees {
-		w.done.add(id)
+		w.done.add(id, 0)
 	}
 }
 
@@ -449,6 +453,8 @@ func toReader(m any) *readerapi.ToReader {
 		return &readerapi.ToReader{Message: &readerapi.ToReader_ClosePool{ClosePool: m}}
 	case *readerapi.ReleaseSlots:
 		return &readerapi.ToReader{Message: &readerapi.ToReader_ReleaseSlots{ReleaseSlots: m}}
+	case *readerapi.Encode:
+		return &readerapi.ToReader{Message: &readerapi.ToReader_Encode{Encode: m}}
 	case *readerapi.SendPicture:
 		return &readerapi.ToReader{Message: &readerapi.ToReader_SendPicture{SendPicture: m}}
 	}

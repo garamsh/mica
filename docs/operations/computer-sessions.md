@@ -85,7 +85,9 @@ A process in a session is refused for a Pod whose spec asks for more than the no
 
 ## Seeing the screen
 
-**A client reaches the pointer and the keyboard over the node API, and not the screen yet.** Over a network a picture goes as H.264, which the node does not make yet ([#1510](https://github.com/garamsh/mica/issues/1510)). `describe` does not name the monitor there, and a click or a move, which needs a picture the session was given, cannot be made. Keys can.
+- **Over the node API the screen comes as H.264**, in the constrained baseline profile, one access unit in each frame. Where the screen's width or height is odd the picture has one pixel more, and a client shows the size that the frame names.
+- **`mica-node` makes it on the node's processors**, once for a computer however many clients watch, in the process that `node.devices.readersMemoryLimit` bounds. A screen that does not change costs nothing. These processes together have a small share of a busy node's processors, so a full node shows fewer pictures a second and holds up no VM.
+- **It takes at most about 8 MiB a second** for each client, and that only while the whole screen changes all the time. A client that takes less falls behind, is left out of what it missed, and goes on with a whole picture at most once a second.
 
 ## Tokens bound to a key
 

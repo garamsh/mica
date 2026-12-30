@@ -101,13 +101,20 @@ func TestAccounts(t *testing.T) {
 func TestDone_LeavesOutTheFirst(t *testing.T) {
 	var d done
 	for id := range uint64(maxAfter) {
-		d.add(id + 1)
+		d.add(id+1, id)
 	}
 	assert.Zero(t, d.before)
-	d.add(maxAfter + 1)
+	d.add(maxAfter+1, maxAfter)
 	assert.Len(t, d.ids, maxAfter)
 	assert.Equal(t, uint64(2), d.before)
 	assert.Equal(t, uint64(2), d.ids[0])
+
+	shown := d.shownBy(4)
+	assert.Equal(t, []uint64{2, 3, 4}, shown.ids, "of an action that ended while picture 4 was there nothing shows on it")
+	assert.Equal(t, uint64(2), shown.before)
+	assert.Equal(t, uint64(5), d.ids[0])
+	assert.Zero(t, d.before)
+	assert.Empty(t, d.shownBy(4).ids)
 }
 
 func TestRecord(t *testing.T) {
@@ -116,7 +123,7 @@ func TestRecord(t *testing.T) {
 	}
 	size := &monitorv1alpha1.Size{Width: 100, Height: 100}
 	show := func(r *record, size *monitorv1alpha1.Size, skipped uint64, damage ...*monitorv1alpha1.Rect) uint64 {
-		r.add(&monitorv1alpha1.Frame{Size: size, Damage: damage, Skipped: skipped}, false, 1)
+		r.add(&monitorv1alpha1.Frame{Size: size, Damage: damage, Skipped: skipped}, false, 1, 1)
 		return r.last
 	}
 	is := func(r *record, number uint64, area *monitorv1alpha1.Rect, same, known bool) {
@@ -136,10 +143,15 @@ func TestRecord(t *testing.T) {
 	is(&r, first, rect(0, 0, 10, 100), true, true)
 	is(&r, first, rect(1<<32-1, 0, 1<<32-1, 1<<32-1), true, true)
 	is(&r, second, rect(50, 50, 1, 1), true, true)
-	damage, skipped := r.between(first)
+	damage, skipped := r.between(first, r.last)
 	assert.Len(t, damage, 2)
 	assert.Equal(t, uint64(3), skipped, "two the driver left out and one between")
-	damage, _ = r.between(0)
+	damage, skipped = r.between(first, first+1)
+	assert.Len(t, damage, 1)
+	assert.Equal(t, uint64(2), skipped)
+	damage, _ = r.between(second, first)
+	assert.Empty(t, damage)
+	damage, _ = r.between(0, r.last)
 	assert.Empty(t, damage, "all of it may have changed")
 
 	show(&r, &monitorv1alpha1.Size{Width: 50, Height: 100}, 0, rect(0, 0, 1, 1))
@@ -153,25 +165,32 @@ func TestRecord(t *testing.T) {
 	is(&r, last+1, rect(5, 5, 1, 1), true, true)
 
 	before := show(&r, size, 1<<63)
-	r.add(&monitorv1alpha1.Frame{Size: size, Skipped: 1 << 63}, true, 1)
+	r.add(&monitorv1alpha1.Frame{Size: size, Skipped: 1 << 63}, true, 1, 1)
 	is(&r, before, rect(0, 0, 100, 100), true, true)
-	r.add(&monitorv1alpha1.Frame{Size: size, Damage: []*monitorv1alpha1.Rect{rect(1, 1, 1, 1)}, Skipped: 1 << 63}, true, 1)
+	r.add(&monitorv1alpha1.Frame{Size: size, Damage: []*monitorv1alpha1.Rect{rect(1, 1, 1, 1)}, Skipped: 1 << 63}, true, 1, 1)
 	is(&r, before, rect(1, 1, 1, 1), false, true)
 	is(&r, before, rect(2, 2, 1, 1), true, true)
-	damage, skipped = r.between(before)
+	damage, skipped = r.between(before, r.last)
 	assert.Len(t, damage, 1, "one of the same pixels adds nothing")
 	assert.Equal(t, uint64(2<<32+1), skipped, "what the driver says it left out does not run over")
-	r.add(&monitorv1alpha1.Frame{Size: &monitorv1alpha1.Size{Width: 1, Height: 1}}, true, 1)
+	r.add(&monitorv1alpha1.Frame{Size: &monitorv1alpha1.Size{Width: 1, Height: 1}}, true, 1, 1)
 	is(&r, before, rect(2, 2, 1, 1), false, true)
 
 	many := show(&r, size, 0)
 	for range maxDamage + 1 {
 		show(&r, size, 0, rect(0, 0, 1, 1))
 	}
-	damage, _ = r.between(many + 1)
+	damage, _ = r.between(many+1, r.last)
 	assert.Len(t, damage, maxDamage)
-	damage, _ = r.between(many)
+	damage, _ = r.between(many, r.last)
 	assert.Empty(t, damage, "more parts than are told apart")
+
+	r.add(&monitorv1alpha1.Frame{Size: size}, false, 9, 7)
+	r.add(&monitorv1alpha1.Frame{Size: size}, false, 9, 8)
+	p, number, there := r.of(9)
+	assert.Equal(t, []any{uint64(8), r.last, true}, []any{p.at, number, there}, "the latest")
+	_, _, there = r.of(10)
+	assert.False(t, there)
 
 	r.forget()
 	is(&r, r.last, rect(5, 5, 1, 1), false, false)

@@ -22,6 +22,10 @@ const (
 	// maxDamage and maxCauses bound what is gathered for a client that is slow.
 	maxDamage = 64
 	maxCauses = 256
+	// maxWaiting and maxWaitingBytes bound the pictures in H.264 that wait for a client, about as many as
+	// come in half a second. One that is given no more of them goes on with a whole one (CC-48).
+	maxWaiting      = 30
+	maxWaitingBytes = 4 << 20
 )
 
 // monitorWatch is a lease that watches the monitor. c.mu guards it.
@@ -40,6 +44,20 @@ type monitorWatch struct {
 	all     bool
 	causes  []*computerv1alpha1.Cause
 	skipped uint64
+
+	// film says that the pictures come in H.264, in no pool. Each is of the one before it, so they wait in
+	// order, those of waiting, and of that many bytes. behind says that one was left out, so none is given
+	// before a whole one.
+	film         bool
+	waiting      []waitingPicture
+	waitingBytes int
+	behind       bool
+}
+
+// waitingPicture is one with what is to be told of it.
+type waitingPicture struct {
+	frame  devices.Frame
+	causes []*computerv1alpha1.Cause
 }
 
 // pool is a pool of a watch, whose file is the session's own.
@@ -63,14 +81,20 @@ func (s *Session) watch(l *lease, r *computerv1alpha1.Acquire) (*monitorWatch, *
 	w := &monitorWatch{s: s, l: l, on: s.c.on, all: true}
 	who := s.principal.caller()
 	driven, err := w.on.driven.WatchMonitor(devices.MonitorOptions{
-		Formats: r.GetMonitor().GetFormats(), Readers: max(r.GetMonitor().GetReaders(), 1),
+		Formats: slices.DeleteFunc(slices.Clone(r.GetMonitor().GetFormats()), func(f monitorv1alpha1.Format) bool { return !readable(f, s.onHost) }), Readers: max(r.GetMonitor().GetReaders(), 1),
 		Caller: fmt.Sprintf("%q %q", who.name, who.actor), Session: s.id, ForPerson: s.named == rolePerson,
 	}, w.shown)
 	if err != nil {
 		return nil, s.c.refusedWatch(err)
 	}
-	w.driven = driven
+	w.driven, w.film = driven, driven.Format() == monitorv1alpha1.Format_FORMAT_H264
 	return w, nil
+}
+
+// readable says whether a client that is on this host or is not may be given pictures of a format: those
+// in a pool need it to be.
+func readable(f monitorv1alpha1.Format, onHost bool) bool {
+	return onHost || f != monitorv1alpha1.Format_FORMAT_XRGB8888
 }
 
 func (c *Computer) refusedWatch(err error) *computerv1alpha1.Refusal {
@@ -101,7 +125,9 @@ func (w *monitorWatch) shown(f devices.Frame) {
 			return
 		}
 	}
-	w.leaveOut()
+	if !w.film {
+		w.leaveOut()
+	}
 	w.skipped += f.Message.GetSkipped()
 	w.causes = append(w.causes, w.on.causes(w.s, f.After)...)
 	w.causes = w.causes[max(len(w.causes)-maxCauses, 0):]
@@ -110,12 +136,49 @@ func (w *monitorWatch) shown(f devices.Frame) {
 	} else if !w.all {
 		w.damage = append(w.damage, damage...)
 	}
+	if w.film {
+		w.waitFor(f)
+		return
+	}
 	w.next = &f
-	if size, now := w.on.sizeNow(), f.Message.GetSize(); size != nil && (size.GetWidth() != now.GetWidth() || size.GetHeight() != now.GetHeight()) {
+	if !w.on.fits(f.Message.GetSize()) {
 		w.leaveOut()
 		return
 	}
 	w.s.media.look()
+}
+
+// waitFor has a picture in H.264 wait for the client, or leaves out all there are when that is too many.
+func (w *monitorWatch) waitFor(f devices.Frame) {
+	if w.behind && !f.Message.GetWhole() {
+		w.skipped++
+		return
+	}
+	size, fits := len(f.Message.GetData()), w.on.fits(f.Message.GetSize())
+	if !fits || len(w.waiting) >= maxWaiting || w.waitingBytes+size > maxWaitingBytes {
+		w.leaveOut()
+		w.all, w.damage = true, nil
+		if !fits || !f.Message.GetWhole() {
+			w.skipped++
+			w.behind = true
+			w.driven.Behind()
+			return
+		}
+	}
+	// What every watch is given is not changed.
+	f.Message = &monitorv1alpha1.Frame{
+		Size: f.Message.GetSize(), Format: f.Message.GetFormat(), Whole: f.Message.GetWhole(), Pixels: f.Message.GetPixels(), Damage: w.damage, Skipped: w.skipped,
+	}
+	w.waiting = append(w.waiting, waitingPicture{frame: f, causes: w.causes})
+	w.waitingBytes += size
+	w.skipped, w.damage, w.all, w.causes, w.behind = 0, nil, false, nil, false
+	w.s.media.look()
+}
+
+// fits says whether a picture is of the screen there is.
+func (on *turnedOn) fits(size *monitorv1alpha1.Size) bool {
+	now := on.sizeNow()
+	return now == nil || size.GetWidth() == now.GetWidth() && size.GetHeight() == now.GetHeight()
 }
 
 // sizeNow answers the size a picture has to have, or nil while any may.
@@ -155,8 +218,16 @@ func (w *monitorWatch) letGo() {
 	}
 }
 
-// leaveOut gives the picture that waits back, and counts it.
+// leaveOut gives the pictures that wait back, and counts them.
 func (w *monitorWatch) leaveOut() {
+	var causes []*computerv1alpha1.Cause
+	for _, p := range w.waiting {
+		w.skipped += p.frame.Message.GetSkipped() + 1
+		causes = append(causes, p.causes...)
+	}
+	w.causes = append(causes, w.causes...)
+	w.causes = w.causes[max(len(w.causes)-maxCauses, 0):]
+	w.waiting, w.waitingBytes = nil, 0
 	if w.next == nil {
 		return
 	}
@@ -172,7 +243,7 @@ func (w *monitorWatch) anew() {
 		return
 	}
 	w.leaveOut()
-	w.all, w.damage = true, nil
+	w.all, w.damage, w.behind = true, nil, true
 	w.driven.Whole()
 }
 
@@ -195,7 +266,7 @@ func (s *Session) setReaders(id uint64, r *computerv1alpha1.SetReaders) {
 	case l == nil:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
 		return
-	case l.watch == nil:
+	case l.watch == nil || l.watch.film:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the lease has no pool")
 		return
 	case r.GetReaders() > s.c.maxReaders():
@@ -266,6 +337,9 @@ func (m *Media) watched() (*computerv1alpha1.MediaMessage, *os.File) {
 	}
 	for _, l := range s.leases {
 		w := l.watch
+		if w != nil && len(w.waiting) > 0 {
+			return m.film(w), nil
+		}
 		if w == nil || w.pool == nil {
 			continue
 		}
@@ -293,14 +367,27 @@ func (m *Media) picture(w *monitorWatch) *computerv1alpha1.MediaMessage {
 	at := f.Message.GetSlot()
 	m.held[slot{pool: at.GetPool(), slot: at.GetSlot()}] = true
 	f.Message.Skipped, f.Message.Damage = w.skipped, w.damage
+	msg := m.shows(w, f, w.causes)
+	w.next, w.skipped, w.damage, w.all, w.causes = nil, 0, nil, false, nil
+	return msg
+}
+
+// film gives the client the first picture in H.264 that waits in w.
+func (m *Media) film(w *monitorWatch) *computerv1alpha1.MediaMessage {
+	p := w.waiting[0]
+	w.waiting[0] = waitingPicture{}
+	w.waiting = w.waiting[1:]
+	w.waitingBytes -= len(p.frame.Message.GetData())
+	return m.shows(w, &p.frame, p.causes)
+}
+
+func (m *Media) shows(w *monitorWatch, f *devices.Frame, causes []*computerv1alpha1.Cause) *computerv1alpha1.MediaMessage {
 	m.sequences[w.l.id]++
-	e := &computerv1alpha1.MediaEvent{
-		Header:      m.s.c.deviceHeader(w.l, m.sequences[w.l.id], says{guest: true, at: f.GuestNs}, w.causes),
+	return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_Event{Event: &computerv1alpha1.MediaEvent{
+		Header:      m.s.c.deviceHeader(w.l, m.sequences[w.l.id], says{guest: true, at: f.GuestNs}, causes),
 		Observation: m.s.observe(f),
 		Event:       &computerv1alpha1.MediaEvent_Frame{Frame: f.Message},
-	}
-	w.next, w.skipped, w.damage, w.all, w.causes = nil, 0, nil, false, nil
-	return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_Event{Event: e}}
+	}}}
 }
 
 // release takes a slot back from the client (CC-31).

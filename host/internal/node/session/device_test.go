@@ -70,7 +70,7 @@ func (d *driven) Capabilities() []*computerv1alpha1.Capability {
 	return []*computerv1alpha1.Capability{
 		{Name: keyboard, Detail: &computerv1alpha1.Capability_Keyboard{Keyboard: &keyboardv1alpha1.Description{MaxTextBytes: 8}}},
 		{Name: monitor, Detail: &computerv1alpha1.Capability_Monitor{Monitor: &monitorv1alpha1.Description{
-			Size: size(100, 50), MaxSize: size(200, 100), Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, MaxReaders: 4,
+			Size: size(100, 50), MaxSize: size(200, 100), Formats: []monitorv1alpha1.Format{raw, film}, MaxReaders: 4,
 		}}},
 		{Name: pointer, Detail: &computerv1alpha1.Capability_Pointer{Pointer: &pointerv1alpha1.Description{Buttons: []uint32{1}}}},
 		{Name: computerapi.CapabilitySpeaker},
@@ -166,20 +166,34 @@ type drivenWatch struct {
 	freed  []slot
 	wholes int
 	closed bool
+	// film says that it is in H.264, and behinds is how often a client was too slow for that.
+	film    bool
+	behinds int
 }
 
 func (d *driven) WatchMonitor(o devices.MonitorOptions, show func(devices.Frame)) (devices.MonitorWatch, error) {
-	if !slices.Contains(o.Formats, monitorv1alpha1.Format_FORMAT_XRGB8888) {
+	if len(o.Formats) == 0 || o.Formats[0] != raw && o.Formats[0] != film {
 		return nil, devices.ErrFormat
 	}
 	d.pools++
-	d.watch = &drivenWatch{d: d, show: show, pool: d.pools}
+	d.watch = &drivenWatch{d: d, show: show, pool: d.pools, film: o.Formats[0] == film}
 	return d.watch, nil
 }
 
-func (w *drivenWatch) Format() monitorv1alpha1.Format { return monitorv1alpha1.Format_FORMAT_XRGB8888 }
-func (w *drivenWatch) Whole()                         { w.wholes++ }
-func (w *drivenWatch) Close()                         { w.closed = true }
+const (
+	raw  = monitorv1alpha1.Format_FORMAT_XRGB8888
+	film = monitorv1alpha1.Format_FORMAT_H264
+)
+
+func (w *drivenWatch) Format() monitorv1alpha1.Format {
+	if w.film {
+		return film
+	}
+	return raw
+}
+func (w *drivenWatch) Behind() { w.behinds++ }
+func (w *drivenWatch) Whole()  { w.wholes++ }
+func (w *drivenWatch) Close()  { w.closed = true }
 func (w *drivenWatch) SetReaders(readers uint32) (uint64, error) {
 	if readers > 2 {
 		return 0, devices.ErrLimit
@@ -248,7 +262,7 @@ func controls(capability string, role computerv1alpha1.Role) *computerv1alpha1.C
 func watches(role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {
 	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
 		Capability: monitor, Role: role, Mode: computerv1alpha1.Mode_MODE_WATCH, Ttl: durationpb.New(time.Minute),
-		Watch: &computerv1alpha1.Acquire_Monitor{Monitor: &monitorv1alpha1.Watch{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}}},
+		Watch: &computerv1alpha1.Acquire_Monitor{Monitor: &monitorv1alpha1.Watch{Formats: []monitorv1alpha1.Format{raw, film}}},
 	}}}
 }
 
@@ -594,7 +608,7 @@ func TestAWatchThatIsRefused(t *testing.T) {
 			agent.refused(reasonInvalid, r)
 		}
 		other := watches(roleAgent)
-		other.GetAcquire().GetMonitor().Formats = []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_H264}
+		other.GetAcquire().GetMonitor().Formats = []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_UNSPECIFIED}
 		agent.refused(reasonUnsupported, other)
 		other = watches(roleAgent)
 		other.GetAcquire().Capability = keyboard
@@ -604,15 +618,14 @@ func TestAWatchThatIsRefused(t *testing.T) {
 		assert.Empty(t, agent.s.leases)
 
 		network := open(t, c, anAgent)
-		network.refused(reasonUnsupported, watches(roleAgent))
-		names := func(onHost bool) (names []string) {
-			for _, capability := range c.Description("c", nil, onHost).GetCapabilities()[2:] {
-				names = append(names, capability.GetName())
-			}
-			return names
+		other = watches(roleAgent)
+		other.GetAcquire().GetMonitor().Formats = []monitorv1alpha1.Format{raw}
+		network.refused(reasonUnsupported, other)
+		formats := func(onHost bool) []monitorv1alpha1.Format {
+			return c.Description("c", nil, onHost).GetCapabilities()[2].GetMonitor().GetFormats()
 		}
-		assert.Equal(t, served, names(true))
-		assert.Equal(t, []string{pointer, keyboard}, names(false), "no picture goes over the network yet")
+		assert.Equal(t, []monitorv1alpha1.Format{raw, film}, formats(true))
+		assert.Equal(t, []monitorv1alpha1.Format{film}, formats(false))
 	})
 }
 
@@ -675,11 +688,13 @@ func TestAWatchOfASlowClient(t *testing.T) {
 		assert.Equal(t, reasonGone, m.refusal().GetReason())
 
 		// The slots of a connection that is gone are given back, and the pool is given again.
-		wholes := w.wholes
+		wholes, old := w.wholes, m.m
 		m = agent.media()
 		assert.Equal(t, slot{1, 2}, w.freed[3])
 		assert.Greater(t, w.wholes, wholes)
 		w.picture(t, 0, size(100, 50), at(3))
+		late, _ := old.next()
+		assert.Nil(t, late, "a Receive that began before gets none of it")
 		assert.Equal(t, uint64(1), m.receive().GetPoolOpened().GetPool())
 		assert.Empty(t, m.picture().GetFrame().GetDamage())
 
@@ -833,5 +848,89 @@ func TestADeviceOfAComputerThatSleeps(t *testing.T) {
 		up(keyboard)
 		agent.must(agent.act(lease, "up", typing("a")))
 		assert.Equal(t, []string{"up"}, d.keys(keyboard), "a lease outlives a sleep")
+	})
+}
+
+// films shows a picture in H.264 of so many bytes, of the action of an ID.
+func (w *drivenWatch) films(whole bool, of *monitorv1alpha1.Size, bytes int, after uint64) {
+	w.d.pictures++
+	w.show(devices.Frame{Picture: w.d.pictures, After: []uint64{after}, Message: &monitorv1alpha1.Frame{
+		Size: of, Format: film, Whole: whole, Damage: []*monitorv1alpha1.Rect{{Width: 1, Height: 1}}, Pixels: &monitorv1alpha1.Frame_Data{Data: make([]byte, bytes)},
+	}})
+}
+
+func TestAWatchOverTheNetwork(t *testing.T) {
+	onDevices(t, func(t *testing.T, c *Computer, d *driven) {
+		agent := open(t, c, anAgent)
+		keys, points := agent.controls(keyboard), agent.controls(pointer)
+		got := agent.must(watches(roleAgent)).GetAcquired()
+		assert.Equal(t, film, got.GetFormat())
+		agent.refused(reasonUnsupported, &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_SetReaders{SetReaders: &computerv1alpha1.SetReaders{Lease: got.GetLease(), Readers: 1}}})
+		m := agent.media()
+		screen, w := size(100, 50), d.watch
+		w.films(false, screen, 1, 0)
+		w.films(true, screen, 1, 0)
+		first := m.picture()
+		assert.True(t, first.GetFrame().GetWhole(), "a new connection begins with a whole one")
+		assert.Equal(t, uint64(1), first.GetFrame().GetSkipped())
+		assert.Empty(t, first.GetFrame().GetDamage())
+
+		// Every one waits, in order.
+		agent.must(agent.act(keys, "a", typing("a")))
+		d.end(nil)
+		for n := range 3 {
+			w.films(false, screen, 10+n, uint64(n))
+		}
+		for n := range 3 {
+			e := m.picture()
+			assert.Len(t, e.GetFrame().GetData(), 10+n)
+			assert.Len(t, e.GetFrame().GetDamage(), 1)
+			assert.Zero(t, e.GetFrame().GetSkipped())
+			assert.Equal(t, n == 1, len(e.GetHeader().GetCauses()) == 1)
+		}
+
+		// A client that is too slow goes on with a whole one.
+		for n := range maxWaiting + 1 {
+			w.films(false, screen, 1, uint64(n))
+		}
+		assert.Equal(t, 1, w.behinds)
+		w.films(false, screen, 1, 0)
+		w.films(true, screen, 1, 0)
+		w.films(false, screen, 2, 0)
+		next := m.picture()
+		assert.True(t, next.GetFrame().GetWhole())
+		assert.Equal(t, uint64(maxWaiting+2), next.GetFrame().GetSkipped())
+		assert.Empty(t, next.GetFrame().GetDamage())
+		assert.Len(t, next.GetHeader().GetCauses(), 1, "of what it was not given too")
+		assert.Len(t, m.picture().GetFrame().GetData(), 2)
+
+		// So it does when they are too many bytes, and a whole one that comes then is kept.
+		w.films(false, screen, maxWaitingBytes/2, 0)
+		w.films(true, screen, maxWaitingBytes/2+1, 0)
+		assert.Equal(t, 1, w.behinds)
+		next = m.picture()
+		assert.Len(t, next.GetFrame().GetData(), maxWaitingBytes/2+1)
+		assert.Equal(t, uint64(1), next.GetFrame().GetSkipped())
+
+		// One of another screen is left out, and what follows is none without a whole one.
+		sizes := agent.controls(monitor)
+		seen := next.GetObservation()
+		agent.must(agent.act(sizes, "resizes", resizing(50, 20)))
+		wholes := w.wholes
+		d.end(&driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Monitor{Monitor: &monitorv1alpha1.Applied{Size: size(50, 20)}}})
+		assert.Greater(t, w.wholes, wholes)
+		w.films(true, screen, 1, 0)
+		assert.Equal(t, 2, w.behinds)
+		w.films(false, size(50, 20), 1, 0)
+		w.films(true, size(50, 20), 7, 0)
+		next = m.picture()
+		assert.Len(t, next.GetFrame().GetData(), 7)
+		agent.refused(reasonStale, agent.act(points, "stale", moving(1, 1), from(seen)))
+		agent.must(agent.act(points, "k", moving(49, 19), from(next.GetObservation())))
+
+		w.films(false, size(50, 20), 1, 0)
+		agent.must(release(got.GetLease()))
+		assert.True(t, w.closed)
+		assert.Empty(t, w.freed, "it has no slots")
 	})
 }
