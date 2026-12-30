@@ -146,7 +146,8 @@ func (v *realVMs) slept(t *testing.T, name string, old uint64, toDisk bool) pict
 		_, err := v.shim.sleepToDisk(t.Context(), name, "a test")
 		require.NoError(t, err)
 	}
-	assert.False(t, v.computers.states(name)[aMonitor].Up)
+	// The pause does not wait until the process that reads the guest is gone.
+	assert.Eventually(t, func() bool { return !v.computers.states(name)[aMonitor].Up }, sessionWait, 10*time.Millisecond)
 	_, err = wakeVM(t.Context(), target)
 	require.NoError(t, err)
 	v.up(t, name)

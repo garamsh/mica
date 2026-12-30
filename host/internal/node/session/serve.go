@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -76,9 +77,12 @@ func (c *Computer) ServeControl(w http.ResponseWriter, r *http.Request, p Princi
 		return fmt.Errorf("%w: %w", ErrUpgrade, err)
 	}
 	defer s.detach()
-	s.attach(func() { _ = conn.Close() })
+	s.attach(conn.Binding() == wire.BindingUnix, func() { _ = conn.Close() })
 	pump(conn, s.ctx, c.flushTimeout,
-		func() (proto.Message, error) { return s.Receive(context.Background()) },
+		func() (proto.Message, *os.File, error) {
+			m, err := s.Receive(context.Background())
+			return m, nil, err
+		},
 		func() bool {
 			req := &computerv1alpha1.ControlRequest{}
 			if _, err := conn.Receive(req); err != nil {
@@ -135,7 +139,7 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 	named()
 	conn.SetLimit(wire.MaxMedia)
 	pump(conn, m.ctx, c.flushTimeout,
-		func() (proto.Message, error) { return m.Receive(context.Background()) },
+		func() (proto.Message, *os.File, error) { return m.Receive(context.Background()) },
 		func() bool {
 			req := &computerv1alpha1.MediaRequest{}
 			if _, err := conn.Receive(req); err != nil {
@@ -193,11 +197,12 @@ func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest, 
 	return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such session")
 }
 
-// attach gives s the control connection of a binding, which drop closes.
-func (s *Session) attach(drop func()) {
+// attach gives s the control connection of a binding, which drop closes. onHost says that its client is
+// on this host.
+func (s *Session) attach(onHost bool, drop func()) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	s.drop = drop
+	s.onHost, s.drop = onHost, drop
 	if s.ended {
 		s.c.linger(s)
 	}
@@ -242,7 +247,7 @@ func (c *Computer) linger(s *Session) {
 
 // pump sends what next answers and takes what the client sends until take answers false. over ends
 // when the connection has no more to say, and end ends what it serves. It closes conn.
-func pump(conn *wire.Conn, over context.Context, flush time.Duration, next func() (proto.Message, error), take func() bool, end func()) {
+func pump(conn *wire.Conn, over context.Context, flush time.Duration, next func() (proto.Message, *os.File, error), take func() bool, end func()) {
 	// A client that does not read holds a Send up, and closing the connection ends that.
 	stop := context.AfterFunc(over, func() { time.AfterFunc(flush, func() { _ = conn.Close() }) })
 	defer stop()
@@ -252,8 +257,17 @@ func pump(conn *wire.Conn, over context.Context, flush time.Duration, next func(
 		// Closing ends the Receive under way.
 		defer conn.Close()
 		for {
-			m, err := next()
-			if err != nil || conn.Send(m) != nil {
+			m, file, err := next()
+			if err != nil {
+				return
+			}
+			if file == nil {
+				err = conn.Send(m)
+			} else {
+				err = conn.Send(m, file)
+				_ = file.Close()
+			}
+			if err != nil {
 				return
 			}
 		}

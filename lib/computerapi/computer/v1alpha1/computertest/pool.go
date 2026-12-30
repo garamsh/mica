@@ -96,9 +96,11 @@ func checkSlots(s *suite) {
 		c.done(c.click(first))
 		c.eventually("a frame in a slot that is free", func() bool { return len(c.frames()) > len(kept) })
 	}
-	c.done(c.click(first))
-	c.done(c.click(first))
-	s.sleep(50 * time.Millisecond)
+	// Clicks that come close together may show in one picture, and then none is left out.
+	for range 4 {
+		c.done(c.click(first))
+		s.sleep(50 * time.Millisecond)
+	}
 	for slot, data := range kept {
 		assert.Equal(s, data, c.pixels(&monitorv1alpha1.Slot{Pool: pool.GetPool(), Slot: slot, Length: uint64(len(data))}), "slot %d was written while it was held", slot)
 	}

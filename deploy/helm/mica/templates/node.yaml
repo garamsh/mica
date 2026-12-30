@@ -271,6 +271,7 @@ data:
       "authentication" .Values.node.nodeAPI.authentication
       "authorization" .Values.node.nodeAPI.authorization
       "preview" .Values.node.nodeAPI.preview
+      "sessions" .Values.node.nodeAPI.sessions
     }}
     {{- $cfg := dict "nodeAPI" $api }}
     {{- with .Values.node.metricsAddress }}{{- $_ := set $cfg "metricsAddress" . }}{{- end }}
@@ -302,6 +303,8 @@ spec:
       annotations:
         # micad reads its configuration when it starts, so a change to it restarts the Pods.
         checksum/micad-config: {{ include "mica.micadConfigData" . | sha256sum }}
+        # mica-node reads whether it serves sessions when it starts.
+        checksum/sessions: {{ .Values.node.nodeAPI.sessions | toJson | sha256sum }}
     spec:
       serviceAccountName: mica-node
       hostNetwork: true
@@ -614,3 +617,34 @@ rules:
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes/files]
     verbs: [get, update]
+{{- /*
+The rights to a Sandbox's sessions by Kubernetes RBAC, one ClusterRole for each role of the Computer
+contract, bound to nobody (docs/architecture/computer.md §Rights). They are apart from
+sandbox-node-api so that no binding of it gains them. RBAC does not see the actor a caller acts
+through, so the person's is for a program that opens it for a person alone.
+*/}}
+{{- range $role := list "agent" "person" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sandbox-sessions-{{ $role }}
+  labels:
+    {{- include "mica.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/describe]
+    verbs: [get]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/{{ $role }}, sandboxes/process]
+    verbs: [create]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/monitor]
+    verbs: [get, update]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/pointer, sandboxes/keyboard]
+    verbs: [update]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/halt]
+    verbs: [create, delete]
+{{- end }}

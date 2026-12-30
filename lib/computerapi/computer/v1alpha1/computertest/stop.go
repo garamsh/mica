@@ -45,6 +45,7 @@ func stopScenarios() []Scenario {
 		{Name: "ComputerHaltOfBaseCalls", Part: PartSession, Covers: []string{"CC-27", "CC-29"}, run: checkBaseHalt},
 		{Name: "HaltWithAFullQueue", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkHaltNotBlocked},
 		{Name: "HaltOfASilentDevice", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkSilentHalt},
+		{Name: "ProcessesOverASleep", Part: PartSession, Covers: []string{"CC-40", "CC-41"}, Needs: needsProcess, run: checkProcessesSleep},
 		{Name: "SleepAndWake", Part: PartSession, Covers: []string{"CC-40", "CC-41"}, Needs: needsPointer, run: checkSessionSleep},
 	}
 }
@@ -191,7 +192,9 @@ func checkComputerHalt(s *suite) {
 	assert.Equal(s, agent.String(), s.describe(s.Agent).GetState().GetHaltedBy().String())
 	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
 	p.done(p.act(mine, typing("a person's leases go on")))
+	from = c.mark()
 	p.release(mine)
+	c.event("the person to be gone", from, state(func(st *computerv1alpha1.State) bool { return !st.GetPersonActive() }))
 
 	other.resume(ofComputer, agent)
 	assert.Zero(s, s.describe(s.Agent).GetState().GetHaltedBy())
@@ -496,4 +499,29 @@ func checkSessionSleep(s *suite) {
 		assert.NotEqual(s, old.GetPool(), fresh.GetFrame().GetSlot().GetPool())
 	}
 	c.done(c.click(fresh.GetObservation()))
+}
+
+func checkProcessesSleep(s *suite) {
+	c, lease := s.runs(s.Agent, agent)
+	id := c.start(lease, script.Copy(), itself).GetProcess()
+	c.input(90, lease, id, 0, []byte("before "), false)
+	c.printed(lease, id, 0, "before ")
+	from := c.mark()
+	s.power("pause", "Paused")
+	c.event("the computer to sleep", from, state(func(st *computerv1alpha1.State) bool {
+		return st.GetPower() == computerv1alpha1.Power_POWER_ASLEEP
+	}))
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, c.starting(lease, script.Echo("asleep"), itself))
+	assert.Contains(s, c.renew().GetLeases(), lease, "a lease goes on through sleep")
+
+	from = c.mark()
+	c.acquire(computerapi.CapabilityProcess, agent, 0)
+	awake := c.event("the computer to wake", from, state(func(st *computerv1alpha1.State) bool {
+		return st.GetPower() == computerv1alpha1.Power_POWER_RUNNING
+	})).GetState()
+	assert.Greater(s, awake.GetGeneration(), c.welcome.GetState().GetGeneration(), "a wake raises the generation")
+	assert.Equal(s, computerv1alpha1.Power_POWER_RUNNING.String(), s.describe(s.Agent).GetState().GetPower().String())
+	c.input(91, lease, id, uint64(len("before ")), []byte("after"), true)
+	assert.Zero(s, c.exit(id).GetCode())
+	c.printed(lease, id, 0, "before after")
 }

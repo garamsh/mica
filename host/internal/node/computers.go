@@ -15,8 +15,7 @@ import (
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/confine"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -82,6 +81,10 @@ type Computers struct {
 type heldComputer struct {
 	*computer.Computer
 	on []deviceOn
+	// relay is its Listener, which tells the sessions of the VM once there are any. to are those, and
+	// the Computers' mu's.
+	relay *devices.Relay
+	to    *session.Computer
 	// asleep is the Computers' mu's. What the computer itself does waits for no other VM, so it is
 	// asked without mu, and a sleep and a wake come one at a time by the VM's turning lock.
 	asleep bool
@@ -118,7 +121,7 @@ func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared boo
 	}
 	c.mu.Unlock()
 	if !same && have != nil {
-		have.Close()
+		c.turnOff(have)
 	}
 	if (shared || c.gaveMemory(h.key)) && !slices.ContainsFunc(on, func(d deviceOn) bool { return d.SharedMemory != nil }) {
 		c.detach(ctx, h)
@@ -131,7 +134,8 @@ func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared boo
 		return
 	}
 	guest, slotBytes := &deviceGuest{of: c, key: h.key, on: on}, uint64(0)
-	cfg := computer.Config{Guest: guest, Listener: unheard{}, Log: c.log.With("vm", h.key)}
+	made := &heldComputer{on: on, relay: &devices.Relay{}}
+	cfg := computer.Config{Guest: guest, Listener: made.relay, Log: c.log.With("vm", h.key)}
 	for _, d := range on {
 		cfg.Devices = append(cfg.Devices, computer.Device{Capability: d.Kind, Settings: d.settings, SettingsSchema: d.Settings})
 		if d.SharedMemory != nil {
@@ -141,10 +145,60 @@ func (c *Computers) set(ctx context.Context, h heldVM, on []deviceOn, shared boo
 	cfg.Start = func() (net.Conn, computer.Process, error) {
 		return c.opts.Start(h.key, computer.MemoryLimit(slotBytes))
 	}
-	made := &heldComputer{Computer: computer.New(cfg), on: on}
+	made.Computer = computer.New(cfg)
 	c.mu.Lock()
 	c.held[h.key] = made
 	c.mu.Unlock()
+	c.shim.mu.Lock()
+	sessions := c.shim.sessions
+	c.shim.mu.Unlock()
+	if sessions == nil {
+		return
+	}
+	if to, _ := sessions.held(h.key); to != nil {
+		c.give(h.key, to.Computer)
+	}
+}
+
+// give has the sessions of a VM have its devices, where any are on. The caller holds the VM's turning
+// lock, as set does, so that neither the sessions nor the devices are made meanwhile.
+func (c *Computers) give(key string, to *session.Computer) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	h := c.held[key]
+	if h != nil {
+		h.to = to
+	}
+	c.mu.Unlock()
+	if h != nil {
+		h.relay.Tell(to.TurnOn(usedDevices{Computer: h.Computer, use: func() func() { return c.shim.sleep.use(key) }}))
+	}
+}
+
+// turnOff takes the devices from the sessions that have them, and ends them.
+func (c *Computers) turnOff(h *heldComputer) {
+	c.mu.Lock()
+	to := h.to
+	c.mu.Unlock()
+	h.relay.Tell(nil)
+	if to != nil {
+		to.TurnOff()
+	}
+	h.Close()
+}
+
+// usedDevices are the devices of a VM that each action is a use of (CC-13).
+type usedDevices struct {
+	devices.Computer
+	use func() func()
+}
+
+// Perform implements devices.Computer.
+func (u usedDevices) Perform(a devices.Action) error {
+	defer u.use()()
+	return u.Computer.Perform(a)
 }
 
 // detach takes the shared memory out of a VM, or has the next pass try again.
@@ -293,7 +347,7 @@ func (c *Computers) keep(running map[string]bool) {
 	maps.DeleteFunc(c.gave, func(key string, _ bool) bool { _, there := running[key]; return !there })
 	c.mu.Unlock()
 	for _, h := range gone {
-		h.Close()
+		c.turnOff(h)
 	}
 }
 
@@ -416,14 +470,3 @@ func (m *reached) connect(ctx context.Context, port uint32) (*os.File, error) {
 		}
 	}
 }
-
-// unheard is the Listener of a computer that no session uses.
-type unheard struct{}
-
-func (unheard) Progressed(uint64, *driverv1alpha1.Applied) {}
-func (unheard) Ended(devices.End)                          {}
-func (unheard) State(string, *driverv1alpha1.DriverEvent)  {}
-func (unheard) WentNeutral(string)                         {}
-func (unheard) Down(string)                                {}
-func (unheard) Up(string)                                  {}
-func (unheard) Resized(*monitorv1alpha1.Size)              {}

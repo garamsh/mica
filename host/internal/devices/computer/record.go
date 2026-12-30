@@ -20,31 +20,35 @@ type picture struct {
 	same bool
 	// skipped is how many the driver left out before it.
 	skipped uint64
+	// sequence is that of its event, size its own, and at when it was made, on the guest's clock.
+	sequence uint64
+	size     *monitorv1alpha1.Size
+	at       uint64
 }
 
 // record is the pictures the screen showed one after another, without a gap. The number of a picture
 // is higher than every one before it on the computer.
 type record struct {
 	pictures []picture
-	// last is the number of the last of them, size its size, and at when it was made, on the guest's
-	// clock.
+	// last is the number of the last of them, and size its size.
 	last uint64
 	size *monitorv1alpha1.Size
-	at   uint64
+	// first is the number of the first picture of the screen there is now, which may be to come.
+	first uint64
 }
 
 // forget begins the record again, as when the screen is watched by nobody.
 func (r *record) forget() { r.pictures, r.size = nil, nil }
 
 // add notes a picture, with what the process found to differ from the one before it.
-func (r *record) add(f *monitorv1alpha1.Frame, same bool, at uint64) {
+func (r *record) add(f *monitorv1alpha1.Frame, same bool, sequence, at uint64) {
 	damage := f.GetDamage()
 	if r.size.GetWidth() != f.GetSize().GetWidth() || r.size.GetHeight() != f.GetSize().GetHeight() {
 		damage, same = nil, false
 	}
 	r.last++
-	r.size, r.at = f.GetSize(), at
-	r.pictures = append(r.pictures, picture{damage: damage, same: same, skipped: f.GetSkipped()})
+	r.size = f.GetSize()
+	r.pictures = append(r.pictures, picture{damage: damage, same: same, skipped: f.GetSkipped(), sequence: sequence, size: f.GetSize(), at: at})
 	if n := len(r.pictures); n > maxPictures {
 		r.pictures = slices.Delete(r.pictures, 0, n-maxPictures)
 	}
@@ -59,13 +63,24 @@ func (r *record) since(number uint64) ([]picture, bool) {
 	return r.pictures[number-first+1:], true
 }
 
-// between answers what changed between the picture of that number and the last, empty for all of it, and
-// how many pictures were left out between the two.
-func (r *record) between(number uint64) (damage []*monitorv1alpha1.Rect, skipped uint64) {
+// of answers the latest picture of that sequence, and its number.
+func (r *record) of(sequence uint64) (p picture, number uint64, there bool) {
+	for i := len(r.pictures) - 1; i >= 0; i-- {
+		if r.pictures[i].sequence == sequence {
+			return r.pictures[i], r.last - uint64(len(r.pictures)-1-i), true
+		}
+	}
+	return picture{}, 0, false
+}
+
+// between answers what changed between the picture of that number and a later one, empty for all of it,
+// and how many pictures were left out between the two.
+func (r *record) between(number, later uint64) (damage []*monitorv1alpha1.Rect, skipped uint64) {
 	after, known := r.since(number)
-	if !known || len(after) == 0 {
+	if !known || later <= number {
 		return nil, 0
 	}
+	after = after[:later-number]
 	whole := false
 	for _, p := range after {
 		whole = whole || !p.same && len(p.damage) == 0

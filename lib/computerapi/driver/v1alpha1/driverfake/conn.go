@@ -176,7 +176,7 @@ func (d *Driver) sendTo(p *pair) {
 func (d *Driver) take(p *pair, m *driverv1alpha1.HostMessage) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for d.pair == p && !p.complete() && !d.faults[faultActsWithoutStop] {
+	for d.pair == p && (d.stalled || !p.complete() && !d.faults[faultActsWithoutStop]) {
 		d.changed.Wait()
 	}
 	if d.pair != p {
@@ -262,7 +262,7 @@ func (d *Driver) serveStop(p *pair) {
 		}
 		d.mu.Lock()
 		d.heard = time.Now()
-		for d.faults[faultStopWaits] && d.speaking != nil && d.pair == p {
+		for (d.stalled || d.faults[faultStopWaits] && d.speaking != nil) && d.pair == p {
 			d.changed.Wait()
 		}
 		if d.pair != p || !d.open || m.GetEpoch() <= d.epoch {

@@ -8,10 +8,12 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 )
 
@@ -66,10 +68,12 @@ type Processes interface {
 	// Adopt takes up a command an earlier run of this program asked Start for, which may not have
 	// been answered.
 	Adopt(ref ProcessRef)
-	// InputTaken answers how much of the command's input it took.
-	InputTaken(ctx context.Context, ref ProcessRef) (uint64, error)
+	// InputTaken answers how much of the command's input it took, and whether the input was ended.
+	InputTaken(ctx context.Context, ref ProcessRef) (taken uint64, ended bool, err error)
 	// KeptBytes is how much of a command's newest output is kept.
 	KeptBytes() uint64
+	// MainContainer answers the name of the container a command runs in whose start names none.
+	MainContainer(ctx context.Context) (string, error)
 }
 
 // Commands are counted by the pair of a caller and the role they were started in, and over all the
@@ -80,7 +84,9 @@ const (
 	endedPerCaller   = 64
 	keptEnded        = 10 * time.Minute
 	maxKeyBytes      = 128
-	inputWindow      = 64 << 10
+	// maxContainerBytes is the longest name Kubernetes gives a container. It is saved with the process.
+	maxContainerBytes = 63
+	inputWindow       = 64 << 10
 )
 
 const (
@@ -122,22 +128,31 @@ type process struct {
 	// lease is the one it was started under, and starter the session that started it.
 	lease   *lease
 	starter *Session
+	// restored is true of a command an earlier run of this program started, whose output may be longer
+	// than next until it ended.
+	restored bool
+	// learned is closed once inputUnknown says no more than it does then: the guest answered, the
+	// command ended or the computer did. It is nil where inputUnknown never was true.
+	learned chan struct{}
 
 	// What follows is guarded by c.mu.
 
 	// inputUnknown is true of a restored command until the guest said how much input it took.
 	inputUnknown bool
-	// started is true once the command may run.
-	started bool
+	// started is true once the command may run. cancelStart ends the start under way before.
+	started     bool
+	cancelStart context.CancelFunc
 	// stopping is true once its group is being ended, and stopped is closed when that is done.
 	stopping bool
 	stopped  chan struct{}
+	// told is closed once the group was sent SIGTERM, or is gone. It is nil until stopping is true.
+	told chan struct{}
 	// gone is true once stopped is closed.
 	gone bool
-	// refused is true for a start that was refused: there is no command to end.
-	refused bool
-	end     *computerv1alpha1.ProcessEnd
-	ended   time.Time
+	// departed is true while the group is being ended in the guest that the computer departs from.
+	departed bool
+	end      *computerv1alpha1.ProcessEnd
+	ended    time.Time
 	// next is the offset of the next byte of output.
 	next uint64
 	// sent is how much of the input came and taken how much of it the command took; input is what
@@ -227,6 +242,9 @@ func (s *Session) processLease(name string) (*lease, *computerv1alpha1.Refusal) 
 	if l == nil {
 		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
 	}
+	if l.capability != computerapi.CapabilityProcess {
+		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the lease is not on processes")
+	}
 	return l, nil
 }
 
@@ -258,6 +276,8 @@ func checkStart(r *computerv1alpha1.StartProcess) string {
 		return "end_of_life is required"
 	case r.GetWorkingDir() != "" && !path.IsAbs(r.GetWorkingDir()):
 		return "working_dir is not absolute"
+	case len(r.GetContainer()) > maxContainerBytes:
+		return "no container has a name of more than 63 bytes"
 	}
 	return ""
 }
@@ -274,11 +294,16 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	// The computer's context, not the session's: a session that ends here leaves the command known.
 	ctx, cancel := context.WithTimeout(c.ctx, startTimeout)
 	defer cancel()
+	c.nameContainer(ctx, p)
 	// The command is saved before it can run, so that a halt after a restart knows of it.
 	err := c.persist()
-	if err != nil {
+	switch {
+	case err != nil:
 		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
-	} else {
+	case !c.mayStart(p, cancel):
+		// The halt may have been answered by now, and nothing sent before it is done after it (CC-26).
+		err = fmt.Errorf("%w: it was stopped first", ErrNotStarted)
+	default:
 		err = c.processes.Start(ctx, p.ref, spec)
 	}
 
@@ -290,7 +315,6 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 		// Another session may have attached to it meanwhile, and is told that it ended.
 		delete(p.reached, s)
 		delete(s.procs, p.ref.ID)
-		p.refused = true
 		c.finish(p, notStarted)
 		c.drop(p)
 		return
@@ -305,9 +329,35 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	p.started = true
 	// A halt, or the end of its lease, came while it started.
 	if p.stopping {
-		go func() { _ = c.signal(p, sigTerm) }()
+		go c.terminate(p)
 	}
 	go c.follow(p)
+}
+
+// nameContainer has p name the container it is to run in where its start names none. Another Pod that
+// goes on from a snapshot of this one may have another main container, or none yet when the guest is
+// first asked for p. Nothing but c.start uses the container before p is started. Where the name is not
+// to be had the start itself says why.
+func (c *Computer) nameContainer(ctx context.Context, p *process) {
+	if p.ref.Container != "" {
+		return
+	}
+	name, err := c.processes.MainContainer(ctx)
+	if err != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p.ref.Container = name
+}
+
+// mayStart answers whether p was not stopped before it started. cancel is called if it is stopped
+// while the start is under way.
+func (c *Computer) mayStart(p *process, cancel func()) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p.cancelStart = cancel
+	return !p.stopping
 }
 
 // startRefusal is the refusal of a start that failed with err, or nil when it is not refused.
@@ -348,11 +398,15 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 			return nil
 		}
 		s.reach(l, p)
-		s.answerStatus(id, p)
+		s.whenKnown(id, []*process{p}, func() { s.answerStatus(id, p) })
 		return nil
 	}
 	if s.stops(l, r.GetEpoch()) {
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+		return nil
+	}
+	if s.c.power == asleep {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 		return nil
 	}
 	own, role := 0, 0
@@ -418,7 +472,7 @@ func (s *Session) attachProcess(id uint64, r *computerv1alpha1.AttachProcess) {
 			return
 		}
 		s.reach(l, p)
-		s.answerStatus(id, p)
+		s.whenKnown(id, []*process{p}, func() { s.answerStatus(id, p) })
 	}
 }
 
@@ -429,16 +483,52 @@ func (s *Session) listProcesses(id uint64, r *computerv1alpha1.ListProcesses) {
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
 		return
 	}
-	list := &computerv1alpha1.ProcessList{}
+	var own []*process
 	for _, p := range s.c.procs {
 		if p.owner == s.principal.caller() {
-			list.Processes = append(list.Processes, s.c.status(p))
+			own = append(own, p)
 		}
 	}
-	slices.SortFunc(list.Processes, func(a, b *computerv1alpha1.ProcessStatus) int {
-		return slices.Compare([]byte(a.Process), []byte(b.Process))
+	slices.SortFunc(own, func(a, b *process) int { return strings.Compare(a.ref.ID, b.ref.ID) })
+	s.whenKnown(id, own, func() {
+		list := &computerv1alpha1.ProcessList{}
+		for _, p := range own {
+			list.Processes = append(list.Processes, s.c.status(p))
+		}
+		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
 	})
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
+}
+
+// whenKnown calls answer, which answers the request id, once the input that each of processes took is
+// known. A guest that does not say in time has the request refused, since a client that is told less
+// than was taken would send what the command does not get. It is called with the computer locked, as
+// answer is.
+func (s *Session) whenKnown(id uint64, processes []*process, answer func()) {
+	if !slices.ContainsFunc(processes, func(p *process) bool { return p.inputUnknown }) {
+		answer()
+		return
+	}
+	go func() {
+		late := time.After(signalTimeout)
+		known := true
+		for _, p := range processes {
+			if p.learned == nil || !known {
+				continue
+			}
+			select {
+			case <-p.learned:
+			case <-late:
+				known = false
+			}
+		}
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		if !known {
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the input taken is not known yet")
+			return
+		}
+		answer()
+	}()
 }
 
 // signalProcess asks the guest apart from the queue, and answers when it did.
@@ -457,6 +547,8 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "no such signal")
 	case s.stops(l, s.epoch):
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+	case s.c.power == asleep:
+		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 	case s.signals >= waitingRequests:
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many signals wait")
 	}
@@ -466,11 +558,15 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 	}
 	s.signals++
 	go func() {
-		err := s.c.signal(p, r.GetSignal())
+		err := s.c.signal(s.c.processes, p, r.GetSignal())
 		s.c.mu.Lock()
 		defer s.c.mu.Unlock()
 		s.signals--
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrAsleep):
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+			return
+		case err != nil:
 			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "the signal was not delivered")
 			return
 		}
@@ -478,50 +574,92 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 	}()
 }
 
-// stopProcess ends the process's group: SIGTERM now, and SIGKILL after killGrace, also when the
-// command ended before the others of its group did. It waits for neither.
+// stopProcess ends the process's group: SIGTERM now, and SIGKILL killGrace after it, also when the
+// command ended before the others of its group did. It waits for neither. One that is still starting
+// is ended once it started.
 func (c *Computer) stopProcess(p *process) {
 	// A command that ended without ever running has no group.
 	if p.stopping || (p.end != nil && !p.started) {
 		return
 	}
-	p.stopping, p.stopped = true, make(chan struct{})
+	p.stopping, p.stopped, p.told = true, make(chan struct{}), make(chan struct{})
 	c.changed()
 	// Input that still waits is not given to a process that is being ended.
 	p.dropInput(func(*inputPiece) bool { return true })
-	if p.started {
-		go func() { _ = c.signal(p, sigTerm) }()
+	switch {
+	case p.started:
+		go c.terminate(p)
+	case p.cancelStart != nil:
+		// A start that waits for an answer is not asked for again.
+		p.cancelStart()
+	}
+}
+
+// terminate sends SIGTERM to the group until it was delivered, and has it killed killGrace later. In a
+// computer that sleeps it is the first thing asked of the guest at the wake (CC-27).
+func (c *Computer) terminate(p *process) {
+	defer close(p.told)
+	c.mu.Lock()
+	if c.departed {
+		c.endDeparted(p)
+	}
+	c.mu.Unlock()
+	for {
+		if !c.whenRoused() {
+			return
+		}
+		err := c.signal(c.guest, p, sigTerm)
+		if c.sleeps() {
+			// What the guest said is not taken: the one that wakes may go on from before.
+			continue
+		}
+		if err == nil {
+			break
+		}
+		if errors.Is(err, ErrNoProcess) || c.groupOver(p) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			p.groupGone()
+			return
+		}
+		time.Sleep(retry)
 	}
 	time.AfterFunc(killGrace, func() { c.killGroup(p) })
 }
 
-func (c *Computer) signal(p *process, signal int32) error {
+// groupOver answers whether nothing more is asked of a stopped process's group: it is gone, the
+// computer is closed, or the command ended so long ago that the guest need not know it.
+func (c *Computer) groupOver(p *process) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return p.gone || c.ctx.Err() != nil || (p.end != nil && time.Since(p.ended) >= keptEnded)
+}
+
+func (c *Computer) signal(to Processes, p *process, signal int32) error {
 	ctx, cancel := context.WithTimeout(c.ctx, signalTimeout)
 	defer cancel()
-	return c.processes.Signal(ctx, p.ref, signal)
+	return to.Signal(ctx, p.ref, signal)
 }
 
 // killGroup sends SIGKILL to the group until the command ended and the signal was delivered, or the
-// guest has none of it.
+// guest has none of it. It is sent before the time it is given up at is looked at, which may have
+// passed while the computer slept.
 func (c *Computer) killGroup(p *process) {
 	c.mu.Lock()
-	gone, started, ended := p.gone, p.started, p.end != nil
-	over := p.refused || c.ctx.Err() != nil || (ended && (!started || time.Since(p.ended) >= keptEnded))
+	gone, ended := p.gone, p.end != nil
 	c.mu.Unlock()
 	if gone {
 		return
 	}
-	if !over && started {
-		err := c.signal(p, sigKill)
-		over = errors.Is(err, ErrNoProcess) || (ended && err == nil)
-	}
-	if over {
+	err := c.signal(c.processes, p, sigKill)
+	switch {
+	case errors.Is(err, ErrNoProcess), ended && err == nil, !errors.Is(err, ErrAsleep) && c.groupOver(p):
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		p.groupGone()
-		return
+	case c.ctx.Err() == nil:
+		time.AfterFunc(retry, func() { c.killGroup(p) })
 	}
-	time.AfterFunc(retry, func() { c.killGroup(p) })
 }
 
 // groupGone records that nothing is left to end of a stopped process.
@@ -535,7 +673,7 @@ func (p *process) groupGone() {
 // askGone learns whether a stopped command that ended left no other process in its group, so that
 // nothing waits for the time of its SIGKILL. It asks with SIGCONT, which ends nothing.
 func (c *Computer) askGone(p *process) {
-	if errors.Is(c.signal(p, sigCont), ErrNoProcess) {
+	if errors.Is(c.signal(c.processes, p, sigCont), ErrNoProcess) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		p.groupGone()
@@ -567,10 +705,8 @@ func (c *Computer) follow(p *process) {
 			c.finish(p, end)
 			return
 		}
-		select {
-		case <-c.ctx.Done():
+		if c.again(c.ctx, err); c.ctx.Err() != nil {
 			return
-		case <-time.After(retry):
 		}
 	}
 }
@@ -579,8 +715,13 @@ func (c *Computer) follow(p *process) {
 func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
 	end.EndOffset = p.next
 	p.end, p.ended, p.input = end, time.Now(), nil
-	if p.stopping && p.started && !p.gone {
+	c.changed()
+	switch {
+	case !p.stopping || p.gone:
+	case p.started:
 		go c.askGone(p)
+	default:
+		p.groupGone()
 	}
 	for s, l := range p.reached {
 		if s.leases[l.id] == l {
@@ -590,7 +731,13 @@ func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
 		}
 	}
 	c.forget(p.owner)
-	time.AfterFunc(keptEnded, func() {
+	c.dropLater(p)
+}
+
+// dropLater forgets a process that ended once it was kept long enough. The clock may have been set
+// back while the program did not run.
+func (c *Computer) dropLater(p *process) {
+	time.AfterFunc(min(keptEnded-time.Since(p.ended), keptEnded), func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.drop(p)

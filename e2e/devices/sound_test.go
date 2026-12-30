@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -138,10 +139,8 @@ func (h *host) until(frame uint32) []piece {
 	for {
 		p := h.piece()
 		all = append(all, p)
-		for _, f := range p.frames {
-			if f == frame {
-				return all
-			}
+		if slices.Contains(p.frames, frame) {
+			return all
 		}
 	}
 }

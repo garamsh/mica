@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,14 @@ type guestExec struct {
 
 func (e *guestExec) running() bool {
 	return e.record.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_STARTED
+}
+
+// clone is the command as it is now, in another guest. A time limit does not go with it.
+func (e *guestExec) clone() *guestExec {
+	c := *e
+	c.record, c.timer = proto.CloneOf(e.record), nil
+	c.output, c.chunks = slices.Clone(e.output), slices.Clone(e.chunks)
+	return &c
 }
 
 func (e *guestExec) emit(stream v1alpha2.OutputStream, data []byte) {

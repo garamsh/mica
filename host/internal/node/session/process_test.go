@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const stdout = computerv1alpha1.Output_OUTPUT_STDOUT
@@ -28,11 +30,17 @@ type commands struct {
 	// startErr is what the next starts answer; hold, when set, keeps a start from returning.
 	startErr error
 	hold     chan struct{}
+	// unreachable, when set, keeps a start from the guest until it is closed.
+	unreachable chan struct{}
 	// late is answered by a start whose command began all the same.
 	late error
+	// stall, when set, keeps a read of output from its beginning until it is closed.
+	stall chan struct{}
 	// hang keeps every signal from being answered, and fails is how many signals are lost.
 	hang  bool
 	fails int
+	// silent keeps the guest from saying how much input a command took.
+	silent bool
 }
 
 type command struct {
@@ -70,10 +78,17 @@ func (f *commands) set(change func()) {
 	f.tell()
 }
 
-func (f *commands) Start(_ context.Context, ref ProcessRef, _ *computerv1alpha1.StartProcess) error {
+func (f *commands) Start(ctx context.Context, ref ProcessRef, _ *computerv1alpha1.StartProcess) error {
 	f.mu.Lock()
-	hold := f.hold
+	hold, unreachable := f.hold, f.unreachable
 	f.mu.Unlock()
+	if unreachable != nil {
+		select {
+		case <-unreachable:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if hold != nil {
 		<-hold
 	}
@@ -155,6 +170,13 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 }
 
 func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
+	if f.stall != nil && from == 0 {
+		select {
+		case <-f.stall:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	for {
 		f.mu.Lock()
 		c, changed := f.run[ref.ID], f.changed
@@ -166,6 +188,10 @@ func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn f
 		if earliest := length - min(length, f.kept); from < earliest {
 			f.mu.Unlock()
 			return nil, &NotKeptError{Earliest: earliest}
+		}
+		if from > length {
+			f.mu.Unlock()
+			return nil, errors.New("the output is not that long")
 		}
 		data := slices.Clone(c.output[from:])
 		f.mu.Unlock()
@@ -189,17 +215,19 @@ func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn f
 
 func (f *commands) Adopt(ProcessRef) {}
 
-func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, error) {
+func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c := f.run[ref.ID]
-	if c == nil || c.broken {
-		return 0, errors.New("the guest does not answer")
+	if c == nil || c.broken || f.silent {
+		return 0, false, errors.New("the guest does not answer")
 	}
-	return uint64(len(c.input)), nil
+	return uint64(len(c.input)), c.closed, nil
 }
 
 func (f *commands) KeptBytes() uint64 { return f.kept }
+
+func (f *commands) MainContainer(context.Context) (string, error) { return "main", nil }
 
 func (f *commands) signals(n int) []int32 {
 	f.mu.Lock()
@@ -264,7 +292,7 @@ func (r runner) start(key string, edit ...func(*computerv1alpha1.StartProcess)) 
 	return p
 }
 
-func commandsOf(c *Computer) *commands { return c.processes.(*commands) }
+func commandsOf(c *Computer) *commands { return c.guest.(*commands) }
 
 func TestAProcessStartsOnceForAKey(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
@@ -286,6 +314,7 @@ func TestAProcessStartsOnceForAKey(t *testing.T) {
 			func(s *computerv1alpha1.StartProcess) { s.Command = nil },
 			func(s *computerv1alpha1.StartProcess) { s.EndOfLife = 0 },
 			func(s *computerv1alpha1.StartProcess) { s.WorkingDir = "relative" },
+			func(s *computerv1alpha1.StartProcess) { s.Container = strings.Repeat("c", 64) },
 		} {
 			s.refused(reasonInvalid, start(s.l, "bad", bad))
 		}
@@ -441,6 +470,23 @@ func TestHaltWhileStarting(t *testing.T) {
 	})
 }
 
+// A start the guest has not answered is given up by the halt, so that the guest cannot run it later.
+func TestAHaltGivesUpAStartThatIsNotAnswered(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		unreachable := make(chan struct{})
+		f.set(func() { f.unreachable = unreachable })
+		id := s.send(start(s.l, "k"))
+		synctest.Wait()
+		s.must(halt(sessionScope, 0))
+		synctest.Wait()
+		close(unreachable)
+		require.NotNil(t, s.answer(id).GetProcess())
+		s.next(ended)
+		assert.Empty(t, f.order)
+	})
+}
+
 func TestEndOfLifeWithTheLease(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		s, f := runs(t, c, anAgent), commandsOf(c)
@@ -471,7 +517,7 @@ func (m media) receive() *computerv1alpha1.MediaMessage {
 	m.t.Helper()
 	ctx, cancel := context.WithTimeout(m.t.Context(), 5*time.Second)
 	defer cancel()
-	msg, err := m.m.Receive(ctx)
+	msg, _, err := m.m.Receive(ctx)
 	require.NoError(m.t, err)
 	return msg
 }
@@ -612,7 +658,7 @@ func TestMedia(t *testing.T) {
 		s := runs(t, c, anAgent)
 		first := s.media()
 		s.media()
-		_, err := first.m.Receive(t.Context())
+		_, _, err := first.m.Receive(t.Context())
 		require.ErrorIs(t, err, ErrEnded, "a second connection replaces the first")
 		s.s.Close()
 		_, err = s.s.OpenMedia()
@@ -895,15 +941,26 @@ func TestAHaltEndsAGroupWhoseCommandEnded(t *testing.T) {
 	})
 }
 
-func TestAKillThatIsLostIsSentAgain(t *testing.T) {
-	run(t, func(t *testing.T, c *Computer, _ *policy) {
-		s, f := runs(t, c, anAgent), commandsOf(c)
-		s.start("k")
-		f.set(func() { f.fails = 3 })
-		s.must(halt(sessionScope, 0))
-		e := s.next(ended)
-		assert.Equal(t, int32(sigKill), e.GetProcessEnded().GetEnd().GetSignal())
-	})
+// A guest may not be reached, as while the computer sleeps.
+func TestASignalThatIsLostIsSentAgain(t *testing.T) {
+	for _, lost := range []int32{sigTerm, sigKill} {
+		run(t, func(t *testing.T, c *Computer, _ *policy) {
+			s, f := runs(t, c, anAgent), commandsOf(c)
+			s.start("k")
+			if lost == sigTerm {
+				f.set(func() { f.fails = 10 })
+			} else {
+				f.set(func() { f.order[0].ignores = true })
+			}
+			s.must(halt(sessionScope, 0))
+			synctest.Wait()
+			if lost == sigKill {
+				f.set(func() { f.fails = 3 })
+			}
+			e := s.next(ended)
+			assert.Equal(t, lost, e.GetProcessEnded().GetEnd().GetSignal())
+		})
+	}
 }
 
 func TestCloseEndsWhatItsLeasesHeld(t *testing.T) {
@@ -995,7 +1052,7 @@ func TestOutputIsMarkedAndEndsWithItsLease(t *testing.T) {
 		s.must(release(s.l))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, err := m.m.Receive(ctx)
+		_, _, err := m.m.Receive(ctx)
 		assert.ErrorIs(t, err, context.DeadlineExceeded, "what waited is not given after the lease")
 	})
 }
@@ -1013,4 +1070,11 @@ func TestInputOfAClientThatDoesNotRead(t *testing.T) {
 		assert.Len(t, f.order[0].input, mediaQueue+8)
 		assert.Equal(t, uint64(mediaQueue+8), m.taken())
 	})
+}
+
+// The guest says why a command was cut short, and it is kept and saved.
+func TestTheReasonOfAGuestIsKeptShort(t *testing.T) {
+	end, err := endOf(&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "a" + strings.Repeat("é", reasonBytes)})
+	require.NoError(t, err)
+	assert.Equal(t, "a"+strings.Repeat("é", (reasonBytes-1)/2), end.GetReason(), "no character is cut in two")
 }

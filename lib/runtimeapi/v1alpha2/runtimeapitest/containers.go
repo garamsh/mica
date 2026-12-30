@@ -248,13 +248,28 @@ func Containers(t *testing.T, cfg Config) {
 		assert.NotNil(t, done.GetEndedAt())
 		_, err = r.c.StartContainer(r.ctx(), &v1alpha2.StartContainerRequest{MachineId: id, Name: "quick"})
 		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "start a container that has exited")
-		record := r.containerEntrypoint(id, "quick")
+		_, record := r.containerEntrypoint(id, "quick")
 		assert.EqualValues(t, 3, record.GetExitCode(), "the exec entrypoint of an exited container is read as its end")
 		_, err = r.c.DeleteContainer(r.ctx(), &v1alpha2.DeleteContainerRequest{MachineId: id, Name: "quick"})
 		require.NoError(t, err, "delete a container that has exited")
 		_, err = r.c.DeleteContainer(r.ctx(), &v1alpha2.DeleteContainerRequest{MachineId: id, Name: "quick"})
 		require.NoError(t, err, "delete it again")
 		assert.Len(t, r.inspect(id).GetContainers(), 1, "the deleted container is gone from the report")
+	})
+
+	t.Run("output of an ended container", func(t *testing.T) {
+		brief := r.containerRequest(id, "brief", "brief")
+		brief.Command = r.program("echo", "said")
+		_, err := r.c.CreateContainer(r.ctx(), brief)
+		require.NoError(t, err)
+		_, err = r.c.StartContainer(r.ctx(), &v1alpha2.StartContainerRequest{MachineId: id, Name: "brief"})
+		require.NoError(t, err)
+		r.awaitContainer(id, "brief", v1alpha2.ContainerState_CONTAINER_STATE_EXITED)
+		out, record := r.containerEntrypoint(id, "brief")
+		assert.Equal(t, "said\n", out, "what a container printed before it ended is read after its end is reported")
+		assert.Zero(t, record.GetExitCode())
+		_, err = r.c.DeleteContainer(r.ctx(), &v1alpha2.DeleteContainerRequest{MachineId: id, Name: "brief"})
+		require.NoError(t, err)
 	})
 
 	if r.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {
@@ -397,16 +412,18 @@ func (r *run) containerExec(id, container, exec string, command []string) string
 	}
 }
 
-// containerEntrypoint reads the end of a container's process as the exec "entrypoint".
-func (r *run) containerEntrypoint(id, container string) *v1alpha2.ExecRecord {
+// containerEntrypoint reads the output and the end of a container's process, the exec "entrypoint".
+func (r *run) containerEntrypoint(id, container string) (string, *v1alpha2.ExecRecord) {
 	r.t.Helper()
 	stream, err := r.c.ReadExecOutput(r.ctx(), &v1alpha2.ReadExecOutputRequest{MachineId: id, Container: container, ExecId: "entrypoint"})
 	require.NoError(r.t, err)
+	var out []byte
 	for {
 		msg, err := stream.Recv()
 		require.NoError(r.t, err, "read the output of the entrypoint of %s", container)
+		out = append(out, msg.GetChunk().GetData()...)
 		if rec := msg.GetRecord(); rec != nil {
-			return rec
+			return string(out), rec
 		}
 	}
 }

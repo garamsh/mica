@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -56,14 +58,28 @@ type Session struct {
 	// waiting holds the ids of the requests that wait for their answer.
 	waiting map[uint64]bool
 	leases  map[string]*lease
+	// waking counts the leases that wait for the computer to wake.
+	waking int
 	// procs are the processes the session started or attached to, and signals how many of its
 	// signals wait for the guest.
-	procs     map[string]*process
-	signals   int
-	media     *Media
-	outbox    []outgoing
-	unread    int
-	sequences map[string]uint64
+	procs   map[string]*process
+	signals int
+	media   *Media
+	// onHost says that its client is on this host, by the binding of its control connection.
+	onHost bool
+	// acts are the session's actions by their keys, and endedActs those that ended, the longest ago
+	// first, until they are forgotten.
+	acts      map[string]*action
+	endedActs []*action
+	// observed is the number of its last observation, and present and solid the first of the generation
+	// that an agent and that a person may name. pictures are the last ones', and pictureSize the size
+	// of the last.
+	observed, present, solid uint64
+	pictures                 []observedPicture
+	pictureSize              *monitorv1alpha1.Size
+	outbox                   []outgoing
+	unread                   int
+	sequences                map[string]uint64
 }
 
 // queued is a request that waits for its turn.
@@ -83,12 +99,23 @@ type outgoing struct {
 }
 
 type lease struct {
-	id    string
-	role  computerv1alpha1.Role
+	id string
+	s  *Session
+	// capability is what it is on, and control says that it controls that device.
+	capability string
+	control    bool
+	role       computerv1alpha1.Role
+	// still is how long a person who controls has to do nothing for an agent to act again; 0 is never.
+	still time.Duration
 	ttl   time.Duration
 	until time.Time
 	timer *time.Timer
+	// pending are its actions that have not ended, and watch is what it is sent of the monitor.
+	pending int
+	watch   *monitorWatch
 }
+
+func byID(a, b *lease) int { return strings.Compare(a.id, b.id) }
 
 // ID names the session, and MediaToken is the secret that opens its media connection.
 func (s *Session) ID() string         { return s.id }
@@ -109,6 +136,12 @@ func (c *Computer) end(s *Session, reason computerv1alpha1.SessionEndReason) {
 	s.timer.Stop()
 	for _, l := range s.leases {
 		s.endLease(l)
+	}
+	if c.on != nil {
+		c.on.driven.SessionEnded(s.id)
+	}
+	for _, a := range s.endedActs {
+		c.forgetAction(a)
 	}
 	for _, p := range s.procs {
 		delete(p.reached, s)
@@ -212,6 +245,32 @@ func (s *Session) event(stream string, guest bool, e *computerv1alpha1.ControlEv
 	s.sequences[stream]++
 	e.Header = s.c.header(stream, s.sequences[stream], guest)
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Event{Event: e}}, latest)
+}
+
+// says is who tells an event of a device: the guest, at a time of its own clock where at is one, or
+// the host.
+type says struct {
+	guest bool
+	at    uint64
+}
+
+// leaseEvent sends an event of the device l is on.
+func (s *Session) leaseEvent(l *lease, by says, e *computerv1alpha1.ControlEvent, latest string, causes ...*computerv1alpha1.Cause) {
+	s.sequences[l.id]++
+	e.Header = s.c.deviceHeader(l, s.sequences[l.id], by, causes)
+	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Event{Event: e}}, latest)
+}
+
+func (c *Computer) deviceHeader(l *lease, sequence uint64, by says, causes []*computerv1alpha1.Cause) *computerv1alpha1.EventHeader {
+	h := c.header(l.id, sequence, false)
+	h.Source, h.Causes = l.capability, causes
+	if by.guest {
+		h.Trust = computerv1alpha1.Trust_TRUST_GUEST
+	}
+	if by.at != 0 {
+		h.HappenedNs, h.HappenedClock = by.at, computerv1alpha1.Clock_CLOCK_GUEST
+	}
+	return h
 }
 
 func (c *Computer) header(stream string, sequence uint64, guest bool) *computerv1alpha1.EventHeader {
@@ -335,6 +394,12 @@ func (s *Session) do(q queued) {
 		s.renew(id, r.Renew)
 	case *computerv1alpha1.ControlRequest_ReleaseLease:
 		s.release(id, r.ReleaseLease.GetLease())
+	case *computerv1alpha1.ControlRequest_SetReaders:
+		s.setReaders(id, r.SetReaders)
+	case *computerv1alpha1.ControlRequest_Act:
+		s.act(id, r.Act)
+	case *computerv1alpha1.ControlRequest_Cancel:
+		s.cancelAct(id, r.Cancel.GetKey())
 	case *computerv1alpha1.ControlRequest_Resume:
 		s.resume(r.Resume, q)
 	case *computerv1alpha1.ControlRequest_StartProcess:

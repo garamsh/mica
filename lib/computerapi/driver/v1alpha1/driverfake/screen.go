@@ -44,9 +44,13 @@ func (s *screen) resize(width, height int) {
 func (s *screen) whole() { s.dirty, s.all, s.damage = true, true, nil }
 
 // change paints a square, each time at another place and in another colour.
-func (s *screen) change() {
+func (s *screen) change() { s.paint(uint32((s.changes+1)*16%(s.width-8)), 8) }
+
+// paint paints one with its top left corner at a place, as far as it is in the picture.
+func (s *screen) paint(left, top uint32) {
 	s.changes++
-	r := &monitorv1alpha1.Rect{X: uint32(s.changes * 16 % (s.width - 8)), Y: 8, Width: 8, Height: 8}
+	x, y := min(left, uint32(s.width-1)), min(top, uint32(s.height-1))
+	r := &monitorv1alpha1.Rect{X: x, Y: y, Width: min(8, uint32(s.width)-x), Height: min(8, uint32(s.height)-y)}
 	for y := r.GetY(); y < r.GetY()+r.GetHeight(); y++ {
 		for x := r.GetX(); x < r.GetX()+r.GetWidth(); x++ {
 			s.pixels[(int(y)*s.width+int(x))*4] = byte(s.changes)

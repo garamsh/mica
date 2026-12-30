@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -466,7 +468,9 @@ func (c *Computer) acquire(s *session, id uint64, r *computerv1alpha1.Acquire) {
 			c.loseLease(holder, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_EXPIRED)
 		}
 	}
-	c.wake()
+	if !c.faults[faultAcquireDoesNotWake] {
+		c.wake()
+	}
 	s.role = l.role
 	l.until = time.Now().Add(l.ttl)
 	s.leases[l.id] = l
@@ -518,7 +522,7 @@ func (c *Computer) checkRenewal(s *session, r *computerv1alpha1.Renew) error {
 		}
 		return nil
 	}
-	caller, err := c.callerOf(r.GetToken(), r.GetProof(), s.url, nonce)
+	caller, err := c.callerOf(r.GetProof(), dpop.Request{Method: http.MethodGet, URL: s.url, Token: r.GetToken(), Nonce: nonce})
 	if err == nil && !caller.same(s.caller) {
 		err = errors.New("the credential is not the session's caller's")
 	}

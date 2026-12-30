@@ -6,7 +6,8 @@
 #   release.sh node-start <dir>   starts micad as root on this KVM host from the release's installed
 #                                 packages, its state and socket under <dir>, and arms its fencing
 #                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162). A VM
-#                                 attaches the plugin layers of <dir>/layers.
+#                                 attaches the plugin layers of <dir>/layers. $DRIVER is firecracker,
+#                                 the default, or cloud-hypervisor, whose package the host then has.
 #   release.sh node-config <dir> <resolver>...
 #                                 writes <dir>/config.json from <dir>/template.json, the part of
 #                                 node-start that needs neither root nor KVM.
@@ -69,6 +70,19 @@ mica() {
   fi
 }
 
+# node_template makes the packaged template, on stdin, one of a driver, as docs/operations/install.md has an
+# operator do.
+node_template() {
+  case $1 in
+    firecracker) cat ;;
+    cloud-hypervisor)
+      sed -e 's/"driver": "firecracker"/"driver": "cloud-hypervisor"/' -e 's/"firecracker": {/"cloud_hypervisor": {/' \
+        -e 's/\.vmm\.firecracker\./.vmm.cloud_hypervisor./g'
+      ;;
+    *) fail "the driver \"$1\" is neither firecracker nor cloud-hypervisor" ;;
+  esac
+}
+
 # node_config writes <dir>/config.json from <dir>/template.json with the socket and state under <dir>
 # and the given resolvers. jq reads the template on stdin: after --args every argument is a
 # positional string, a file named there is not read.
@@ -76,8 +90,9 @@ node_config() {
   local dir=$1
   shift
   # The image cache is on the runner's disk, whose file system takes no fs-verity.
-  jq --arg socket "$dir/micad.sock" --arg state "$dir/state" --arg layers "$dir/layers" --args \
+  jq --arg socket "$dir/micad.sock" --arg state "$dir/state" --arg layers "$dir/layers" --arg memory "$dir/shared-memory" --args \
     '.socket.path = $socket | .state_dir = $state | .layers.directory = $layers | .image_store.integrity = "digest-at-pull"
+     | .shared_memory = {directory: $memory, max_bytes: 536870912}
      | .network.resolvers = $ARGS.positional' "$@" <"$dir/template.json" >"$dir/config.json"
   [ -s "$dir/config.json" ] || fail "the micad configuration at $dir/config.json is empty"
 }
@@ -100,7 +115,7 @@ forward_taps() {
 }
 
 node_start() {
-  local dir=$1 upstream=()
+  local dir=$1 driver=${DRIVER:-firecracker} upstream=()
   [ -n "${GRPCURL:-}" ] || fail "GRPCURL names no grpcurl"
   mkdir -p "$dir/state" "$dir/layers" /sys/fs/cgroup/mica-supervisors
   sysctl -qw net.ipv4.ip_forward=1
@@ -110,9 +125,11 @@ node_start() {
   mapfile -t upstream < <(awk '$1 == "nameserver" && $2 !~ /^127\./ { print $2 }' \
     /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null | sort -u)
   [ ${#upstream[@]} -gt 0 ] || fail "the host has no upstream resolver for the builder VMs"
-  mica gen micad-config --template /usr/share/mica/micad.json.tmpl --guest /usr/lib/mica/guest/guest.json \
+  node_template "$driver" </usr/share/mica/micad.json.tmpl >"$dir/micad.json.tmpl"
+  mica gen micad-config --template "$dir/micad.json.tmpl" --guest /usr/lib/mica/guest/guest.json \
     --vmm-dir /usr/lib/mica/vmm --out "$dir/template.json"
   node_config "$dir" "${upstream[@]}"
+  [ "$(jq -r .driver "$dir/config.json")" = "$driver" ] || fail "the configuration at $dir/config.json is not of $driver"
   micad -config "$dir/config.json" >"$dir/micad.log" 2>&1 &
   echo $! >"$dir/micad.pid"
   for _ in $(seq 120); do
@@ -125,7 +142,7 @@ node_start() {
   # own VMs are fenced and renewed by mica.
   "$GRPCURL" -plaintext -unix -import-path "$here/../lib/runtimeapi/proto" -proto mica/runtime/v1alpha2/runtime.proto \
     -d '{"length": "14400s", "renewal_number": "1"}' "$dir/micad.sock" mica.runtime.v1alpha2.RuntimeService/RenewDeadline
-  echo "release: micad runs at $dir/micad.sock with its deadline armed"
+  echo "release: micad runs $driver at $dir/micad.sock with its deadline armed"
 }
 
 node_stop() {

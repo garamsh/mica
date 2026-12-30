@@ -33,7 +33,8 @@ const (
 	// apart. Every computer with a monitor offers it on its Unix socket.
 	Format_FORMAT_XRGB8888 Format = 1
 	// One H.264 access unit in Annex B form for each frame, with its parameter sets before each
-	// key frame.
+	// key frame. Its picture may be larger than the frame's size at the right and the bottom, where that is
+	// odd.
 	Format_FORMAT_H264 Format = 2
 )
 

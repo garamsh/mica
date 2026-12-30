@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"sync"
 	"testing"
@@ -94,12 +95,16 @@ func run(t *testing.T, test func(t *testing.T, c *Computer, p *policy)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		p := &policy{}
-		c, err := NewComputer(p, newCommands(), &memory{})
+		c, err := NewComputer(p, newCommands(), &memory{}, noWake, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
 		defer c.Close()
+		c.Wake()
 		test(t, c, p)
 	})
 }
+
+// noWake is how a computer that nobody puts to sleep wakes.
+func noWake(context.Context) error { return errors.New("nothing wakes this computer") }
 
 func open(t *testing.T, c *Computer, who Principal) *client {
 	t.Helper()
@@ -764,5 +769,27 @@ func TestAClientThatDoesNotReadLosesItsSession(t *testing.T) {
 			require.Less(t, id, uint64(unreadBytes), "what waits to be sent is bounded")
 		}
 		assert.True(t, s.ended())
+	})
+}
+
+func TestARenewalAsksEachQuestionOnce(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, p *policy) {
+		cl := open(t, c, anAgent)
+		var leases []string
+		for range 8 {
+			leases = append(leases, cl.lease(0))
+		}
+		// All of them end after ten seconds, and the policy takes one for each answer.
+		asked := map[Ask]int{}
+		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) {
+			time.Sleep(time.Second)
+			asked[a]++
+			return Allow, true
+		})
+		assert.ElementsMatch(t, leases, cl.must(renew("")).GetRenewed().GetLeases())
+		assert.Equal(t, map[Ask]int{
+			{Action: computerapi.ActionDescribe, Fresh: true}: 1, {Action: computerapi.ActionRoleAssume, Role: roleAgent, Fresh: true}: 1,
+			{Action: computerapi.ActionProcess, Fresh: true}: 1,
+		}, asked)
 	})
 }

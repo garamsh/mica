@@ -41,6 +41,7 @@ var faultNames = map[string]Fault{
 	"an action ends twice":                   faultEndsTwice,
 	"the guest's word is told as the host's": faultSaysHostForGuest,
 	"a bound token needs no proof":           faultTakesAnyProof,
+	"a proof is taken twice":                 faultTakesAUsedProof,
 
 	"the end of a device keeps the generation":                faultDeviceEndKeepsGeneration,
 	"a halt leaves a detached process":                        faultHaltLeavesDetached,
@@ -102,10 +103,14 @@ var faultNames = map[string]Fault{
 	"a session's resume undoes a later halt":                  faultResumeUndoesALaterSessionHalt,
 	"a resume overtakes the halt before it":                   faultResumeOvertakesItsHalt,
 	"a session counts only once it is open":                   faultCountsASessionLate,
+	"a sleeping computer starts a process":                    faultStartsAsleep,
+	"an acquire does not wake the computer":                   faultAcquireDoesNotWake,
+	"a bound token is taken as a bearer token":                faultTakesABoundBearer,
+	"a proof is taken for any host":                           faultTakesAProofForAnyHost,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultCountsASessionLate; f++ {
+	for f := faultLeaseNeverEnds; f <= faultTakesAProofForAnyHost; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

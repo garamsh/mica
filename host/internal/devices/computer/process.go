@@ -75,6 +75,7 @@ func (c *Computer) run() {
 			c.changed.Wait()
 		}
 		if c.closed {
+			c.endWatches()
 			c.devs = nil
 			c.changed.Broadcast()
 			c.mu.Unlock()
@@ -159,7 +160,7 @@ func (c *Computer) serve() error {
 	for _, d := range c.devs {
 		c.wentDown(d)
 	}
-	c.proc = nil
+	c.proc, c.video.data = nil, nil
 	c.mu.Unlock()
 	return errors.Join(p.err, is.Err())
 }
@@ -301,6 +302,9 @@ func (c *Computer) take(p *process, m *readerapi.FromReader, files []*os.File) e
 	if f := m.GetPoolFrame(); f != nil {
 		return c.poolFrame(f)
 	}
+	if e := m.GetEncoded(); e != nil {
+		return c.encoded(e)
+	}
 	name, ok := deviceOf(m)
 	d := c.devs[name]
 	if !ok || d == nil || d.gone == nil {
@@ -395,12 +399,13 @@ func (c *Computer) ended(d *device, raw []byte) error {
 	if err != nil {
 		return broken("%v", err)
 	}
+	since := c.acts[e.GetId()].picture
 	delete(c.acts, e.GetId())
 	if size := e.GetApplied().GetMonitor().GetSize(); size != nil {
 		c.resized(d, size)
 	}
 	if e.GetOutcome() == driverv1alpha1.Outcome_OUTCOME_DONE {
-		c.done(e.GetId())
+		c.done(e.GetId(), since)
 	}
 	end := devices.End{ID: e.GetId(), Outcome: outcomes[e.GetOutcome()], Applied: e.GetApplied(), Detail: e.GetDetail(), FromGuest: e.GetOutcome() != driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED}
 	c.notify(func() { c.cfg.Listener.Ended(end) })
@@ -408,13 +413,18 @@ func (c *Computer) ended(d *device, raw []byte) error {
 }
 
 // done has the next frame and tree of each watch name an action. An action of any device may show on
-// the screen, and a driver names only its own. c.mu is held.
-func (c *Computer) done(id uint64) {
+// the screen, and a driver names only its own. What it did may be on a picture that came before its end,
+// one after since, and nothing changes any more. c.mu is held.
+func (c *Computer) done(id, since uint64) {
+	if since < c.record.last && len(c.screens) > 0 && !c.naming {
+		c.naming = true
+		time.AfterFunc(nameTime, c.name)
+	}
 	for _, w := range c.screens {
-		w.done.add(id)
+		w.done.add(id, c.record.last)
 	}
 	for _, w := range c.trees {
-		w.done.add(id)
+		w.done.add(id, 0)
 	}
 }
 
@@ -449,6 +459,8 @@ func toReader(m any) *readerapi.ToReader {
 		return &readerapi.ToReader{Message: &readerapi.ToReader_ClosePool{ClosePool: m}}
 	case *readerapi.ReleaseSlots:
 		return &readerapi.ToReader{Message: &readerapi.ToReader_ReleaseSlots{ReleaseSlots: m}}
+	case *readerapi.Encode:
+		return &readerapi.ToReader{Message: &readerapi.ToReader_Encode{Encode: m}}
 	case *readerapi.SendPicture:
 		return &readerapi.ToReader{Message: &readerapi.ToReader_SendPicture{SendPicture: m}}
 	}

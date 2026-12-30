@@ -363,6 +363,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return failed(err.Error())
 	}
+	sp.shim.sessions.sleepBeforeSuspend(containerID)
 	digest, err := sp.take(ctx, runtime, ref, id)
 	if err != nil {
 		return sp.abandon(ctx, ref, *rec, failed("snapshot the VM: "+status.Convert(err).Message()))
@@ -436,6 +437,7 @@ func (sp *Suspender) abandon(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 	if err := sp.shim.runOn(wakeCtx, ref); err != nil {
 		sp.log.Warn("wake a VM whose suspend did not finish", "namespace", ref.Namespace, "name", ref.Name, "error", err)
 	}
+	sp.shim.outdated(ref, rec)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
 	defer cancel()
 	if err := sp.discard(ctx, ref, rec, true); err != nil {
@@ -588,6 +590,22 @@ func (s *Shim) putSuspend(ref nodeapi.Sandbox, rec *suspendSnapshot) error {
 	return s.recs.save(s.path)
 }
 
+// outdated records that the VM rec was taken of runs on, so that its sessions
+// go on while the snapshot cannot be taken off the Sandbox.
+func (s *Shim) outdated(ref nodeapi.Sandbox, rec suspendSnapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.recs.Suspended[suspendKey(ref)]
+	if !ok || cur.Snapshot.ID != rec.Snapshot.ID {
+		return
+	}
+	cur.Outdated = true
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
+	s.sessions.wakeLater(rec.ContainerID)
+}
+
 // suspendFailed records one more failed suspend of the Sandbox's VM
 // containerID at now and answers how many there have been since the first,
 // and when that was.
@@ -631,7 +649,7 @@ func (s *Shim) markColdBoot(ref nodeapi.Sandbox, uid string) {
 // does, when rec is of a suspend that did not finish: the SandboxSnapshot the
 // Sandbox was created from is older than the VM that was to be kept.
 func (sp *Suspender) bootColdIfCutOff(ref nodeapi.Sandbox, rec suspendSnapshot) error {
-	if rec.Annotated {
+	if !rec.unfinished() {
 		return nil
 	}
 	sp.shim.mu.Lock()
@@ -708,21 +726,27 @@ func (s *Shim) forgetEndedSuspendFailures() error {
 func (s *Shim) forgetSuspend(ref nodeapi.Sandbox, id string) bool {
 	if cur, ok := s.recs.Suspended[suspendKey(ref)]; ok && cur.Snapshot.ID == id {
 		delete(s.recs.Suspended, suspendKey(ref))
+		s.sessions.suspendForgotten(id)
 		return true
 	}
 	return false
 }
 
 // restoredSuspend records that container c's VM was restored from its
-// Sandbox's suspend snapshot. The caller holds s.mu and saves.
-func (s *Shim) restoredSuspend(c *container) {
+// Sandbox's suspend snapshot, and gives it what was kept of the VM's sessions.
+// The caller holds s.mu and saves.
+func (s *Shim) restoredSuspend(c *container) error {
 	sandbox, ok := s.recs.Containers[c.SandboxID]
 	if !ok || c.FromSnapshot == nil {
-		return
+		return nil
+	}
+	if err := s.sessions.handOver(c.FromSnapshot.ID, sandbox.ID); err != nil {
+		return status.Error(codes.Unavailable, err.Error())
 	}
 	if rec, ok := s.recs.Suspended[suspendKey(nodeapi.Sandbox{Namespace: sandbox.Pod.Namespace, Name: sandbox.Pod.Name})]; ok && rec.Snapshot == *c.FromSnapshot {
-		rec.Restored = true
+		rec.Restored, rec.RestoredTo = true, sandbox.ID
 	}
+	return nil
 }
 
 // toRestore answers the suspend snapshot a new Pod of a Sandbox, whose Pod has
@@ -792,7 +816,7 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, &named, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
 	}
 	switch {
-	case !rec.Annotated:
+	case rec.unfinished():
 		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend of snapshot %s did not finish, and the node takes it off the Sandbox", named.SnapshotID)
 	case !sp.shim.stopping(rec.ContainerID):
 		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend snapshot %s is older than its VM, which runs on, and the node takes it off the Sandbox", named.SnapshotID)
@@ -863,7 +887,7 @@ func (sp *Suspender) Run(ctx context.Context) {
 // container to delete. It deletes each suspend snapshot whose Sandbox is
 // gone or is another of the same name; and takes off the Sandbox and deletes
 // each whose suspend did not finish (a Kill refused, or the node agent
-// restarted before it was annotated), whose Sandbox names another, and, once
+// restarted before it was annotated, or its VM ran on), whose Sandbox names another, and, once
 // keepGrace has passed since its suspend finished, each the Sandbox no longer
 // names or that is older than its VM, which still runs, not stopped by a
 // Kill, while the Sandbox is no longer Suspended. Within keepGrace a Sandbox
@@ -909,7 +933,7 @@ func (sp *Suspender) lookAfter(ctx context.Context, ref nodeapi.Sandbox) {
 		err = sp.discard(ctx, ref, rec, false)
 	case rec.Restored:
 		err = sp.release(ctx, ref, rec)
-	case !rec.Annotated:
+	case rec.unfinished():
 		if err = sp.bootColdIfCutOff(ref, rec); err == nil {
 			err = sp.discard(ctx, ref, rec, true)
 		}

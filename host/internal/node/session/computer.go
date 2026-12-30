@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -42,6 +43,8 @@ type Ask struct {
 	Action computerapi.Action
 	// Role is set with ActionRoleAssume.
 	Role computerv1alpha1.Role
+	// Device is set with ActionDeviceWatch and ActionDeviceControl, such as "monitor".
+	Device string
 	// Fresh asks past any cached decision.
 	Fresh bool
 }
@@ -99,16 +102,24 @@ var (
 	ErrLimit             = errors.New("the computer has as many sessions as it allows")
 	ErrClosed            = errors.New("the computer is closed")
 	ErrRole              = errors.New("the upgrade names no role there is")
+	// ErrHalted is why BeginCall lets a call run no command.
+	ErrHalted = errors.New("the computer is halted")
 )
 
 // Computer is the sessions of one computer and what they share.
 type Computer struct {
 	authority Authority
+	// processes are guest's while the computer is awake.
 	processes Processes
+	guest     Processes
 	store     Store
-	// saving is held through a save, and guards saved, the number of the change it holds up to.
+	wake      func(context.Context) error
+	log       *slog.Logger
+	// saving is held through a save, and guards saved, the number of the change it holds up to, and
+	// sealed, which is true once the computer is closed and saves nothing more.
 	saving sync.Mutex
 	saved  uint64
+	sealed bool
 	dirty  chan struct{}
 	// id tells this run's process ids from an earlier one's.
 	id   string
@@ -119,12 +130,20 @@ type Computer struct {
 
 	// mu guards what follows and the sessions. No call that can wait is made while it is held, so no
 	// caller's work delays another's halt.
-	mu       sync.Mutex
-	closed   bool
-	sessions map[*Session]struct{}
-	haltedBy computerv1alpha1.Role
-	last     uint64
-	procs    map[string]*process
+	mu     sync.Mutex
+	closed bool
+	power  computerv1alpha1.Power
+	// departed is true from Depart to Wake.
+	departed bool
+	// roused is closed once the guest runs after a sleep, and woken once the computer is awake for
+	// every call. Each sleep has its own.
+	roused, woken chan struct{}
+	generation    uint64
+	sessions      map[*Session]struct{}
+	haltedBy      computerv1alpha1.Role
+	last          uint64
+	procs         map[string]*process
+	calls         map[*baseCall]struct{}
 	// unnamed counts each caller's media connections that have named no session yet.
 	unnamed map[caller]int
 	// lingering are the sessions that are over whose control connection is not closed yet, the
@@ -139,18 +158,27 @@ type Computer struct {
 	lastHalt uint64
 	// changes numbers the changes of what is saved.
 	changes uint64
+	// on is what devices are turned on, or nil, and person whether a person has them.
+	on     *turnedOn
+	person personHold
+	// resized is the generation the screen last had another size from.
+	resized uint64
+	// cameUp is closed when a device comes up, and made anew.
+	cameUp chan struct{}
 }
 
-// NewComputer makes the sessions' side of a computer, taking up what store holds of it. The caller
+// NewComputer makes the sessions' side of a computer, taking up what store holds of it. It sleeps until
+// Wake is called. wake wakes the computer for an Acquire, with a call of Wake on the way. The caller
 // closes it.
-func NewComputer(authority Authority, processes Processes, store Store) (*Computer, error) {
+func NewComputer(authority Authority, guest Processes, store Store, wake func(context.Context) error, log *slog.Logger) (*Computer, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Computer{
-		authority: authority, processes: processes, store: store, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
-		made: time.Now(), sessions: map[*Session]struct{}{}, procs: map[string]*process{},
-		unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
+		authority: authority, guest: guest, store: store, wake: wake, log: log, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
+		made: time.Now(), power: asleep, roused: make(chan struct{}), woken: make(chan struct{}), generation: 1, sessions: map[*Session]struct{}{}, procs: map[string]*process{}, calls: map[*baseCall]struct{}{},
+		cameUp: make(chan struct{}), unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
 		openTimeout: openTimeout, flushTimeout: flushTimeout,
 	}
+	c.processes = whileAwake{Processes: guest, c: c}
 	if err := c.restore(); err != nil {
 		cancel()
 		return nil, err
@@ -160,7 +188,8 @@ func NewComputer(authority Authority, processes Processes, store Store) (*Comput
 }
 
 // Close ends every session, and with it what its leases held. It returns once what is being ended
-// has ended, or when the guest did not do that in closeTimeout.
+// has ended, or when the guest did not do that in closeTimeout, and touches the store no more. What it
+// ends of a computer that sleeps is ended by the one that takes up the store, when it wakes.
 func (c *Computer) Close() {
 	c.mu.Lock()
 	c.closed = true
@@ -169,14 +198,21 @@ func (c *Computer) Close() {
 	}
 	var stops []<-chan struct{}
 	for _, p := range c.procs {
-		if p.stopped != nil {
+		if p.stopped != nil && c.power != asleep {
 			stops = append(stops, p.stopped)
+		}
+	}
+	// What the sessions held down is let go.
+	if c.on != nil {
+		for _, d := range c.on.each {
+			if d.settling != nil {
+				stops = append(stops, d.settling)
+			}
 		}
 	}
 	c.mu.Unlock()
 	defer c.cancel()
-	// A save that fails here leaves what was saved before, which ends more rather than less.
-	defer func() { _ = c.persist() }()
+	defer c.seal()
 	expired := time.After(closeTimeout)
 	for _, stopped := range stops {
 		select {
@@ -243,6 +279,7 @@ func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, err
 	s := &Session{
 		c: c, id: rand.Text(), mediaToken: rand.Text(), kept: full, role: role, named: role, principal: p, nonce: rand.Text(),
 		epoch: 1, until: time.Now().Add(sessionTTL), leases: map[string]*lease{}, procs: map[string]*process{}, sequences: map[string]uint64{},
+		acts: map[string]*action{}, present: 1, solid: 1,
 		requests: make(chan queued, waitingRequests), halting: make(chan struct{}, waitingRequests),
 		waiting: map[uint64]bool{}, ready: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}
@@ -255,9 +292,19 @@ func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, err
 
 // decide answers the worst of the policy's decisions.
 func (c *Computer) decide(ctx context.Context, p Principal, asks ...Ask) Decision {
+	return c.decideOnce(ctx, p, map[Ask]Decision{}, asks...)
+}
+
+// decideOnce is decide with what the policy answered already, which it is not asked again.
+func (c *Computer) decideOnce(ctx context.Context, p Principal, known map[Ask]Decision, asks ...Ask) Decision {
 	worst := Allow
 	for _, a := range asks {
-		switch c.authority.Decide(ctx, p, a) {
+		d, ok := known[a]
+		if !ok {
+			d = c.authority.Decide(ctx, p, a)
+			known[a] = d
+		}
+		switch d {
 		case Refuse:
 			return Refuse
 		case Unavailable:
@@ -269,11 +316,13 @@ func (c *Computer) decide(ctx context.Context, p Principal, asks ...Ask) Decisio
 }
 
 // Description is what describe answers of the sessions: the computer's id, its state, and
-// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls (CC-7). It
-// wakes no computer and keeps none awake (CC-8).
-func (c *Computer) Description(id string, base []string) *computerv1alpha1.Description {
+// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls, and then the
+// devices (CC-7). onHost says that who asks is on this host, on the Unix binding. It wakes no computer
+// and keeps none awake (CC-8).
+func (c *Computer) Description(id string, base []string, onHost bool) *computerv1alpha1.Description {
 	c.mu.Lock()
 	d := &computerv1alpha1.Description{Id: id, State: c.state()}
+	on := c.capabilities(onHost)
 	c.mu.Unlock()
 	for _, name := range append(slices.Clone(base), computerapi.CapabilitySession) {
 		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
@@ -284,13 +333,14 @@ func (c *Computer) Description(id string, base []string) *computerv1alpha1.Descr
 			Process: &computerv1alpha1.ProcessDescription{KeptOutputBytes: c.processes.KeptBytes()},
 		},
 	})
+	d.Capabilities = append(d.Capabilities, on...)
 	return d
 }
 
 func (c *Computer) nowNS() uint64 { return uint64(time.Since(c.made)) }
 
 func (c *Computer) state() *computerv1alpha1.State {
-	return &computerv1alpha1.State{Power: computerv1alpha1.Power_POWER_RUNNING, Generation: 1, HaltedBy: c.haltedBy}
+	return &computerv1alpha1.State{Power: c.power, Generation: c.generation, HaltedBy: c.haltedBy, PersonActive: c.person.active}
 }
 
 func (c *Computer) tellState() {

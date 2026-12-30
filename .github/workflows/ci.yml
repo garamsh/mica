@@ -548,6 +548,20 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           make $PREP ci-go "MODULES=$MODULES"
+      # The H.264 of a computer's screen, read by a decoder that is not ours: ffmpeg of the runner's
+      # archive.
+      - name: Install ffmpeg
+        if: ${{ matrix.name == 'host' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Decode the H.264 of a screen
+        if: ${{ matrix.name == 'host' }}
+        run: make test-h264
+      # The page of a computer's screen, in the Chrome of the runner's image.
+      - name: Open the page of a computer's screen in Chrome
+        if: ${{ matrix.name == 'mica' }}
+        run: make test-screen
 
   # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
   # imports another, lib imports no unit, the modules agree on every dependency, the scripts of
