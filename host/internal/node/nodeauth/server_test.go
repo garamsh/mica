@@ -2,6 +2,9 @@ package nodeauth
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -12,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +25,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -163,6 +168,37 @@ func TestServer_AConfigurationChangeEmptiesTheDecisionCache(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "the new configuration's cache holds nothing")
 	assert.Equal(t, nodeapi.ProblemForbidden.TypeURI(), p.Type)
 	assert.Len(t, s.pdp.asked, 2)
+}
+
+func TestServer_AUsedProofStaysUsedOverAReload(t *testing.T) {
+	s := newServerSetup(t)
+	issuer := newSigner(t, "sa")
+	const clusterIssuer = "https://kubernetes.default.svc"
+	_, api := newFakeAPIServer(t, clusterIssuer, issuer.public())
+	s.server.api = api
+	withTokens := strings.Replace(s.config, "serviceAccount: {enabled: false}", "serviceAccount: {audiences: [node]}", 1)
+	load := func(config string) {
+		require.NoError(t, os.WriteFile(s.configPath, []byte(config), 0o600))
+		s.server.reload(t.Context())
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	thumbprint, err := dpop.Thumbprint(&key.PublicKey)
+	require.NoError(t, err)
+	r := dpop.Request{Method: http.MethodGet, URL: "https://node/x", Token: issuer.sign(t, stdClaims(clusterIssuer, "system:serviceaccount:team-a:agent", "node", time.Minute), map[string]any{
+		"cnf": map[string]any{"jkt": thumbprint}, "kubernetes.io": map[string]any{"namespace": "team-a", "serviceaccount": map[string]string{"name": "agent"}},
+	})}
+	proof, err := dpop.Sign(key, r)
+	require.NoError(t, err)
+
+	load(withTokens)
+	_, err = s.server.VerifyToken(t.Context(), proof, r)
+	require.NoError(t, err)
+	before := s.server.current.Load()
+	load(withTokens + "# changed\n")
+	require.NotSame(t, before, s.server.current.Load())
+	_, err = s.server.VerifyToken(t.Context(), proof, r)
+	assert.ErrorContains(t, err, "used before")
 }
 
 func TestServer_ABrokenConfigurationKeepsTheOldOne(t *testing.T) {

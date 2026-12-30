@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -16,10 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
@@ -178,27 +179,14 @@ type suitePolicy struct {
 const suiteAgent, suiteOther, suitePerson = "alice@bot-1", "alice@bot-2", "alice"
 
 func (p *suitePolicy) Authorize(_ context.Context, access Access) (bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.down {
-		return false, errors.New("no decision server")
+	actor := access.Caller.Actor.Subject
+	asked := computertest.Right{Action: computerapi.Action(access.Action), Person: actor == ""}
+	if name := access.Resource.Role; name != "" {
+		asked.Role = map[string]computerv1alpha1.Role{
+			computerapi.RolePerson: computerv1alpha1.Role_ROLE_PERSON, computerapi.RoleAgent: computerv1alpha1.Role_ROLE_AGENT,
+		}[name]
 	}
-	return access.Caller.Name != "outsider", nil
-}
-
-func (p *suitePolicy) Principal(_ *http.Request, c Caller) (session.Principal, error) {
-	who := session.Principal{Name: c.Name, Actor: c.Actor.Subject}
-	if who.Name+"@"+who.Actor == suiteAgent {
-		who.Expires = p.expires
-	}
-	return who, nil
-}
-
-func (p *suitePolicy) Authority(Resource) session.Authority { return p }
-
-func (p *suitePolicy) Decide(_ context.Context, who session.Principal, a session.Ask) session.Decision {
-	asked := computertest.Right{Action: a.Action, Role: a.Role, Person: who.Actor == ""}
-	theirs := who.Actor == "" || who.Actor == "bot-1"
+	theirs := actor == "" || actor == "bot-1"
 	p.mu.Lock()
 	wait := p.delayed[asked]
 	p.mu.Unlock()
@@ -209,25 +197,32 @@ func (p *suitePolicy) Decide(_ context.Context, who session.Principal, a session
 	defer p.mu.Unlock()
 	switch {
 	case p.down:
-		return session.Unavailable
-	case who.Name == "outsider", asked.Role == computerv1alpha1.Role_ROLE_PERSON && !asked.Person, theirs && slices.Contains(p.revoked, asked):
-		return session.Refuse
+		return false, errors.New("no decision server")
+	case access.Caller.Name == "outsider", asked.Role == computerv1alpha1.Role_ROLE_PERSON && !asked.Person, theirs && slices.Contains(p.revoked, asked):
+		return false, nil
 	case theirs && slices.Contains(p.undecided, asked):
-		return session.Unavailable
+		return false, errors.New("no decision")
 	}
-	return session.Allow
+	return true, nil
 }
 
-// Renew takes a token of the suite's, which holds from then on.
-func (p *suitePolicy) Renew(_ context.Context, who session.Principal, r session.Renewal) (session.Principal, error) {
-	if r.Token == "" {
-		return who, nil
+// Authenticate knows the suite's callers.
+func (p *suitePolicy) Authenticate(r *http.Request) (Caller, error) {
+	caller, err := suiteAuthn{}.Authenticate(r)
+	if caller.Actor.Subject == "bot-1" {
+		caller.Expires = p.expires
 	}
-	c, err := suiteAuthn{}.Authenticate(&http.Request{Header: http.Header{"Authorization": {"Bearer " + r.Token}}})
-	if err != nil {
-		return session.Principal{}, err
-	}
-	return session.Principal{Name: c.Name, Actor: c.Actor.Subject}, nil
+	return caller, err
+}
+
+// VerifyToken takes a token of the suite's, which holds from then on.
+func (p *suitePolicy) VerifyToken(_ context.Context, _ string, r dpop.Request) (Caller, error) {
+	return suiteAuthn{}.Authenticate(&http.Request{Header: http.Header{"Authorization": {"Bearer " + r.Token}}})
+}
+
+// VerifyCertificate is not asked: the suite's callers have tokens.
+func (p *suitePolicy) VerifyCertificate([]*x509.Certificate) (Caller, error) {
+	return Caller{}, errors.New("no caller of the suite has a certificate")
 }
 
 // change changes the policy, and answers what puts it back.
@@ -262,9 +257,9 @@ func (p *suitePolicy) config(endpoint wire.Endpoint) computertest.Config {
 			return sync.OnceFunc(func() { restore(); close(wait) })
 		},
 		// The credential of a session that is open expires by itself.
-		Expire: func() func() {
+		Expire: func() func() computertest.Credential {
 			time.Sleep(time.Until(p.expires))
-			return func() {}
+			return func() computertest.Credential { return computertest.Credential{Token: suiteAgent} }
 		},
 	}
 }
@@ -292,6 +287,14 @@ type servedComputer struct {
 
 func newServedComputer(t *testing.T, sessions bool) *servedComputer {
 	t.Helper()
+	s, shim := newComputer(t)
+	s.serve(t, shim, sessions)
+	return s
+}
+
+// newComputer answers a Shim with one Sandbox, testSandbox, which nothing serves yet.
+func newComputer(t *testing.T) (*servedComputer, *Shim) {
+	t.Helper()
 	s := &servedComputer{rt: newComputerRuntime(t), policy: &suitePolicy{}, state: filepath.Join(t.TempDir(), "state.json")}
 	s.client = serveRuntime(t, s.rt)
 	path, shim := serveShim(t, s.state, s.rt.fakeRuntime, s.client)
@@ -299,8 +302,7 @@ func newServedComputer(t *testing.T, sessions bool) *servedComputer {
 	s.rt.mu.Lock()
 	s.rt.inspect["pod-1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
 	s.rt.mu.Unlock()
-	s.serve(t, shim, sessions)
-	return s
+	return s, shim
 }
 
 // serve makes the node API of shim, with sessions or without.
@@ -308,14 +310,14 @@ func (s *servedComputer) serve(t *testing.T, shim *Shim, sessions bool) {
 	t.Helper()
 	s.shim = shim
 	if sessions {
-		served, err := NewSessions(shim, SessionOptions{Policy: s.policy, Pods: cleanPods(), Dir: filepath.Join(filepath.Dir(s.state), "sessions")}, testLog())
+		served, err := NewSessions(shim, SessionOptions{Credentials: s.policy, Authz: s.policy, Pods: cleanPods(), Dir: filepath.Join(filepath.Dir(s.state), "sessions")}, testLog())
 		require.NoError(t, err)
 		t.Cleanup(served.Close)
 	}
 	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		testSandbox: {UID: sandboxUID, ResourceVersion: "1", Annotations: map[string]string{}},
 	}}
-	s.api = NewNodeAPI(shim, suiteAuthn{}, s.policy, cleanPods(), PortOptions{Book: NewPortBook(sandboxes)}, testLog())
+	s.api = NewNodeAPI(shim, s.policy, s.policy, cleanPods(), PortOptions{Book: NewPortBook(sandboxes)}, testLog())
 	s.api.guest.DialContext = unmarkedGuestDial
 }
 
@@ -370,7 +372,8 @@ func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *serve
 	}
 	has := []string{computerapi.CapabilitySession, computerapi.CapabilityProcess}
 	for _, scenario := range computertest.Scenarios(computertest.PartSession) {
-		if !scenario.Applies(computertest.Config{Endpoint: at}, has) {
+		// What verifies a token here is the test's own, which binds none to a key.
+		if !scenario.Applies(computertest.Config{Endpoint: at}, has) || scenario.Name == "BoundToken" {
 			continue
 		}
 		t.Run(scenario.Name, func(t *testing.T) {

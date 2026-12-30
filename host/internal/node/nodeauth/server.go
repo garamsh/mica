@@ -3,6 +3,7 @@ package nodeauth
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
@@ -45,6 +47,18 @@ type Options struct {
 	// mica-node's measure and trace of each call does; nil serves the calls
 	// as they are.
 	Middleware func(http.Handler) http.Handler
+	// Sessions, when set, has the node API serve describe and the sessions of
+	// the Computer contract too; nil serves neither.
+	Sessions *SessionOptions
+}
+
+// SessionOptions are what the sessions of the Computer contract are served
+// with, besides what the rest of the node API is.
+type SessionOptions struct {
+	// Dir keeps what of the sessions outlives the node agent.
+	Dir string
+	// Origins are those whose pages in a browser may open a session.
+	Origins []string
 }
 
 // Server serves the node API over TLS 1.3 by its configuration (ADR 0125
@@ -59,6 +73,11 @@ type Server struct {
 	apiErr  error
 	// ports outlives a reload: the exposed ports it has read stay known.
 	ports *node.PortBook
+	// proofs outlives a reload, so that a used proof stays used.
+	proofs *dpop.Verifier
+	// sessions are nil where none are served. They outlive a reload, and ask
+	// the current configuration.
+	sessions *node.Sessions
 
 	current atomic.Pointer[generation]
 }
@@ -69,18 +88,44 @@ type generation struct {
 	pair    *watchedFiles[*tls.Certificate]
 	handler http.Handler
 	authn   *Authenticator
+	authz   *Authorizer
 }
 
 // NewServer reads the configuration and builds what it names, failing if it
 // does not load.
 func NewServer(ctx context.Context, opts Options) (*Server, error) {
-	s := &Server{opts: opts}
+	s := &Server{opts: opts, proofs: dpop.NewVerifier()}
+	if o := opts.Sessions; o != nil {
+		var err error
+		s.sessions, err = node.NewSessions(opts.Shim, node.SessionOptions{Credentials: s, Authz: s, Pods: opts.Pods, Dir: o.Dir, Origins: o.Origins}, opts.Log)
+		if err != nil {
+			return nil, err
+		}
+	}
 	g, err := s.build(ctx)
 	if err != nil {
+		if s.sessions != nil {
+			s.sessions.Close()
+		}
 		return nil, err
 	}
 	s.current.Store(g)
 	return s, nil
+}
+
+// VerifyCertificate implements node.CredentialVerifier by the current configuration.
+func (s *Server) VerifyCertificate(chain []*x509.Certificate) (node.Caller, error) {
+	return s.current.Load().authn.VerifyCertificate(chain)
+}
+
+// VerifyToken implements node.CredentialVerifier by the current configuration.
+func (s *Server) VerifyToken(ctx context.Context, proof string, r dpop.Request) (node.Caller, error) {
+	return s.current.Load().authn.VerifyToken(ctx, proof, r)
+}
+
+// Authorize implements node.Authorizer by the current configuration.
+func (s *Server) Authorize(ctx context.Context, access node.Access) (bool, error) {
+	return s.current.Load().authz.Authorize(ctx, access)
 }
 
 func (s *Server) apiServer() (*APIServer, error) {
@@ -114,7 +159,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 		return nil, fmt.Errorf("the node API needs the cluster's API server: %w", err)
 	}
 	z := cfg.Authorization.AuthZEN
-	authn, err := NewAuthenticator(ctx, cfg.Authentication, api, s.opts.Log)
+	authn, err := NewAuthenticator(ctx, cfg.Authentication, api, s.proofs, s.opts.Log)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +181,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 		pair:    pair,
 		handler: node.NewNodeAPI(s.opts.Shim, authn, authz, s.opts.Pods, node.PortOptions{Book: s.ports, URLs: cfg.Preview.URLs}, s.opts.Log),
 		authn:   authn,
+		authz:   authz,
 	}, nil
 }
 
@@ -217,6 +263,11 @@ func (s *Server) ServeListener(ctx context.Context, lis net.Listener) error {
 		for {
 			select {
 			case <-ctx.Done():
+				// The sessions end while the guest can still be asked to end what
+				// they held. The time for the open calls begins after it.
+				if s.sessions != nil {
+					s.sessions.Close()
+				}
 				shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 				defer cancel()
 				// Shutdown waits for the open calls, and a call's command may wait

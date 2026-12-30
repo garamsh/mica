@@ -42,7 +42,8 @@ func newAuthorizer(d decider, labels labelReader, timeout time.Duration, cfg Dec
 }
 
 // Authorize answers whether access is allowed; an error refuses it as
-// unavailable. A failure is not cached.
+// unavailable. A failure is not cached. A fresh access is decided past the
+// cache, and its decision takes the place of the one kept.
 func (a *Authorizer) Authorize(ctx context.Context, access node.Access) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
@@ -54,8 +55,10 @@ func (a *Authorizer) Authorize(ctx context.Context, access node.Access) (bool, e
 		access.Resource.Labels = labels
 	}
 	key := keyOf(access)
-	if allowed, ok := a.cache.get(key); ok {
-		return allowed, nil
+	if !access.Fresh {
+		if allowed, ok := a.cache.get(key); ok {
+			return allowed, nil
+		}
 	}
 	allowed, err := a.decider.decide(ctx, access)
 	if err != nil {
@@ -76,7 +79,7 @@ func (a *Authorizer) labelsOf(ctx context.Context, r node.Resource) (map[string]
 
 // decisionKey is what a decision is cached by: the caller's source, issuer,
 // name, actor, groups and attributes, the action and its guest path or port, and the
-// Sandbox, by uid where the node runs it and by its labels, so a decision
+// Sandbox or the role on it, by uid where the node runs it and by its labels, so a decision
 // made on groups or labels since changed is not reused (ADR 0125 item 8, ADR
 // 0159). The groups and attributes are what both deciders are given besides
 // the name.
@@ -89,6 +92,7 @@ type decisionKey struct {
 	namespace, sandbox   string
 	uid                  string
 	labels               string
+	role                 string
 }
 
 func keyOf(a node.Access) decisionKey {
@@ -112,6 +116,7 @@ func keyOf(a node.Access) decisionKey {
 		namespace:   a.Resource.Namespace,
 		sandbox:     a.Resource.Name,
 		uid:         a.Resource.PodUID,
+		role:        a.Resource.Role,
 	}
 }
 
@@ -162,11 +167,16 @@ func (c *decisionCache) put(key decisionKey, allowed bool) {
 	if allowed {
 		ttl = c.allowTTL
 	}
-	if ttl <= 0 {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if ttl <= 0 {
+		// An answer that is not kept still takes the place of the one before it.
+		if e, ok := c.entries[key]; ok {
+			c.order.Remove(e)
+			delete(c.entries, key)
+		}
+		return
+	}
 	d := &cachedDecision{key: key, allowed: allowed, until: c.now().Add(ttl)}
 	if e, ok := c.entries[key]; ok {
 		e.Value = d

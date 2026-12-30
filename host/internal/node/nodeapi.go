@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -30,6 +31,8 @@ type Caller struct {
 	// Actor is who acts for the caller, from the token's outermost act claim
 	// (RFC 8693 section 4.1); the zero value is none.
 	Actor Actor
+	// Expires is when the credential stops being accepted; zero is never.
+	Expires time.Time
 }
 
 // Actor is the party that acts for a Caller: the issuer and subject of a
@@ -66,6 +69,9 @@ type Resource struct {
 	nodeapi.Sandbox
 	PodUID string
 	Labels map[string]string
+	// Role, when set, makes the resource a role on the Sandbox, computerapi.RolePerson or RoleAgent,
+	// and not the Sandbox itself.
+	Role string
 }
 
 // Access is one question put to an Authorizer: may Caller take Action, with
@@ -80,6 +86,8 @@ type Access struct {
 	Resource         Resource
 	RequestID        string
 	RemoteAddress    string
+	// Fresh asks for a decision made now, not one kept from before.
+	Fresh bool
 }
 
 // Authorizer decides an Access. An error is no decision, which refuses the

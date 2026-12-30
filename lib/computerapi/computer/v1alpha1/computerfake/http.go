@@ -12,7 +12,7 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/internal/dpop"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -31,7 +31,7 @@ func refuseHTTP(w http.ResponseWriter, status int, name, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	switch status {
 	case http.StatusUnauthorized:
-		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.Header()["Www-Authenticate"] = []string{"Bearer", `DPoP algs="ES256"`}
 	case http.StatusServiceUnavailable:
 		w.Header().Set("Retry-After", "1")
 	}
@@ -70,14 +70,6 @@ func (c *Computer) routes() {
 	c.baseRoutes(handle)
 }
 
-func requestURL(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host + strings.SplitN(r.RequestURI, "?", 2)[0]
-}
-
 func onSocket(r *http.Request) bool {
 	addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	return addr != nil && addr.Network() == "unix"
@@ -91,21 +83,35 @@ func (c *Computer) authenticate(r *http.Request) (Caller, error) {
 		}
 		return Caller{}, errors.New("no credential")
 	}
-	token, _ := strings.CutPrefix(given, "Bearer ")
-	return c.callerOf(token, r.Header.Get("DPoP"), requestURL(r), "")
+	scheme, token, _ := strings.Cut(given, " ")
+	request := dpop.RequestOf(r)
+	request.Token = token
+	caller, err := c.callerOf(r.Header.Get("DPoP"), request)
+	want := "Bearer"
+	if caller.KeyThumbprint != "" {
+		want = "DPoP"
+	}
+	if err == nil && !strings.EqualFold(scheme, want) && !c.faults[faultTakesABoundBearer] {
+		return Caller{}, errors.New("the token comes by the scheme " + want)
+	}
+	return caller, err
 }
 
-// callerOf answers who token speaks for, once its proof is checked where it is bound to a key.
-func (c *Computer) callerOf(token, proof, url, nonce string) (Caller, error) {
-	caller, ok := c.opts.Callers[token]
+// callerOf answers who the token of r speaks for, once its proof is checked where it is bound to a key.
+func (c *Computer) callerOf(proof string, r dpop.Request) (Caller, error) {
+	caller, ok := c.opts.Callers[r.Token]
 	c.mu.Lock()
-	ok = ok && !c.expired[token]
+	ok = ok && !c.expired[r.Token]
+	proofs := c.proofs
+	if c.faults[faultTakesAUsedProof] {
+		proofs = dpop.NewVerifier()
+	}
 	c.mu.Unlock()
 	if !ok {
 		return Caller{}, errors.New("the token does not verify")
 	}
 	if caller.KeyThumbprint != "" && !c.faults[faultTakesAnyProof] {
-		if err := dpop.Verify(proof, caller.KeyThumbprint, http.MethodGet, url, token, nonce); err != nil {
+		if err := proofs.Verify(proof, caller.KeyThumbprint, r); err != nil {
 			return Caller{}, err
 		}
 	}
@@ -239,11 +245,11 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 		return
 	}
 	defer conn.Close()
-	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if late {
 		time.Sleep(50 * time.Millisecond)
 	}
-	s := c.openSession(conn, caller, requestURL(r), token, named, kept, leave)
+	s := c.openSession(conn, caller, dpop.RequestOf(r).URL, token, named, kept, leave)
 	defer func() {
 		c.mu.Lock()
 		c.endSession(s, 0)
