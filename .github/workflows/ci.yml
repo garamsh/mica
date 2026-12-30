@@ -182,6 +182,7 @@ jobs:
               - *check-host
             go-shim-e2e:
               - e2e/**
+              - plugins/sound/mica-sound/**
               - packaging/containerd/20-mica.toml
               - packaging/systemd/micad.service
               - *lib-computerapi
@@ -221,7 +222,7 @@ jobs:
             rust-drivers:
               - drivers/**
               - e2e/devices/**
-              - plugins/sound/**
+              - plugins/sound/mica-sound/**
               - *lib-computerapi
               - *lib-initrd
               - *check-host
