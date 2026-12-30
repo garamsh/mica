@@ -15,8 +15,10 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/garamsh/mica/host/internal/devices/devicestest"
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
@@ -397,4 +399,24 @@ func TestAHaltIsAnsweredWhileTheMediaConnectionIsFull(t *testing.T) {
 			assert.Less(t, time.Since(asked), time.Second)
 		})
 	}
+}
+
+func TestAnActionOfADeviceIsAUseOfItsVM(t *testing.T) {
+	s, shim := newComputer(t)
+	s.desk = devicestest.NewDesk(t)
+	s.serve(t, shim, true)
+	c := openSession(t, s.listen(t, false), suiteAgent)
+	lease := c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
+		Capability: computerapi.CapabilityKeyboard, Role: roleAgent, Mode: computerv1alpha1.Mode_MODE_CONTROL,
+	}}}).GetAcquired().GetLease()
+	clock := newTestClock()
+	shim.sleep.now = clock.now
+	shim.sleep.use("pod-1")()
+	clock.advance(time.Hour)
+	require.Equal(t, time.Hour, shim.sleep.idleFor("pod-1"), "a lease alone is no use")
+	c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Act{Act: &computerv1alpha1.Act{
+		Lease: lease, Key: "k", Epoch: c.welcome.GetEpoch(), ExpiresNs: c.welcome.GetNowNs() + uint64(sessionWait),
+		Action: &computerv1alpha1.Act_Keyboard{Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: "a"}}}},
+	}}})
+	assert.Zero(t, shim.sleep.idleFor("pod-1"))
 }

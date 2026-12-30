@@ -91,18 +91,21 @@ func TestSubjectAccessReview_AsksTheComputerContractsTable(t *testing.T) {
 	d := &subjectAccessReview{api: api}
 	for _, tc := range []struct {
 		action            computerapi.Action
-		role              string
+		role, device      string
 		verb, subresource string
 	}{
-		{computerapi.ActionDescribe, "", "get", "describe"},
-		{computerapi.ActionRoleAssume, computerapi.RolePerson, "create", "person"},
-		{computerapi.ActionRoleAssume, computerapi.RoleAgent, "create", "agent"},
-		{computerapi.ActionProcess, "", "create", "process"},
-		{computerapi.ActionHalt, "", "create", "halt"},
-		{computerapi.ActionResume, "", "delete", "halt"},
+		{computerapi.ActionDescribe, "", "", "get", "describe"},
+		{computerapi.ActionRoleAssume, computerapi.RolePerson, "", "create", "person"},
+		{computerapi.ActionRoleAssume, computerapi.RoleAgent, "", "create", "agent"},
+		{computerapi.ActionDeviceWatch, "", "monitor", "get", "monitor"},
+		{computerapi.ActionDeviceControl, "", "keyboard", "update", "keyboard"},
+		{computerapi.ActionProcess, "", "", "create", "process"},
+		{computerapi.ActionHalt, "", "", "create", "halt"},
+		{computerapi.ActionResume, "", "", "delete", "halt"},
 	} {
 		a := access("alice", nodeapi.Action(tc.action))
 		a.Resource.Role = tc.role
+		a.ActionProperties = map[string]string{computerapi.PropertyDevice: tc.device}
 		allowed, err := d.decide(t.Context(), a)
 		require.NoError(t, err)
 		assert.True(t, allowed)
@@ -112,11 +115,15 @@ func TestSubjectAccessReview_AsksTheComputerContractsTable(t *testing.T) {
 
 	asked := len(fake.reviews)
 	for _, a := range []struct {
-		action computerapi.Action
-		role   string
-	}{{computerapi.ActionRoleAssume, ""}, {computerapi.ActionRoleAssume, "exec"}, {computerapi.ActionProcess, computerapi.RoleAgent}} {
+		action       computerapi.Action
+		role, device string
+	}{
+		{computerapi.ActionRoleAssume, "", ""}, {computerapi.ActionRoleAssume, "exec", ""}, {computerapi.ActionProcess, computerapi.RoleAgent, ""},
+		{computerapi.ActionDeviceWatch, "", ""}, {computerapi.ActionDeviceControl, "", "exec"},
+	} {
 		wrong := access("alice", nodeapi.Action(a.action))
 		wrong.Resource.Role = a.role
+		wrong.ActionProperties = map[string]string{computerapi.PropertyDevice: a.device}
 		_, err := d.decide(t.Context(), wrong)
 		assert.Error(t, err, "%s on the role %q", a.action, a.role)
 	}
@@ -390,6 +397,19 @@ func TestAuthorizer_CachesAFileDecisionByItsPath(t *testing.T) {
 	assert.False(t, allowed, "an allow for one path is not reused for another")
 	_, _ = authz.Authorize(t.Context(), at("/work/ok"))
 	assert.Equal(t, int32(2), asked.Load())
+}
+
+func TestAuthorizer_CachesADeviceDecisionByItsDevice(t *testing.T) {
+	authz := newAuthorizer(deciderFunc(func(_ context.Context, a node.Access) (bool, error) {
+		return a.ActionProperties[computerapi.PropertyDevice] == "pointer", nil
+	}), nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	for device, want := range map[string]bool{"pointer": true, "keyboard": false} {
+		a := access("alice", nodeapi.Action(computerapi.ActionDeviceControl))
+		a.ActionProperties = map[string]string{computerapi.PropertyDevice: device}
+		allowed, err := authz.Authorize(t.Context(), a)
+		require.NoError(t, err)
+		assert.Equal(t, want, allowed, "an allow for one device is not reused for another")
+	}
 }
 
 func TestAuthorizer_CachesAPortDecisionByItsPort(t *testing.T) {

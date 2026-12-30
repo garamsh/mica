@@ -43,16 +43,18 @@ func TestAccounts(t *testing.T) {
 	person := devices.MonitorOptions{Caller: "person", Session: "p", Readers: 1, ForPerson: true}
 	other := devices.MonitorOptions{Caller: "other", Session: "2", Readers: 4}
 
-	t.Run("a caller has two pools for one reader or one for more", func(t *testing.T) {
+	t.Run("a caller has four pools for one reader, or the same slots in fewer", func(t *testing.T) {
 		var a accounts
-		for range 2 {
+		for range callerPools {
 			_, err := a.open(agent, start)
 			require.NoError(t, err)
 		}
 		_, err := a.open(agent, start)
 		require.ErrorIs(t, err, devices.ErrLimit)
-		_, err = a.open(other, start)
-		require.NoError(t, err, "another caller has a share of its own")
+		for range 2 {
+			_, err = a.open(other, start)
+			require.NoError(t, err, "another caller has a share of its own")
+		}
 		_, err = a.open(devices.MonitorOptions{Caller: "third", Readers: 1}, start)
 		require.ErrorIs(t, err, devices.ErrLimit, "all together")
 
@@ -79,8 +81,15 @@ func TestAccounts(t *testing.T) {
 		}
 		forPerson := agent
 		forPerson.ForPerson = true
-		_, err := a.open(forPerson, start.Add(59*time.Second))
-		require.ErrorIs(t, err, devices.ErrLimit, "for a person too: what ended sessions hold is not counted")
+		_, err := a.open(agent, start.Add(59*time.Second))
+		require.ErrorIs(t, err, devices.ErrLimit, "what ended sessions hold is not counted")
+		for range newPools {
+			_, err := a.open(forPerson, start.Add(59*time.Second))
+			require.NoError(t, err, "the room for a person has its own")
+			a.sessionEnded("1")
+		}
+		_, err = a.open(forPerson, start.Add(59*time.Second))
+		require.ErrorIs(t, err, devices.ErrLimit, "which ends too")
 		_, err = a.open(agent, start.Add(time.Minute))
 		require.NoError(t, err)
 		_, err = a.open(other, start.Add(3*time.Minute))

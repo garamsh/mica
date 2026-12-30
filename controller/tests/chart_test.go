@@ -267,6 +267,7 @@ func TestChart_EachRoleOfASessionHasAClusterRoleBoundToNobody(t *testing.T) {
 	for _, role := range []string{"agent", "person"} {
 		requireUnboundClusterRole(t, objs, "sandbox-sessions-"+role, []string{
 			"get sandboxes/describe", "create sandboxes/" + role, "create sandboxes/process", "create sandboxes/halt", "delete sandboxes/halt",
+			"get sandboxes/monitor", "update sandboxes/monitor", "update sandboxes/pointer", "update sandboxes/keyboard",
 		})
 	}
 }

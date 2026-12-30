@@ -92,10 +92,14 @@ func TestSessionAuthority_AsksForEachRightAsItsCaller(t *testing.T) {
 	assert.Equal(t, nodeapi.Action("sandbox.process"), process.Action)
 	assert.Empty(t, process.Resource.Role)
 	assert.False(t, process.Fresh)
+	require.Equal(t, session.Allow, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionDeviceControl, Device: "pointer"}))
+	require.Len(t, authz.asked, 3)
+	assert.Equal(t, nodeapi.Action("sandbox.device.control"), authz.asked[2].Action)
+	assert.Equal(t, map[string]string{"device": "pointer"}, authz.asked[2].ActionProperties)
 
 	assert.Equal(t, session.Refuse, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionRoleAssume}), "no role")
 	assert.Equal(t, session.Refuse, a.Decide(t.Context(), session.Principal{Name: "alice"}, session.Ask{Action: computerapi.ActionDescribe}), "a principal of no credential")
-	assert.Len(t, authz.asked, 2)
+	assert.Len(t, authz.asked, 3)
 
 	authz.allowed = false
 	assert.Equal(t, session.Refuse, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionDescribe}))
@@ -103,10 +107,14 @@ func TestSessionAuthority_AsksForEachRightAsItsCaller(t *testing.T) {
 	assert.Equal(t, session.Unavailable, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionDescribe}))
 }
 
-func TestSessionAuthority_RunsCommandsOnlyInAPodThatCallsMayEnter(t *testing.T) {
+func TestSessionAuthority_LetsNobodyIntoAPodThatCallsMayNotEnter(t *testing.T) {
 	a := newAuthority(&recordingAuthz{allowed: true}, nil, nil)
 	p := principalOf(upgrade("t"), Caller{Name: "alice"})
-	assert.NotEqual(t, session.Allow, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionProcess}))
+	for _, ask := range []session.Ask{
+		{Action: computerapi.ActionProcess}, {Action: computerapi.ActionDeviceWatch, Device: "monitor"}, {Action: computerapi.ActionDeviceControl, Device: "keyboard"},
+	} {
+		assert.NotEqual(t, session.Allow, a.Decide(t.Context(), p, ask), "%s", ask.Action)
+	}
 	assert.Equal(t, session.Allow, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionDescribe}))
 }
 

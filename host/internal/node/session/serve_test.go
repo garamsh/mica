@@ -256,7 +256,7 @@ type policy struct {
 }
 
 func (p *policy) Decide(_ context.Context, who session.Principal, a session.Ask) session.Decision {
-	asked := computertest.Right{Action: a.Action, Role: a.Role, Person: who.Actor == ""}
+	asked := computertest.Right{Action: a.Action, Role: a.Role, Device: a.Device, Person: who.Actor == ""}
 	p.mu.Lock()
 	wait := p.delayed[asked]
 	p.mu.Unlock()
@@ -384,7 +384,7 @@ func handler(c *session.Computer, p *policy) http.Handler {
 			answer(w, session.ErrForbidden)
 			return
 		}
-		data, err := protojson.Marshal(c.Description("computer", nil))
+		data, err := protojson.Marshal(c.Description("computer", nil, wire.OnSocket(r)))
 		if err != nil {
 			refuse(w, http.StatusBadGateway, "runtime-failed")
 			return
@@ -467,7 +467,7 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 }
 
 // needBaseCalls are the scenarios that make a base call, which the node API serves.
-var needBaseCalls = []string{"DescribeDoesNotWake", "HaltOutlivesSleep", "HaltOfASleepingComputer", "ProcessesOverASleep", "ComputerHaltOfBaseCalls"}
+var needBaseCalls = []string{"DescribeDoesNotWake", "HaltOutlivesSleep", "HaltOfASleepingComputer", "ProcessesOverASleep", "SleepAndWake", "ComputerHaltOfBaseCalls"}
 
 // TestTheSessionsPassTheComputerContract runs, over both bindings, the scenarios of the contract's
 // suite that need no device and no base call.

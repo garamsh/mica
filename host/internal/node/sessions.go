@@ -172,9 +172,12 @@ func (s *Sessions) held(key string) (*servedSessions, error) {
 // opened is computer with the VM's turning lock held, so that it neither falls asleep nor wakes
 // before its sessions are there to be told.
 func (s *Sessions) opened(ctx context.Context, key string, r Resource) (*servedSessions, error) {
-	c, err := s.made(key, r)
+	c, made, err := s.made(key, r)
 	if err != nil {
 		return nil, err
+	}
+	if made {
+		s.shim.computers.give(key, c.Computer)
 	}
 	if err := s.wakeWithVM(ctx, key); err != nil && s.ctx.Err() == nil {
 		s.log.Warn("whether the VM of a computer runs is not known, which is asked again", "namespace", r.Namespace, "name", r.Name, "error", err)
@@ -183,14 +186,15 @@ func (s *Sessions) opened(ctx context.Context, key string, r Resource) (*servedS
 	return c, nil
 }
 
-func (s *Sessions) made(key string, r Resource) (*servedSessions, error) {
+// made answers the sessions of the VM of this key, and whether it made them.
+func (s *Sessions) made(key string, r Resource) (*servedSessions, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, session.ErrClosed
+		return nil, false, session.ErrClosed
 	}
 	if c := s.open[key]; c != nil {
-		return c, nil
+		return c, false, nil
 	}
 	log := s.log.With("namespace", r.Namespace, "name", r.Name)
 	processes := &usingProcesses{
@@ -210,10 +214,10 @@ func (s *Sessions) made(key string, r Resource) (*servedSessions, error) {
 	}
 	c, err := session.NewComputer(s.authority(r), processes, session.NewFileStore(s.path(key)), wake, log)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	s.open[key] = &servedSessions{Computer: c, processes: processes}
-	return s.open[key], nil
+	return s.open[key], true, nil
 }
 
 // sleep tells the sessions of the VM of this key that it is about to sleep. The caller holds its

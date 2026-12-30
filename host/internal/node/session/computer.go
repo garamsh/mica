@@ -43,6 +43,8 @@ type Ask struct {
 	Action computerapi.Action
 	// Role is set with ActionRoleAssume.
 	Role computerv1alpha1.Role
+	// Device is set with ActionDeviceWatch and ActionDeviceControl, such as "monitor".
+	Device string
 	// Fresh asks past any cached decision.
 	Fresh bool
 }
@@ -156,6 +158,13 @@ type Computer struct {
 	lastHalt uint64
 	// changes numbers the changes of what is saved.
 	changes uint64
+	// on is what devices are turned on, or nil, and person whether a person has them.
+	on     *turnedOn
+	person personHold
+	// resized is the generation the screen last had another size from.
+	resized uint64
+	// cameUp is closed when a device comes up, and made anew.
+	cameUp chan struct{}
 }
 
 // NewComputer makes the sessions' side of a computer, taking up what store holds of it. It sleeps until
@@ -166,7 +175,7 @@ func NewComputer(authority Authority, guest Processes, store Store, wake func(co
 	c := &Computer{
 		authority: authority, guest: guest, store: store, wake: wake, log: log, dirty: make(chan struct{}, 1), id: rand.Text()[:8], ctx: ctx, cancel: cancel,
 		made: time.Now(), power: asleep, roused: make(chan struct{}), woken: make(chan struct{}), generation: 1, sessions: map[*Session]struct{}{}, procs: map[string]*process{}, calls: map[*baseCall]struct{}{},
-		unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
+		cameUp: make(chan struct{}), unnamed: map[caller]int{}, uncountedPerCaller: uncountedPerCaller, allUncounted: allUncounted,
 		openTimeout: openTimeout, flushTimeout: flushTimeout,
 	}
 	c.processes = whileAwake{Processes: guest, c: c}
@@ -191,6 +200,14 @@ func (c *Computer) Close() {
 	for _, p := range c.procs {
 		if p.stopped != nil && c.power != asleep {
 			stops = append(stops, p.stopped)
+		}
+	}
+	// What the sessions held down is let go.
+	if c.on != nil {
+		for _, d := range c.on.each {
+			if d.settling != nil {
+				stops = append(stops, d.settling)
+			}
 		}
 	}
 	c.mu.Unlock()
@@ -262,6 +279,7 @@ func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, err
 	s := &Session{
 		c: c, id: rand.Text(), mediaToken: rand.Text(), kept: full, role: role, named: role, principal: p, nonce: rand.Text(),
 		epoch: 1, until: time.Now().Add(sessionTTL), leases: map[string]*lease{}, procs: map[string]*process{}, sequences: map[string]uint64{},
+		acts: map[string]*action{}, present: 1, solid: 1,
 		requests: make(chan queued, waitingRequests), halting: make(chan struct{}, waitingRequests),
 		waiting: map[uint64]bool{}, ready: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}
@@ -298,11 +316,13 @@ func (c *Computer) decideOnce(ctx context.Context, p Principal, known map[Ask]De
 }
 
 // Description is what describe answers of the sessions: the computer's id, its state, and
-// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls (CC-7). It
-// wakes no computer and keeps none awake (CC-8).
-func (c *Computer) Description(id string, base []string) *computerv1alpha1.Description {
+// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls, and then the
+// devices (CC-7). onHost says that who asks is on this host, on the Unix binding. It wakes no computer
+// and keeps none awake (CC-8).
+func (c *Computer) Description(id string, base []string, onHost bool) *computerv1alpha1.Description {
 	c.mu.Lock()
 	d := &computerv1alpha1.Description{Id: id, State: c.state()}
+	on := c.capabilities(onHost)
 	c.mu.Unlock()
 	for _, name := range append(slices.Clone(base), computerapi.CapabilitySession) {
 		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
@@ -313,13 +333,14 @@ func (c *Computer) Description(id string, base []string) *computerv1alpha1.Descr
 			Process: &computerv1alpha1.ProcessDescription{KeptOutputBytes: c.processes.KeptBytes()},
 		},
 	})
+	d.Capabilities = append(d.Capabilities, on...)
 	return d
 }
 
 func (c *Computer) nowNS() uint64 { return uint64(time.Since(c.made)) }
 
 func (c *Computer) state() *computerv1alpha1.State {
-	return &computerv1alpha1.State{Power: c.power, Generation: c.generation, HaltedBy: c.haltedBy}
+	return &computerv1alpha1.State{Power: c.power, Generation: c.generation, HaltedBy: c.haltedBy, PersonActive: c.person.active}
 }
 
 func (c *Computer) tellState() {

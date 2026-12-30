@@ -1,12 +1,13 @@
 # Sessions with a workspace's computer
 
-How to let programs open sessions with a Sandbox over the node API, and which rights to grant them. In a session a client runs processes that can outlive its connection, and a person can halt all that agents do in the Sandbox. What a session is and every rule of it is in [computer.md](../architecture/computer.md). Sessions are off by default.
+How to let programs open sessions with a Sandbox over the node API, and which rights to grant them. In a session a client runs processes that can outlive its connection, sees and uses the devices a plugin turned on, and a person can halt all that agents do in the Sandbox. What a session is and every rule of it is in [computer.md](../architecture/computer.md). Sessions are off by default.
 
 ## What it needs
 
 - **The node API**, `node.nodeAPI.tlsSecretName` set ([cluster-install.md](./cluster-install.md) §The Secrets the operator makes first).
 - **Release 26 of the runtime API** in each handler's `micad`, for the processes. The chart's node image holds `mica-node` and `micad` of the same release, so an upgrade of the chart brings both ([cluster-upgrade.md](./cluster-upgrade.md)).
 - **Rights for the callers**, which nobody has at first (§The rights).
+- **For a screen, a pointer or a keyboard**, `node.devices.enabled` ([cluster-install.md](./cluster-install.md) §Values) and a plugin with a driver of it in the Sandbox's list. Sessions without them have processes alone.
 
 ## Turning it on
 
@@ -43,8 +44,10 @@ Where no decision server is set, each question is a SubjectAccessReview on a sub
 
 | ClusterRole | Grants |
 |---|---|
-| `sandbox-sessions-agent` | `get` `describe`; `create` `agent`; `create` `process`; `create` and `delete` `halt` |
-| `sandbox-sessions-person` | `get` `describe`; `create` `person`; `create` `process`; `create` and `delete` `halt` |
+| `sandbox-sessions-agent` | `get` `describe`; `create` `agent`; `create` `process`; `create` and `delete` `halt`; `get` and `update` `monitor`; `update` `pointer` and `keyboard` |
+| `sandbox-sessions-person` | the same, with `create` `person` in place of `create` `agent` |
+
+On a device `get` is to watch it, and `update` is to control it. To let a program see the screen and do nothing to it, write a role with `get` `describe`, `create` of its role and `get` `monitor`.
 
 Bind one in each namespace whose Sandboxes the program reaches:
 
@@ -70,13 +73,19 @@ The server of `node.nodeAPI.authorization.authzen` is asked with these actions:
 | `sandbox.describe` | `sandbox`, `<namespace>/<name>` | `describe`, opening a session, each renewal |
 | `sandbox.role.assume` | `sandbox-role`, `<namespace>/<name>/<role>`, with the property `role` | each right taken in a role, a connection that names one, and an `exec` or `terminal` while the computer is halted, for `person` |
 | `sandbox.process` | `sandbox` | starting a process or attaching to one |
+| `sandbox.device.watch` | `sandbox`, and the action has the property `device`, such as `monitor/v1alpha1` | watching a device |
+| `sandbox.device.control` | the same | controlling a device |
 | `sandbox.halt`, `sandbox.resume` | `sandbox` | halting all the computer does for agents, and taking that back |
 
 The actor of a token is in the question's context. A policy that grants the role `person` refuses it to a caller that has an actor.
 
-### Processes and the Pod's spec
+### Processes, devices and the Pod's spec
 
-A process in a session is refused for a Pod whose spec asks for more than the node API runs commands in, by the same rule as `exec`.
+A process in a session is refused for a Pod whose spec asks for more than the node API runs commands in, by the same rule as `exec`. So is a device, to watch it and to control it: who has the keyboard can run a command, and what a command shows is on the screen.
+
+## Seeing the screen
+
+**A client reaches the pointer and the keyboard over the node API, and not the screen yet.** Over a network a picture goes as H.264, which the node does not make yet ([#1510](https://github.com/garamsh/mica/issues/1510)). `describe` does not name the monitor there, and a click or a move, which needs a picture the session was given, cannot be made. Keys can.
 
 ## Tokens bound to a key
 
@@ -88,16 +97,16 @@ A caller may hold a token bound to a key of its own (`cnf.jkt`), which nobody el
 
 ## What outlives what
 
-| | A halt of the computer | A process | A session |
-|---|---|---|---|
-| The client's connection ends | stays | runs on, if it was started to; ends with it otherwise | ends |
-| A restart of `mica-node` | stays | runs on | ends, and the client opens another |
-| The VM sleeps and wakes | stays | goes on | stays |
-| The Sandbox is suspended and resumed with its memory | stays | goes on | ends |
-| The next VM boots anew, as where its snapshot does not match its Pod | is gone | is gone | ends |
+| | A halt of the computer | A process | A session | A key or a button a session holds down |
+|---|---|---|---|---|
+| The client's connection ends | stays | runs on, if it was started to; ends with it otherwise | ends | is let go |
+| A restart of `mica-node` | stays | runs on | ends, and the client opens another | is let go |
+| The VM sleeps and wakes | stays | goes on | stays | is let go |
+| The Sandbox is suspended and resumed with its memory | stays | goes on | ends | is let go |
+| The next VM boots anew, as where its snapshot does not match its Pod | is gone | is gone | ends | is gone |
 
 **A halt holds agents only while sessions are on.** Turned off, `mica-node` holds nothing back: `exec` and `terminal` run again in a computer that was halted, and what a halt had stopped is not asked to end. Before you turn sessions off, look for the computers that are halted: `describe` names the role that halted one in `state.halted_by`. Turned on again, the halts of the VMs that ran on meanwhile hold again.
 
 **A suspended VM runs on until its Pod has ended.** Once its memory is kept nothing new is begun in it, but what runs there goes on until the Pod's containers ended, `terminationGracePeriodSeconds` at most. A halt meanwhile ends the agents' processes there, and again in the VM that goes on from the memory. An outside effect of such a process, such as a request it sends, can so happen in both.
 
-A watch or an open session does not keep a VM awake. A process that runs does.
+A watch or an open session does not keep a VM awake. A process that runs does, and each action on a device counts as a use of the VM.

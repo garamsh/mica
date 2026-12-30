@@ -18,6 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
+	"github.com/garamsh/mica/host/internal/devices"
+	"github.com/garamsh/mica/host/internal/devices/computer"
+	"github.com/garamsh/mica/host/internal/devices/devicestest"
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
@@ -168,8 +171,10 @@ type suitePolicy struct {
 	// expires is when the token of the agent stops holding, where it does.
 	expires time.Time
 
-	mu   sync.Mutex
-	down bool
+	mu sync.Mutex
+	// fresh says that the agent has a token since that holds.
+	fresh bool
+	down  bool
 	// revoked and undecided are the rights of the agent, or of the person, that are refused and that
 	// get no decision.
 	revoked, undecided []computertest.Right
@@ -187,6 +192,7 @@ func (p *suitePolicy) Authorize(_ context.Context, access Access) (bool, error) 
 			computerapi.RolePerson: computerv1alpha1.Role_ROLE_PERSON, computerapi.RoleAgent: computerv1alpha1.Role_ROLE_AGENT,
 		}[name]
 	}
+	asked.Device = access.ActionProperties[computerapi.PropertyDevice]
 	theirs := actor == "" || actor == "bot-1"
 	p.mu.Lock()
 	wait := p.delayed[asked]
@@ -216,9 +222,16 @@ func (p *suitePolicy) Authenticate(r *http.Request) (Caller, error) {
 	return caller, err
 }
 
-// VerifyToken takes a token of the suite's, which holds from then on.
+// VerifyToken takes a token of the suite's, which holds from then on. The agent's needs to be fresh once
+// the one before it expired.
 func (p *suitePolicy) VerifyToken(_ context.Context, _ string, r dpop.Request) (Caller, error) {
-	return suiteAuthn{}.Authenticate(&http.Request{Header: http.Header{"Authorization": {"Bearer " + r.Token}}})
+	caller, err := suiteAuthn{}.Authenticate(&http.Request{Header: http.Header{"Authorization": {"Bearer " + r.Token}}})
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if caller.Actor.Subject == "bot-1" && !p.expires.IsZero() && !p.fresh && time.Now().After(p.expires) {
+		return Caller{}, errors.New("the token expired")
+	}
+	return caller, err
 }
 
 // VerifyCertificate is not asked: the suite's callers have tokens.
@@ -260,7 +273,12 @@ func (p *suitePolicy) config(endpoint wire.Endpoint) computertest.Config {
 		// The credential of a session that is open expires by itself.
 		Expire: func() func() computertest.Credential {
 			time.Sleep(time.Until(p.expires))
-			return func() computertest.Credential { return computertest.Credential{Token: suiteAgent} }
+			return func() computertest.Credential {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				p.fresh = true
+				return computertest.Credential{Token: suiteAgent}
+			}
 		},
 	}
 }
@@ -284,6 +302,8 @@ type servedComputer struct {
 	policy *suitePolicy
 	state  string
 	client v1alpha2.RuntimeServiceClient
+	// desk is the guest of its devices, or nil for one that has none.
+	desk *devicestest.Guest
 }
 
 func newServedComputer(t *testing.T, sessions bool) *servedComputer {
@@ -310,6 +330,9 @@ func newComputer(t *testing.T) (*servedComputer, *Shim) {
 func (s *servedComputer) serve(t *testing.T, shim *Shim, sessions bool) {
 	t.Helper()
 	s.shim = shim
+	if s.desk != nil {
+		turnOnDesk(t, shim, s.desk)
+	}
 	if sessions {
 		served, err := NewSessions(shim, SessionOptions{Credentials: s.policy, Authz: s.policy, Pods: cleanPods(), Dir: filepath.Join(filepath.Dir(s.state), "sessions")}, testLog())
 		require.NoError(t, err)
@@ -364,26 +387,33 @@ func TestNodeAPIPassesTheComputerContractsBasePart(t *testing.T) {
 // and starts a process first.
 const expiry = 3 * time.Second
 
-// checkSessions runs the suite's scenarios for a computer with sessions and processes and no device,
-// each on a computer of its own.
-func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *servedComputer) {
+// checkSessions runs the suite's scenarios for a computer with sessions, processes and the devices, each
+// on a computer of its own. With devices it runs those that need one.
+func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *servedComputer, devices ...string) {
 	at := wire.Endpoint{}
 	if onSocket {
 		at.Socket = "one"
 	}
-	has := []string{computerapi.CapabilitySession, computerapi.CapabilityProcess}
+	has := append([]string{computerapi.CapabilitySession, computerapi.CapabilityProcess}, devices...)
+	needsOne := func(s computertest.Scenario) bool {
+		return slices.ContainsFunc(s.Needs, func(need string) bool { return slices.Contains(devices, need) })
+	}
 	for _, scenario := range computertest.Scenarios(computertest.PartSession) {
 		// What verifies a token here is the test's own, which binds none to a key.
-		if !scenario.Applies(computertest.Config{Endpoint: at}, has) || strings.HasPrefix(scenario.Name, "BoundToken") {
+		if !scenario.Applies(computertest.Config{Endpoint: at}, has) || strings.HasPrefix(scenario.Name, "BoundToken") || len(devices) > 0 && !needsOne(scenario) {
 			continue
 		}
 		t.Run(scenario.Name, func(t *testing.T) {
 			t.Parallel()
 			s := computer(t)
-			if scenario.Name == "CredentialExpiredOnMedia" {
+			if strings.HasPrefix(scenario.Name, "CredentialExpired") {
 				s.policy.expires = time.Now().Add(expiry)
 			}
-			scenario.Check(t, s.policy.config(s.listen(t, onSocket)))
+			cfg := s.policy.config(s.listen(t, onSocket))
+			if s.desk != nil {
+				s.desk.Give(&cfg)
+			}
+			scenario.Check(t, cfg)
 		})
 	}
 }
@@ -400,4 +430,45 @@ func TestNodeAPIPassesTheComputerContractWithSessions(t *testing.T) {
 			checkSessions(t, onSocket, computer)
 		})
 	}
+}
+
+// turnOnDesk has the one VM of shim have the devices of guest, as Plugins turns on those of a plugin.
+func turnOnDesk(t *testing.T, shim *Shim, guest *devicestest.Guest) {
+	t.Helper()
+	computers := NewComputers(shim, ComputerOptions{}, testLog())
+	t.Cleanup(guest.Close)
+	t.Cleanup(computers.Close)
+	for key := range shim.running() {
+		made := &heldComputer{relay: &devices.Relay{}}
+		cfg := computer.Config{Guest: guest, Start: devicestest.Start(t), Listener: made.relay, Log: testLog()}
+		for _, name := range deskDevices {
+			cfg.Devices = append(cfg.Devices, computer.Device{Capability: name, Settings: "{}"})
+		}
+		made.Computer = computer.New(cfg)
+		computers.held[key] = made
+		require.Eventually(t, func() bool {
+			return !slices.ContainsFunc(deskDevices, func(name string) bool { return !made.States()[name].Up })
+		}, 10*time.Second, time.Millisecond)
+	}
+}
+
+var deskDevices = []string{computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard}
+
+// TestNodeAPIPassesTheComputerContractWithDevices runs the parts of the suite for the monitor, the
+// pointer and the keyboard. The network has no picture.
+func TestNodeAPIPassesTheComputerContractWithDevices(t *testing.T) {
+	at := func(t *testing.T) *servedComputer {
+		s, shim := newComputer(t)
+		s.desk = devicestest.NewDesk(t)
+		s.serve(t, shim, true)
+		return s
+	}
+	t.Run("unix", func(t *testing.T) {
+		t.Parallel()
+		checkSessions(t, true, at, deskDevices...)
+	})
+	t.Run("websocket", func(t *testing.T) {
+		t.Parallel()
+		checkSessions(t, false, at, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard)
+	})
 }

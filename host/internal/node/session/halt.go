@@ -80,6 +80,7 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 			p.dropInput(func(i *inputPiece) bool { return i.role == roleAgent })
 		}
 	}
+	s.c.stopDevices(roleAgent, func(*device) bool { return true })
 	var calls sync.WaitGroup
 	for call := range s.c.calls {
 		calls.Go(func() { s.c.haltCall(call) })
@@ -135,12 +136,22 @@ func (s *Session) stop() {
 			p.dropInput(func(i *inputPiece) bool { return i.by == s })
 		}
 	}
+	s.c.stopDevices(s.role, func(d *device) bool { l := d.held[s.role]; return l != nil && l.s == s })
 }
 
 // owns answers whether p is the session's own: it started p, or the session that did is over and it
 // holds a lease on processes.
 func (s *Session) owns(p *process) bool {
-	return p.starter == s || (p.starter.ended && len(s.leases) > 0)
+	return p.starter == s || (p.starter.ended && s.reachesProcesses())
+}
+
+func (s *Session) reachesProcesses() bool {
+	for _, l := range s.leases {
+		if l.capability == computerapi.CapabilityProcess {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) resume(r *computerv1alpha1.Resume, q queued) {

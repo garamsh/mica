@@ -850,3 +850,32 @@ func TestDevices_WhatIsSaidOfAPluginIsBounded(t *testing.T) {
 	f.want(t, map[string]any{"name": "input", "ref": strings.Repeat("a", 100_000)})
 	assert.LessOrEqual(t, len(f.state(t, "input").Message), maxMessage+3)
 }
+
+func TestDevices_AreThoseOfTheVMsSessions(t *testing.T) {
+	f := newDevices(t)
+	f.drivers.listen(5001, aPointer, "pointerd")
+	f.drivers.listen(5002, aKeyboard, "keyboardd")
+	p := withDrivers(t, f, "input", "["+pointerd+","+keyboardd+"]", "/bin/pointerd", "/bin/keyboardd")
+	shim := f.plugins.shim
+	policy := &suitePolicy{}
+	sessions, err := NewSessions(shim, SessionOptions{Credentials: policy, Authz: policy, Pods: cleanPods(), Dir: t.TempDir()}, testLog())
+	require.NoError(t, err)
+	t.Cleanup(sessions.Close)
+	target, _ := shim.vmOf(ws1)
+	devices := func() (names []string) {
+		c, err := sessions.computer(t.Context(), target.key, Resource{Sandbox: ws1})
+		require.NoError(t, err)
+		for _, capability := range c.Description("c", nil, true).GetCapabilities() {
+			if name := capability.GetName(); name != computerapi.CapabilitySession && name != computerapi.CapabilityProcess {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	f.want(t, listed("input", p, wantedDevices{aPointer: map[string]any{}}))
+	assert.Equal(t, []string{aPointer}, devices(), "one that was on before the sessions")
+	f.want(t, listed("input", p, wantedDevices{aPointer: map[string]any{}, aKeyboard: map[string]any{}}))
+	assert.Equal(t, []string{aPointer, aKeyboard}, devices())
+	f.want(t, listed("input", p, nil))
+	assert.Empty(t, devices())
+}

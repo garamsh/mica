@@ -153,7 +153,7 @@ node:
     # The most memory, as a quantity, the processes that read what the VMs' drivers send have together
     # on a node. No Pod's request counts it, so keep it free with the kubelet's system-reserved
     # (docs/operations/cluster-install.md). mica-node does not start with less than one VM's process
-    # may take, 1088Mi with the memoryLimit above.
+    # may take, 1472Mi with the memoryLimit above.
     readersMemoryLimit: 4Gi
     # The user numbers the processes that read run as, each as another one: nothing else on the node
     # runs as them, and no handler's vmm_uid_range holds them. count is the most VMs with devices on.

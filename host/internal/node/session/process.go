@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 )
 
@@ -240,6 +241,9 @@ func (s *Session) processLease(name string) (*lease, *computerv1alpha1.Refusal) 
 	l := s.leases[name]
 	if l == nil {
 		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
+	}
+	if l.capability != computerapi.CapabilityProcess {
+		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the lease is not on processes")
 	}
 	return l, nil
 }

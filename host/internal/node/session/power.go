@@ -77,6 +77,11 @@ func (c *Computer) sleep() {
 		return
 	}
 	c.power, c.roused, c.woken = asleep, make(chan struct{}), make(chan struct{})
+	if c.on != nil {
+		for _, d := range c.on.each {
+			d.slept = true
+		}
+	}
 	c.tellState()
 }
 
@@ -117,16 +122,8 @@ func (c *Computer) Wake() {
 	for _, p := range c.procs {
 		p.departed = false
 	}
-	c.generation++
 	close(woken)
-	c.tellState()
-}
-
-// wakeUp wakes the computer for ctx.
-func (c *Computer) wakeUp(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, wakeTimeout)
-	defer cancel()
-	return c.wake(ctx)
+	c.raise(true)
 }
 
 func closed(c <-chan struct{}) bool {

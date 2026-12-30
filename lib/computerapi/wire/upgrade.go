@@ -47,6 +47,12 @@ func Accept(w http.ResponseWriter, r *http.Request, limit int, origins ...string
 	return &Conn{ws: ws, max: limit}, nil
 }
 
+// OnSocket answers whether r came on a Unix socket, so from a client on the computer's host.
+func OnSocket(r *http.Request) bool {
+	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	return local != nil && local.Network() == "unix"
+}
+
 // Upgradable answers whether r asks for an upgrade Accept takes, its origin aside, so that a server
 // does what an upgrade costs only for one.
 func Upgradable(r *http.Request) bool {
@@ -54,8 +60,7 @@ func Upgradable(r *http.Request) bool {
 		return false
 	}
 	if strings.EqualFold(r.Header.Get("Upgrade"), computerapi.SessionProtocol) {
-		local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-		return local != nil && local.Network() == "unix" && r.ProtoMajor == 1
+		return OnSocket(r) && r.ProtoMajor == 1
 	}
 	keys := r.Header.Values("Sec-WebSocket-Key")
 	if !r.ProtoAtLeast(1, 1) || !hasToken(r.Header, "Connection", "upgrade") || !hasToken(r.Header, "Upgrade", "websocket") ||

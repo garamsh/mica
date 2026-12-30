@@ -517,7 +517,7 @@ func (m media) receive() *computerv1alpha1.MediaMessage {
 	m.t.Helper()
 	ctx, cancel := context.WithTimeout(m.t.Context(), 5*time.Second)
 	defer cancel()
-	msg, err := m.m.Receive(ctx)
+	msg, _, err := m.m.Receive(ctx)
 	require.NoError(m.t, err)
 	return msg
 }
@@ -658,7 +658,7 @@ func TestMedia(t *testing.T) {
 		s := runs(t, c, anAgent)
 		first := s.media()
 		s.media()
-		_, err := first.m.Receive(t.Context())
+		_, _, err := first.m.Receive(t.Context())
 		require.ErrorIs(t, err, ErrEnded, "a second connection replaces the first")
 		s.s.Close()
 		_, err = s.s.OpenMedia()
@@ -1052,7 +1052,7 @@ func TestOutputIsMarkedAndEndsWithItsLease(t *testing.T) {
 		s.must(release(s.l))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, err := m.m.Receive(ctx)
+		_, _, err := m.m.Receive(ctx)
 		assert.ErrorIs(t, err, context.DeadlineExceeded, "what waited is not given after the lease")
 	})
 }

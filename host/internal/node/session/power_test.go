@@ -30,7 +30,7 @@ func TestAnAcquireWakesTheComputer(t *testing.T) {
 		before := c.state().GetGeneration()
 		c.Sleep()
 		assert.Equal(t, before, agent.next(isPower(asleep)).GetState().GetGeneration(), "a sleep raises no generation")
-		assert.Equal(t, asleep, c.Description("c", nil).GetState().GetPower())
+		assert.Equal(t, asleep, c.Description("c", nil, false).GetState().GetPower())
 		agent.refused(reasonAsleep, start(agent.l, "k"))
 		agent.refused(reasonAsleep, signal(agent.l, id, 10))
 		assert.Equal(t, id, agent.start("before").GetProcess(), "a start that was done is answered")
