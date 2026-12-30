@@ -253,6 +253,7 @@ func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1alpha1.Declara
 	t := m.t
 	t.Helper()
 	d := m.open(microphone)
+	ahead := m.clock().ahead
 	records := m.sound("record 4", "records\n")
 	// Half a second of marks with no silence between them.
 	const said, old = rate / 2 / mark.Samples, 1
@@ -268,6 +269,7 @@ func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1alpha1.Declara
 	require.NoError(t, d.stop.Send(&driverv1alpha1.StopRequest{Epoch: 2}))
 	_, err := d.stop.Receive(&driverv1alpha1.StopAnswer{})
 	require.NoError(t, err)
+	stopped := mark.Now()
 	d.ended(t, old, driverv1alpha1.Outcome_OUTCOME_CANCELLED)
 	time.Sleep(time.Second)
 	const again, first = 2, said + 1
@@ -275,14 +277,16 @@ func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1alpha1.Declara
 	require.NoError(t, d.say(again, 0, slices.Concat(mark.Sound(first), mark.Sound(first+1)), true))
 	d.ended(t, again, driverv1alpha1.Outcome_OUTCOME_DONE)
 
+	all := recorded(t, records)
 	var numbers []int
-	for _, h := range recorded(t, records) {
+	for _, h := range all {
 		numbers = append(numbers, h.Number)
 	}
-	t.Logf("%d of %d marks were heard before the stop", len(numbers)-2, said)
 	require.Greater(t, len(numbers), 2, "the control: some was heard before the stop")
-	assert.Less(t, len(numbers), said/2, "the sound is cut")
 	cut := len(numbers) - 2
+	late := all[cut-1].At - ahead - stopped
+	t.Logf("%d of %d marks were heard, the last %.1f ms after the stop was answered", cut, said, float64(late.Microseconds())/1000)
+	assert.Less(t, late, 50*time.Millisecond, "what the program had not taken yet is the most that comes after the stop")
 	assert.Equal(t, []int{first, first + 1}, numbers[cut:], "nothing of it comes after the stop")
 	for i, n := range numbers[:cut] {
 		assert.Equal(t, i+1, n)
