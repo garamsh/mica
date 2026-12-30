@@ -304,6 +304,8 @@ type servedComputer struct {
 	client v1alpha2.RuntimeServiceClient
 	// desk is the guest of its devices, or nil for one that has none.
 	desk *devicestest.Guest
+	// give sets what the suite does to its devices, nil for a computer with none.
+	give func(*computertest.Config)
 }
 
 func newServedComputer(t *testing.T, sessions bool) *servedComputer {
@@ -410,8 +412,8 @@ func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *serve
 				s.policy.expires = time.Now().Add(expiry)
 			}
 			cfg := s.policy.config(s.listen(t, onSocket))
-			if s.desk != nil {
-				s.desk.Give(&cfg)
+			if s.give != nil {
+				s.give(&cfg)
 			}
 			scenario.Check(t, cfg)
 		})
@@ -460,6 +462,7 @@ func TestNodeAPIPassesTheComputerContractWithDevices(t *testing.T) {
 	at := func(t *testing.T) *servedComputer {
 		s, shim := newComputer(t)
 		s.desk = devicestest.NewDesk(t)
+		s.give = s.desk.Give
 		s.serve(t, shim, true)
 		return s
 	}

@@ -192,7 +192,9 @@ func checkComputerHalt(s *suite) {
 	assert.Equal(s, agent.String(), s.describe(s.Agent).GetState().GetHaltedBy().String())
 	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
 	p.done(p.act(mine, typing("a person's leases go on")))
+	from = c.mark()
 	p.release(mine)
+	c.event("the person to be gone", from, state(func(st *computerv1alpha1.State) bool { return !st.GetPersonActive() }))
 
 	other.resume(ofComputer, agent)
 	assert.Zero(s, s.describe(s.Agent).GetState().GetHaltedBy())

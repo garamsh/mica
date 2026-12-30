@@ -695,18 +695,26 @@ test-screen:
 	cd mica && go test -tags chrome_real -count=10 -run '^TestChrome' -v ./internal/screen
 
 # test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build
-# made, in a VM of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS, and has its
-# drivers answer. It runs as whoever may use the socket and write the layers, root as a rule. It is not
-# part of ci: .github/workflows/plugins.yml runs it on the plugin it built.
+# made, in VMs of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: its drivers
+# answer in e2e/plugins, and with the node agent of host/internal/node, which turns them on by a Sandbox's
+# list, they pass the Computer contract's suite. The log says how long a click and a wake take until a
+# client has their picture. It runs as root. It is not part of ci:
+# .github/workflows/plugins.yml runs it on the plugin it built.
+DISPLAY_TEST := $(CURDIR)/e2e/target/display
 .PHONY: test-display-plugin
 test-display-plugin:
-	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	@set -e; mkdir -p $(DISPLAY_TEST)/reader; log=$(DISPLAY_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(DISPLAY_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(DISPLAY_TEST)/node.test ./internal/node); \
+	(cd e2e && CGO_ENABLED=0 go build -o $(DISPLAY_TEST)/window ./testdata/window); \
 	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT); \
-	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m ./plugins) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	cat "$$log"; \
-	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by the plugins_real tag in e2e/plugins"; \
-	[ "$$n" -gt 0 ]
+	export DEVICE_READER=$(DISPLAY_TEST)/reader/mica-device-reader DISPLAY_WINDOW=$(DISPLAY_TEST)/window; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd $(DISPLAY_TEST) && ./node.test -test.run '^TestDisplayPlugin_' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	for test in TestTheDisplayPluginServesItsScreenAndItsDrivers TestDisplayPlugin_PassesTheComputerContract TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen; do \
+	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
+	done; \
+	echo "$@: the display plugin passed its test and the Computer contract's"
 
 # test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
 # the package mica-node and the chart, built from this tree) and runs the tests of e2e/kubernetes/ on
