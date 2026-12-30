@@ -21,7 +21,7 @@ type video struct {
 	// data are the pieces that came of the picture that is not complete.
 	data []byte
 	// from is the number of the first picture that may be shown: those before are of another screen or
-	// driver.
+	// driver, or before one that was.
 	from uint64
 	// asked is when a whole picture was asked for last, and behind says that one waits to be.
 	asked  time.Time
@@ -61,12 +61,13 @@ func (c *Computer) encoded(m *readerapi.Encoded) error {
 	data := v.data
 	v.data = nil
 	p, number, there := c.record.of(m.GetSequence())
-	if len(data) == 0 {
+	switch {
+	case len(data) == 0:
 		return broken("a picture in H.264 is empty")
-	}
-	if !there || number < v.from {
+	case !there || number < v.from:
 		return nil
 	}
+	v.from = number
 	c.taking += len(data)
 	for _, w := range c.screens {
 		if w.share != nil || w.waits && !m.GetWhole() {

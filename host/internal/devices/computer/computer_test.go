@@ -462,6 +462,8 @@ func (k *taken) say(m proto.Message, files ...*os.File) {
 		from.Message = &readerapi.FromReader_PoolOpened{PoolOpened: m}
 	case *readerapi.PoolFrame:
 		from.Message = &readerapi.FromReader_PoolFrame{PoolFrame: m}
+	case *readerapi.Encoded:
+		from.Message = &readerapi.FromReader_Encoded{Encoded: m}
 	}
 	require.NoError(k.t, k.conn.Send(from, files...))
 }
@@ -562,6 +564,12 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 		do        func(a at)
 	}{
 		{"nothing wrong", "", good},
+		{"a picture in H.264 without an end", "more than 4194304 bytes", func(a at) {
+			for range 17 {
+				a.k.say(&readerapi.Encoded{Sequence: 1, Data: make([]byte, 256<<10), More: true})
+			}
+		}},
+		{"an empty picture in H.264", "is empty", func(a at) { shown(a); a.k.say(&readerapi.Encoded{Sequence: 1, Whole: true}) }},
 		{"a slot twice", "slot 2, which a client has", func(a at) { good(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool, Slot: 2}) }},
 		{"a slot past the last", "slot 3 of 3", func(a at) { shown(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool, Slot: 3}) }},
 		{"a slot far past it", "slot 4294967295 of 3", func(a at) { shown(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool, Slot: 1<<32 - 1}) }},

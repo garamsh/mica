@@ -27,12 +27,13 @@ func decoded(t *testing.T, stream []byte) []byte {
 func (e *Encoder) shown() []byte {
 	var out []byte
 	stride, half := e.strides()
-	for y := range e.height {
-		out = append(out, e.last.y[y*stride:][:e.width]...)
+	width, height := (e.width+1)/2, (e.height+1)/2 // Of the chroma.
+	for y := range 2 * height {
+		out = append(out, e.last.y[y*stride:][:2*width]...)
 	}
 	for _, p := range [][]byte{e.last.u, e.last.v} {
-		for y := range e.height / 2 {
-			out = append(out, p[y*half:][:e.width/2]...)
+		for y := range height {
+			out = append(out, p[y*half:][:width]...)
 		}
 	}
 	return out
@@ -41,7 +42,7 @@ func (e *Encoder) shown() []byte {
 func TestADecoderHasWhatTheEncoderHas(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	// Every entry of the tables of codes is used by these pictures.
-	for _, size := range [][2]int{{16, 16}, {2, 2}, {200, 98}, {320, 240}, {640, 530}} {
+	for _, size := range [][2]int{{16, 16}, {2, 2}, {200, 98}, {101, 75}, {320, 240}, {640, 530}} {
 		w, h := size[0], size[1]
 		e := New(w, h, 1<<30)
 		pixels := make([]byte, w*h*4)
@@ -66,7 +67,7 @@ func TestADecoderHasWhatTheEncoderHas(t *testing.T) {
 		}
 		got := decoded(t, stream)
 		require.Len(t, got, len(want))
-		one := w * h * 3 / 2
+		one := (w + 1) / 2 * ((h + 1) / 2) * 6
 		for n := range 40 {
 			if !assert.True(t, bytes.Equal(want[n*one:(n+1)*one], got[n*one:(n+1)*one]), "%v picture %d", size, n) {
 				break

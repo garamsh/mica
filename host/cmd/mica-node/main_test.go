@@ -148,7 +148,7 @@ func TestDeviceFlags(t *testing.T) {
 		"without users":             {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c"}, err: "--device-reader-users"},
 		"root among them":           {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=0:64"}, err: "--device-reader-users"},
 		"users past the end":        {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=4294967295:1"}, err: "--device-reader-users"},
-		"less for all than for one": {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-readers-memory-limit=1471Mi"}, err: "is below 1543503872 bytes"},
+		"less for all than for one": {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-readers-memory-limit=1535Mi"}, err: "is below 1610612736 bytes"},
 		"no limit for all":          {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-readers-memory-limit=0"}, err: "--device-readers-memory-limit"},
 		"no memory":                 {args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=0"}, err: "--device-memory-limit"},
 	} {
