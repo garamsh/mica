@@ -357,6 +357,11 @@ type suspendSnapshot struct {
 	TakenAt   time.Time `json:"takenAt"`
 	Annotated bool      `json:"annotated,omitempty"`
 	Restored  bool      `json:"restored,omitempty"`
+	// RestoredTo is the sandbox, the Pod's VM, last restored from it.
+	RestoredTo string `json:"restoredTo,omitempty"`
+	// Outdated says the VM it was taken of runs on, its suspend not having
+	// finished, and it is yet to be taken off the Sandbox.
+	Outdated bool `json:"outdated,omitempty"`
 	// AnnotatedAt is when the suspend finished, which a pass keeps the
 	// snapshot for a grace after (ADR 0202); zero in a record written before.
 	AnnotatedAt time.Time `json:"annotatedAt,omitzero"`

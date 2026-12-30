@@ -90,5 +90,8 @@ const (
 	faultResumeUndoesALaterSessionHalt
 	faultResumeOvertakesItsHalt
 	faultCountsASessionLate
+	faultStartsAsleep
+	faultAcquireDoesNotWake
 	faultTakesABoundBearer
+	faultTakesAProofForAnyHost
 )

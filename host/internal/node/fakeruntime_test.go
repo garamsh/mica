@@ -40,6 +40,8 @@ type fakeRuntime struct {
 	inspect  map[string]*v1alpha2.Machine
 	// inspectErr fails InspectMachine while it is set.
 	inspectErr error
+	// inspectHold, when set, keeps InspectMachine from answering until it is closed.
+	inspectHold chan struct{}
 	// inspectFails fails InspectMachine of the machines it names.
 	inspectFails map[string]error
 	execs        map[string]*fakeExec
@@ -483,7 +485,17 @@ func (f *fakeRuntime) runIn(id, version string) {
 	f.vmms[id] = version
 }
 
-func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
+func (f *fakeRuntime) InspectMachine(ctx context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
+	f.mu.Lock()
+	hold := f.inspectHold
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.inspectErr != nil {

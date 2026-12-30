@@ -363,6 +363,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return failed(err.Error())
 	}
+	sp.shim.sessions.sleepBeforeSuspend(containerID)
 	digest, err := sp.take(ctx, runtime, ref, id)
 	if err != nil {
 		return sp.abandon(ctx, ref, *rec, failed("snapshot the VM: "+status.Convert(err).Message()))
@@ -436,6 +437,7 @@ func (sp *Suspender) abandon(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 	if err := sp.shim.runOn(wakeCtx, ref); err != nil {
 		sp.log.Warn("wake a VM whose suspend did not finish", "namespace", ref.Namespace, "name", ref.Name, "error", err)
 	}
+	sp.shim.outdated(ref, rec)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
 	defer cancel()
 	if err := sp.discard(ctx, ref, rec, true); err != nil {
@@ -588,6 +590,22 @@ func (s *Shim) putSuspend(ref nodeapi.Sandbox, rec *suspendSnapshot) error {
 	return s.recs.save(s.path)
 }
 
+// outdated records that the VM rec was taken of runs on, so that its sessions
+// go on while the snapshot cannot be taken off the Sandbox.
+func (s *Shim) outdated(ref nodeapi.Sandbox, rec suspendSnapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.recs.Suspended[suspendKey(ref)]
+	if !ok || cur.Snapshot.ID != rec.Snapshot.ID {
+		return
+	}
+	cur.Outdated = true
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
+	s.sessions.wakeLater(rec.ContainerID)
+}
+
 // suspendFailed records one more failed suspend of the Sandbox's VM
 // containerID at now and answers how many there have been since the first,
 // and when that was.
@@ -708,21 +726,27 @@ func (s *Shim) forgetEndedSuspendFailures() error {
 func (s *Shim) forgetSuspend(ref nodeapi.Sandbox, id string) bool {
 	if cur, ok := s.recs.Suspended[suspendKey(ref)]; ok && cur.Snapshot.ID == id {
 		delete(s.recs.Suspended, suspendKey(ref))
+		s.sessions.suspendForgotten(id)
 		return true
 	}
 	return false
 }
 
 // restoredSuspend records that container c's VM was restored from its
-// Sandbox's suspend snapshot. The caller holds s.mu and saves.
-func (s *Shim) restoredSuspend(c *container) {
+// Sandbox's suspend snapshot, and gives it what was kept of the VM's sessions.
+// The caller holds s.mu and saves.
+func (s *Shim) restoredSuspend(c *container) error {
 	sandbox, ok := s.recs.Containers[c.SandboxID]
 	if !ok || c.FromSnapshot == nil {
-		return
+		return nil
+	}
+	if err := s.sessions.handOver(c.FromSnapshot.ID, sandbox.ID); err != nil {
+		return status.Error(codes.Unavailable, err.Error())
 	}
 	if rec, ok := s.recs.Suspended[suspendKey(nodeapi.Sandbox{Namespace: sandbox.Pod.Namespace, Name: sandbox.Pod.Name})]; ok && rec.Snapshot == *c.FromSnapshot {
-		rec.Restored = true
+		rec.Restored, rec.RestoredTo = true, sandbox.ID
 	}
+	return nil
 }
 
 // toRestore answers the suspend snapshot a new Pod of a Sandbox, whose Pod has

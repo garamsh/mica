@@ -181,7 +181,7 @@ func New(opts Options) *Computer {
 		power: computerv1alpha1.Power_POWER_RUNNING, generation: 1, solid: 1,
 		sessions: map[string]*session{}, entering: map[*Caller]struct{}{}, devices: map[string]*device{}, procs: map[string]*process{},
 		calls: map[*call]struct{}{}, files: map[string]*file{"/": {dir: true}, "/tmp": {dir: true}},
-		ports: map[int]struct{}{}, expired: map[string]bool{}, proofs: dpop.NewVerifier(), faults: map[fault]bool{},
+		ports: map[int]struct{}{}, expired: map[string]bool{}, proofs: dpop.NewFirstVerifier(), faults: map[fault]bool{},
 	}
 	if c.opts.SessionTTL == 0 {
 		c.opts.SessionTTL = sessionTTL

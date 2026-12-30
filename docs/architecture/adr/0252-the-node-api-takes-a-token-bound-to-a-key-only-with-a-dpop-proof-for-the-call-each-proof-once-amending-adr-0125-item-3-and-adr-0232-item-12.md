@@ -1,6 +1,6 @@
 # ADR 0252: The node API takes a token bound to a key only with a DPoP proof for the call, each proof once, amending ADR 0125 item 3 and ADR 0232 item 12
 
-> Status: accepted
+> Status: accepted; items 3 and 4 amended by [ADR 0254](./0254-a-dpop-proof-names-a-host-the-node-agent-is-served-as-and-after-a-start-none-is-taken-that-an-earlier-run-may-have-taken-amending-adr-0252-items-3-and-4.md)
 > Date: 2026-12-30
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

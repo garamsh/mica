@@ -159,7 +159,7 @@ func (c *Computer) startProcess(s *session, id uint64, r *computerv1alpha1.Start
 		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
 		return
 	}
-	if c.power != computerv1alpha1.Power_POWER_RUNNING {
+	if c.power != computerv1alpha1.Power_POWER_RUNNING && !c.faults[faultStartsAsleep] {
 		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 		return
 	}

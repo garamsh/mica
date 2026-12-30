@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
@@ -260,10 +259,7 @@ func (m *Media) output(ctx context.Context, id uint64, l *lease, p *process, fro
 			m.refuse(id, notThatLong())
 			return
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(retry):
-		}
+		c.again(ctx, err)
 	}
 }
 
@@ -351,10 +347,8 @@ func (c *Computer) write(p *process) {
 		p.settle()
 		c.mu.Unlock()
 		if err != nil && !dropped {
-			select {
-			case <-c.ctx.Done():
+			if c.again(c.ctx, err); c.ctx.Err() != nil {
 				return
-			case <-time.After(retry):
 			}
 		}
 	}

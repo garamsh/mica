@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -68,9 +69,10 @@ func restarted(t *testing.T, old *Computer, p *policy, edit ...func(*commands)) 
 	for _, e := range edit {
 		e(guest)
 	}
-	c, err := NewComputer(p, guest, &memory{data: data}, slog.New(slog.DiscardHandler))
+	c, err := NewComputer(p, guest, &memory{data: data}, noWake, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(c.Close)
+	c.Wake()
 	synctest.Wait()
 	return c, guest
 }
@@ -315,9 +317,37 @@ func TestAReadBeyondTheEndOfARestoredProcessIsRefusedOnceItEnded(t *testing.T) {
 	})
 }
 
+func TestKeepHalt(t *testing.T) {
+	agent, person, none := `{"version":1,"haltedBy":1}`, `{"version":1,"haltedBy":2}`, `{"version":1}`
+	for name, tc := range map[string]struct{ from, to, want string }{
+		"a halt goes on":                {agent, "", agent},
+		"a later halt goes on":          {person, agent, person},
+		"a resume goes on":              {none, person, none},
+		"nothing saved changes nothing": {"", person, person},
+	} {
+		t.Run(name, func(t *testing.T) {
+			to := &memory{data: []byte(tc.to)}
+			if tc.to == "" {
+				to.data = nil
+			}
+			from := &memory{data: []byte(tc.from)}
+			if tc.from == "" {
+				from.data = nil
+			}
+			require.NoError(t, KeepHalt(from, to))
+			var want, got savedComputer
+			require.NoError(t, json.Unmarshal([]byte(tc.want), &want))
+			require.NoError(t, json.Unmarshal(to.data, &got))
+			assert.Equal(t, want, got)
+		})
+	}
+	require.Error(t, KeepHalt(&memory{data: []byte("{")}, &memory{}))
+	require.Error(t, KeepHalt(&memory{data: []byte(agent)}, &memory{data: []byte(`{"version":2}`)}))
+}
+
 func TestAComputerThatCannotReadWhatWasSavedDoesNotOpen(t *testing.T) {
 	for _, saved := range []string{"{", "{}", `{"version":2}`} {
-		_, err := NewComputer(&policy{}, newCommands(), &memory{data: []byte(saved)}, slog.New(slog.DiscardHandler))
+		_, err := NewComputer(&policy{}, newCommands(), &memory{data: []byte(saved)}, noWake, slog.New(slog.DiscardHandler))
 		assert.Error(t, err, saved)
 	}
 }

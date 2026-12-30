@@ -95,12 +95,16 @@ func run(t *testing.T, test func(t *testing.T, c *Computer, p *policy)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		p := &policy{}
-		c, err := NewComputer(p, newCommands(), &memory{}, slog.New(slog.DiscardHandler))
+		c, err := NewComputer(p, newCommands(), &memory{}, noWake, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
 		defer c.Close()
+		c.Wake()
 		test(t, c, p)
 	})
 }
+
+// noWake is how a computer that nobody puts to sleep wakes.
+func noWake(context.Context) error { return errors.New("nothing wakes this computer") }
 
 func open(t *testing.T, c *Computer, who Principal) *client {
 	t.Helper()

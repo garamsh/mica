@@ -938,6 +938,31 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 			}
 		}
 	}
+	if from := s.toBeRestoredFrom(req.GetContainerId()); from != "" && req.GetExecId() == "" {
+		defer s.sleep.turning(req.GetContainerId())()
+		s.sessions.settleSuspended(from)
+		resp, err := s.start(ctx, req)
+		if err == nil {
+			s.sessions.takeUp(ctx, req.GetContainerId())
+		}
+		return resp, err
+	}
+	return s.start(ctx, req)
+}
+
+// toBeRestoredFrom answers the suspend snapshot that a created sandbox whose
+// sessions are served is restored from, or "".
+func (s *Shim) toBeRestoredFrom(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[id]
+	if s.sessions == nil || !ok || c.Kind != kindSandbox || c.Proc.Status != statusCreated || !c.FromSuspend || c.FromSnapshot == nil {
+		return ""
+	}
+	return c.FromSnapshot.ID
+}
+
+func (s *Shim) start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1.StartResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
@@ -967,7 +992,9 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 		if c.FromSuspend && c.FromTemplate == nil {
 			// The Suspender's next pass takes the Sandbox's annotation and pin
 			// off and hands the snapshot to the sandbox.
-			s.restoredSuspend(c)
+			if err := s.restoredSuspend(c); err != nil {
+				return nil, err
+			}
 		}
 		s.watch(c.ID)
 	default:

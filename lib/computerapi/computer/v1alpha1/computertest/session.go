@@ -21,6 +21,7 @@ import (
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/internal/script"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
@@ -34,6 +35,7 @@ func sessionScenarios() []Scenario {
 		{Name: "UnknownFields", Part: PartSession, Covers: []string{"CC-2"}, Needs: needsKeyboard, run: checkUnknownFields},
 		{Name: "Bounds", Part: PartSession, Covers: []string{"CC-4"}, run: checkBounds},
 		{Name: "BoundToken", Part: PartSession, Covers: []string{"CC-5"}, run: checkBoundToken},
+		{Name: "BoundTokenElsewhere", Part: PartSession, Covers: []string{"CC-5"}, Binding: wire.BindingWebSocket, run: checkBoundTokenElsewhere},
 		{Name: "Origin", Part: PartSession, Covers: []string{"CC-43"}, run: checkOrigin},
 		{Name: "MediaConnection", Part: PartSession, Covers: []string{"CC-6"}, Needs: needsKeyboard, run: checkMediaConnection},
 		{Name: "Roles", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsKeyboard, run: checkRoles},
@@ -406,6 +408,21 @@ func checkBoundToken(s *suite) {
 	restore()
 	c.refused(forbidden, used)
 	c.renew()
+}
+
+func checkBoundTokenElsewhere(s *suite) {
+	s.need(s.Bound.Key != nil, "Bound")
+	at, err := url.Parse(s.Endpoint.Path(computerapi.PathDescribe))
+	require.NoError(s, err)
+	for host, status := range map[string]int{at.Host: http.StatusOK, "another.example": http.StatusUnauthorized} {
+		at.Host = host
+		proof, err := dpop.Sign(s.Bound.Key, dpop.Request{Method: http.MethodGet, URL: at.String(), Token: s.Bound.Token})
+		require.NoError(s, err)
+		req, err := http.NewRequestWithContext(s.Context(), http.MethodGet, s.Endpoint.Path(computerapi.PathDescribe), nil)
+		require.NoError(s, err)
+		req.Host, req.Header = host, http.Header{"Authorization": {"DPoP " + s.Bound.Token}, "Dpop": {proof}}
+		assert.Equal(s, status, s.send(req).StatusCode, "a call and its proof that name the host %s", host)
+	}
 }
 
 func checkMediaConnection(s *suite) {

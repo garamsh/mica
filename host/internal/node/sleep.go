@@ -206,6 +206,7 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 				target.shim.recordWake(ctx, ReasonNodeSnapshot, start, err)
 			}
 			if err == nil {
+				target.sessions().wake(target.key)
 				target.devices().wake(target.key)
 			}
 			return m, err
@@ -218,6 +219,7 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 	m := resp.GetMachine()
 	switch m.GetState() {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
+		target.sessions().wake(target.key)
 		return m, nil
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 		_, err := target.runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: target.machineID})
@@ -226,6 +228,7 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 			return nil, &runtimeCallError{"resume", err}
 		}
 		target.sleep.woke(target.key)
+		target.sessions().wake(target.key)
 		target.devices().wake(target.key)
 		m.State = v1alpha2.MachineState_MACHINE_STATE_RUNNING
 		return m, nil
@@ -262,12 +265,15 @@ func pauseVMIf(ctx context.Context, target *vm, cause string, still func() bool)
 	}
 	switch s := resp.GetMachine().GetState(); s {
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
+		target.sessions().sleep(target.key)
 		return target.sleep.paused(target.key, causeUnknown), nil
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
+		target.sessions().sleep(target.key)
 		target.devices().sleep(target.key)
 		_, err := target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID})
 		target.shim.recordPause(ctx, start, err)
 		if err != nil {
+			target.sessions().wake(target.key)
 			target.devices().wake(target.key)
 			return sleepCause{}, &runtimeCallError{"pause", err}
 		}
