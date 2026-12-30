@@ -31,11 +31,16 @@ type video struct {
 	size    *monitorv1alpha1.Size
 }
 
-// encode turns the video on or off, and has the next picture be one that is read alone.
-func (r *reader) encode(on bool) {
+// encode turns the video on or off, and has the next picture be one that is read alone, or again only that
+// there is one.
+func (r *reader) encode(on, again bool) {
 	r.screen.Lock()
 	defer r.screen.Unlock()
-	r.video.on, r.video.whole = on, on
+	if r.video.on = on; again {
+		r.video.fresh = true
+	} else {
+		r.video.whole = on
+	}
 	r.video.look()
 }
 

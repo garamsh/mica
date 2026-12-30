@@ -20,6 +20,10 @@ func TestReader_WritesTheScreenInH264WhileItIsAsked(t *testing.T) {
 		assert.True(t, e.Encoded.GetWhole())
 		assert.NotZero(t, e.Encoded.GetSequence())
 		assert.NotNil(t, first)
+		n.say(&readerapi.Encode{On: true, Again: true})
+		again, _ := next[*readerapi.FromReader_Encoded](n)
+		assert.False(t, again.Encoded.GetWhole(), "it follows on the first")
+		assert.Equal(t, e.Encoded.GetSequence(), again.Encoded.GetSequence())
 		n.say(&readerapi.Encode{})
 
 		// What is sent after the answer to a stop is of after the video was off.

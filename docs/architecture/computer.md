@@ -152,7 +152,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 - Over a network a frame comes as bytes, in H.264, and `readers` has no effect.
 - **[CC-48] The host makes the H.264**, from the frames it copied, so no client decodes what the guest wrote. This holds while the process that makes it is not broken into ([ADR 0236](./adr/0236-the-reader-of-a-guests-messages-is-not-trusted-and-ends-with-mica-node-and-micad-hands-it-descriptors-on-a-socket-of-their-own-for-a-ticket-amending-adr-0233-item-8.md)). A computer's screen is encoded once and every watch gets the same. Where frames were left out for a slow client, the next one it gets is whole. Since that one goes to every watch, the computer makes one for a slow client at most once a second, and the slow client waits for it. How long a client may fall behind before frames are left out is the computer's to say; the node agent has about half a second of them wait ([ADR 0255](./adr/0255-the-h264-of-a-computers-screen-is-written-by-an-encoder-of-micas-own-in-the-process-that-reads-the-guest-and-a-slow-client-goes-on-with-a-whole-picture.md)).
 - **[CC-33]** The first frame of a watch, and the first after the generation went up, is whole. An encoder that is shared makes a whole frame then, for every watch.
-- **[CC-34]** A frame or tree that shows the effect of a session's action names the action among its causes, where the driver knows it.
+- **[CC-34]** A frame or tree that shows the effect of a session's action names the action among its causes, where the driver knows it. Where the screen showed the effect before the action ended and changed no more, a frame of the same picture follows the end and names it.
 
 ## Processes
 

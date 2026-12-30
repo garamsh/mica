@@ -101,6 +101,22 @@ func TestComputer_MakesWholePicturesForSlowClientsOnceASecond(t *testing.T) {
 	assert.Equal(t, 2, wholes)
 }
 
+// pictured says that the guest's screen shows a picture of a width.
+func (k *taken) pictured(sequence uint64, width uint32) {
+	k.t.Helper()
+	k.say(&readerapi.Event{Device: monitor, Event: raw(k.t, &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Frame{Frame: &monitorv1alpha1.Frame{
+		Size: &monitorv1alpha1.Size{Width: width, Height: 64}, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: width * 4, Whole: true,
+		Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: 1, Length: uint64(width) * 64 * 4}},
+	}}})})
+}
+
+// encoded sends a picture in H.264, in two pieces.
+func (k *taken) encoded(sequence uint64, whole bool, data string) {
+	k.t.Helper()
+	k.say(&readerapi.Encoded{Sequence: sequence, Whole: whole, Data: []byte(data[:1]), More: true})
+	k.say(&readerapi.Encoded{Sequence: sequence, Whole: whole, Data: []byte(data[1:])})
+}
+
 // A watch is given what follows on what it has, and nothing of a screen that is there no more.
 func TestVideo_GivesWhatCanBeRead(t *testing.T) {
 	x, k := started(t, monitor)
@@ -108,33 +124,23 @@ func TestVideo_GivesWhatCanBeRead(t *testing.T) {
 	require.NoError(t, err)
 	encode, _ := asked[*readerapi.ToReader_Encode](k)
 	assert.True(t, encode.Encode.GetOn())
-	event := func(sequence uint64, width uint32) {
-		k.say(&readerapi.Event{Device: monitor, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Frame{Frame: &monitorv1alpha1.Frame{
-			Size: &monitorv1alpha1.Size{Width: width, Height: 64}, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: width * 4, Whole: true,
-			Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: 1, Length: uint64(width) * 64 * 4}},
-		}}})})
-	}
-	encoded := func(sequence uint64, whole bool, data string) {
-		k.say(&readerapi.Encoded{Sequence: sequence, Whole: whole, Data: []byte(data[:1]), More: true})
-		k.say(&readerapi.Encoded{Sequence: sequence, Whole: whole, Data: []byte(data[1:])})
-	}
 	shown := func(want string) {
 		t.Helper()
 		assert.Equal(t, want, string(next[devices.Frame](x.told).Message.GetData()))
 	}
-	event(1, 256)
-	encoded(1, false, "nothing before it")
-	encoded(1, true, "whole")
+	k.pictured(1, 256)
+	k.encoded(1, false, "nothing before it")
+	k.encoded(1, true, "whole")
 	shown("whole")
-	event(2, 256)
-	encoded(2, false, "next")
+	k.pictured(2, 256)
+	k.encoded(2, false, "next")
 	shown("next")
-	encoded(1, true, "earlier")
-	encoded(7, true, "never told of")
-	event(3, 128)
-	encoded(2, true, "the screen before")
-	encoded(3, false, "nothing before it")
-	encoded(3, true, "smaller")
+	k.encoded(1, true, "earlier")
+	k.encoded(7, true, "never told of")
+	k.pictured(3, 128)
+	k.encoded(2, true, "the screen before")
+	k.encoded(3, false, "nothing before it")
+	k.encoded(3, true, "smaller")
 	shown("smaller")
 	w.Close()
 	encode, _ = asked[*readerapi.ToReader_Encode](k)

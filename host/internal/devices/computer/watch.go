@@ -99,6 +99,13 @@ func (d *done) shownBy(picture uint64) done {
 	return shown
 }
 
+// due has the newest picture show all there are.
+func (d *done) due(newest uint64) {
+	for i := range d.after {
+		d.after[i] = min(d.after[i], newest-1)
+	}
+}
+
 // watch notifies a watch of something unless it is closed by then. c.mu is held.
 func (c *Computer) watch(closed *bool, f func()) {
 	c.notify(func() {
@@ -293,7 +300,7 @@ func (c *Computer) resized(d *device, size *monitorv1alpha1.Size) {
 	if proto.Equal(d.desc.GetMonitor().GetSize(), size) {
 		return
 	}
-	c.videoAnew()
+	c.otherScreen()
 	// A new one, since Ready's may be what somebody was given.
 	d.desc = proto.CloneOf(d.desc)
 	d.desc.GetMonitor().Size = size
@@ -346,6 +353,10 @@ func (c *Computer) poolFrame(m *readerapi.PoolFrame) error {
 		return broken("it wrote to slot %d, which a client has", slot)
 	case size == nil:
 		return broken("it wrote a picture nobody saw")
+	case c.record.last < c.record.first:
+		// It was asked for once more, and the screen has another size since.
+		c.proc.send(&readerapi.ReleaseSlots{Pool: p.id, Slots: []uint32{slot}})
+		return nil
 	}
 	stride := uint64(size.GetWidth()) * pixel
 	// The slot holds the monitor's largest picture, which no frame is above.
@@ -365,6 +376,32 @@ func (c *Computer) poolFrame(m *readerapi.PoolFrame) error {
 	}
 	c.watch(&w.closed, func() { w.fn(f) })
 	return nil
+}
+
+// nameTime is how long after an action ended a picture may come that names it, before the one there is
+// comes again to do so.
+const nameTime = 50 * time.Millisecond
+
+// name has the newest picture come again for the watches that were not told yet of an action that ended:
+// nothing changed since, so it shows what that did.
+func (c *Computer) name() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.naming = false
+	again := false
+	for _, w := range c.screens {
+		switch {
+		case len(w.done.ids) == 0:
+		case w.pool != nil:
+			c.proc.send(&readerapi.SendPicture{Pool: w.pool.id})
+		case w.share == nil:
+			w.done.due(c.record.last)
+			again = true
+		}
+	}
+	if again && c.devs[computerapi.CapabilityMonitor].up {
+		c.proc.send(&readerapi.Encode{On: true, Again: true})
+	}
 }
 
 func (w *screenWatch) Format() monitorv1alpha1.Format { return w.format }

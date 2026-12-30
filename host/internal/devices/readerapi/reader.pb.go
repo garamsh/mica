@@ -1256,7 +1256,9 @@ func (x *SendPicture) GetPool() uint64 {
 type Encode struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whether to go on at all.
-	On            bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
+	On bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
+	// Has the picture there is be written once more instead, which need not be read alone.
+	Again         bool `protobuf:"varint,2,opt,name=again,proto3" json:"again,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1294,6 +1296,13 @@ func (*Encode) Descriptor() ([]byte, []int) {
 func (x *Encode) GetOn() bool {
 	if x != nil {
 		return x.On
+	}
+	return false
+}
+
+func (x *Encode) GetAgain() bool {
+	if x != nil {
+		return x.Again
 	}
 	return false
 }
@@ -1983,9 +1992,10 @@ const file_mica_devicereader_v1alpha1_reader_proto_rawDesc = "" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x14\n" +
 	"\x05slots\x18\x02 \x03(\rR\x05slots\"!\n" +
 	"\vSendPicture\x12\x12\n" +
-	"\x04pool\x18\x01 \x01(\x04R\x04pool\"\x18\n" +
+	"\x04pool\x18\x01 \x01(\x04R\x04pool\".\n" +
 	"\x06Encode\x12\x0e\n" +
-	"\x02on\x18\x01 \x01(\bR\x02on\"\a\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\x12\x14\n" +
+	"\x05again\x18\x02 \x01(\bR\x05again\"\a\n" +
 	"\x05Hello\"2\n" +
 	"\x02Up\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x14\n" +
