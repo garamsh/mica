@@ -47,7 +47,7 @@ func openBrowser(t *testing.T, url string) *browser {
 	said, err := cmd.StderrPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { cancel(); _ = cmd.Wait() })
+	t.Cleanup(cancel)
 	late := time.AfterFunc(wait, cancel)
 	at := ""
 	for lines := bufio.NewScanner(said); at == "" && lines.Scan(); {
@@ -60,7 +60,16 @@ func openBrowser(t *testing.T, url string) *browser {
 	b.ws, _, err = websocket.Dial(t.Context(), at, nil)
 	require.NoError(t, err)
 	b.ws.SetReadLimit(1 << 24)
-	t.Cleanup(func() { _ = b.ws.CloseNow() })
+	t.Cleanup(func() {
+		// Killed, it would leave processes that still write to its folder.
+		if err := wsjson.Write(ctx, b.ws, map[string]any{"id": 1 << 20, "method": "Browser.close"}); err != nil {
+			t.Error(err)
+		}
+		late := time.AfterFunc(wait, cancel)
+		defer late.Stop()
+		_ = cmd.Wait()
+		_ = b.ws.CloseNow()
+	})
 	var page struct{ TargetID string }
 	b.call("Target.createTarget", map[string]any{"url": url}, &page)
 	var attached struct{ SessionID string }
