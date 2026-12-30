@@ -6,31 +6,21 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
 
 	"github.com/garamsh/mica/host/internal/node/session"
-	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// SessionPolicy answers who the callers of the computers' sessions are and what they may do.
-type SessionPolicy interface {
-	// Principal answers who r speaks for, whose credential verified as caller's. An error refuses r as
-	// unauthenticated.
-	Principal(r *http.Request, caller Caller) (session.Principal, error)
-	// Authority decides on the computer that resource is.
-	Authority(resource Resource) session.Authority
-}
-
 // SessionOptions is what the Sessions are served with.
 type SessionOptions struct {
-	Policy SessionPolicy
+	Credentials CredentialVerifier
+	Authz       Authorizer
 	// Pods reads a Sandbox's Pod for the check a call that runs in the guest gets too, which a session
 	// that runs commands is refused by. nil refuses every one.
 	Pods PodReader
@@ -91,6 +81,13 @@ func NewSessions(shim *Shim, opts SessionOptions, log *slog.Logger) (*Sessions, 
 	return s, nil
 }
 
+// authority asks the policy about the computer that r is.
+func (s *Sessions) authority(r Resource) *sessionAuthority {
+	return &sessionAuthority{
+		credentials: s.opts.Credentials, authz: s.opts.Authz, pods: s.pods, resource: r, log: s.log.With("namespace", r.Namespace, "name", r.Name),
+	}
+}
+
 func (s *Sessions) path(key string) string {
 	return filepath.Join(s.opts.Dir, url.PathEscape(key)+".json")
 }
@@ -125,13 +122,12 @@ func (s *Sessions) opened(key string, r Resource) (*session.Computer, error) {
 		return c, nil
 	}
 	log := s.log.With("namespace", r.Namespace, "name", r.Name)
-	authority := &guestAuthority{Authority: s.opts.Policy.Authority(r), pods: s.pods, resource: r, log: log}
 	processes := &usingProcesses{
 		Processes: session.NewRuntimeProcesses(func(container string) (session.Place, error) { return s.shim.placeOf(key, container) }),
 		use:       func() func() { return s.shim.sleep.use(key) },
 		uses:      map[session.ProcessRef]func(){},
 	}
-	c, err := session.NewComputer(authority, processes, session.NewFileStore(s.path(key)), log)
+	c, err := session.NewComputer(s.authority(r), processes, session.NewFileStore(s.path(key)), log)
 	if err != nil {
 		return nil, err
 	}
@@ -237,32 +233,6 @@ func powerOf(ctx context.Context, target *vm) (computerv1alpha1.Power, error) {
 		return computerv1alpha1.Power_POWER_ASLEEP, nil
 	}
 	return computerv1alpha1.Power_POWER_RUNNING, nil
-}
-
-// guestAuthority is the policy's Authority, which the right to run commands needs the check of the
-// Pod's spec beside, as the node API's calls into the guest do.
-type guestAuthority struct {
-	session.Authority
-	pods     *podPolicy
-	resource Resource
-	log      *slog.Logger
-}
-
-func (a *guestAuthority) Decide(ctx context.Context, p session.Principal, ask session.Ask) session.Decision {
-	d := a.Authority.Decide(ctx, p, ask)
-	if d != session.Allow || ask.Action != computerapi.ActionProcess {
-		return d
-	}
-	switch name, detail := a.pods.check(ctx, a.resource.Sandbox, a.resource.PodUID); name {
-	case "":
-		return session.Allow
-	case nodeapi.ProblemPodPolicyUnavailable:
-		a.log.Warn("the Pod of a computer cannot be checked", "detail", detail)
-		return session.Unavailable
-	default:
-		a.log.Info("a session may run no command", "detail", detail)
-		return session.Refuse
-	}
 }
 
 // usingProcesses has each command count as a use of its VM until it ended, so that no idle pause

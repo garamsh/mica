@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi"
 )
 
 // authzenLifetime is how long a ServiceAccount token the node agent requests
@@ -144,15 +145,22 @@ func (z *authZEN) evaluationOf(a node.Access, now time.Time) evaluation {
 		}
 		evalContext["actor"] = bot
 	}
+	resource := entity{Type: "sandbox", ID: a.Resource.Namespace + "/" + a.Resource.Name, Properties: map[string]any{
+		"namespace": a.Resource.Namespace, "name": a.Resource.Name, "uid": a.Resource.PodUID, "labels": labels,
+	}}
+	// A role on the Sandbox is a resource of its own (ADR 0232 item 7).
+	if a.Resource.Role != "" {
+		resource.Type = computerapi.ResourceTypeRole
+		resource.ID += "/" + a.Resource.Role
+		resource.Properties[computerapi.PropertyRole] = a.Resource.Role
+	}
 	return evaluation{
 		Subject: entity{Type: "caller", ID: a.Caller.Name, Properties: map[string]any{
 			"source": a.Caller.Source, "issuer": a.Caller.Issuer, "groups": groups, "attributes": attributes,
 		}},
-		Resource: entity{Type: "sandbox", ID: a.Resource.Namespace + "/" + a.Resource.Name, Properties: map[string]any{
-			"namespace": a.Resource.Namespace, "name": a.Resource.Name, "uid": a.Resource.PodUID, "labels": labels,
-		}},
-		Action:  action{Name: string(a.Action), Properties: actionProperties(a.ActionProperties)},
-		Context: evalContext,
+		Resource: resource,
+		Action:   action{Name: string(a.Action), Properties: actionProperties(a.ActionProperties)},
+		Context:  evalContext,
 	}
 }
 

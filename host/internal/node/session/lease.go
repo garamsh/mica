@@ -154,10 +154,12 @@ func (s *Session) renew(id uint64, r *computerv1alpha1.Renew) {
 	if s.named != computerv1alpha1.Role_ROLE_UNSPECIFIED {
 		asks = append(asks, Ask{Action: computerapi.ActionRoleAssume, Role: s.named, Fresh: true})
 	}
-	session := s.c.decide(s.ctx, now, asks...)
+	// Leases ask the same questions, and a policy that is slow to answer is not to outlast them.
+	known := map[Ask]Decision{}
+	session := s.c.decideOnce(s.ctx, now, known, asks...)
 	decisions, unavailable := map[*lease]Decision{}, session == Unavailable
 	for _, l := range leases {
-		decisions[l] = s.c.decide(s.ctx, now, leaseAsks(l.role, true)...)
+		decisions[l] = s.c.decideOnce(s.ctx, now, known, leaseAsks(l.role, true)...)
 		unavailable = unavailable || decisions[l] == Unavailable
 	}
 

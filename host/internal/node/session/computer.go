@@ -261,9 +261,19 @@ func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, err
 
 // decide answers the worst of the policy's decisions.
 func (c *Computer) decide(ctx context.Context, p Principal, asks ...Ask) Decision {
+	return c.decideOnce(ctx, p, map[Ask]Decision{}, asks...)
+}
+
+// decideOnce is decide with what the policy answered already, which it is not asked again.
+func (c *Computer) decideOnce(ctx context.Context, p Principal, known map[Ask]Decision, asks ...Ask) Decision {
 	worst := Allow
 	for _, a := range asks {
-		switch c.authority.Decide(ctx, p, a) {
+		d, ok := known[a]
+		if !ok {
+			d = c.authority.Decide(ctx, p, a)
+			known[a] = d
+		}
+		switch d {
 		case Refuse:
 			return Refuse
 		case Unavailable:

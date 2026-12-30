@@ -329,7 +329,7 @@ func TestWhatWasKeptOfAComputerThatIsGoneIsRemovedAtTheStart(t *testing.T) {
 		for _, key := range []string{"gone", "pod-0", "pod-1"} {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, key+".json"), []byte(halted), 0o600))
 		}
-		sessions, err := NewSessions(s.shim, SessionOptions{Policy: s.policy, Dir: dir}, testLog())
+		sessions, err := NewSessions(s.shim, SessionOptions{Credentials: s.policy, Authz: s.policy, Dir: dir}, testLog())
 		require.NoError(t, err)
 		sessions.Close()
 		assert.NoFileExists(t, filepath.Join(dir, "gone.json"))

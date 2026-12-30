@@ -427,10 +427,13 @@ func serveOn(t *testing.T, onSocket bool, wrap func(net.Listener) net.Listener, 
 		},
 		PolicyDown: func() func() { return p.change(func() { p.down = true }) },
 		Delayed:    p.delay,
-		Expire: func() func() {
+		Expire: func() func() computertest.Credential {
 			restore := p.change(func() { p.expired = true })
 			c.Expire("alice", "bot")
-			return restore
+			return func() computertest.Credential {
+				restore()
+				return computertest.Credential{Token: "agent"}
+			}
 		},
 	}
 	if onSocket {
@@ -470,6 +473,9 @@ func TestTheSessionsPassTheComputerContract(t *testing.T) {
 				t.Parallel()
 				if slices.Contains(needBaseCalls, s.Name) {
 					t.Skip("it makes a base call")
+				}
+				if s.Name == "BoundToken" {
+					t.Skip("it needs what verifies a token, which is the node API's")
 				}
 				cfg := serve(t, onSocket)
 				if !s.Applies(cfg, capabilities) {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
@@ -34,6 +35,28 @@ var rbacRules = map[nodeapi.Action]rbacRule{
 	nodeapi.ActionPortClose:  {"delete", "ports"},
 	nodeapi.ActionPortProxy:  {"create", "proxy"},
 	nodeapi.ActionPrepare:    {"create", "prepare"},
+
+	nodeapi.Action(computerapi.ActionDescribe): {"get", "describe"},
+	nodeapi.Action(computerapi.ActionProcess):  {"create", "process"},
+	nodeapi.Action(computerapi.ActionHalt):     {"create", "halt"},
+	nodeapi.Action(computerapi.ActionResume):   {"delete", "halt"},
+}
+
+// ruleOf answers the rule access is checked as. A role is assumed by create on
+// the subresource of its name.
+func ruleOf(access node.Access) (rbacRule, error) {
+	assumed := access.Action == nodeapi.Action(computerapi.ActionRoleAssume)
+	switch role := access.Resource.Role; {
+	case assumed && (role == computerapi.RolePerson || role == computerapi.RoleAgent):
+		return rbacRule{"create", role}, nil
+	case assumed || role != "":
+		return rbacRule{}, fmt.Errorf("the action %s on the role %q has no RBAC verb", access.Action, role)
+	}
+	rule, ok := rbacRules[access.Action]
+	if !ok {
+		return rbacRule{}, fmt.Errorf("the action %s has no RBAC verb", access.Action)
+	}
+	return rule, nil
 }
 
 // subjectAccessReview decides by Kubernetes RBAC, the built-in rule when no
@@ -73,9 +96,9 @@ type sarStatus struct {
 }
 
 func (s *subjectAccessReview) decide(ctx context.Context, a node.Access) (bool, error) {
-	rule, ok := rbacRules[a.Action]
-	if !ok {
-		return false, fmt.Errorf("the action %s has no RBAC verb", a.Action)
+	rule, err := ruleOf(a)
+	if err != nil {
+		return false, err
 	}
 	review := sarBody{
 		APIVersion: "authorization.k8s.io/v1",

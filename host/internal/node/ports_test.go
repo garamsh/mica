@@ -194,6 +194,7 @@ func previewGuest(t *testing.T) int {
 			"query":         r.URL.RawQuery,
 			"authorization": r.Header.Get("Authorization"),
 			"forwardedHost": r.Header.Get("X-Forwarded-Host"),
+			"dpop":          r.Header.Get("DPoP"),
 			"body": func() string {
 				b, _ := io.ReadAll(r.Body)
 				return string(b)
@@ -240,6 +241,7 @@ func TestNodeAPIProxyWakesTheVMAndKeepsTheTokenFromTheGuest(t *testing.T) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.srv.URL+proxy+"/src/a%2Fb.ts?import&t=1", strings.NewReader("payload"))
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer alice")
+	req.Header.Set("DPoP", "proof")
 	req.Header.Set("X-Forwarded-Host", "5173-x.preview.example")
 	resp, err := p.srv.Client().Do(req)
 	require.NoError(t, err)
@@ -247,7 +249,7 @@ func TestNodeAPIProxyWakesTheVMAndKeepsTheTokenFromTheGuest(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	got := decode[map[string]string](t, resp)
 	assert.Equal(t, map[string]string{
-		"method": "POST", "path": "/src/a%2Fb.ts", "query": "import&t=1", "authorization": "",
+		"method": "POST", "path": "/src/a%2Fb.ts", "query": "import&t=1", "authorization": "", "dpop": "",
 		"forwardedHost": "5173-x.preview.example", "body": "payload",
 	}, got, "the request reaches the guest port as sent, without the caller's token")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, p.rt.state("pod-1"), "the request woke the VM")
