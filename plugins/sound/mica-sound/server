@@ -9,6 +9,8 @@ config=$(cd "$(dirname "$0")" && pwd)
 exec 8>"$run/server" 9>"$run/drivers"
 # One that is ending is gone in this time.
 flock -w 5 8 || exit 0
+# The last driver may have ended meanwhile.
+if flock -n 9; then exit 0; fi
 
 ends() {
   # The shell says of each that it was killed.

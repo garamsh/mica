@@ -77,6 +77,8 @@ sleep 0.5
 runs 3 "the microphone's driver and the sound server"
 kill "$two"
 runs 0 "no device is on"
+sleep 0.5
+said "$microphone"$'\n'"$speaker"$'\n'"$server"
 
 : >"$work/said"
 start mica-sound-speaker
