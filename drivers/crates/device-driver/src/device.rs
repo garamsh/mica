@@ -1,11 +1,37 @@
 //! What a device is to the driver's thread, which alone calls it.
 
+use std::thread;
 use std::time::{Duration, Instant};
 
 use x11rb::protocol::Event as ScreenEvent;
 
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
-use crate::screen::Lost;
+
+/// How long the server of a device may take to start.
+const START: Duration = Duration::from_secs(30);
+const RETRY: Duration = Duration::from_millis(100);
+
+/// What a device lives on is gone, or refused what a driver cannot do without.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct Lost(String);
+
+impl Lost {
+    pub fn new(why: impl Into<String>) -> Self {
+        Self(why.into())
+    }
+}
+
+/// Connects to a server, and waits for one that is still starting.
+pub fn connect<T, E>(mut now: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    let begun = Instant::now();
+    loop {
+        match now() {
+            Err(_) if begun.elapsed() < START => thread::sleep(RETRY),
+            result => return result,
+        }
+    }
+}
 
 /// The devices this program drives.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -13,6 +39,7 @@ pub enum Kind {
     Monitor,
     Pointer,
     Keyboard,
+    Speaker,
 }
 
 impl Kind {
@@ -22,6 +49,7 @@ impl Kind {
             "monitor" => Some(Self::Monitor),
             "pointer" => Some(Self::Pointer),
             "keyboard" => Some(Self::Keyboard),
+            "speaker" => Some(Self::Speaker),
             _ => None,
         }
     }
@@ -32,12 +60,13 @@ impl Kind {
             Self::Monitor => "monitor/v1alpha1",
             Self::Pointer => "pointer/v1alpha1",
             Self::Keyboard => "keyboard/v1alpha1",
+            Self::Speaker => "speaker/v1alpha1",
         }
     }
 
     /// Whether something can be left down in it.
     pub fn holds(self) -> bool {
-        self != Self::Monitor
+        matches!(self, Self::Pointer | Self::Keyboard)
     }
 }
 
@@ -57,7 +86,7 @@ pub struct Observed {
     pub answers: u64,
 }
 
-/// One device. An error means that the screen is gone, which ends the program.
+/// One device. An error ends the program.
 pub trait Device {
     /// Starts the device for a new host, or says why it cannot.
     fn open(&mut self, open: &Open) -> Result<Result<ready::Description, String>, Lost>;
@@ -66,16 +95,18 @@ pub trait Device {
     fn step(&mut self, action: &perform::Action, at: &mut usize) -> Result<Step, Lost>;
     /// Puts right what an action that ended, in whatever way, changed for its own time alone.
     fn settle(&mut self) -> Result<(), Lost>;
-    /// Lets everything go, and returns once the screen has done it.
+    /// Lets everything go, and returns once that is done.
     fn neutral(&mut self) -> Result<(), Lost>;
     /// Whether anything is held.
     fn holds(&self) -> bool;
     /// What there is to tell now, and when to ask again when that is before anything else happens.
     fn observe(&mut self, now: Instant) -> Result<(Option<Observed>, Option<Instant>), Lost>;
-    /// Takes an event of the screen.
-    fn event(&mut self, event: &ScreenEvent, now: Instant) -> Result<(), Lost>;
 
-    /// Turns the watch on or off; only a monitor has one.
+    /// Takes an event of the screen.
+    fn event(&mut self, _event: &ScreenEvent, _now: Instant) -> Result<(), Lost> {
+        Ok(())
+    }
+    /// Turns the watch on or off; only a monitor and a speaker have one.
     fn watch(&mut self, _on: bool) -> Result<(), Lost> {
         Ok(())
     }

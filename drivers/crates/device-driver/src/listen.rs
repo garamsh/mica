@@ -10,7 +10,7 @@ use std::time::Duration;
 use prost::Message;
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
 
-use crate::device::Kind;
+use crate::device::{Kind, Lost};
 use crate::host::Input;
 use crate::messages::driver::{Channel, HostMessage, Preamble, StopRequest};
 use crate::messages::{perform_has_unknown, read};
@@ -93,7 +93,9 @@ impl Listener {
                     Ok(None) => {}
                     Err(error) => {
                         inputs
-                            .send(Input::Broken(format!("take a connection: {error}")))
+                            .send(Input::Broken(Lost::new(format!(
+                                "take a connection: {error}"
+                            ))))
                             .ok();
                         return;
                     }

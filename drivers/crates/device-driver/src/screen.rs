@@ -1,9 +1,9 @@
 //! The connection to the X screen that `DISPLAY` names, and what every device asks of it.
 
+use std::fmt::Display;
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 use std::thread;
-use std::time::{Duration, Instant};
 
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::errors::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
@@ -14,38 +14,27 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
-use crate::device::Kind;
+use crate::device::{Kind, Lost, connect};
 use crate::host::Input;
-
-/// How long the screen may take to start.
-const START: Duration = Duration::from_secs(30);
-const RETRY: Duration = Duration::from_millis(100);
 
 /// The highest button a driver presses, the wheel's among them.
 const LAST_BUTTON: u8 = 9;
 
-/// The screen is gone, or refused what a driver cannot do without.
-#[derive(Debug, thiserror::Error)]
-#[error("the X screen: {0}")]
-pub struct Lost(String);
-
-impl Lost {
-    pub fn new(why: impl Into<String>) -> Self {
-        Self(why.into())
-    }
+pub fn lost(why: impl Display) -> Lost {
+    Lost::new(format!("the X screen: {why}"))
 }
 
-macro_rules! lost {
+macro_rules! lost_by {
     ($($error:ty),*) => {$(
         impl From<$error> for Lost {
             fn from(error: $error) -> Self {
-                Self(error.to_string())
+                lost(error)
             }
         }
     )*};
 }
 
-lost!(ConnectError, ConnectionError, ReplyError, ReplyOrIdError);
+lost_by!(ConnectError, ConnectionError, ReplyError, ReplyOrIdError);
 
 /// The X screen.
 #[derive(Clone)]
@@ -57,13 +46,7 @@ pub struct Screen {
 impl Screen {
     /// Connects, and waits for a screen that is still starting.
     pub fn connect() -> Result<Self, Lost> {
-        let begun = Instant::now();
-        loop {
-            match Self::connect_now() {
-                Err(_) if begun.elapsed() < START => thread::sleep(RETRY),
-                result => return result,
-            }
-        }
+        connect(Self::connect_now)
     }
 
     pub fn connect_now() -> Result<Self, Lost> {
@@ -79,7 +62,7 @@ impl Screen {
     pub fn needs(&self, extension: &'static str) -> Result<(), Lost> {
         match self.conn.extension_information(extension)? {
             Some(_) => Ok(()),
-            None => Err(Lost::new(format!("it has no {extension}"))),
+            None => Err(lost(format_args!("it has no {extension}"))),
         }
     }
 
@@ -90,7 +73,7 @@ impl Screen {
             loop {
                 let (input, over) = match conn.wait_for_event() {
                     Ok(event) => (Input::Screen(Box::new(event)), false),
-                    Err(error) => (Input::Broken(format!("the X screen: {error}")), true),
+                    Err(error) => (Input::Broken(lost(error)), true),
                 };
                 if inputs.send(input).is_err() || over {
                     return;
@@ -142,7 +125,7 @@ impl Screen {
     /// Lets go what is down in a device, whoever pressed it by XTest.
     pub fn let_go(&self, kind: Kind) -> Result<(), Lost> {
         match kind {
-            Kind::Monitor => {}
+            Kind::Monitor | Kind::Speaker => {}
             // The state X gives has no bit for a button above the fifth. Releasing one that is not
             // down does nothing.
             Kind::Pointer => {
