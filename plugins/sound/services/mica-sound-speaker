@@ -1,0 +1,3 @@
+#!/bin/sh
+# The speaker of the sound plugin.
+exec mica-sound-driver speaker 1104
