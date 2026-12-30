@@ -649,7 +649,7 @@ func (s *Shim) markColdBoot(ref nodeapi.Sandbox, uid string) {
 // does, when rec is of a suspend that did not finish: the SandboxSnapshot the
 // Sandbox was created from is older than the VM that was to be kept.
 func (sp *Suspender) bootColdIfCutOff(ref nodeapi.Sandbox, rec suspendSnapshot) error {
-	if rec.Annotated {
+	if !rec.unfinished() {
 		return nil
 	}
 	sp.shim.mu.Lock()
@@ -816,7 +816,7 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, &named, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
 	}
 	switch {
-	case !rec.Annotated:
+	case rec.unfinished():
 		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend of snapshot %s did not finish, and the node takes it off the Sandbox", named.SnapshotID)
 	case !sp.shim.stopping(rec.ContainerID):
 		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend snapshot %s is older than its VM, which runs on, and the node takes it off the Sandbox", named.SnapshotID)
@@ -887,7 +887,7 @@ func (sp *Suspender) Run(ctx context.Context) {
 // container to delete. It deletes each suspend snapshot whose Sandbox is
 // gone or is another of the same name; and takes off the Sandbox and deletes
 // each whose suspend did not finish (a Kill refused, or the node agent
-// restarted before it was annotated), whose Sandbox names another, and, once
+// restarted before it was annotated, or its VM ran on), whose Sandbox names another, and, once
 // keepGrace has passed since its suspend finished, each the Sandbox no longer
 // names or that is older than its VM, which still runs, not stopped by a
 // Kill, while the Sandbox is no longer Suspended. Within keepGrace a Sandbox
@@ -933,7 +933,7 @@ func (sp *Suspender) lookAfter(ctx context.Context, ref nodeapi.Sandbox) {
 		err = sp.discard(ctx, ref, rec, false)
 	case rec.Restored:
 		err = sp.release(ctx, ref, rec)
-	case !rec.Annotated:
+	case rec.unfinished():
 		if err = sp.bootColdIfCutOff(ref, rec); err == nil {
 			err = sp.discard(ctx, ref, rec, true)
 		}

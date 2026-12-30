@@ -101,10 +101,8 @@ func (s *Session) refuseLease(id uint64, r *computerv1alpha1.Acquire, d Decision
 // which the session's other requests go on and a right may be lost, so the policy is asked again.
 func (s *Session) acquireAwake(id uint64, r *computerv1alpha1.Acquire) {
 	err := s.c.wakeUp(s.ctx)
-	decision := Allow
-	if err == nil {
-		decision = s.c.decide(s.ctx, s.principalNow(), leaseAsks(r.GetRole(), true)...)
-	}
+	// Also where that failed: the computer may be awake all the same.
+	decision := s.c.decide(s.ctx, s.principalNow(), leaseAsks(r.GetRole(), true)...)
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	s.waking--
