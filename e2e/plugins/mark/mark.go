@@ -25,13 +25,28 @@ func Sound(number int) []int16 {
 	return samples
 }
 
-// Heard is a mark that was heard.
+// Heard is a mark that was heard, or a piece of one that silence cut.
 type Heard struct {
 	Number int
-	// Samples is less than a mark has when it was cut.
-	Samples int
+	// From is the place of its first sample in the mark, and Samples how many it has.
+	From, Samples int
 	// At is when the piece of sound with its first sample came.
 	At time.Duration
+}
+
+// Missing answers how many samples of the marks from first to last were not heard. It fails for one that
+// comes twice or before an earlier one.
+func Missing(heard []Heard, first, last int) (int, error) {
+	missing, next := 0, first*Samples
+	for _, h := range heard {
+		begins := h.Number*Samples + h.From
+		if begins < next {
+			return 0, fmt.Errorf("sample %d of mark %d comes after sample %d of mark %d", h.From, h.Number, (next-1)%Samples, (next-1)/Samples)
+		}
+		missing += begins - next
+		next = begins + h.Samples
+	}
+	return missing + (last+1)*Samples - next, nil
 }
 
 // Finder finds the marks in a sound.
@@ -39,9 +54,8 @@ type Finder struct {
 	now Heard
 }
 
-// Take answers the marks that ended in the next piece of the sound. It fails for a sample that is neither
-// silence nor the next one of a mark.
-func (f *Finder) Take(piece []int16, at time.Duration) ([]Heard, error) {
+// Take answers the marks, and the pieces of them, that ended in the next piece of the sound.
+func (f *Finder) Take(piece []int16, at time.Duration) []Heard {
 	var ended []Heard
 	end := func() {
 		if f.now.Samples > 0 {
@@ -55,16 +69,15 @@ func (f *Finder) Take(piece []int16, at time.Duration) ([]Heard, error) {
 			continue
 		}
 		number, place := int(s)/Samples, int(s)%Samples
-		if place == 0 {
+		if number != f.now.Number || place != f.now.From+f.now.Samples {
 			end()
-			f.now = Heard{Number: number, At: at}
 		}
-		if number != f.now.Number || place != f.now.Samples {
-			return ended, fmt.Errorf("sample %d of mark %d follows %d samples of mark %d", place, number, f.now.Samples, f.now.Number)
+		if f.now.Samples == 0 {
+			f.now = Heard{Number: number, From: place, At: at}
 		}
 		f.now.Samples++
 	}
-	return ended, nil
+	return ended
 }
 
 // Now is the time on the clock of the machine that asks.

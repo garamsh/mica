@@ -58,22 +58,29 @@ func (m *machines) ReadFile(_ context.Context, _, guestPath string, w io.Writer)
 	return err
 }
 
-func TestBuild_WritesTheRestartPoliciesToTheConfigAndRefusesAnUnknownService(t *testing.T) {
+// builds is the plugin config of a build of Features of these devcontainer-feature.json, the last of which
+// is the plugin's.
+func builds(t *testing.T, api *machines, services []string, features ...string) (libplugin.Config, error) {
+	t.Helper()
 	layer, err := io.ReadAll(tarOf(t, map[string]string{"usr/": "", "usr/bin/": "", "usr/bin/x": "x"}))
 	require.NoError(t, err)
+	api.layer = layer
 	dir := t.TempDir()
 	mkfs := filepath.Join(dir, "mkfs")
 	require.NoError(t, os.WriteFile(mkfs, []byte("#!/bin/sh\nfor output; do :; done\ncat > \"$output\"\n"), 0o700)) //nolint:gosec // a program has to be executable
-	build := func(api *machines, layout, restart string) ([]ocispec.Descriptor, error) {
-		m, err := plugin.ParseMetadata([]byte(`{"id": "screen", "version": "1", "customizations": {"mica": {"restart": ` + restart + `}}}`))
+	var steps []plugin.Step
+	for _, feature := range features {
+		m, err := plugin.ParseMetadata([]byte(feature))
 		require.NoError(t, err)
-		return plugin.Build(t.Context(), plugin.Builder{API: api}, []plugin.Step{{Feature: plugin.Feature{Metadata: m, Files: map[string][]byte{"install.sh": nil}}}},
-			plugin.Options{Bases: []string{"r/base@sha256:" + strings.Repeat("0", 64)}, Layout: layout, Mkfs: mkfs, Services: []string{"/usr/bin/x :1"}})
+		steps = append(steps, plugin.Step{Feature: plugin.Feature{Metadata: m, Files: map[string][]byte{"install.sh": nil}}})
 	}
-
 	layout := filepath.Join(dir, "layout")
-	built, err := build(&machines{layer: layer}, layout, `{"x": "always"}`)
-	require.NoError(t, err)
+	built, err := plugin.Build(t.Context(), plugin.Builder{API: api}, steps,
+		plugin.Options{Bases: []string{"r/base@sha256:" + strings.Repeat("0", 64)}, Layout: layout, Mkfs: mkfs, Services: services})
+	var config libplugin.Config
+	if err != nil {
+		return config, err
+	}
 	require.Len(t, built, 1)
 	blob := func(d ocispec.Descriptor, into any) {
 		raw, err := os.ReadFile(filepath.Join(layout, "blobs", "sha256", d.Digest.Encoded()))
@@ -82,12 +89,31 @@ func TestBuild_WritesTheRestartPoliciesToTheConfigAndRefusesAnUnknownService(t *
 	}
 	var manifest ocispec.Manifest
 	blob(built[0], &manifest)
-	var config libplugin.Config
 	blob(manifest.Config, &config)
-	assert.Equal(t, map[string]libplugin.RestartPolicy{"x": libplugin.RestartAlways}, config.Restart)
+	return config, nil
+}
 
-	refused := &machines{layer: layer}
-	_, err = build(refused, filepath.Join(dir, "refused"), `{"y": "always"}`)
+func TestBuild_WritesTheRestartPoliciesToTheConfigAndRefusesAnUnknownService(t *testing.T) {
+	screen := func(restart string) string {
+		return `{"id": "screen", "version": "1", "customizations": {"mica": {"restart": ` + restart + `}}}`
+	}
+	services := []string{"/usr/bin/x :1"}
+	config, err := builds(t, &machines{}, services, screen(`{"x": "always"}`))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]libplugin.RestartPolicy{"x": libplugin.RestartAlways}, config.Restart)
+	assert.False(t, config.Engine)
+
+	refused := &machines{}
+	_, err = builds(t, refused, services, screen(`{"y": "always"}`))
 	require.ErrorContains(t, err, `the service "y", which no --service`)
 	assert.Zero(t, refused.created, "a builder VM was created for a build that is refused")
+}
+
+func TestBuild_APluginThatInstallsAnEngineIsOne(t *testing.T) {
+	const engine, tools = `{"id": "codex", "version": "1", "customizations": {"mica": {"engine": true}}}`, `{"id": "tools", "version": "1"}`
+	for _, features := range [][]string{{engine}, {engine, tools}} {
+		config, err := builds(t, &machines{}, nil, features...)
+		require.NoError(t, err)
+		assert.True(t, config.Engine, "%v", features)
+	}
 }

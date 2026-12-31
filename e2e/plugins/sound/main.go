@@ -3,7 +3,8 @@
 //
 //	sound play            plays every mark of e2e/plugins/mark, one each 20 ms and a little, and writes how
 //	                      many samples the sound server kept of it, and for each mark when it gave it
-//	sound record SECONDS  writes "records", and then for each mark it hears how many samples and when
+//	sound record SECONDS  writes "records", and then for each piece of a mark that it hears the place of its
+//	                      first sample, how many samples it has and when it came
 //	sound clock PORT      answers each byte that comes to the vsock port with the time
 package main
 
@@ -128,14 +129,10 @@ func record(long time.Duration) error {
 			begun = true
 			fmt.Println("records")
 		}
-		heard, err := finder.Take(samples, mark.Now())
-		for _, h := range heard {
-			fmt.Println(h.Number, h.Samples, int64(h.At))
+		for _, h := range finder.Take(samples, mark.Now()) {
+			fmt.Println(h.Number, h.From, h.Samples, int64(h.At))
 		}
-		if err != nil {
-			fmt.Println(err)
-		}
-		return len(samples), err
+		return len(samples), nil
 	}), pulse.RecordSampleRate(rate), pulse.RecordMono, pulse.RecordLatency(float64(period)/rate))
 	if err != nil {
 		return err
