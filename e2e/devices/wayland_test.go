@@ -135,10 +135,11 @@ func TestAProgramOfXReadsWhatIsTypedOnACompositor(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond, "the program has the focus")
 	time.Sleep(2 * lag)
 	// Every character of a keyboard and more than a layout has empty keys for.
-	text := "Hello, World! ~{}|\\\t안녕하세요 Жж ñÑ ß €\n"
-	for r := range 300 {
-		text += string(rune(0xac00 + 7*r))
+	syllables := make([]rune, 300)
+	for i := range syllables {
+		syllables[i] = 0xac00 + rune(7*i)
 	}
+	text := "Hello, World! ~{}|\\\t안녕하세요 Жж ñÑ ß €\n" + string(syllables)
 	x.forget()
 	h.done(typing(text))
 	assert.Eventually(t, func() bool { return len(x.text()) >= len(text) }, 30*time.Second, 10*time.Millisecond)
