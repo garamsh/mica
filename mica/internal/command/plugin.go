@@ -39,9 +39,9 @@ devcontainer-feature.json, each naming one of --service by its program's base na
 Feature it dependsOn are not taken. Beside them, customizations.mica.restart gives a service, by the
 same name, what is done when it ends: no, on-failure or always. Without it a driver's is always and
 any other's no. A Feature that is an agent engine says so by customizations.mica.engine, and a plugin
-that installs one is an engine: no copy is made of a workspace that has it. The builder VM reaches the internet and is deleted at the end. The base needs GNU
-find, tar and coreutils; the EROFS is made here with --mkfs-erofs, the converter's pinned
-mkfs.erofs where make built it.`
+that installs one is an engine: no copy is made of a workspace that has it. The builder VM reaches
+the internet and is deleted at the end. The base needs GNU find, tar and coreutils; the EROFS is made
+here with --mkfs-erofs, the converter's pinned mkfs.erofs where make built it.`
 
 // pluginBuild is mica plugin build.
 func pluginBuild(fs *pflag.FlagSet) runner {
