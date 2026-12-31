@@ -261,11 +261,14 @@ type Service interface {
 	CreateDiskFromStream(ctx context.Context, disk DiskID, request RequestID, sizeBytes uint64, filesystem Filesystem, extents DiskExtents) error
 }
 
-// machineLock is one Machine's lock and the number of calls using it, which
-// mu guards.
+// machineLock is one Machine's lock and the number of calls using it, of them
+// the stops that wait for it, and what ends the wait of its holder for them, nil
+// for a holder that gives way to none. mu guards all but the lock.
 type machineLock struct {
 	sync.Mutex
-	users int
+	users   int
+	stops   int
+	giveWay func()
 }
 
 type service struct {
@@ -311,6 +314,9 @@ type service struct {
 	// online in SetResources, and for the guest to see the new size of a disk
 	// in ResizeDisk.
 	resizeTimeout time.Duration
+	// diskAnswer bounds a guest's answer about a disk, and containersAnswer its
+	// answers about the containers an Inspect asks for.
+	diskAnswer, containersAnswer time.Duration
 	// vmmEndPoll is how often Watch looks for a VMM that has ended.
 	vmmEndPoll time.Duration
 	// callTimeout bounds an accepted call; callContext applies it, detaching
@@ -517,6 +523,8 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		callTimeout:        DefaultCallTimeout,
 		vmmEndPoll:         DefaultVMMEndPoll,
 		resizeTimeout:      DefaultResizeTimeout,
+		diskAnswer:         diskAnswer,
+		containersAnswer:   containersAnswer,
 		catalog:            noCatalog{},
 		freezeBound:        freezeBound,
 		sharedMemoryAnswer: sharedMemoryAnswer,

@@ -281,6 +281,7 @@ func (s *service) sweepState(ctx, ending context.Context) error {
 // since boot is found by the guest again, which is repeatable. Nothing is
 // unplugged: the guest may be using the disk, and only its release makes that
 // safe. A Driver without disk hot-plug has had no disk added to a running VMM.
+// The Machines are settled side by side.
 func (s *service) reconcileDisks(ctx context.Context) error {
 	if !s.driver.Info().has(CapabilityDiskHotplug) {
 		return nil
@@ -294,28 +295,37 @@ func (s *service) reconcileDisks(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 
+	errs := make([]error, len(running))
+	var settling sync.WaitGroup
+	for i, rec := range running {
+		settling.Go(func() { errs[i] = s.settleDisks(ctx, rec) })
+	}
+	settling.Wait()
+	return errors.Join(errs...)
+}
+
+// settleDisks is reconcileDisks for one Machine.
+func (s *service) settleDisks(ctx context.Context, rec *Record) error {
 	var errs []error
-	for _, rec := range running {
-		for _, a := range slices.Clone(rec.Machine.Disks) {
-			if rec.Machine.State != StateRunning {
-				break
-			}
-			if err := s.settleDisk(ctx, rec, a); err != nil {
-				errs = append(errs, err)
-			}
+	for _, a := range slices.Clone(rec.Machine.Disks) {
+		if rec.Machine.State != StateRunning {
+			break
 		}
-		for _, l := range slices.Clone(rec.Machine.Layers) {
-			if rec.Machine.State != StateRunning {
-				break
-			}
-			if err := s.settleLayer(ctx, rec, l.Digest); err != nil {
-				errs = append(errs, err)
-			}
+		if err := s.settleDisk(ctx, rec, a); err != nil {
+			errs = append(errs, err)
 		}
-		if rec.Machine.State == StateRunning {
-			if err := s.settleSharedMemory(ctx, rec); err != nil {
-				errs = append(errs, err)
-			}
+	}
+	for _, l := range slices.Clone(rec.Machine.Layers) {
+		if rec.Machine.State != StateRunning {
+			break
+		}
+		if err := s.settleLayer(ctx, rec, l.Digest); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if rec.Machine.State == StateRunning {
+		if err := s.settleSharedMemory(ctx, rec); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -331,7 +341,7 @@ func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachmen
 	}
 	switch state {
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(ctx, rec.ID, att); err != nil {
+		if err := s.guestFindsDisk(ctx, rec.ID, att); err != nil {
 			return s.faultRestored(ctx, rec, "disk %q is on the VMM and the guest could not find it after micad restarted: %v", disk, err)
 		}
 	case DriveAbsent:
@@ -363,7 +373,7 @@ func (s *service) settleLayer(ctx context.Context, rec *Record, digest string) e
 	}
 	switch state {
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(ctx, rec.ID, layerAttachment(digest)); err != nil {
+		if err := s.guestFindsDisk(ctx, rec.ID, layerAttachment(digest)); err != nil {
 			return s.faultRestored(ctx, rec, "layer %s is on the VMM and the guest could not find it after micad restarted: %v", digest, err)
 		}
 	case DriveAbsent:
