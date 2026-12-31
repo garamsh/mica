@@ -35,20 +35,19 @@ const (
 	clockPort = 2000
 )
 
-// soundPrograms are what the drivers of sound run, by their names in /proc.
-var soundPrograms = []string{"server", "pipewire", "wireplumber", "mica-device-dri"}
-
 // running answers how many processes of the sound plugin run, and the memory of them all in KiB, each with
 // its share of what they have in common.
 func (m *machine) running() (processes, kib int) {
 	m.t.Helper()
-	out, err := m.run(fmt.Sprintf(`processes=0 kib=0
+	// Each is started with a path of the plugin's, or is one that its server starts by its name.
+	out, err := m.run(`processes=0 kib=0
 for p in /proc/[0-9]*; do
-  case " %s " in *" $(cat $p/comm 2>/dev/null) "*) ;; *) continue ;; esac
+  [ $p != /proc/$$ ] || continue
+  case $(tr '\0' ' ' 2>/dev/null <$p/cmdline) in */lib/mica-sound/* | "wireplumber "* | "flock "*) ;; *) continue ;; esac
   pss=$(sed -n 's/^Pss: *\([0-9]*\) kB/\1/p' $p/smaps_rollup 2>/dev/null)
   processes=$((processes + 1)) kib=$((kib + ${pss:-0}))
 done
-echo $processes $kib`, strings.Join(soundPrograms, " ")))
+echo $processes $kib`)
 	require.NoError(m.t, err)
 	_, err = fmt.Sscan(out, &processes, &kib)
 	require.NoError(m.t, err, "%q", out)
@@ -325,9 +324,12 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			for _, d := range declared {
 				m.listens(d)
 			}
-			processes, kib := m.running()
-			t.Logf("with both devices on: %d KiB in %d processes", kib, processes)
-			assert.Equal(t, 5, processes, "one sound server for the two drivers")
+			// The server that the second driver starts looks for 5 seconds whether the first one ends.
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				processes, kib := m.running()
+				assert.Equal(c, 6, processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
+				t.Logf("with both devices on: %d KiB in %d processes", kib, processes)
+			}, ready, 200*time.Millisecond)
 
 			for _, d := range declared {
 				t.Run(strings.ReplaceAll(d.Kind, "/", "-"), func(t *testing.T) {
