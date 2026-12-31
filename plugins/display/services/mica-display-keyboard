@@ -1,4 +1,4 @@
 #!/bin/sh
 # The driver of the keyboard of the display plugin's screen, for the computer's host.
 set -eu
-DISPLAY=:1 exec mica-device-driver keyboard --port 1103
+DISPLAY=:1 exec "$(dirname "$0")/mica-device-driver" keyboard --port 1103

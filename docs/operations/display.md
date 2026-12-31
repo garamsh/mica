@@ -24,9 +24,9 @@ The base must be Debian or Ubuntu: the Feature installs their `xvfb`, `openbox`,
 make device-driver
 mica plugin build ./plugins/display --base <image>@sha256:<digest> --output ./out \
   --runtime /run/mica/light/micad.sock --option resolution=1920x1080 \
-  --service mica-display-screen --service mica-display-wm \
-  --service mica-display-vnc --service mica-display-web \
-  --service mica-display-monitor --service mica-display-pointer --service mica-display-keyboard \
+  --service /usr/local/bin/mica-display-screen --service /usr/local/bin/mica-display-wm \
+  --service /usr/local/bin/mica-display-vnc --service /usr/local/bin/mica-display-web \
+  --service /usr/local/bin/mica-display-monitor --service /usr/local/bin/mica-display-pointer --service /usr/local/bin/mica-display-keyboard \
   --listen tcp:5900 --listen tcp:6080
 mica plugin push ./out <repository>/display --sign-key cosign.key
 ```

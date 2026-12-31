@@ -45,16 +45,17 @@ bases=(
 suffixes=(debian-12-amd64 ubuntu-24.04-amd64)
 all=(node python go rust docker display sound elements git-trailer)
 read -r -a ids <<<"${IDS:-${all[*]}}"
-# Each plugin's options and services, as mica plugin build's flags.
+# Each plugin's options and services, as mica plugin build's flags. A service is named by its path, since
+# the PATH it is looked up in is that of the container the plugin is given to.
 declare -A flags=(
   [node]="--option version=26"
   [python]="--option version=3.14.11+20261215"
   [go]="--option version=1.27.5"
   [rust]="--option version=1.100.1"
-  [docker]="--service mica-docker --listen unix:/var/run/docker.sock"
-  [display]="--option resolution=1280x800 --option depth=24 --service mica-display-screen --service mica-display-wm --service mica-display-vnc --service mica-display-web --service mica-display-monitor --service mica-display-pointer --service mica-display-keyboard --listen tcp:5900 --listen tcp:6080"
-  [sound]="--service mica-sound-speaker --service mica-sound-microphone"
-  [elements]="--service mica-elements"
+  [docker]="--service /usr/local/bin/mica-docker --listen unix:/var/run/docker.sock"
+  [display]="--option resolution=1280x800 --option depth=24 --service /usr/local/bin/mica-display-screen --service /usr/local/bin/mica-display-wm --service /usr/local/bin/mica-display-vnc --service /usr/local/bin/mica-display-web --service /usr/local/bin/mica-display-monitor --service /usr/local/bin/mica-display-pointer --service /usr/local/bin/mica-display-keyboard --listen tcp:5900 --listen tcp:6080"
+  [sound]="--service /usr/local/bin/mica-sound-speaker --service /usr/local/bin/mica-sound-microphone"
+  [elements]="--service /usr/local/bin/mica-elements"
   [git-trailer]=""
 )
 # The names the Features download from, which build's resolve check resolves first.
