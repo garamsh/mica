@@ -43,6 +43,7 @@ Evidence:
 
 - [evidence/drivers.md](./evidence/drivers.md) — the measured paths for screen, input, sound and wake behind the drivers of MICA v0.5.0, with [drivers-results.txt](./evidence/drivers-results.txt)
 - [evidence/elements.md](./evidence/elements.md) — the two ways to read the elements of a screen, AT-SPI and CDP, measured in Chrome and Firefox
+- [evidence/wayland.md](./evidence/wayland.md) — four Wayland compositors with no monitor and no GPU: what each lets a driver do, its memory, and the time from a click to its picture
 
 Decisions:
 
@@ -279,5 +280,6 @@ Decisions:
 - [ADR 0256](./adr/0256-a-sandbox-with-an-engine-inside-carries-an-annotation-that-is-never-taken-off-which-mica-node-sets-before-it-turns-on-an-engine-plugin-and-no-sandboxsnapshot-is-taken-of-it-amending-adr-0169-item-3.md) — a Sandbox with an engine inside carries the annotation `sandbox.garam.sh/engine-inside`, which is never taken off and which `mica-node` sets before it merges a plugin whose config says that it is an engine, and no `SandboxSnapshot` is taken of it
 - [ADR 0257](./adr/0257-the-elements-of-a-screen-are-what-it-shows-read-over-at-spi-from-every-program-the-browser-too-and-a-tree-is-an-observation-for-the-pointer-as-well-as-for-its-nodes.md) — the elements of a screen are what it shows, read over AT-SPI from every program, the browser too, so nothing opens the browser's debugging protocol; a tree says how long it took to read, and is an observation for the pointer as well as for its nodes
 - [ADR 0258](./adr/0258-a-tree-that-misses-a-program-says-that-it-is-cut-and-the-program-is-asked-again-after-a-wait-that-doubles-amending-adr-0257-items-4-and-5.md) — a tree that misses a program which did not answer says that it is cut, and the program is asked again, without waiting for a change, after a wait of its own that doubles from 1 second to 60
+- [ADR 0259](./adr/0259-the-screen-drivers-run-a-second-time-on-sway-over-the-protocols-of-wlroots-and-a-picture-is-whole-when-the-compositor-says-so.md) — the screen's drivers run a second time on the Wayland compositor sway, over protocols that other compositors of wlroots have too, as a plugin that nothing turns on by itself; the end of a redraw is the compositor's frame, and the keyboard brings its own layout
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).
