@@ -75,10 +75,7 @@ func (m *machine) clock() clock {
 
 // delays says how long marks took from one machine to the other, by the guest's clock before and after.
 func delays(before, after clock, all []time.Duration) string {
-	slices.Sort(all)
-	at := func(percent int) float64 { return float64(all[(len(all)-1)*percent/100].Microseconds()) / 1000 }
-	return fmt.Sprintf("p50 %.1f ms, p99 %.1f ms, max %.1f ms of %d; the clocks are known to %v and moved by %v",
-		at(50), at(99), at(100), len(all), max(before.wrong, after.wrong), (after.ahead - before.ahead).Abs())
+	return fmt.Sprintf("%s; the clocks are known to %v and moved by %v", spread(all), max(before.wrong, after.wrong), (after.ahead - before.ahead).Abs())
 }
 
 // starts answers when the first sample of each mark was heard, once it has seen that every sample of every
@@ -319,20 +316,19 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			require.Len(t, services, 2)
 			m.wanted[0].Services = nil
 			m.services()
-			processes, _ := m.running(ofSound)
-			assert.Zero(t, processes, "nothing runs while no device is on")
+			assert.Zero(t, m.running(ofSound).processes, "nothing runs while no device is on")
 			m.wanted[0].Services = services
 			assert.Len(t, m.services(), 2)
 			for _, d := range declared {
 				m.listens(d)
 			}
 			// The server that the second driver starts looks for 5 seconds whether the first one ends.
-			kib := 0
+			var both load
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, kib = m.running(ofSound)
-				assert.Equal(c, 6, processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
+				both = m.running(ofSound)
+				assert.Equal(c, 6, both.processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
 			}, ready, 200*time.Millisecond)
-			t.Logf("with both devices on: %d KiB in %d processes", kib, processes)
+			t.Logf("with both devices on: %d KiB in %d processes", both.kib, both.processes)
 
 			for _, d := range declared {
 				t.Run(strings.ReplaceAll(d.Kind, "/", "-"), func(t *testing.T) {
@@ -353,8 +349,7 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			m.wanted[0].Services = nil
 			m.services()
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, _ := m.running(ofSound)
-				assert.Zero(c, processes)
+				assert.Zero(c, m.running(ofSound).processes)
 			}, ready, 200*time.Millisecond, "nothing is left once both devices are off")
 		})
 	}

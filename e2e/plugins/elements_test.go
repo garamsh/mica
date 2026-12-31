@@ -4,6 +4,7 @@ package plugins
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"slices"
@@ -60,6 +61,57 @@ func (d device) shows(t *testing.T, role, value string) (event *driverv1alpha1.D
 	return event
 }
 
+func (d device) watches(t *testing.T, on bool) {
+	t.Helper()
+	w := &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}}}
+	if !on {
+		w.Watch = &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}
+	}
+	require.NoError(t, d.actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: w}}))
+}
+
+// whatTheElementsCost says how long the host waits for a tree, and what the driver and its bus take of the
+// VM. The event is of a tree with a text field.
+func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEvent) {
+	t := m.t
+	t.Helper()
+	var changes, reads []time.Duration
+	field := node(event, "textbox").GetId()
+	for n := range 100 {
+		value := fmt.Sprintf("value %d", n)
+		begun := time.Now()
+		d.does(t, uint64(100+n), event.GetSequence(), setting(field, value))
+		shown := d.shows(t, "textbox", value)
+		changes = append(changes, time.Since(begun))
+		reads = append(reads, time.Duration(shown.GetTree().GetReadNs()))
+	}
+	t.Logf("from the host's new value until its tree of %d nodes: %s", len(event.GetTree().GetNodes()), spread(changes))
+	t.Logf("of which the driver read the elements for: %s", spread(reads))
+
+	var firsts []time.Duration
+	for range 20 {
+		d.watches(t, false)
+		// What was under way may still come.
+		time.Sleep(200 * time.Millisecond)
+		d.watches(t, true)
+		begun := time.Now()
+		d.until(t, func(said *driverv1alpha1.DriverMessage) bool { return said.GetEvent().GetTree() != nil })
+		firsts = append(firsts, time.Since(begun))
+	}
+	t.Logf("from the watch until its first tree: %s", spread(firsts))
+
+	time.Sleep(time.Second)
+	before := m.running(ofElements)
+	time.Sleep(5 * time.Second)
+	after := m.running(ofElements)
+	assert.GreaterOrEqual(t, after.processes, 4, "the driver, and its bus with the script that starts it, D-Bus's daemon and the registry")
+	t.Logf("with the device on and watched: %d KiB in %d processes, and %v of processor time in 5 s in which the cursor of a field blinked", after.kib, after.processes, after.busy-before.busy)
+}
+
+func setting(node uint32, value string) *elementsv1alpha1.Action {
+	return &elementsv1alpha1.Action{Node: node, Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: value}}}
+}
+
 func TestTheElementsPluginReadsAndPressesWhatTheScreenShows(t *testing.T) {
 	screens := plugins(t, input(t, "DISPLAY_LAYOUT"))
 	window, err := os.ReadFile("../testdata/elements/window.py")
@@ -88,8 +140,7 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 			require.Len(t, services, 1)
 			m.wanted[1].Services = nil
 			m.services()
-			processes, _ := m.running(ofElements)
-			assert.Zero(t, processes, "nothing runs while the device is off")
+			assert.Zero(t, m.running(ofElements).processes, "nothing runs while the device is off")
 			m.wanted[1].Services = services
 			m.services()
 			m.listens(declared[0])
@@ -125,24 +176,19 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 
 			shows := show()
 			d := m.open(declared[0])
-			require.NoError(t, d.actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{
-				Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}},
-			}}}))
+			d.watches(t, true)
 			event := d.shows(t, "textbox", "")
-			d.does(t, 1, event.GetSequence(), &elementsv1alpha1.Action{Node: node(event, "textbox").GetId(), Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: "of the host"}}})
+			d.does(t, 1, event.GetSequence(), setting(node(event, "textbox").GetId(), "of the host"))
 			event = d.shows(t, "textbox", "of the host")
 			d.does(t, 2, event.GetSequence(), &elementsv1alpha1.Action{Node: node(event, "button").GetId(), Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}})
 			shows.wrote(t, "pressed")
-			processes, kib := m.running(ofElements)
-			assert.GreaterOrEqual(t, processes, 4, "the driver, and its bus with the script that starts it, D-Bus's daemon and the registry")
-			t.Logf("with the device on: %d KiB in %d processes; a reading of %d nodes took %v", kib, processes, len(event.GetTree().GetNodes()), time.Duration(event.GetTree().GetReadNs()))
+			m.whatTheElementsCost(d, event)
 			m.hangUp()
 
 			m.wanted[1].Services = nil
 			m.services()
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, _ := m.running(ofElements)
-				assert.Zero(c, processes)
+				assert.Zero(c, m.running(ofElements).processes)
 			}, ready, 200*time.Millisecond, "nothing is left once the device is off")
 		})
 	}

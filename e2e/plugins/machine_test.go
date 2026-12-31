@@ -247,22 +247,39 @@ func (p *program) wrote(t *testing.T, text string) {
 	}
 }
 
-// running answers how many processes run whose command line is one of the patterns of a shell's case, and
-// the memory of them all in KiB, each with its share of what they have in common.
-func (m *machine) running(patterns string) (processes, kib int) {
+// load is what some processes of a VM take: how many they are, their memory in KiB, each with its share of
+// what they have in common, and their processor time so far.
+type load struct {
+	processes, kib int
+	busy           time.Duration
+}
+
+// running answers the load of the processes whose command line is one of the patterns of a shell's case.
+func (m *machine) running(patterns string) load {
 	m.t.Helper()
-	out, err := m.run(fmt.Sprintf(`processes=0 kib=0
+	out, err := m.run(fmt.Sprintf(`processes=0 kib=0 ticks=0
 for p in /proc/[0-9]*; do
   [ $p != /proc/$$ ] || continue
   case $(tr '\0' ' ' 2>/dev/null <$p/cmdline) in %s) ;; *) continue ;; esac
   pss=$(sed -n 's/^Pss: *\([0-9]*\) kB/\1/p' $p/smaps_rollup 2>/dev/null)
-  processes=$((processes + 1)) kib=$((kib + ${pss:-0}))
+  read -r _ _ _ _ _ _ _ _ _ _ _ _ _ user system _ 2>/dev/null <$p/stat || continue
+  processes=$((processes + 1)) kib=$((kib + ${pss:-0})) ticks=$((ticks + user + system))
 done
-echo $processes $kib`, patterns))
+echo $processes $kib $ticks`, patterns))
 	require.NoError(m.t, err)
-	_, err = fmt.Sscan(out, &processes, &kib)
+	var l load
+	var ticks int
+	_, err = fmt.Sscan(out, &l.processes, &l.kib, &ticks)
 	require.NoError(m.t, err, "%q", out)
-	return processes, kib
+	l.busy = time.Duration(ticks) * 10 * time.Millisecond
+	return l
+}
+
+// spread says how long something took each time.
+func spread(all []time.Duration) string {
+	slices.Sort(all)
+	at := func(percent int) float64 { return float64(all[(len(all)-1)*percent/100].Microseconds()) / 1000 }
+	return fmt.Sprintf("p50 %.1f ms, p99 %.1f ms, max %.1f ms of %d", at(50), at(99), at(100), len(all))
 }
 
 // run runs a shell script in the VM and answers what it wrote.
