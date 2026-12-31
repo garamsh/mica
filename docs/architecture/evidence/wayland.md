@@ -24,7 +24,7 @@ Xvfb of the same size took 65.9 and 64.5 MB there, and needs a window manager be
 
 - The time is from the driver's click to a program with a window, which draws 8 by 8 pixels, to the copy of the whole output. The copy said that these 64 pixels changed and nothing else.
 - **A copy is of one frame of the compositor.** `copy_with_damage` waits until something changed, and copies after the compositor put together all that the programs committed. Nothing has to be gathered, and there is no moment to guess after which a redraw is over.
-- A pointer that moves is drawn into the picture, and is a change of about 13 by 16 pixels at its old and its new place.
+- A pointer that moves ends the wait as well, with a change of 13 by 16 pixels, though the copy leaves the pointer out. The driver compares such a copy with the one before and sends what differs.
 - The seat has no pointer and no keyboard until a driver makes one. What was typed in the first moments after that is lost for a program that has not asked for the keyboard yet.
 - **When a virtual keyboard ends, the compositor lets its keys go**: a key that was down in it came up for the program as the connection closed. A virtual pointer's button stays down.
 - The layout is the virtual keyboard's own. Hangul went in by a layout that has the character on a key no keyboard has.
