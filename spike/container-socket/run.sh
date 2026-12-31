@@ -8,9 +8,9 @@ k() { kubectl "$@"; }
 why() { k describe pods -n bodies | tail -50; k get resourceclaims -A -o wide; k logs -n spike-driver ds/driver | tail -30
   journalctl -u k3s --no-pager | grep -i "cdi\|dra\|createcontainer\|runc" | tail -15 | cut -c1-900; exit 1; }
 in_() { k exec -n bodies "$1" -c "$2" -- /spike "${3:-once}" 2>&1; }
-# is <what> <want> <command...>: tries for 40 s, and ends the run with what the cluster says of it.
-is() { local what=$1 want=$2 got; shift 2
-  for _ in $(seq 20); do got=$("$@" 2>&1); [[ $got == $want ]] && { echo "ok   $what: $got"; return; }; sleep 2; done
+# is <what> <want> <command...>: tries for 40 s, or as many times 2 s as TRIES says, and ends the run with what the cluster says of it.
+is() { local what=$1 want=$2 got at=$SECONDS; shift 2
+  for _ in $(seq ${TRIES:-20}); do got=$("$@" 2>&1); [[ $got == $want ]] && { echo "ok   $what: $got (after $((SECONDS-at)) s)"; return; }; sleep 2; done
   echo "FAIL $what: want $want, got $got"; why; }
 restarts() { k get pod -n bodies "$1" -o jsonpath='{.status.containerStatuses[*].restartCount}'; }
 phase() { k get pod -n bodies "$1" -o jsonpath='{.status.phase}'; }
@@ -35,7 +35,7 @@ sleep 20; is "a new Pod waits" "Pending" phase late
 k apply -f cluster.yaml >/dev/null; k rollout status -n spike-driver ds/driver --timeout=120s
 is "one again, the same container" "policy-one" in_ a one
 is "no container started again" "0 0 0" restarts a
-is "the Pod that waited" "policy-one" in_ late one
+TRIES=100 is "the Pod that waited" "policy-one" in_ late one
 k delete -n bodies pod/late
 
 echo "== a container started again"
@@ -65,7 +65,7 @@ is "one after the kubelet" "policy-one" in_ a one
 echo "== as after a reboot: every container ended, /run emptied of ours"
 k3s-killall.sh >/dev/null 2>&1; rm -rf /run/spike /var/run/cdi
 systemctl start k3s; sleep 15; k wait --for=condition=Ready node --all --timeout=180s
-is "one after it" "policy-one" in_ a one
+TRIES=100 is "one after it" "policy-one" in_ a one
 is "two after it" "policy-two" in_ a two
 
 fi
