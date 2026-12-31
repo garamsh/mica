@@ -335,8 +335,16 @@ func (u *upgrade) sleepOnDisk(t *testing.T, name string) {
 	certificate := filepath.Join(t.TempDir(), "ca.crt")
 	require.NoError(t, os.WriteFile(certificate, []byte(u.certificate), 0o600))
 	token := strings.TrimSpace(must(t, "kubectl", "create", "token", "default", "--audience=sandbox-node-api"))
+	// The node agent names the endpoint once it has seen the Sandbox's Pod run.
+	var endpoint string
+	eventually(t, name+" names its node's endpoint", func() error {
+		if endpoint = annotation(t, name, endpointAnnotation); endpoint == "" {
+			return fmt.Errorf("it has no annotation %s", endpointAnnotation)
+		}
+		return nil
+	})
 	out, err := run("Authorization: Bearer "+token, "curl", "--silent", "--show-error", "--fail-with-body", "--cacert", certificate, "--header", "@-", "--request", "POST",
-		annotation(t, name, endpointAnnotation)+"/v1/namespaces/default/sandboxes/"+name+"/pause")
+		endpoint+"/v1/namespaces/default/sandboxes/"+name+"/pause")
 	require.NoError(t, err, "%s", out)
 	eventually(t, name+" sleeps on the node's disk", func() error {
 		if !onDisk(t, name) {
