@@ -23,8 +23,9 @@ message Watch {}
 message Tree {
   // Parents come before their children, and siblings in their order.
   repeated Node nodes = 1;
-  // True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes, or
-  // a name or a value was cut.
+  // True when the tree is not all that the screen shows: it had more nodes than Description.max_nodes,
+  // or than fit in 1,000,000 bytes, a name or a value was cut, reading took longer than it may, or a
+  // program that did not answer is missing.
   bool cut = 2;
   // How long before it was sent its reading began. What changed on the screen since then may be
   // missing in it.

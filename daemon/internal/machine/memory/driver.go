@@ -307,6 +307,7 @@ func (d *Driver) Boot(_ context.Context, id machine.MachineID, spec machine.Boot
 	d.mu.Lock()
 	d.booted[id] = spec
 	delete(d.shared, id)
+	delete(d.devices, id)
 	d.running[id] = true
 	d.mu.Unlock()
 	return d.Enter("boot")

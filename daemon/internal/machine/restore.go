@@ -35,9 +35,9 @@ const (
 // Start never reported success. The
 // Driver's own list of VMMs confirms a Machine in the Driver issues.
 //
-// A disk a Running Machine's record lists is checked against the VMM and the
-// guest, since the call that recorded it may have died before either had it
-// (ADR 0023): reconcileDisks.
+// A disk a Running Machine's record lists is checked against the VMM, and by
+// FindRestored with the guest, since the call that recorded it may have died
+// before either had it (ADR 0023): reconcileDisks.
 //
 // It is refused, before anything is changed, where a Machine has shared memory
 // and the node none.
@@ -275,10 +275,10 @@ func (s *service) sweepState(ctx, ending context.Context) error {
 }
 
 // reconcileDisks brings each Running Machine's record of its disks into
-// agreement with its VMM and its guest, or Faults the Machine with a reason
+// agreement with its VMM, or Faults the Machine with a reason
 // naming the disk. A disk the VMM has no drive for was never attached, or was
 // unplugged before the record caught up, so the record drops it. A drive added
-// since boot is found by the guest again, which is repeatable. Nothing is
+// since boot is left to FindRestored for the guest to find again. Nothing is
 // unplugged: the guest may be using the disk, and only its release makes that
 // safe. A Driver without disk hot-plug has had no disk added to a running VMM.
 // The Machines are settled side by side.
@@ -304,22 +304,14 @@ func (s *service) reconcileDisks(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// settleAnswer is how long the guest of one Machine may take to find all its
-// disks and layers again when micad starts. It is longer than an attach's for
-// one, since the Machine of a guest that does not meet it is Faulted.
-const settleAnswer = 2 * time.Minute
-
-// settleDisks is reconcileDisks for one Machine, whose guest has settleAnswer
-// for all of its questions.
+// settleDisks is reconcileDisks for one Machine.
 func (s *service) settleDisks(ctx context.Context, rec *Record) error {
-	asking, cancel := context.WithTimeout(ctx, s.settleAnswer)
-	defer cancel()
 	var errs []error
 	for _, a := range slices.Clone(rec.Machine.Disks) {
 		if rec.Machine.State != StateRunning {
 			break
 		}
-		if err := s.settleDisk(ctx, asking, rec, a); err != nil {
+		if err := s.settleDisk(ctx, rec, a); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -327,7 +319,7 @@ func (s *service) settleDisks(ctx context.Context, rec *Record) error {
 		if rec.Machine.State != StateRunning {
 			break
 		}
-		if err := s.settleLayer(ctx, asking, rec, l.Digest); err != nil {
+		if err := s.settleLayer(ctx, rec, l.Digest); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -339,9 +331,8 @@ func (s *service) settleDisks(ctx context.Context, rec *Record) error {
 	return errors.Join(errs...)
 }
 
-// settleDisk checks one disk of a Running Machine's record against its VMM and
-// its guest, which is asked on asking.
-func (s *service) settleDisk(ctx, asking context.Context, rec *Record, att DiskAttachment) error {
+// settleDisk checks one disk of a Running Machine's record against its VMM.
+func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachment) error {
 	disk := att.Disk
 	state, err := s.driver.Drive(ctx, rec.ID, disk)
 	if err != nil {
@@ -349,9 +340,9 @@ func (s *service) settleDisk(ctx, asking context.Context, rec *Record, att DiskA
 	}
 	switch state {
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(asking, rec.ID, att); err != nil {
-			return s.faultRestored(ctx, rec, "disk %q is on the VMM and the guest could not find it after micad restarted: %v", disk, err)
-		}
+		s.leaveUnfound(rec.ID, func(u *unfound) {
+			u.drives = append(u.drives, unfoundDrive{fmt.Sprintf("disk %q", disk), att})
+		})
 	case DriveAbsent:
 		next := rec.Machine.clone()
 		next.Disks = slices.DeleteFunc(next.Disks, func(a DiskAttachment) bool { return a.Disk == disk })
@@ -369,11 +360,10 @@ func (s *service) settleDisk(ctx, asking context.Context, rec *Record, att DiskA
 	return nil
 }
 
-// settleLayer checks one layer of a Running Machine's record against its VMM
-// and its guest, as settleDisk does a disk (ADR 0180 item 5): a layer the VMM
-// has no drive for is dropped from the record, a hot-plugged one is found by
-// the guest again.
-func (s *service) settleLayer(ctx, asking context.Context, rec *Record, digest string) error {
+// settleLayer checks one layer of a Running Machine's record against its VMM,
+// as settleDisk does a disk (ADR 0180 item 5): a layer the VMM has no drive for
+// is dropped from the record, a hot-plugged one is left to FindRestored.
+func (s *service) settleLayer(ctx context.Context, rec *Record, digest string) error {
 	disk := layerDisk(digest)
 	state, err := s.driver.Drive(ctx, rec.ID, disk)
 	if err != nil {
@@ -381,9 +371,9 @@ func (s *service) settleLayer(ctx, asking context.Context, rec *Record, digest s
 	}
 	switch state {
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(asking, rec.ID, layerAttachment(digest)); err != nil {
-			return s.faultRestored(ctx, rec, "layer %s is on the VMM and the guest could not find it after micad restarted: %v", digest, err)
-		}
+		s.leaveUnfound(rec.ID, func(u *unfound) {
+			u.drives = append(u.drives, unfoundDrive{"layer " + digest, layerAttachment(digest)})
+		})
 	case DriveAbsent:
 		next := rec.Machine.clone()
 		next.Layers = slices.DeleteFunc(next.Layers, func(l Layer) bool { return l.Digest == digest })

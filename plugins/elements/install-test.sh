@@ -79,6 +79,8 @@ sleep 7
 runs 3 "a driver that was started again has the bus of the one before"
 kill "$one"
 runs 0 "no driver runs"
+# The service removes the link once its programs ended.
+for _ in $(seq 100); do [ -e "$run/bus" ] || break; sleep 0.1; done
 [ ! -e "$run/bus" ] || fail "programs find a bus that is gone"
 
 # What a bus left does not keep the next from its start.
