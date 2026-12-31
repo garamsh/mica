@@ -77,6 +77,9 @@ type Config struct {
 	// the plugin is taken once all of them listen; a plugin that names none is not waited for
 	// (ADR 0208).
 	Listens []string `json:"listens,omitempty"`
+	// Engine says that the plugin is an agent engine, which a person may sign in to. A workspace that has
+	// one is marked, and no copy is made of it (ADR 0256).
+	Engine bool `json:"engine,omitempty"`
 	// Requires is the hardware the plugin needs, which only a restart adds (ADR 0122 item 6).
 	Requires Requirements `json:"requires"`
 	// Feature is the Feature the plugin was built from.

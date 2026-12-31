@@ -9,6 +9,8 @@ How to turn the `sound` plugin on: a speaker that a client hears and a microphon
 
 A program plays and records by PulseAudio's protocol, by ALSA or by PipeWire's own: `PULSE_SERVER` and `PIPEWIRE_RUNTIME_DIR` in the plugin's environment name the server's sockets in `/run/mica-sound`, and the two devices are its defaults. The sockets are there once the server connects programs to both devices. While neither device is on, a program finds no sound server, as on a machine without sound, and one that was playing when the last was turned off loses it.
 
+A VM that stands still for tens of milliseconds, as on a host with too little processor time, loses a little sound each way: PipeWire drops a few milliseconds of what it moves as it catches up. The microphone counts what was dropped so as heard.
+
 The base must be Debian 12 or Ubuntu 24.04: the Feature installs their `pipewire`, `pipewire-alsa` and `wireplumber`, and its configuration is for their WirePlumber 0.4. It does not install on a base with another. It adds about 40 MB to a base that has none of them.
 
 ## Building

@@ -18,6 +18,7 @@ import (
 
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // DefaultPluginInterval is how often the Plugins look at the plugin lists of
@@ -282,6 +283,9 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 			LastTransitionTime: metav1.NewTime(p.now()),
 		}
 	} else {
+		if rv, err = p.markEngine(ctx, sandbox, obj, ready); err != nil {
+			return err
+		}
 		var previous []pluginStatus
 		_ = json.Unmarshal([]byte(obj.Annotations[AnnotationPluginsStatus]), &previous)
 		p.applyPlugins(ctx, h, ready, statuses, previous)
@@ -308,6 +312,21 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 		return fmt.Errorf("set %s: %w", ConditionPlugins, err)
 	}
 	return nil
+}
+
+// markEngine marks the Sandbox obj as one with an engine inside before the first plugin of ready that is
+// an engine is merged into its VM (ADR 0256), and answers its resource version.
+func (p *Plugins) markEngine(ctx context.Context, sandbox nodeapi.Sandbox, obj SandboxObject, ready []readyPlugin) (string, error) {
+	engine := slices.ContainsFunc(ready, func(r readyPlugin) bool { return r.pulled.config.Engine })
+	if !engine || workspaceapi.EngineInside(obj.Annotations) {
+		return obj.ResourceVersion, nil
+	}
+	marked := "true"
+	rv, err := p.sandboxes.SetAnnotation(ctx, sandbox, obj.ResourceVersion, workspaceapi.AnnotationEngineInside, &marked)
+	if err != nil {
+		return "", fmt.Errorf("set %s: %w", workspaceapi.AnnotationEngineInside, err)
+	}
+	return rv, nil
 }
 
 // statuses answers the state of each plugin of wanted, in its order,
