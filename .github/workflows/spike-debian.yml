@@ -12,5 +12,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - run: make device-driver
-      - run: (cd e2e && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/x-window" ./testdata/window)
-      - run: ls plugins/wayland/bin; docker run --rm -v "$PWD/plugins/wayland:/feature:ro" -v "$RUNNER_TEMP/x-window:/x-window:ro" -v "$PWD/spike-debian.sh:/s.sh:ro" --security-opt seccomp=unconfined debian:12 bash /s.sh
+      - run: cd drivers && cargo build --release --locked --target x86_64-unknown-linux-musl --bin mica-device-driver-unix
+      - run: cd e2e && CGO_ENABLED=0 go test -c -tags devices_real -o "$RUNNER_TEMP/devices.test" ./devices
+      - run: docker run --rm --privileged -v "$PWD/drivers/target/x86_64-unknown-linux-musl/release/mica-device-driver-unix:/driver:ro" -v "$RUNNER_TEMP/devices.test:/devices.test:ro" -v "$PWD/spike-debian.sh:/s.sh:ro" debian:12 bash /s.sh
