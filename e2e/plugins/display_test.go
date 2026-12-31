@@ -192,6 +192,12 @@ func (m *machine) atRest(screen string, rest ...string) load {
 	t := m.t
 	t.Helper()
 	before := m.running(screen)
+	// A driver listens while the first start of a program from a cold disk still has work to do.
+	require.Eventually(t, func() bool {
+		last := before
+		before = m.running(screen)
+		return before.busy == last.busy
+	}, ready, time.Second)
 	time.Sleep(10 * time.Second)
 	after := m.running(screen)
 	t.Logf("with no host: %v of processor time in 10 s and %d KiB in %d processes of the screen and its drivers", after.busy-before.busy, after.kib, after.processes)
