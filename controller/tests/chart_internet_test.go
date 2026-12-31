@@ -15,13 +15,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-// internetValues is a release that serves internet egress: the gateway's address, the
-// installation's own ranges and a gateway release with the TCP listener.
-const internetValues = "gateway.listenAddress=10.77.255.1,node.egressForbidden={10.0.0.0/8},gateway.image.tag=v0.1.0-dev.8"
+// internetValues is a release that serves internet egress: the installation's own ranges and a
+// gateway release with the TCP listener.
+const internetValues = "node.egressForbidden={10.0.0.0/8},gateway.image.tag=v0.1.0-dev.8"
 
 // TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed holds ADR 0231: internet-egress/v1 and the
-// TCP redirect need egress control, the installation's own ranges and a gateway release that serves
-// the TCP listener. A gateway release before it is given no flag it does not know.
+// TCP redirect need the installation's own ranges and a gateway release that serves the TCP listener. A gateway release before it is given no flag it does not know.
 func TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -29,10 +28,9 @@ func TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed(t *testing.T) {
 		announced bool
 		tcp       bool
 	}{
-		{"all three", internetValues, true, true},
+		{"both", internetValues, true, true},
 		{"a later gateway release", internetValues + ",gateway.image.tag=v0.1.0-dev.10", true, true},
-		{"no ranges of the installation's", "gateway.listenAddress=10.77.255.1,gateway.image.tag=v0.1.0-dev.8", false, true},
-		{"no gateway address", "node.egressForbidden={10.0.0.0/8},gateway.image.tag=v0.1.0-dev.8", false, false},
+		{"no ranges of the installation's", "gateway.image.tag=v0.1.0-dev.8", false, true},
 		{"a gateway release before the listener", internetValues + ",gateway.image.tag=v0.1.0-dev.7", false, false},
 		{"a gateway tag that is no version", internetValues + ",gateway.image.tag=latest", false, false},
 		{"no TCP port", internetValues + ",gateway.transparent.tcpPort=0", false, false},
@@ -121,7 +119,7 @@ func TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest(t *testi
 	}
 
 	// The tag is not the reason where the ranges are not named.
-	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "gateway.listenAddress=10.77.255.1,gateway.image.tag=latest")
+	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "gateway.image.tag=latest")
 	require.NoError(t, err, out)
 	assert.NotContains(t, out, warning)
 }
@@ -240,7 +238,7 @@ func TestChart_RefusesAListOfTheNodesThatIsNoList(t *testing.T) {
 	} {
 		file := filepath.Join(t.TempDir(), "values.yaml")
 		require.NoError(t, os.WriteFile(file, []byte(values), 0o600))
-		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "gateway.listenAddress=10.77.255.1", "-f", file)
+		out, err := helmTemplate(t, "--kube-version", kubeVersion, "-f", file)
 		require.Error(t, err, name)
 		assert.Contains(t, out, name+" must be a list")
 	}
