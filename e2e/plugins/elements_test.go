@@ -116,11 +116,10 @@ func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEven
 }
 
 // whatAChangeCosts says what processor time the elements, and the program that shows them, take while the
-// program changes its text once a second, with a host that watches and with none.
-func (m *machine) whatAChangeCosts(declared driverv1alpha1.Declaration, asks func(string) func(), nodes int) {
+// program changes its text `times` times, at most once a second, with a host that watches and with none.
+func (m *machine) whatAChangeCosts(declared driverv1alpha1.Declaration, asks func(string) func(), nodes, times int) {
 	t := m.t
 	t.Helper()
-	const times = 10
 	for _, watched := range []bool{false, true} {
 		m.hangUp()
 		d := m.open(declared)
@@ -165,7 +164,9 @@ func (m *machine) whatAFullTreeCosts(declared driverv1alpha1.Declaration, asks f
 	}
 	t.Logf("from the watch until its first tree of %d nodes, %d bytes, cut %t: %s", len(last.GetNodes()), proto.Size(last), last.GetCut(), spread(firsts))
 	t.Logf("of which the driver read the elements for: %s", spread(reads))
-	m.whatAChangeCosts(declared, asks, len(last.GetNodes()))
+	// The driver leaves the programs four times as long as a reading took before it reads again, so ten
+	// changes of this tree would outlast the connection.
+	m.whatAChangeCosts(declared, asks, len(last.GetNodes()), 3)
 }
 
 func tree(said *driverv1alpha1.DriverMessage) bool { return said.GetEvent().GetTree() != nil }
@@ -245,7 +246,7 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 			d.does(t, 2, event.GetSequence(), &elementsv1alpha1.Action{Node: node(event, "button").GetId(), Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}})
 			shows.wrote(t, "pressed")
 			m.whatTheElementsCost(d, event)
-			m.whatAChangeCosts(declared[0], asks, len(event.GetTree().GetNodes()))
+			m.whatAChangeCosts(declared[0], asks, len(event.GetTree().GetNodes()), 10)
 			m.whatAFullTreeCosts(declared[0], asks)
 			m.hangUp()
 
