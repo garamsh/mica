@@ -20,11 +20,14 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 5. **No `SandboxSnapshot` is taken of a Sandbox with the mark.** It is `Ready` `False` with the reason `EngineInside`. One taken before the Sandbox had the mark stays as it is and may be used.
 6. **The VM's own sleep goes on as before**, and so does a template's snapshot, which is taken of a VM that no person has used. No engine plugin is baked into one, since its Sandboxes would have the plugin before the mark.
 7. An exported snapshot ([#1104](https://github.com/garamsh/mica/issues/1104)) and a `copy` of the Computer contract go by the same mark when they are built.
+8. **The annotation and the reason `EngineInside` are names of the capability specification** that ADR 0194 has MICA implement, since a caller sees both. They go into it as part of the capability `snapshot`, written by the caller or by the implementation, before a release of MICA has them. The capability stays at `v1`: a caller that does not know the reason still reads that the snapshot is not `Ready`.
 
 ## Consequences
 
 - A workspace that had an engine plugin on for a moment is not copied any more. Its work is taken out by files or by git.
 - MICA does not see an engine that a user installs in a plain computer, or a login made there. A copy carries it, and [computer.md](../computer.md) says so.
+- A plugin that an earlier `mica plugin build` made does not say that it is an engine, and is merged without the mark until it is built again.
+- A client that writes a whole Sandbox and leaves the annotation out is refused. It keeps what others wrote, as it does for the annotations the node agent writes.
 - A node of a release before this one merges an engine plugin without the mark. A snapshot taken there holds what a snapshot held until now.
 
 ## What this amends
