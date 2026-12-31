@@ -1,0 +1,29 @@
+name: spike-elements-start
+on:
+  push:
+    branches: [spike/1522-elements-start]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        display: [kept, gone]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb pipewire wireplumber pulseaudio-utils dbus at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0
+      - run: cd drivers && cargo build --locked --bin mica-device-driver-unix
+      - if: matrix.display == 'kept'
+        run: sed -i 's/^env -u DISPLAY /env /' plugins/elements/mica-elements/bus && grep -n "^env" plugins/elements/mica-elements/bus
+      - run: |
+          export MICA_DEVICE_DRIVER=$PWD/drivers/target/debug/mica-device-driver-unix
+          cd e2e && go test -c -tags devices_real -o /tmp/devices.test ./devices && cd devices
+          (while sleep 1; do ps -eo pid,ppid,etimes,stat,wchan:20,args --sort=pid | awk '$3>4' | grep "at-spi2-reg\|dbus-send\|mica-elements/bus" | grep -v grep | cut -c1-200; done) >/tmp/ps.log &
+          for i in $(seq 12); do timeout 150 /tmp/devices.test -test.count=1 -test.v >/tmp/run.$i 2>&1 || echo "run $i failed"; done
+          cat /tmp/run.* | grep "^ *--- " | awk '{print $2,$3}' | sort | uniq -c
+          grep -h -B12 "^ *--- FAIL" /tmp/run.* | cut -c1-1200 | head -200
+          sort /tmp/ps.log | uniq -c | head -50
