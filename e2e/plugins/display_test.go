@@ -140,17 +140,33 @@ done
 [ $ended -gt 0 ] || { echo "no %[1]s was killed" >&2; exit 1; }`, program)
 }
 
+// seen is what the test of a plugin with a screen sees of it beside its drivers.
+type seen struct {
+	// held answers how many keys and how many buttons are down, as the screen says.
+	held func() (string, error)
+	// back waits until the screen is there again for its programs.
+	back func()
+}
+
 // comesBack kills a program while a key and a button are held, waits until each of its services was
 // started again and serves, and finds nothing held.
-func (m *machine) comesBack(declared []driverv1alpha1.Declaration, program string, services ...string) {
+func (m *machine) comesBack(declared []driverv1alpha1.Declaration, screen seen, program string, services ...string) {
 	t := m.t
 	t.Helper()
 	m.openAll(declared, true)
+	holds := func(want, why string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			got, err := screen.held()
+			assert.NoError(c, err)
+			assert.Equal(c, want, strings.TrimSpace(got))
+		}, 10*time.Second, 50*time.Millisecond, why)
+	}
+	holds("1 1", "the control: a key and a button are held when "+program+" ends")
 	before := m.services()
-	out, err := m.run(held + killed(program))
+	_, err := m.run(killed(program))
 	require.NoError(t, err)
 	ended := time.Now()
-	require.Equal(t, "1 1", strings.TrimSpace(out), "the control: a key and a button are held when %s ends", program)
 	m.hangUp()
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		now := m.services()
@@ -163,37 +179,28 @@ func (m *machine) comesBack(declared []driverv1alpha1.Declaration, program strin
 		m.listens(d)
 	}
 	t.Logf("the drivers serve at most %d ms after %s ended", time.Since(ended).Milliseconds(), program)
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		out, err := m.run(picture)
-		assert.NoError(c, err)
-		assert.Equal(c, "1280 800", strings.TrimSpace(out))
-	}, ready, 200*time.Millisecond, "display/v1 shows the screen")
-	t.Logf("VNC shows the screen at most %d ms after %s ended", time.Since(ended).Milliseconds(), program)
+	screen.back()
+	t.Logf("the screen is there at most %d ms after %s ended", time.Since(ended).Milliseconds(), program)
 	m.openAll(declared, false)
-	out, err = m.run(held)
-	require.NoError(t, err)
-	assert.Equal(t, "0 0", strings.TrimSpace(out), "nothing stays held after %s ended", program)
+	holds("0 0", "nothing stays held after "+program+" ended")
 	m.hangUp()
 }
 
-// used is the processor time and the memory of the drivers' processes: ticks of 10 ms, KiB of their own
-// and their share of what they have in common.
-const used = `ticks=0 kib=0 processes=0
-for p in /proc/[0-9]*; do
-  [ "$(cat $p/comm 2>/dev/null)" = mica-device-dri ] || continue
-  read -r _ _ _ _ _ _ _ _ _ _ _ _ _ user system _ <$p/stat
-  pss=$(sed -n 's/^Pss: *\([0-9]*\) kB/\1/p' $p/smaps_rollup)
-  ticks=$((ticks + user + system)) kib=$((kib + pss)) processes=$((processes + 1))
-done
-echo $ticks $kib $processes`
-
-func (m *machine) used() (ticks, kib, processes int) {
-	m.t.Helper()
-	out, err := m.run(used)
-	require.NoError(m.t, err)
-	_, err = fmt.Sscan(out, &ticks, &kib, &processes)
-	require.NoError(m.t, err, "%q", out)
-	return ticks, kib, processes
+// atRest finds that the plugin's processes, whose command lines the patterns name, do nothing while no host
+// is there, and says what they take. The screen and its drivers are the first of the patterns.
+func (m *machine) atRest(screen string, rest ...string) load {
+	t := m.t
+	t.Helper()
+	before := m.running(screen)
+	time.Sleep(10 * time.Second)
+	after := m.running(screen)
+	t.Logf("with no host: %v of processor time in 10 s and %d KiB in %d processes of the screen and its drivers", after.busy-before.busy, after.kib, after.processes)
+	assert.LessOrEqual(t, after.busy-before.busy, 10*time.Millisecond)
+	for _, r := range rest {
+		l := m.running(r)
+		t.Logf("beside them: %d KiB in %d processes of %s", l.kib, l.processes, r)
+	}
+	return after
 }
 
 func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
@@ -219,13 +226,8 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 				assert.Equal(c, "RFB 003", out)
 			}, ready, 500*time.Millisecond)
 
-			// With no host the drivers do nothing.
-			before, _, _ := m.used()
-			time.Sleep(10 * time.Second)
-			after, kib, processes := m.used()
-			t.Logf("with no host: %d ms of processor time in 10 s, %d KiB in %d processes", 10*(after-before), kib, processes)
-			assert.LessOrEqual(t, after-before, 1)
-			assert.Equal(t, 5, processes, "one of the monitor, and two of each device that can hold")
+			rest := m.atRest(`"Xvfb "* | "openbox"* | */mica-device-driver*`, `"x11vnc "* | *websockify*`)
+			assert.Equal(t, 7, rest.processes, "Xvfb, Openbox, one of the monitor, and two of each device that can hold")
 
 			m.openAll(declared, false)
 			out, err := m.run(vnc)
@@ -244,19 +246,29 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 			m.openAll(declared, false)
 			m.hangUp()
 
+			screen := seen{
+				held: func() (string, error) { return m.run(held) },
+				back: func() {
+					require.EventuallyWithT(t, func(c *assert.CollectT) {
+						out, err := m.run(picture)
+						assert.NoError(c, err)
+						assert.Equal(c, "1280 800", strings.TrimSpace(out))
+					}, ready, 200*time.Millisecond, "display/v1 shows the screen")
+				},
+			}
 			drivers := []string{"mica-display-monitor", "mica-display-pointer", "mica-display-keyboard"}
 			// What a process is called in /proc has at most 15 bytes.
-			m.comesBack(declared, "mica-device-dri", drivers...)
+			m.comesBack(declared, screen, "mica-device-dri", drivers...)
 			// With the screen all that use it end too, and come back on the new one.
-			m.comesBack(declared, "Xvfb", append(drivers, "mica-display-screen", "mica-display-wm", "mica-display-vnc")...)
+			m.comesBack(declared, screen, "Xvfb", append(drivers, "mica-display-screen", "mica-display-wm", "mica-display-vnc")...)
 			running, err = m.run("cat /proc/[0-9]*/comm 2>/dev/null || true")
 			require.NoError(t, err)
 			for _, program := range []string{"Xvfb", "openbox", "x11vnc", "websockify"} {
 				assert.Contains(t, strings.Fields(running), program)
 			}
-			screen := m.services()["mica-display-screen"]
-			assert.Equal(t, uint32(1), screen.GetRestarts())
-			assert.Equal(t, int32(9), screen.GetLastEnd().GetTermSignal(), "%v", screen.GetLastEnd())
+			xvfb := m.services()["mica-display-screen"]
+			assert.Equal(t, uint32(1), xvfb.GetRestarts())
+			assert.Equal(t, int32(9), xvfb.GetLastEnd().GetTermSignal(), "%v", xvfb.GetLastEnd())
 		})
 	}
 }

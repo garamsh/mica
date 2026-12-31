@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -92,7 +93,7 @@ func (l layouts) plugin(t *testing.T, dir, image string) (digest string, base pl
 	return "", plugin.Base{}
 }
 
-// realDesks makes computers whose devices the drivers of plugins drive, the display plugin's among them,
+// realDesks makes computers whose devices the drivers of plugins drive, those of a screen among them,
 // each a Pod with a VM of its own on a micad that runs.
 type realDesks struct {
 	socket, layers string
@@ -143,6 +144,8 @@ type realDesk struct {
 	base plugin.Base
 	// guest is the node API, as a client on the node reaches it.
 	guest wire.Endpoint
+	// statuses are what the Sandbox says of its plugins.
+	statuses func(*testing.T) []pluginStatus
 	// up waits until every device is up, as after one whose driver was ended.
 	up func(*testing.T)
 }
@@ -194,7 +197,12 @@ func (d *realDesks) desk(t *testing.T) *realDesk {
 	plugins.puller.wait()
 
 	s.serve(t, shim, true)
-	r := &realDesk{servedComputer: s, vm: vm, base: base, guest: s.listen(t, true), up: up}
+	statuses := func(t *testing.T) (all []pluginStatus) {
+		t.Helper()
+		require.NoError(t, json.Unmarshal([]byte(sandboxes.objects[testSandbox].Annotations[AnnotationPluginsStatus]), &all))
+		return all
+	}
+	r := &realDesk{servedComputer: s, vm: vm, base: base, guest: s.listen(t, true), statuses: statuses, up: up}
 	s.give = func(cfg *computertest.Config) {
 		cfg.ClickAt, cfg.KnowsCauses = &pointerv1alpha1.Position{X: 20, Y: 40}, true
 		toDriver := func(does string) func(string) {
@@ -217,14 +225,23 @@ func (r *realDesk) write(t *testing.T, path string, data []byte) {
 	require.Equal(t, http.StatusNoContent, put.StatusCode)
 }
 
-// computer is a desk whose screen shows a program that changes with each click and key.
+// windows are, for each plugin with a screen, the variable that names a program with a window on such a
+// screen, and what the program finds the screen by.
+var windows = map[string]struct{ program, finds string }{
+	"display": {"DISPLAY_WINDOW", "DISPLAY=:1"},
+	"wayland": {"WAYLAND_WINDOW", "WAYLAND_DISPLAY=/run/mica-wayland/screen.d/wayland-1"},
+}
+
+// computer is a desk whose screen, that of the first plugin, shows a program that changes with each click
+// and key.
 func (d *realDesks) computer(t *testing.T) *servedComputer {
 	t.Helper()
 	r := d.desk(t)
-	program, err := os.ReadFile(input(t, "DISPLAY_WINDOW"))
+	window := windows[d.plugins[0]]
+	program, err := os.ReadFile(input(t, window.program))
 	require.NoError(t, err)
 	r.write(t, "/tmp/window", program)
-	require.Equal(t, "shown\n", startInGuest(t, r.guest, "chmod +x /tmp/window && DISPLAY=:1 exec /tmp/window").stdout(1))
+	require.Equal(t, "shown\n", startInGuest(t, r.guest, "chmod +x /tmp/window && "+window.finds+" exec /tmp/window").stdout(1))
 	return r.servedComputer
 }
 
@@ -270,12 +287,46 @@ func (g *inGuest) stdout(lines int) string {
 	return printed["stdout"]
 }
 
-// The whole way, from a Sandbox's list to a picture of its screen: the display plugin's own drivers, in a
-// VM, pass the contract's suite for a computer with a monitor, a pointer and a keyboard on both bindings.
-func TestDisplayPlugin_PassesTheComputerContract(t *testing.T) {
-	displays := newRealDesks(t, "display")
+// passes has the devices of the plugin with that screen pass the contract's suite on both bindings.
+func passes(t *testing.T, screen string) {
+	desks := newRealDesks(t, screen)
 	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
-		t.Run(name, func(t *testing.T) { checkSessions(t, onSocket, displays.computer, displays.devices()...) })
+		t.Run(name, func(t *testing.T) { checkSessions(t, onSocket, desks.computer, desks.devices()...) })
+	}
+}
+
+// The whole way, from a Sandbox's list to a picture of its screen: the display plugin's own drivers, in a
+// VM, pass the contract's suite for a computer with a monitor, a pointer and a keyboard.
+func TestDisplayPlugin_PassesTheComputerContract(t *testing.T) { passes(t, "display") }
+
+// The same suite, with the screen of a Wayland compositor.
+func TestWaylandPlugin_PassesTheComputerContract(t *testing.T) { passes(t, "wayland") }
+
+// A computer has one driver of a device, so of the two plugins with a screen the later one's devices stay
+// off, whichever it is, and its status says which plugin has them (DC-1).
+func TestWaylandPlugin_AndTheDisplayPluginShareNoComputer(t *testing.T) {
+	for _, order := range [][]string{{"display", "wayland"}, {"wayland", "display"}} {
+		t.Run(order[1]+" is the later", func(t *testing.T) {
+			first, later := order[0], order[1]
+			r := newRealDesks(t, order...).desk(t)
+			said := map[string]pluginStatus{}
+			for _, s := range r.statuses(t) {
+				said[s.Name] = s
+			}
+			assert.Equal(t, PluginApplied, said[first].State, said[first].Message)
+			assert.Equal(t, []any{PluginFailed, ReasonDeviceRefused}, []any{said[later].State, said[later].Reason}, said[later].Message)
+			for _, device := range pluginDevices[later] {
+				assert.Contains(t, said[first].Message, device+" is up")
+				kind, _, _ := strings.Cut(device, "/")
+				assert.Contains(t, said[later].Message, fmt.Sprintf("the plugins %s and %s both have a driver of the %s", first, later, kind))
+			}
+			// The first plugin's drivers are the ones that run.
+			drives := map[string]string{"display": "", "wayland": "wayland "}[first]
+			ran := startInGuest(t, r.guest, `for p in /proc/[0-9]*; do
+  case $(tr '\0' ' ' <$p/cmdline) in */mica-device-driver*) tr '\0' ' ' <$p/cmdline; echo; esac
+done 2>/dev/null | sed 's/.*mica-device-driver //' | sort -u`).stdout(3)
+			assert.Equal(t, fmt.Sprintf("%[1]skeyboard --port 1103 \n%[1]smonitor --port 1101 \n%[1]spointer --port 1102 \n", drives), ran)
+		})
 	}
 }
 
@@ -288,11 +339,19 @@ func (d times) String() string {
 	return fmt.Sprintf("p50 %v, p95 %v, p99 %v, most %v, of %d", at(50), at(95), at(99), at(100), len(d))
 }
 
+func TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T) {
+	saysHowLongAClickAndAWakeTakeToBeSeen(t, "display")
+}
+
+func TestWaylandPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T) {
+	saysHowLongAClickAndAWakeTakeToBeSeen(t, "wayland")
+}
+
 // How long a click takes until the client has a picture that names it, and a wake until the client has the
 // first picture after it. It holds no bound, since the machines it runs on do other work too: the lines it
 // logs are for a quiet one.
-func TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T) {
-	displays := newRealDesks(t, "display")
+func saysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T, screen string) {
+	desks := newRealDesks(t, screen)
 	for _, way := range []struct {
 		name     string
 		onSocket bool
@@ -302,7 +361,7 @@ func TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T) {
 		{"websocket", false, monitorv1alpha1.Format_FORMAT_H264},
 	} {
 		t.Run(way.name, func(t *testing.T) {
-			s := displays.computer(t)
+			s := desks.computer(t)
 			at := s.listen(t, way.onSocket)
 			c, opened := openSession(t, at, suiteAgent), time.Now()
 			m := c.media()
@@ -345,7 +404,7 @@ func TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T) {
 					c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Renew{Renew: &computerv1alpha1.Renew{Token: suiteAgent}}})
 				}
 			}
-			t.Logf("%s: from a click until the client has its picture: %v", way.name, clicks)
+			t.Logf("%s, %s: from a click until the client has its picture: %v", screen, way.name, clicks)
 
 			var wakes times
 			for range 10 {
@@ -357,7 +416,7 @@ func TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T) {
 				picture(func(h *computerv1alpha1.EventHeader) bool { return h.GetGeneration() > slept })
 				wakes = append(wakes, time.Since(began))
 			}
-			t.Logf("%s: from a wake until the client has the first picture after it: %v", way.name, wakes)
+			t.Logf("%s, %s: from a wake until the client has the first picture after it: %v", screen, way.name, wakes)
 		})
 	}
 }
