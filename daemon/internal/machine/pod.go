@@ -616,7 +616,7 @@ func (s *service) unplugUnused(ctx context.Context, rec *Record, attached, witho
 // without.
 func (s *service) plugImage(ctx context.Context, rec *Record, digest ImageDigest, located LocatedImage, without Machine) error {
 	id, dev := rec.ID, imageDevice(digest, located)
-	if err := s.driver.AttachDisk(ctx, id, dev); err != nil {
+	if err := s.plugDrive(ctx, id, dev); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if cerr := s.commit(ctx, rec, without); cerr != nil {

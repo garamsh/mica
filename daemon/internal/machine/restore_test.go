@@ -16,7 +16,9 @@ import (
 // builds it, with the substitutes the test chooses to keep or empty.
 func (e *env) reopened(t *testing.T) machine.Service {
 	t.Helper()
-	return e.reopenedWith(t)
+	svc := e.reopenedWith(t)
+	machine.FindRestored(context.Background(), svc)
+	return svc
 }
 
 // reopenedWith is reopened with options.

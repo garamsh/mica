@@ -444,6 +444,9 @@ func (a *App) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Before a call is served, so that each waits its turn behind the guest's.
+	a.machines.FindRestored(ctx)
+
 	var wg sync.WaitGroup
 	errs := make(chan error, 3)
 	if addr := a.cfg.MetricsAddress; addr != "" {
