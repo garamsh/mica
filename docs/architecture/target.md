@@ -32,7 +32,7 @@ The present Computer contract is the capability specification, garam's [`specs/s
 | Base capabilities | `exec`, `terminal`, `files`, `ports`, `sleep` (wake and pause), as in node API v1. MICA has them |
 | `session/v1alpha1`, `session/v1beta1` in MICA v0.5.0 (§Compatibility and conformance) | the client acquires devices for watching or for control and gets a lease; observations, actions, results and stop then flow. Protobuf, two bindings |
 | `process` (in the session) | start a command with a key, write its input, read its output from a cursor, signal its group, attach again after a lost connection, and say at the start whether it ends with the lease. It is the main hand of a brain that works by commands; `exec` stays as the short form |
-| Devices | `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements` (the tree of buttons and text), each its own capability and version. MICA v0.5.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. The list of picture formats is part of `monitor` |
+| Devices | `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements` (the tree of the buttons and text that the screen shows, read over AT-SPI: [ADR 0257](./adr/0257-the-elements-of-a-screen-are-what-it-shows-read-over-at-spi-from-every-program-the-browser-too-and-a-tree-is-an-observation-for-the-pointer-as-well-as-for-its-nodes.md)), each its own capability and version. MICA v0.5.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. The list of picture formats is part of `monitor` |
 | States | `snapshot`, `restore`, `copy` (many computers from one saved state) |
 
 A position is in pixels of a named observation. The computer converts, so scaling never reaches the brain.
@@ -228,7 +228,6 @@ The reasons and the options each decision rejected are in ADRs 0213 to 0219, and
 
 ## Open questions
 
-- p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. CI's runner has measured the memory of 1, 4 and 8 copies ([workspace.md](./workspace.md)). The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
-- How an element tree and a screen are joined under one observation is settled with the `elements` driver.
+- p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. CI's runner has measured the memory of 1, 4 and 8 copies ([workspace.md](./workspace.md)) and the element tree ([evidence/elements.md](./evidence/elements.md)). The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
 - What Adam's connection adds to the path is expected to be about 10 µs each way and is measured in step 4.
 - This repository carries no open-source licence ([ADR 0085](./adr/0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); step 1 chooses one.

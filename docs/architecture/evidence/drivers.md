@@ -160,6 +160,8 @@ Xorg's 51 ms is a fixed delay on clicks, not on moves. The likely cause is libin
 
 ## 6. Accessibility tree: not measured
 
+Measured on 2026-12-31 in [elements.md](./elements.md), after which the design below was not taken.
+
 The test is written (a saved Wikipedia article in Chromium, first tree and update events, over CDP and AT-SPI) but never ran. Provisional design [I]:
 
 - A driver of its own, off by default, since it makes every app do extra work.
