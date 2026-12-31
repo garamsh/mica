@@ -204,6 +204,11 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 		u.requireAgent(t, u.from)
 		t.Log(must(t, "apt-get", "install", "-y", "--allow-downgrades", u.from.deb(t, "mica-node")))
 		for _, class := range classes {
+			// needrestart restarted k3s, whose kubelet refuses an exec until it has read its Pods again.
+			eventually(t, running[class].name+" is reached", func() error {
+				_, err := run("", "kubectl", "exec", running[class].name, "--", "true")
+				return err
+			})
 			u.requireKept(t, running[class])
 			u.end(t, u.start(t, "back", class, false))
 		}
