@@ -5,7 +5,10 @@ package host_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,12 +35,19 @@ const (
 	paused  = v1alpha2.MachineState_MACHINE_STATE_PAUSED
 	stopped = v1alpha2.MachineState_MACHINE_STATE_STOPPED
 
-	// counter counts in the memory of its VM.
-	counter = `trap 'exit 0' TERM; n=0; while :; do n=$((n+1)); echo $n >/tmp/count.next; mv /tmp/count.next /tmp/count; sleep 1 & wait $!; done`
+	gateway = "10.77.0.1" // micad.json.tmpl's
+
+	// program serves the guest's /root on two ports, of which policy allows the first, and counts in
+	// the memory of its VM.
+	program = `httpd -p 80 -h /root; httpd -p 81 -h /root; trap 'exit 0' TERM; n=0; while :; do n=$((n+1)); echo $n >/tmp/count.next; mv /tmp/count.next /tmp/count; sleep 1 & wait $!; done`
 )
 
 // packages are what a host runs, with both VMMs, in the order apt-get is given them.
 var packages = []string{"mica", "mica-guest", "mica-vmm-firecracker", "micad", "mica-vmm-cloud-hypervisor"}
+
+var policy = &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{{
+	Prefix: gateway + "/32", Protocol: v1alpha2.Protocol_PROTOCOL_TCP, Ports: []*v1alpha2.PortRange{{First: 80, Last: 80}},
+}}}
 
 func TestMain(m *testing.M) {
 	if os.Getenv("MICA_DISPOSABLE_MACHINE") != "1" || os.Geteuid() != 0 {
@@ -186,6 +196,8 @@ func (h *host) there(t *testing.T, driver string, first bool, from, to release) 
 		holders := processes(t, supervisors)
 		restored := h.look(t, "restored")
 		must(t, "systemctl", "stop", "micad")
+		_, err := os.Stat(socket)
+		require.ErrorIs(t, err, fs.ErrNotExist)
 		h.install(t, from)
 		out, _ := run("systemctl", "is-active", "micad")
 		require.Equal(t, "inactive\n", out, "a unit that was stopped stays stopped")
@@ -398,8 +410,8 @@ func (h *host) start(t *testing.T, id string, disk bool) *machine {
 	_, err := h.client.CreateMachine(t.Context(), &v1alpha2.CreateMachineRequest{
 		MachineId: id, RequestId: h.driver + "-create-" + id, ImageDigest: imageRef(h.image).GetDigest(),
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 256 << 20}, RootDiskBytes: 1 << 30,
-		Disks:   disks,
-		Command: []string{"/bin/sh", "-c", counter},
+		Disks: disks, NetworkPolicy: policy,
+		Command: []string{"/bin/sh", "-c", program},
 	})
 	require.NoError(t, err)
 	_, err = h.client.StartMachine(t.Context(), &v1alpha2.StartMachineRequest{MachineId: id})
@@ -432,6 +444,7 @@ func (h *host) requireKept(t *testing.T, m *machine) {
 	assert.Equal(t, m.vmm, processes(t, filepath.Join(vmmCgroup, m.id)), "the VMM is the one that ran")
 	assert.Equal(t, m.boot, h.boot(t, m.id), "the guest was not booted again")
 	assert.Equal(t, m.files, h.files(t, m.id))
+	h.requireNetwork(t, m.id)
 	h.sh(t, m.id, fmt.Sprintf("i=0; until [ $(cat /tmp/count) -gt %d ]; do i=$((i+1)); [ $i -lt 100 ]; sleep 0.2; done", m.count))
 	m.count = h.count(t, m.id)
 	require.False(t, t.Failed(), "%s is not what it was", m.id)
@@ -447,6 +460,25 @@ func (h *host) resumed(t *testing.T, m *machine) *machine {
 	_, err := h.client.ResumeMachine(t.Context(), &v1alpha2.ResumeMachineRequest{MachineId: m.id})
 	require.NoError(t, err)
 	return m
+}
+
+// requireNetwork requires that the host reaches the guest on the port its policy allows and on no other.
+func (h *host) requireNetwork(t *testing.T, id string) {
+	t.Helper()
+	addresses := h.inspect(t, id).GetAddresses()
+	require.Len(t, addresses, 1)
+	client := &http.Client{Timeout: 4 * time.Second}
+	got, err := client.Get("http://" + addresses[0] + "/file")
+	require.NoError(t, err)
+	body, err := io.ReadAll(got.Body)
+	require.NoError(t, err)
+	require.NoError(t, got.Body.Close())
+	assert.Equal(t, "root\n", string(body))
+	conn, err := net.DialTimeout("tcp4", net.JoinHostPort(addresses[0], "81"), 2*time.Second)
+	if err == nil {
+		_ = conn.Close()
+	}
+	assert.Error(t, err, "the policy allows no other port")
 }
 
 // requireStarts starts a Stopped Machine, which boots with its files in the VMM the node starts now.
@@ -487,10 +519,11 @@ func (h *host) save(t *testing.T, id, snapshot string) {
 // restore restores the snapshot of a Machine without a disk of its own.
 func (h *host) restore(t *testing.T, snapshot, id string) {
 	t.Helper()
-	_, err := h.client.RestoreMachine(t.Context(), &v1alpha2.RestoreMachineRequest{MachineId: id, RequestId: h.driver + "-restore-" + id, SnapshotId: snapshot})
+	_, err := h.client.RestoreMachine(t.Context(), &v1alpha2.RestoreMachineRequest{MachineId: id, RequestId: h.driver + "-restore-" + id, SnapshotId: snapshot, NetworkPolicy: policy})
 	require.NoError(t, err)
 	assert.Equal(t, h.boots[snapshot], h.boot(t, id), "the guest was not booted again")
 	assert.Equal(t, "root\n", h.files(t, id))
+	h.requireNetwork(t, id)
 }
 
 // sh runs a script in the Machine's guest.
