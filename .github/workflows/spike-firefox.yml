@@ -7,11 +7,11 @@ permissions:
 jobs:
   page:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -22,9 +22,11 @@ jobs:
       - run: |
           export MICA_DEVICE_DRIVER=$PWD/drivers/target/debug/mica-device-driver-unix
           cd e2e && go test -c -tags devices_real -o /tmp/devices.test ./devices && cd devices
-          for i in 1 2 3 4 5 6 7 8; do
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
             timeout 200 /tmp/devices.test -test.v >/tmp/run-$i 2>&1 || true
             grep "PageAre.*fox\|^--- FAIL" /tmp/run-$i
+            grep -A20 "Error Trace" /tmp/run-$i | head -60
             grep -A60 "SPIKE" /tmp/run-$i | cut -c1-300 | head -120
           done
           true
