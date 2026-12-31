@@ -39,7 +39,7 @@ type driver struct {
 
 func (d *driver) HandleError(_ context.Context, err error, msg string) { log.Println(msg, err) }
 
-func (d *driver) WatchHealthStatus(context.Context, chan<- kubeletplugin.HealthReport) error {
+func (d *driver) WatchHealthStatus(context.Context, chan<- kubeletplugin.DeviceHealthReport) error {
 	return kubeletplugin.ErrHealthNotSupported
 }
 
