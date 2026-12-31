@@ -15,10 +15,10 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 1. **The mark is an annotation of the Sandbox**, `sandbox.garam.sh/engine-inside: "true"`. A caller gives it to a Sandbox whose image holds an engine, at the create or later. `mica-controller` refuses any other value.
 2. **It is never taken off.** `mica-controller` refuses a change that removes it, since a login made meanwhile is still in the VM.
-3. **An engine plugin says that it is one**: `engine: true` in the plugin's config, from `customizations.mica.engine` of its Feature. The Features in `plugins/engines/` have it.
+3. **An engine plugin says that it is one**: `engine: true` in the plugin's config, from `customizations.mica.engine` of its Feature or of one that it installs with it. The Features in `plugins/engines/` have it.
 4. **`mica-node` sets the annotation before it merges such a plugin** into a VM, and does not merge it while the annotation cannot be written.
 5. **No `SandboxSnapshot` is taken of a Sandbox with the mark.** It is `Ready` `False` with the reason `EngineInside`. One taken before the Sandbox had the mark stays as it is and may be used.
-6. **The VM's own sleep goes on as before**, and so does a template's snapshot, which is taken of a VM that no person has used.
+6. **The VM's own sleep goes on as before**, and so does a template's snapshot, which is taken of a VM that no person has used. No engine plugin is baked into one, since its Sandboxes would have the plugin before the mark.
 7. An exported snapshot ([#1104](https://github.com/garamsh/mica/issues/1104)) and a `copy` of the Computer contract go by the same mark when they are built.
 
 ## Consequences
