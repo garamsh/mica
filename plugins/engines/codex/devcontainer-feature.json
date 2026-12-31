@@ -15,5 +15,10 @@
       "default": "/usr/local",
       "description": "Where the binary is kept, under /usr or /opt, since a build refuses a write elsewhere: <prefix>/lib/codex/<release>/codex, linked from <prefix>/bin/codex."
     }
+  },
+  "customizations": {
+    "mica": {
+      "engine": true
+    }
   }
 }

@@ -78,6 +78,42 @@ func TestSandboxHandler_RefusesASandboxFromASnapshotOfAnotherNamespace(t *testin
 	assert.True(t, handler.Handle(t.Context(), rawRequest(t, admissionv1.Create, "team-a", sandbox)).Allowed)
 }
 
+func TestSandboxHandler_KeepsTheMarkOfAnEngineInside(t *testing.T) {
+	handler := webhook.NewSandboxHandler(noSnapshots())
+	sandbox := func(mark ...string) map[string]any {
+		annotations := map[string]string{}
+		for _, value := range mark {
+			annotations[workspaceapi.AnnotationEngineInside] = value
+		}
+		return map[string]any{"metadata": map[string]any{"name": "bot", "annotations": annotations}}
+	}
+	for name, c := range map[string]struct {
+		old, sandbox map[string]any
+		refused      string
+	}{
+		"a create with it":            {nil, sandbox("true"), ""},
+		"a create with another value": {nil, sandbox("no"), `"no" is not "true"`},
+		"given later":                 {sandbox(), sandbox("true"), ""},
+		"kept":                        {sandbox("true"), sandbox("true"), ""},
+		"taken off":                   {sandbox("true"), sandbox(), "it is not taken off"},
+		"changed":                     {sandbox("true"), sandbox("false"), "it is not taken off"},
+		"never there":                 {sandbox(), sandbox(), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			request := rawRequest(t, admissionv1.Create, "team-a", c.sandbox)
+			if c.old != nil {
+				request.Operation = admissionv1.Update
+				request.OldObject = rawRequest(t, admissionv1.Update, "team-a", c.old).Object
+			}
+			response := handler.Handle(t.Context(), request)
+			assert.Equal(t, c.refused == "", response.Allowed)
+			if c.refused != "" {
+				assert.Contains(t, response.Result.Message, c.refused)
+			}
+		})
+	}
+}
+
 func TestSandboxHandler_AnswersUnavailableWhenItCannotReadTheSnapshot(t *testing.T) {
 	handler := webhook.NewSandboxHandler(snapshotref.NewChecker(snapshotReader{err: assert.AnError}))
 	sandbox := map[string]any{"metadata": map[string]any{"name": "copy", "annotations": map[string]string{workspaceapi.AnnotationFromSnapshot: "snap"}}}
