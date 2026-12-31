@@ -40,7 +40,7 @@ def a_run(**changes):
 
 
 JOBS = [{"name": n, "conclusion": "success"}
-        for n in ("changes", "e2e (firecracker)", "kubernetes / kubernetes", "ci-ok")]
+        for n in ("changes", "e2e (firecracker)", "kubernetes / kubernetes", "kubernetes / kubernetes-upgrade", "ci-ok")]
 
 
 def with_job(name, conclusion):
@@ -86,7 +86,9 @@ def main():
         ("a skipped job", [a_run()], {1: with_job("e2e (firecracker)", "skipped")}, False, "e2e (firecracker) (skipped)"),
         ("a failed job of a passing run", [a_run()], {1: with_job("ci-ok", "failure")}, False, "ci-ok (failure)"),
         ("no kubernetes job", [a_run()], {1: [j for j in JOBS if not j["name"].startswith("kubernetes")]}, False,
-         "it has no job kubernetes / kubernetes"),
+         "it has no job kubernetes / kubernetes, kubernetes / kubernetes-upgrade"),
+        ("no upgrade job", [a_run()], {1: [j for j in JOBS if not j["name"].endswith("upgrade")]}, False,
+         "it has no job kubernetes / kubernetes-upgrade"),
         ("an API that fails", [a_run()], {}, False, "failed: HTTP 404"),
     ]
     with tempfile.TemporaryDirectory() as tmp:
