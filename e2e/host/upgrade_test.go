@@ -60,8 +60,10 @@ func TestMain(m *testing.M) {
 // host is this machine with the packages of a release.
 type host struct {
 	image, driver string
-	client        v1alpha2.RuntimeServiceClient
-	renewal       uint64
+	// close closes the connection client is on.
+	close   func()
+	client  v1alpha2.RuntimeServiceClient
+	renewal uint64
 	// boots are the boot identifiers of the guests saved, by their snapshot.
 	boots map[string]string
 	execs int
@@ -100,7 +102,8 @@ type machine struct {
 // since the next starts from what it left.
 func TestUpgrade_AHostFromTheReleaseBefore(t *testing.T) {
 	from, to := releaseOf(t, "UPGRADE_FROM"), releaseOf(t, "UPGRADE_TO")
-	h := &host{image: os.Getenv("UPGRADE_IMAGE"), boots: map[string]string{}}
+	h := &host{image: os.Getenv("UPGRADE_IMAGE"), boots: map[string]string{}, close: func() {}}
+	t.Cleanup(func() { h.close() })
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := run("journalctl", "--no-pager", "-u", "micad", "-u", "mica-host-check", "-n", "400")
@@ -286,7 +289,8 @@ func (h *host) connect(t *testing.T) {
 		conn, err := runtimeapi.Dial(ctx, socket)
 		cancel()
 		if err == nil {
-			t.Cleanup(func() { _ = conn.Close() })
+			h.close()
+			h.close = func() { _ = conn.Close() }
 			h.client = v1alpha2.NewRuntimeServiceClient(conn)
 			return
 		}
