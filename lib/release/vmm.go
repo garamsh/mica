@@ -22,7 +22,7 @@ const (
 // could leave the VMM by (ADR 0234). v0.4 booted Cloud Hypervisor 54.0;
 // Firecracker has not moved. Each is pinned in the VMM's tooling/*/fetch.sh
 // too, and mica-pkgcheck fails a release whose packages do not carry it.
-var restored = map[string][]string{Firecracker: nil, CloudHypervisor: {"54.0"}}
+var restored = map[string][]string{Firecracker: nil, CloudHypervisor: nil}
 
 // Restored answers the versions of each VMM, by name, that a release built from
 // this tree ships beside the one it boots Machines on, to restore with.
