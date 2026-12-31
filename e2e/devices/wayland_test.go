@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -22,18 +23,25 @@ import (
 type waylandScreen struct {
 	record
 	t      *testing.T
+	dir    string
 	env    []string
 	window *waylandwindow.Window
 }
 
 func startWaylandScreen(t *testing.T) *waylandScreen {
 	t.Helper()
+	return startCompositor(t, "disable")
+}
+
+// startCompositor starts one, with programs of X on it or not, as its setting xwayland says.
+func startCompositor(t *testing.T, xwayland string) *waylandScreen {
+	t.Helper()
 	// Its sockets are here, and a path of one is at most 107 bytes.
 	dir, err := os.MkdirTemp("", "way")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	config := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(config, fmt.Appendf(nil, "xwayland disable\noutput HEADLESS-1 mode --custom %dx%d@60Hz\n", screenWidth, screenHeight), 0o600))
+	require.NoError(t, os.WriteFile(config, fmt.Appendf(nil, "xwayland %s\noutput HEADLESS-1 mode --custom %dx%d@60Hz\nexec echo $DISPLAY >%s/display\n", xwayland, screenWidth, screenHeight, dir), 0o600))
 	said, err := os.Create(filepath.Join(dir, "log"))
 	require.NoError(t, err)
 	defer said.Close()
@@ -48,7 +56,7 @@ func startWaylandScreen(t *testing.T) *waylandScreen {
 			t.Logf("sway said:\n%s", text)
 		}
 	})
-	s := &waylandScreen{t: t, env: []string{"XDG_RUNTIME_DIR=" + dir, "WAYLAND_DISPLAY=wayland-1"}}
+	s := &waylandScreen{t: t, dir: dir, env: []string{"XDG_RUNTIME_DIR=" + dir, "WAYLAND_DISPLAY=wayland-1"}}
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		var err error
 		s.window, err = waylandwindow.Open(filepath.Join(dir, "wayland-1"), s.tell)
@@ -58,6 +66,18 @@ func startWaylandScreen(t *testing.T) *waylandScreen {
 	width, height := s.window.Size()
 	require.Equal(t, [2]int{screenWidth, screenHeight}, [2]int{width, height}, "the window is as large as the output")
 	return s
+}
+
+// programsOfX is the display that the compositor has for programs of X.
+func (s *waylandScreen) programsOfX() string {
+	s.t.Helper()
+	var display string
+	require.Eventually(s.t, func() bool {
+		text, err := os.ReadFile(filepath.Join(s.dir, "display"))
+		display = strings.TrimSpace(string(text))
+		return err == nil && display != ""
+	}, 10*time.Second, 10*time.Millisecond, "the compositor names it to what it starts")
+	return display
 }
 
 func (s *waylandScreen) tell(event any) {
@@ -100,4 +120,27 @@ func (s *waylandScreen) redraw(colour uint32, parts ...image.Rectangle) {
 		s.t.Errorf("draw in the window: %v", err)
 	}
 	_ = s.window.Sync()
+}
+
+// A program of X on the compositor is on a server of its own there, which gets each layout as a whole.
+func TestAProgramOfXReadsWhatIsTypedOnACompositor(t *testing.T) {
+	t.Parallel()
+	s := startCompositor(t, "force")
+	h := s.drive(keyboard).open(t, keyboard)
+	s.window.Close()
+	x := openXWindow(t, s.programsOfX(), false)
+	require.Eventually(t, func() bool {
+		h.done(typing("a"))
+		return len(x.text()) > 0
+	}, 10*time.Second, 100*time.Millisecond, "the program has the focus")
+	time.Sleep(2 * lag)
+	// Every character of a keyboard and more than a layout has empty keys for.
+	text := "Hello, World! ~{}|\\\t안녕하세요 Жж ñÑ ß €\n"
+	for r := range 300 {
+		text += string(rune(0xac00 + 7*r))
+	}
+	x.forget()
+	h.done(typing(text))
+	assert.Eventually(t, func() bool { return len(x.text()) >= len(text) }, 30*time.Second, 10*time.Millisecond)
+	assert.Equal(t, text, x.text())
 }

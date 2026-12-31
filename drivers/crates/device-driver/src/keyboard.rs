@@ -207,8 +207,16 @@ impl<K: Keys> Keyboard<K> {
         Ok(())
     }
 
-    /// Finds or fills a key for a character, for any state of Shift or for the one it is `shift`.
-    fn entry(&mut self, c: char, lock: bool, shift: Option<bool>) -> Result<Entry, Lost> {
+    /// Finds or fills a key for a character, for any state of Shift or for the one it is `shift`. A
+    /// new layout costs every program that has a window time, so the characters that come `next` get
+    /// their keys in the same one.
+    fn entry(
+        &mut self,
+        c: char,
+        next: &str,
+        lock: bool,
+        shift: Option<bool>,
+    ) -> Result<Entry, Lost> {
         let (Some(symbol), Some(symbols)) = (symbol(c), symbols(c)) else {
             return Ok(Entry::Never);
         };
@@ -222,32 +230,65 @@ impl<K: Keys> Keyboard<K> {
             }
             return Ok(Entry::Key(key, shift));
         }
+        let (missing, kept) = self.ahead(symbols, next, lock);
         let held = &self.held;
-        let Some(spare) = self
+        let mut free: Vec<&mut Spare> = self
             .spares
             .iter_mut()
             .filter(|spare| held.iter().all(|held| held.key != spare.key))
-            .min_by_key(|spare| spare.used)
-        else {
+            .filter(|spare| !kept.contains(&spare.key))
+            .collect();
+        free.sort_by_key(|spare| spare.used);
+        free.truncate(missing.len());
+        let Some(latest) = free.last() else {
             return Ok(Entry::Never);
         };
-        let since = now.saturating_duration_since(spare.used);
+        let since = now.saturating_duration_since(latest.used);
         if since < REUSE {
             return Ok(Entry::Wait(REUSE - since));
         }
-        self.keys.fill(spare.key, symbols)?;
-        spare.symbols = Some(symbols);
-        spare.used = now;
-        let key = spare.key;
-        if let Some(at) = self
-            .layout
-            .keys
-            .get_mut(usize::from(key - self.layout.first))
-        {
-            *at = symbols;
+        let key = free[0].key;
+        free[0].used = now;
+        for (spare, symbols) in free.into_iter().zip(missing) {
+            self.keys.fill(spare.key, symbols)?;
+            spare.symbols = Some(symbols);
+            if let Some(at) = self
+                .layout
+                .keys
+                .get_mut(usize::from(spare.key - self.layout.first))
+            {
+                *at = symbols;
+            }
         }
         let shift = writes(symbols, false, lock) != symbol;
         Ok(Entry::Key(key, shift))
+    }
+
+    /// What no key writes of `first` and the characters that come next, as many as there are spare
+    /// keys for, and the spare keys that write some of them already.
+    fn ahead(&self, first: Symbols, next: &str, lock: bool) -> (Vec<Symbols>, Vec<u8>) {
+        let (mut missing, mut kept) = (vec![first], Vec::new());
+        for c in next.chars() {
+            if missing.len() + kept.len() + self.held.len() >= self.spares.len() {
+                break;
+            }
+            let (Some(symbol), Some(symbols)) = (symbol(c), symbols(c)) else {
+                continue;
+            };
+            match self.layout.find(symbol, lock, &[false, true], &self.held) {
+                Some((key, _)) => {
+                    if self.spares.iter().any(|spare| spare.key == key) && !kept.contains(&key) {
+                        kept.push(key);
+                    }
+                }
+                None => {
+                    if !missing.contains(&symbols) {
+                        missing.push(symbols);
+                    }
+                }
+            }
+        }
+        (missing, kept)
     }
 
     /// Lets the held keys that `which` names go for as long as the action runs.
@@ -281,7 +322,7 @@ impl<K: Keys> Keyboard<K> {
             if !same && !keypad(place.0) && !keypad(place.1) {
                 // AltGr made the character under the client's layout, and is Alt under this one.
                 self.lift(|_, held| held.code == ALT_GR)?;
-                match self.entry(c, lock, Some(shift))? {
+                match self.entry(c, "", lock, Some(shift))? {
                     Entry::Key(other, _) => key = other,
                     Entry::Wait(_) | Entry::Never => {
                         return Ok(Err("no key is free for the text".into()));
@@ -329,7 +370,7 @@ impl<K: Keys> Keyboard<K> {
         let second = c == '\n' && text[..*at].ends_with('\r');
         if !second {
             let (_, lock) = self.keys.locks()?;
-            let (key, shift) = match self.entry(c, lock, None)? {
+            let (key, shift) = match self.entry(c, &text[*at + c.len_utf8()..], lock, None)? {
                 Entry::Key(key, shift) => (key, shift),
                 Entry::Wait(wait) => return Ok(Step::More(applied(*at), wait)),
                 Entry::Never => return Ok(Step::Failed(format!("no key is free for {c:?}"))),

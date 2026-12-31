@@ -166,7 +166,15 @@ func startXScreen(t *testing.T) *xScreen {
 	number, err := bufio.NewReader(ready).ReadString('\n')
 	require.NoError(t, err, "Xvfb names its display")
 
-	s := &xScreen{t: t, display: ":" + strings.TrimSpace(number)}
+	return openXWindow(t, ":"+strings.TrimSpace(number), true)
+}
+
+// openXWindow opens the window on a display. One that is above goes around the window manager, which
+// gives any other its place, its size and the focus.
+func openXWindow(t *testing.T, display string, above bool) *xScreen {
+	t.Helper()
+	s := &xScreen{t: t, display: display}
+	var err error
 	s.conn, err = xgb.NewConnDisplay(s.display)
 	require.NoError(t, err)
 	t.Cleanup(s.conn.Close)
@@ -174,11 +182,21 @@ func startXScreen(t *testing.T) *xScreen {
 	s.root = info.Root
 	s.window, err = xproto.NewWindowId(s.conn)
 	require.NoError(t, err)
+	override := uint32(0)
+	if above {
+		override = 1
+	}
 	require.NoError(t, xproto.CreateWindowChecked(s.conn, info.RootDepth, s.window, s.root, 0, 0, windowSide, windowSide, 0,
 		xproto.WindowClassInputOutput, info.RootVisual, xproto.CwBackPixel|xproto.CwOverrideRedirect|xproto.CwEventMask,
-		[]uint32{0, 1, xproto.EventMaskKeyPress | xproto.EventMaskButtonPress | xproto.EventMaskButtonRelease}).Check())
+		[]uint32{0, override, xproto.EventMaskKeyPress | xproto.EventMaskButtonPress | xproto.EventMaskButtonRelease}).Check())
+	// Its hints say that it takes the keyboard's focus.
+	hints := make([]byte, 9*4)
+	hints[0], hints[4] = 1, 1
+	require.NoError(t, xproto.ChangePropertyChecked(s.conn, xproto.PropModeReplace, s.window, xproto.AtomWmHints, xproto.AtomWmHints, 32, 9, hints).Check())
 	require.NoError(t, xproto.MapWindowChecked(s.conn, s.window).Check())
-	require.NoError(t, xproto.SetInputFocusChecked(s.conn, xproto.InputFocusPointerRoot, s.window, xproto.TimeCurrentTime).Check())
+	if above {
+		require.NoError(t, xproto.SetInputFocusChecked(s.conn, xproto.InputFocusPointerRoot, s.window, xproto.TimeCurrentTime).Check())
+	}
 	s.paint, err = xproto.NewGcontextId(s.conn)
 	require.NoError(t, err)
 	require.NoError(t, xproto.CreateGCChecked(s.conn, s.paint, xproto.Drawable(s.window), 0, nil).Check())
