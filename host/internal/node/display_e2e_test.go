@@ -358,12 +358,19 @@ func saysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T, screen string) {
 		onSocket bool
 		format   monitorv1alpha1.Format
 	}{
-		{"unix", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
-		{"websocket", false, monitorv1alpha1.Format_FORMAT_H264},
+		{"60", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
+		{"120", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
+		{"240", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
+		{"60-again", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
 	} {
 		t.Run(way.name, func(t *testing.T) {
 			s := desks.computer(t)
 			at := s.listen(t, way.onSocket)
+			if screen == "wayland" {
+				rate, _, _ := strings.Cut(way.name, "-")
+				said := startInGuest(t, at, "export SWAYSOCK=/run/mica-wayland/screen.d/control/sway; swaymsg -- output HEADLESS-1 mode --custom 1280x800@"+rate+"Hz >&2; swaymsg -t get_outputs | grep refresh | head -1").stdout(1)
+				t.Logf("asked for %s Hz: %s", rate, said)
+			}
 			c, opened := openSession(t, at, suiteAgent), time.Now()
 			m := c.media()
 			acquire := func(a *computerv1alpha1.Acquire) string {

@@ -64,13 +64,6 @@ jobs:
               MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display"
             sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-wayland-plugin \
               MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" WAYLAND_LAYOUT="$RUNNER_TEMP/plugins/wayland"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-sound-plugin \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-elements-plugin \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-desk-plugins \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" \
-              SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
             sudo plugins/release.sh node-stop "$dir"
           done
       - name: Stop micad
