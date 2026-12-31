@@ -66,20 +66,20 @@ func TestTheWaylandPluginServesItsScreenAndItsDrivers(t *testing.T) {
 				held: func() (string, error) { return m.run("cat " + file) },
 				back: func() {},
 			}
-			m.shows("window " + file)
+			m.shows("/usr/local/bin/window " + file)
 
 			drivers := []string{"mica-wayland-monitor", "mica-wayland-pointer", "mica-wayland-keyboard"}
 			// What a process is called in /proc has at most 15 bytes.
 			m.comesBack(declared, screen, "mica-device-dri", drivers...)
 			// With the screen all that use it end too, the window among them.
-			screen.back = func() { m.shows("window " + file) }
+			screen.back = func() { m.shows("/usr/local/bin/window " + file) }
 			m.comesBack(declared, screen, "sway", append(drivers, "mica-wayland-screen")...)
 			sway := m.services()["mica-wayland-screen"]
 			assert.Equal(t, uint32(1), sway.GetRestarts())
 			assert.Equal(t, int32(9), sway.GetLastEnd().GetTermSignal(), "%v", sway.GetLastEnd())
 
 			// A program of X finds a server of its own there.
-			m.shows("x-window")
+			m.shows("/usr/local/bin/x-window")
 			x := m.running(`"Xwayland "*`)
 			assert.Equal(t, 1, x.processes)
 			assert.Zero(t, x.root)
