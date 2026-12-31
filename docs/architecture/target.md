@@ -158,7 +158,7 @@ One machine, otherwise idle. Every measured value is provisional and most were t
 | Host until the app gets the click | 0.5 / 5 ms | 0.2 / 3 to 5 ms, busy |
 | Click, redraw, seen | 3 / 15 ms | 1.2 / 8 to 11 ms, busy; on X11 this is the first damaged part, not the whole redraw |
 | Click, redraw, seen, with H.264 as a network binding sends it: the driver's target on one host, network time not measured | 15 / 40 ms | encoded H.264 reached the host in 7.3 / 22 ms (Firecracker) and 7.4 / 36 ms (Cloud Hypervisor) on the same machine |
-| Speaker sample to the host | 6 / 15 ms | one short check: 2.7 / 5.2 ms at 128 frames |
+| Speaker sample to the host | 6 / 15 ms | CI's runner, from a PulseAudio program in the computer to the client of a session: 11 to 13 / 14 ms. A drivers' test of the same program says 8 ms of its 11 to 13 ms are what the sound server keeps for it ([evidence/drivers.md](./evidence/drivers.md) section 7) |
 | First whole frame after a wake | 200 / 500 ms | not measured |
 
 The whole path through both projects (brain, core, session, MICA, driver and back) is not measured, on one host or over a network. Its target is 5 / 25 ms on one host.
@@ -228,6 +228,6 @@ The reasons and the options each decision rejected are in ADRs 0213 to 0219, and
 
 ## Open questions
 
-- p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. CI's runner has measured the memory of 1, 4 and 8 copies ([workspace.md](./workspace.md)) and the element tree ([evidence/elements.md](./evidence/elements.md)). The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
+- p99 on a quiet machine, the first frame after a wake, and 1, 4 and 8 copies are not measured. CI's runner has measured the memory of 1, 4 and 8 copies ([workspace.md](./workspace.md)), the element tree ([evidence/elements.md](./evidence/elements.md)) and the sound of the speaker and the microphone ([evidence/drivers.md](./evidence/drivers.md) section 7). The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
 - What Adam's connection adds to the path is expected to be about 10 µs each way and is measured in step 4.
 - This repository carries no open-source licence ([ADR 0085](./adr/0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); step 1 chooses one.
