@@ -12,7 +12,9 @@
 // changes five times a second, on the vsock port, prints "monitor PORT" once it is bound, and stays running, "uname" prints the
 // release and the version of the kernel the guest booted, one to a line, "shm" creates a System V
 // shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok",
-// "random" prints 32 bytes of the kernel's random numbers in hex, "map-dax FILE WORDS..." maps the first 2 MiB of a device DAX file, prints the line at its start and
+// "random" prints 32 bytes of the kernel's random numbers in hex,
+// "timers" prints how finely the kernel's timers fire, in nanoseconds,
+// "map-dax FILE WORDS..." maps the first 2 MiB of a device DAX file, prints the line at its start and
 // writes the words there in its place, and "ignore-term" ignores
 // SIGTERM, prints "ignoring SIGTERM" once it does, and stays running, "probe NAME..." prints one line
 // with the user and group the program runs as, its supplementary groups, and each named environment
@@ -192,6 +194,14 @@ func command(name string, args []string) {
 			os.Exit(2)
 		}
 		fmt.Printf("%x\n", drawn)
+	case "timers":
+		const clockMonotonic = 1
+		var finest syscall.Timespec
+		if _, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETRES, clockMonotonic, uintptr(unsafe.Pointer(&finest)), 0); errno != 0 {
+			fmt.Fprintln(os.Stderr, errno)
+			os.Exit(2)
+		}
+		fmt.Println(finest.Nano())
 	case "map-dax":
 		was, err := mapDAX(args[0], strings.Join(args[1:], " "))
 		if err != nil {

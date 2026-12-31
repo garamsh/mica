@@ -227,7 +227,7 @@ The reasons and the options each decision rejected are in ADRs 0213 to 0219, and
 
 ## Open questions
 
-- p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
+- p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. CI's runner has measured the memory of 1, 4 and 8 copies ([workspace.md](./workspace.md)). The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
 - How an element tree and a screen are joined under one observation is settled with the `elements` driver.
 - What Adam's connection adds to the path is expected to be about 10 µs each way and is measured in step 4.
 - This repository carries no open-source licence ([ADR 0085](./adr/0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); step 1 chooses one.

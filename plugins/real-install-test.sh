@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # real-install-test.sh installs each default plugin's Feature that this script names (node, python,
-# go, rust, docker and git-trailer) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
+# go, rust, docker, sound and git-trailer) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
 # default or the images given as arguments, with the network, as root as mica plugin build runs
 # it. For each it checks that the install wrote nothing outside /usr, /opt and /etc but the trees a
 # build drops, compared as the build compares them (ADR 0152 item 3), so a build would not refuse
 # it, and that what it installed runs, for a user other than root where a workspace's user runs it.
-# IDS, a space-separated list, names fewer of them. It needs docker and the network, so make test
-# does not run it: make test-plugins does.
+# IDS, a space-separated list, names fewer of them. It needs docker, the network and what make
+# device-driver builds, so make test does not run it: make test-plugins does.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,11 +21,12 @@ declare -A checks=(
   [go]='cd "$(mktemp -d)" && printf "package main\nfunc main() { println(\"ok\") }\n" >m.go && go run m.go'
   [rust]='cd "$(mktemp -d)" && cargo new -q hello && cd hello && cargo run -q'
   [docker]='docker --version && docker compose version && dockerd --version && test -x /usr/local/bin/mica-docker && /usr/sbin/iptables --version | grep -q legacy'
+  [sound]='export MICA_SOUND_RUN=$(mktemp -d) && export PIPEWIRE_RUNTIME_DIR=$MICA_SOUND_RUN && flock -s "$MICA_SOUND_RUN/drivers" timeout 20 bash -c "/usr/local/lib/mica-sound/server & until pw-metadata | grep default.audio.source.*mica-microphone; do sleep 0.1; done; pw-metadata | grep default.audio.sink.*mica-speaker"'
   [git-trailer]='cd "$(mktemp -d)" && git init -q && git config user.name n && git config user.email n@example.test && echo a >a && git add a && COMMIT_TRAILERS="Acting-As: bot" git commit -q -m m && git log -1 --format=%B | grep -qx "Acting-As: bot"'
 )
 
 for base in "$@"; do
-  for id in ${IDS:-node python go rust docker git-trailer}; do
+  for id in ${IDS:-node python go rust docker sound git-trailer}; do
     # The Feature's containerEnv, as the plugin's /etc/profile.d script exports it.
     env_sh=$(python3 -I -c 'import json, sys
 for k, v in json.load(open(sys.argv[1])).get("containerEnv", {}).items():

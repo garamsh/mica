@@ -39,7 +39,7 @@ echo list >"$MICA_DISPLAY_ROOT/var/lib/apt/lists/repo"
 STUB
 chmod +x "$work/bin/apt-get"
 
-# The Feature with a stand-in of the driver, which make display-driver builds.
+# The Feature with a stand-in of the driver, which make device-driver builds.
 cp -r "$here" "$work/feature"
 mkdir -p "$work/feature/bin"
 printf '#!/bin/sh\nexit 2\n' >"$work/feature/bin/mica-device-driver"
