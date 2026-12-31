@@ -80,12 +80,14 @@ A node agent keys a template snapshot by what its VM depends on, so an upgrade c
 
 ## Upgrade each node
 
-A VM keeps the shim and the VMM it started with; a new shim or VMM applies to the VMs started after it. The files of a Sandbox's volume claim are on the claim and outlive the VM: a Sandbox whose Pod is deleted after the upgrade has them in its next one (run in CI). So a VM that v0.3.3 or earlier restored under a CPU limit can hang until it is restored again or its Pod is replaced ([kubernetes-node.md](./kubernetes-node.md) §Kernels whose CPU limits a page fault escapes).
+A VM keeps the shim and the VMM it started with; a new shim or VMM applies to the VMs started after it. So a VM that v0.3.3 or earlier restored under a CPU limit can hang until it is restored again or its Pod is replaced ([kubernetes-node.md](./kubernetes-node.md) §Kernels whose CPU limits a page fault escapes). The files of a Sandbox's volume claim are on the claim and outlive the VM: a Sandbox whose Pod is deleted after the upgrade has them in its next one (run in CI).
 
 | Node | Shim upgrade | Reboots |
 |---|---|---|
 | Debian 13 with kubeadm or k3s | `sudo apt install --only-upgrade mica-node`, or `sudo dnf upgrade mica-node` on a dnf node, from the release's repositories ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) | no: the package runs no script and restarts nothing (run in CI with `apt-get install` of the file) |
 | Talos | an installer of your Talos version that carries the release's extension `mica-shim-talos-extension-<tag>-linux-amd64.oci.tar`, pushed to a registry the node reaches and built with Talos's imager, then `talosctl upgrade` to it | yes: §A node that reboots |
+
+On a node with `needrestart`, which Ubuntu Server has, apt itself may restart k3s or containerd after the package: the shims of the running VMs are in that service's control group and run the file that was replaced. The VMs run on (seen in CI on k3s). `sudo NEEDRESTART_SUSPEND=1 apt install …` keeps the service from restarting.
 
 The repositories carry only releases that are not pre-releases. A kernel upgrade, or any reboot, of a Debian node is §A node that reboots too.
 
