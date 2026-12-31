@@ -754,7 +754,7 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 	} else {
 		cut = s.stopWait(id)
 	}
-	defer s.lock(id)()
+	defer s.lockToStop(id)()
 	ctx, cancel := s.accepted(ctx, grace)
 	defer cancel()
 	rec, err := s.machine(id)

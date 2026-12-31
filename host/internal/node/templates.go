@@ -128,6 +128,8 @@ type Templates struct {
 	servicesTimeout time.Duration
 	log             *slog.Logger
 	now             func() time.Time
+	// wakes are the restores of claimed Sandboxes, by the sandbox's id.
+	wakes apart[string]
 
 	mu      sync.Mutex
 	pending map[string]templateJob
@@ -162,10 +164,11 @@ func NewTemplates(shim *Shim, sandboxes SandboxWriter, templates TemplateReader,
 // every interval until ctx ends and neither waiting for the other: a snapshot
 // takes as long as its template's VM needs to be ready.
 func (t *Templates) Run(ctx context.Context) {
-	var wakes sync.WaitGroup
-	wakes.Go(func() { t.every(ctx, t.wakeClaimed) })
+	defer t.wakes.wait()
+	var waking sync.WaitGroup
+	waking.Go(func() { t.every(ctx, t.wakeClaimed) })
 	t.every(ctx, t.makeSnapshots)
-	wakes.Wait()
+	waking.Wait()
 }
 
 // every calls pass now and every interval until ctx ends.
@@ -182,21 +185,25 @@ func (t *Templates) every(ctx context.Context, pass func(context.Context)) {
 	}
 }
 
-// wakeClaimed restores the VM of each warm pool's Sandbox a claim adopted or
-// that is gone.
+// wakeClaimed starts the restore of the VM of each warm pool's Sandbox a claim
+// adopted or that is gone.
 func (t *Templates) wakeClaimed(ctx context.Context) {
 	for _, sandbox := range t.pooled() {
-		obj, err := t.sandboxes.Sandbox(ctx, sandbox.ref)
-		if err != nil && !errors.Is(err, ErrSandboxNotFound) {
-			t.log.Warn("read a warm pool's Sandbox", "sandbox", sandbox.ref, "error", err)
-			continue
-		}
-		if _, pooled := obj.Labels[labelWarmPool]; pooled && err == nil {
-			continue
-		}
-		if err := t.shim.wakeFor(ctx, sandbox.id); err != nil {
-			t.log.Warn("restore a claimed Sandbox from its template snapshot", "sandbox", sandbox.ref, "error", err)
-		}
+		t.wakes.start(sandbox.id, func() { t.wakeIfClaimed(ctx, sandbox) })
+	}
+}
+
+func (t *Templates) wakeIfClaimed(ctx context.Context, sandbox pooledVM) {
+	obj, err := t.sandboxes.Sandbox(ctx, sandbox.ref)
+	if err != nil && !errors.Is(err, ErrSandboxNotFound) {
+		t.log.Warn("read a warm pool's Sandbox", "sandbox", sandbox.ref, "error", err)
+		return
+	}
+	if _, pooled := obj.Labels[labelWarmPool]; pooled && err == nil {
+		return
+	}
+	if err := t.shim.wakeFor(ctx, sandbox.id); err != nil {
+		t.log.Warn("restore a claimed Sandbox from its template snapshot", "sandbox", sandbox.ref, "error", err)
 	}
 }
 

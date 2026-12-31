@@ -29,7 +29,7 @@ const (
 	listenAgain = 100 * time.Millisecond
 	// reachTime bounds all that is asked of micad for one opening of a device.
 	reachTime = 30 * time.Second
-	// detachTime bounds the wait for a VM's shared memory to be taken out, which holds up the other VMs.
+	// detachTime bounds the wait for a VM's shared memory to be taken out.
 	// The call goes on by itself.
 	detachTime = 2 * time.Second
 )

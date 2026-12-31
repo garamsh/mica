@@ -598,7 +598,7 @@ func (s *service) plugImage(ctx context.Context, rec *Record, digest ImageDigest
 		}
 		return fail(ErrFailed, "attach image %s: %v", digest, err)
 	}
-	if err := s.guest.FindDisk(ctx, id, imageAttachment(digest)); err != nil {
+	if err := s.guestFindsDisk(ctx, id, imageAttachment(digest)); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if derr := s.driver.DetachDisk(ctx, id, dev.Disk); derr != nil {
@@ -617,7 +617,7 @@ func (s *service) plugImage(ctx context.Context, rec *Record, digest ImageDigest
 // nothing to release.
 func (s *service) unplugImage(ctx context.Context, rec *Record, digest ImageDigest, without Machine) error {
 	id, disk := rec.ID, imageDisk(digest)
-	if err := s.guest.ReleaseDisk(ctx, id, disk); err != nil && !errors.Is(err, ErrDiskUnknown) {
+	if err := s.guestReleasesDisk(ctx, id, disk, true); err != nil && !errors.Is(err, ErrDiskUnknown) {
 		return fail(ErrFailed, "the guest could not release image %s: %v", digest, err)
 	}
 	if err := s.driver.DetachDisk(ctx, id, disk); err != nil {
@@ -882,6 +882,10 @@ func (s *service) DeleteContainer(ctx context.Context, id MachineID, name string
 	return nil
 }
 
+// containersAnswer is how long a guest may take to say how the containers of
+// its Machine are, after which they are reported as they are recorded.
+const containersAnswer = 5 * time.Second
+
 // settleContainers records the end of each running container whose process
 // has ended since it was last read. It does nothing when a call holds the
 // Machine.
@@ -910,6 +914,8 @@ func (s *service) settleContainers(ctx context.Context, id MachineID) {
 	}
 	next := cur.clone()
 	changed := false
+	asking, cancel := context.WithTimeout(ctx, s.containersAnswer)
+	defer cancel()
 	for i, c := range cur.Containers {
 		if c.State != ContainerRunning {
 			continue
@@ -918,7 +924,7 @@ func (s *service) settleContainers(ctx context.Context, id MachineID) {
 		// starts nothing (guest.proto, StartContainer). Reading its process's
 		// output would not do: that stream follows the output and ends only
 		// when the process does.
-		status, err := s.guest.StartContainer(ctx, id, c.Name)
+		status, err := s.guest.StartContainer(asking, id, c.Name)
 		if err != nil || status.State != ContainerExited {
 			continue
 		}
