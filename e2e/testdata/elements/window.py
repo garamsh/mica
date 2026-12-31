@@ -86,12 +86,14 @@ def main():
             says.set_label(f"says {changes}")
         elif what == "fill":
             # Each answer names the elements of one row, since a program is slow to list thousands at once.
-            many = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, name="many")
-            for _ in range(42):
+            # The rows lie over one another: one scrolled out of sight is not read, and under each other
+            # they were fewer than one tree holds.
+            many = Gtk.Fixed(name="many")
+            for at in range(42):
                 row = Gtk.Box()
                 for _ in range(100):
                     add(row, Gtk.Label(label="i"))
-                add(many, row)
+                many.put(row, 0, at)
             if version == "3":
                 scrolled.remove(scrolled.get_child())
                 scrolled.add(many)
