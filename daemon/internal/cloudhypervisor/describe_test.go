@@ -55,7 +55,7 @@ func TestDescribe_StatesTheProcessAndWhatItNeedsOpen(t *testing.T) {
 		{Host: "/disks/root.img", In: "/disk/1"},
 	}, p.BootFiles)
 	assert.Equal(t, n.cfg.BinarySHA256, p.ExecutableSHA256)
-	assert.Equal(t, machine.ProcessOverhead{MemoryBytes: 128 << 20, Tasks: 2 + 16 + 2, CPUs: 0.25}, p.Overhead)
+	assert.Equal(t, machine.ProcessOverhead{MemoryBytes: 128 << 20, Tasks: 2 + 16 + 64, CPUs: 0.25}, p.Overhead)
 }
 
 func TestDescribe_ConfiguresEachPartOfTheVMFromTheSpec(t *testing.T) {
@@ -74,7 +74,7 @@ func TestDescribe_ConfiguresEachPartOfTheVMFromTheSpec(t *testing.T) {
 	assert.NotContains(t, joined, "/disk/1")
 	assert.NotContains(t, joined, "--net", "a converter has no network device")
 	assert.False(t, p.TapByDescriptor, "and no tap to pass")
-	assert.Equal(t, uint32(4+16+1), p.Overhead.Tasks)
+	assert.Equal(t, uint32(4+16+64), p.Overhead.Tasks)
 }
 
 // A ceiling above the resources is the VM's maximum vCPUs and a virtio-mem
@@ -133,12 +133,12 @@ func TestDescribe_BoundsTheVMMsTasksByTheCeilingsVCPUs(t *testing.T) {
 	spec := n.spec()
 	p, err := n.driver.Describe(context.Background(), "m1", spec)
 	require.NoError(t, err)
-	assert.Equal(t, uint32(2+16+2), p.Overhead.Tasks, "control: no ceiling, the resources' vCPUs")
+	assert.Equal(t, uint32(2+16+64), p.Overhead.Tasks, "control: no ceiling, the resources' vCPUs")
 
 	spec.Ceiling = machine.Resources{VCPUs: 8}
 	p, err = n.driver.Describe(context.Background(), "m1", spec)
 	require.NoError(t, err)
-	assert.Equal(t, uint32(8+16+2), p.Overhead.Tasks)
+	assert.Equal(t, uint32(8+16+64), p.Overhead.Tasks)
 }
 
 func TestDescribe_RefusesWhatTheVMMWould(t *testing.T) {
