@@ -1,4 +1,4 @@
-//go:build kubernetes_real
+//go:build kubernetes_real || kubernetes_upgrade
 
 package kubernetes_test
 
@@ -38,7 +38,7 @@ var errRuns = errors.New("it still runs")
 
 func TestMain(m *testing.M) {
 	if os.Getenv("MICA_DISPOSABLE_MACHINE") != "1" || os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "the tests mount filesystems and end programs of the node node.sh made: run make test-kubernetes on a machine that is thrown away")
+		fmt.Fprintln(os.Stderr, "the tests mount filesystems and end programs of the node node.sh made: run make test-kubernetes or test-kubernetes-upgrade on a machine that is thrown away")
 		os.Exit(1)
 	}
 	class, _ := json.Marshal(object{
@@ -138,6 +138,15 @@ func (v *volume) requireFree(t *testing.T) {
 
 // counter counts in the memory of its VM alone, and ends at a SIGTERM.
 const counter = `trap 'exit 0' TERM; n=0; while :; do n=$((n+1)); echo $n >/memory/count; sleep 1 & wait $!; done`
+
+// tree makes files of several modes, links and a directory with a sticky bit, and syncs none.
+const tree = `cd /workspace; umask 022
+mkdir -p a/b; echo one >a/one; chmod 640 a/one; echo run >a/b/run; chmod 755 a/b/run
+echo shared >shared; chmod 666 shared; ln -s ../one a/b/link; ln -s /nowhere dangling; ln a/one hard
+mkdir all; chmod 1777 all; echo mine >private; chmod 600 private`
+
+// listTree prints each entry's kind, mode, owner, size and link, and the contents every user may read.
+const listTree = `cd /workspace; find . | sort | while read -r f; do stat -c '%n %F %a %u:%g %h %s' "$f"; if [ -L "$f" ]; then readlink "$f"; fi; done; cat shared a/b/run`
 
 // podSpec is a Pod of mica-light that runs as uid with /workspace in the claim, or in an emptyDir for
 // none. It has no fsGroup.

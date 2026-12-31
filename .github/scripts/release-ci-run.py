@@ -5,7 +5,7 @@ release.yml calls it instead of running the checks of the tree again. A run coun
 holds: it is this repository's ci.yml, run from this repository on exactly the commit; its event is
 workflow_dispatch or push, which select every job (a pull_request run checks a merge commit, not the
 commit it is listed under); it concluded success; and every job of it concluded success, none
-skipped, ci-ok and the kubernetes job among them.
+skipped, ci-ok and the two kubernetes jobs among them.
 
 It prints the run it accepts, or why each run of the commit was refused. It reads the GitHub API
 through gh, which takes its token from GH_TOKEN and needs actions: read.
@@ -19,7 +19,7 @@ import sys
 
 WORKFLOW = ".github/workflows/ci.yml"
 EVENTS = ("workflow_dispatch", "push")
-REQUIRED_JOBS = ("ci-ok", "kubernetes / kubernetes")
+REQUIRED_JOBS = ("ci-ok", "kubernetes / kubernetes", "kubernetes / kubernetes-upgrade")
 
 
 def fail(msg):

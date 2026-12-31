@@ -3,7 +3,9 @@ name: kubernetes
 # Makes the runner one real Kubernetes node with k3s, the package mica-node and the chart of the
 # tree, as docs/operations describes, and runs Pods of mica-light with a claim on it (make
 # test-kubernetes). ci.yml calls it on a full run, which the release procedure asks for before a tag,
-# and on a pull request that changes what makes the node; workflow_dispatch runs it alone.
+# and on a pull request that changes what makes the node; workflow_dispatch runs it alone. A second
+# job, on a full run and a dispatch, does the same with the release before and upgrades it to the tree
+# (make test-kubernetes-upgrade).
 on:
   workflow_call:
     inputs:
@@ -12,6 +14,11 @@ on:
         type: string
         required: false
         default: ""
+      upgrade:
+        description: Whether the job that upgrades the release before to the tree runs too.
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -19,6 +26,11 @@ permissions:
 
 jobs:
   kubernetes:
+    name: ${{ matrix.test }}
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON((github.event_name == 'workflow_dispatch' || inputs.upgrade) && '["kubernetes", "kubernetes-upgrade"]' || '["kubernetes"]') }}
     # A hosted runner label cannot be pinned. It names the version, and the setup action records what
     # it resolved to. Moved by: the PM, when GitHub announces the label's retirement.
     runs-on: ubuntu-24.04
@@ -40,6 +52,16 @@ jobs:
         with:
           path: tooling/k3s/target
           key: k3s-${{ runner.os }}-${{ runner.arch }}-${{ steps.k3s.outputs.key }}
+      # The release before's package, chart and images, which fetch.sh checks against its pins on each use.
+      - name: Key the release before
+        id: previous
+        if: ${{ matrix.test == 'kubernetes-upgrade' }}
+        run: echo "key=$(grep -E '^RELEASE_[A-Z0-9_]+=' tooling/previous-release/fetch.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/cache
+        if: ${{ matrix.test == 'kubernetes-upgrade' }}
+        with:
+          path: tooling/previous-release/target
+          key: previous-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.previous.outputs.key }}
       # The registry's release and the tests' images it serves (e2e/kubernetes/registry.sh), so that
       # a run asks an outside registry only when a pin changed. Both are checked by digest on each use.
       - name: Key the tests' images
@@ -50,7 +72,7 @@ jobs:
           path: build/test-images
           key: test-images-${{ runner.os }}-${{ runner.arch }}-${{ steps.images.outputs.key }}
       # The guest kernel: ci.yml's guest-kernel job hands its own on; a dispatch of this file takes
-      # the entry that job keeps, and make test-kubernetes builds a kernel that is absent.
+      # the entry that job keeps, and the make target builds a kernel that is absent.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ inputs.guest-kernel-artifact }}
         with:
@@ -62,10 +84,11 @@ jobs:
           path: build/guest-kernel/kernel-guest-naru
           key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/builder/**', 'image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
       - uses: ./.github/actions/kvm
-      - name: Run Pods with claims on a Kubernetes node
+      - name: Run the tests on a Kubernetes node
         env:
           MICA_DISPOSABLE_MACHINE: "1"
+          TEST: ${{ matrix.test }}
         run: |
           helm version --short
           docker buildx version
-          make test-kubernetes
+          make "test-$TEST"

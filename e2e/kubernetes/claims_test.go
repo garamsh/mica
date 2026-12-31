@@ -14,15 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tree makes files of several modes, links and a directory with a sticky bit, and syncs none.
-const tree = `cd /workspace; umask 022
-mkdir -p a/b; echo one >a/one; chmod 640 a/one; echo run >a/b/run; chmod 755 a/b/run
-echo shared >shared; chmod 666 shared; ln -s ../one a/b/link; ln -s /nowhere dangling; ln a/one hard
-mkdir all; chmod 1777 all; echo mine >private; chmod 600 private`
-
-// listTree prints each entry's kind, mode, owner, size and link, and the contents every user may read.
-const listTree = `cd /workspace; find . | sort | while read -r f; do stat -c '%n %F %a %u:%g %h %s' "$f"; if [ -L "$f" ]; then readlink "$f"; fi; done; cat shared a/b/run`
-
 // The node agent and both micads are ended under a running Pod, first killed and then with their own
 // Pod. This test is not parallel, so it ends before the others begin.
 func TestClaim_ARunningPodOutlivesTheNodeAgentAndMicad(t *testing.T) {

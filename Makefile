@@ -18,10 +18,10 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes, test-controller,
-# test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
+# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes,
+# test-kubernetes-upgrade, test-controller, test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,plugins_real,ffmpeg_real,chrome_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,plugins_real,ffmpeg_real,chrome_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -778,25 +778,60 @@ test-desk-plugins:
 # kernel test-e2e boots, which is built only when it is missing.
 KUBERNETES_OUT := $(BUILD)/kubernetes
 KUBERNETES_VERSION := v0.0.0
+KUBERNETES_NODE := sudo MICA_DISPOSABLE_MACHINE=1 e2e/kubernetes/node.sh
+# kubernetes_tree <version>: the arguments node.sh takes the tree's MICA by: the version, and its
+# packages, chart and images.
+kubernetes_tree = $(1) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(1).tgz $(KUBERNETES_OUT)/images
+
+define require_disposable_machine
+@if [ "$$MICA_DISPOSABLE_MACHINE" != 1 ]; then \
+  echo "$@: this installs a Kubernetes node on this machine and takes nothing back; set MICA_DISPOSABLE_MACHINE=1 on one that is thrown away" >&2; exit 1; fi
+endef
+
+# build_kubernetes_tree <version>: what kubernetes_tree names.
+define build_kubernetes_tree
+$(MAKE) packages VERSION=$(1) PACKAGES_KERNEL=$(GUEST_VMLINUX)
+$(MAKE) bundle VERSION=$(1)
+@set -e; mkdir -p $(KUBERNETES_OUT); \
+docker buildx create --name mica-kubernetes --driver docker-container >/dev/null; \
+BUILDX_BUILDER=mica-kubernetes packaging/bundle/images.sh $(1) $(PACKAGES_DIR) $(KUBERNETES_OUT)/images; \
+docker buildx rm mica-kubernetes
+endef
+
+# run_kubernetes_tests <build tag>,<node.sh's arguments of the MICA to install>,<time limit>,<environment>
+define run_kubernetes_tests
+tooling/k3s/fetch.sh tooling/k3s/target
+@set -e; \
+(cd e2e && go test -c -tags $(1) -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes); \
+log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+$(KUBERNETES_NODE) $(2) tooling/k3s/target $(CURDIR)/build/test-images || { $(KUBERNETES_NODE) logs; exit 1; }; \
+sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(4) $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout $(3) 2>&1 | tee "$$log"; \
+n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
+echo "$@: $$n test(s) passed, selected by the $(1) tag in e2e/kubernetes"; \
+if [ "$$n" -eq 0 ] || grep -q '^FAIL\|^panic:\|^--- FAIL' "$$log" || ! grep -q '^PASS$$' "$$log"; then $(KUBERNETES_NODE) logs; exit 1; fi
+endef
+
 .PHONY: test-kubernetes
 test-kubernetes:
-	@if [ "$$MICA_DISPOSABLE_MACHINE" != 1 ]; then \
-	  echo "$@: this installs a Kubernetes node on this machine and takes nothing back; set MICA_DISPOSABLE_MACHINE=1 on one that is thrown away" >&2; exit 1; fi
-	$(MAKE) packages VERSION=$(KUBERNETES_VERSION) PACKAGES_KERNEL=$(GUEST_VMLINUX)
-	$(MAKE) bundle VERSION=$(KUBERNETES_VERSION)
-	tooling/k3s/fetch.sh tooling/k3s/target
-	@set -e; mkdir -p $(KUBERNETES_OUT); \
-	docker buildx create --name mica-kubernetes --driver docker-container >/dev/null; \
-	BUILDX_BUILDER=mica-kubernetes packaging/bundle/images.sh $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(KUBERNETES_OUT)/images; \
-	docker buildx rm mica-kubernetes; \
-	(cd e2e && go test -c -tags kubernetes_real -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes); \
-	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	node="sudo MICA_DISPOSABLE_MACHINE=1 e2e/kubernetes/node.sh"; \
-	$$node $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz $(KUBERNETES_OUT)/images tooling/k3s/target $(CURDIR)/build/test-images || { $$node logs; exit 1; }; \
-	sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout 20m 2>&1 | tee "$$log"; \
-	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by the kubernetes_real tag in e2e/kubernetes"; \
-	if [ "$$n" -eq 0 ] || grep -q '^FAIL\|^panic:\|^--- FAIL' "$$log" || ! grep -q '^PASS$$' "$$log"; then $$node logs; exit 1; fi
+	$(require_disposable_machine)
+	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
+	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),20m,)
+
+# test-kubernetes-upgrade makes this machine a node of the release before this tree's
+# (tooling/previous-release/fetch.sh) as test-kubernetes makes one of the tree, and upgrades it to the
+# tree by the steps of docs/operations/cluster-upgrade.md under running and saved VMs. The tree is
+# built as the first release of the next minor, since the upgrade's checks go by the versions. It
+# needs what test-kubernetes needs, and skopeo.
+PREVIOUS_RELEASE = $(shell tooling/previous-release/fetch.sh version)
+PREVIOUS_RELEASE_DIR = $(CURDIR)/tooling/previous-release/target/$(PREVIOUS_RELEASE)
+KUBERNETES_BEFORE = $(PREVIOUS_RELEASE) $(PREVIOUS_RELEASE_DIR) $(PREVIOUS_RELEASE_DIR)/mica-chart-$(PREVIOUS_RELEASE).tgz $(PREVIOUS_RELEASE_DIR)
+UPGRADE_VERSION = $(shell tooling/previous-release/fetch.sh next)
+.PHONY: test-kubernetes-upgrade
+test-kubernetes-upgrade:
+	$(require_disposable_machine)
+	tooling/previous-release/fetch.sh tooling/previous-release/target
+	$(call build_kubernetes_tree,$(UPGRADE_VERSION))
+	$(call run_kubernetes_tests,kubernetes_upgrade,$(KUBERNETES_BEFORE),40m,UPGRADE_FROM="$(KUBERNETES_BEFORE)" UPGRADE_TO="$(call kubernetes_tree,$(UPGRADE_VERSION))")
 
 # bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
 # assets, into $(BUNDLE_DIR) for VERSION: the chart as mica-chart-<VERSION>.tgz, the same objects
