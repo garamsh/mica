@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -90,6 +91,13 @@ func TestAWatchOfTheSpeaker(t *testing.T) {
 		assert.Equal(t, uint64(104), position())
 		assert.Equal(t, uint64(105), position())
 
+		// What a piece takes beside its samples counts, so tiny pieces do not all wait.
+		const tiny = 4 * maxHeard / pieceBytes
+		for n := range uint64(tiny) {
+			w.tell(&speakerv1alpha1.Sound{Position: 200 + n, Samples: make([]byte, 4)})
+		}
+		assert.Greater(t, position(), uint64(200+tiny-maxHeard/pieceBytes))
+
 		d.to.Down(speaker)
 		agent.must(halt(sessionScope, 0))
 		agent.must(release(lease))
@@ -137,7 +145,7 @@ func TestASpeak(t *testing.T) {
 		d.set(func() { d.busy = false })
 		time.Sleep(pumpAgain)
 		synctest.Wait()
-		assert.Len(t, d.spoken, 2)
+		assert.Len(t, d.spoken, 1, "what waits is joined")
 
 		m.says("k", 1, 25, 10, false)
 		assert.Equal(t, reasonInvalid, m.refusal().GetReason(), "a gap")
@@ -180,6 +188,26 @@ func TestASpeak(t *testing.T) {
 		agent.must(halt(sessionScope, 0))
 		m.says("halted", 1, 0, 1, false)
 		assert.Equal(t, reasonHalted, m.refusal().GetReason())
+	})
+}
+
+// What waits of a Speak is kept in few pieces, however small those of the client.
+func TestASpeakOfManyTinyPieces(t *testing.T) {
+	onDevices(t, func(t *testing.T, c *Computer, d *driven) {
+		agent := open(t, c, anAgent)
+		lease := agent.controls(microphone)
+		m := agent.media()
+		d.set(func() { d.busy = true })
+		agent.must(agent.act(lease, "k", speaking48k()))
+		const pieces = 1000
+		for n := range uint64(pieces) {
+			m.says("k", 1, n, 1, n == pieces-1)
+		}
+		d.set(func() { d.busy = false })
+		time.Sleep(pumpAgain)
+		synctest.Wait()
+		require.Len(t, d.spoken, 1)
+		assert.Equal(t, []any{uint64(0), 4 * pieces, true}, []any{d.spoken[0].GetPosition(), len(d.spoken[0].GetSamples()), d.spoken[0].GetLast()})
 	})
 }
 

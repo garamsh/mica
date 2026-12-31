@@ -19,7 +19,9 @@ const (
 	// sampleBytes is what a sample of one channel takes in every format.
 	sampleBytes = 2
 	// maxHeard bounds the sound that waits for a client: above two seconds of 48 kHz in two channels.
-	maxHeard = 512 << 10
+	// pieceBytes is what each piece of it counts beside its size, for what keeping it takes.
+	maxHeard   = 512 << 10
+	pieceBytes = 256
 	// maxAhead bounds the sound of one Speak that waits, whatever the driver offers: above five seconds
 	// of 48 kHz in two channels. spokenPiece is the most the driver is given at once.
 	maxAhead    = 1 << 20
@@ -56,7 +58,7 @@ func (w *speakerWatch) heard(sound *speakerv1alpha1.Sound) {
 		return
 	}
 	w.waiting = append(w.waiting, sound)
-	w.bytes += proto.Size(sound)
+	w.bytes += proto.Size(sound) + pieceBytes
 	for w.bytes > maxHeard {
 		w.take()
 	}
@@ -67,7 +69,7 @@ func (w *speakerWatch) take() *speakerv1alpha1.Sound {
 	sound := w.waiting[0]
 	w.waiting[0] = nil
 	w.waiting = w.waiting[1:]
-	w.bytes -= proto.Size(sound)
+	w.bytes -= proto.Size(sound) + pieceBytes
 	return sound
 }
 
@@ -151,7 +153,12 @@ func (m *Media) speaks(r *computerv1alpha1.MicrophoneSound) *computerv1alpha1.Re
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the piece is too far ahead")
 	}
 	for data := range slices.Chunk(sound.GetSamples(), spokenPiece/frame*frame) {
-		p.waiting = append(p.waiting, &microphonev1alpha1.Sound{Position: p.received, Samples: data})
+		// Joined to the one before it where that has room: many tiny pieces are not kept apart.
+		if n := len(p.waiting); n > 0 && len(p.waiting[n-1].Samples)+len(data) <= spokenPiece {
+			p.waiting[n-1].Samples = append(p.waiting[n-1].Samples, data...)
+		} else {
+			p.waiting = append(p.waiting, &microphonev1alpha1.Sound{Position: p.received, Samples: data})
+		}
 		p.received += uint64(len(data) / frame)
 	}
 	if sound.GetLast() {
