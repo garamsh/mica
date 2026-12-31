@@ -1,39 +1,32 @@
-//! The keyboard, by XTest. A character the layout does not write is entered with a key the layout
-//! leaves empty, which is given the character first.
+//! The keyboard: how what a client enters becomes keys of the screen's layout, whichever server the
+//! screen has. A character the layout does not write is entered with a key the layout leaves empty,
+//! which is given the character first.
 
 use std::time::{Duration, Instant};
 
-use x11rb::connection::Connection;
 use x11rb::protocol::Event as ScreenEvent;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, KeyButMask, PropMode};
-use x11rb::wrapper::ConnectionExt as _;
 
-use crate::device::{Device, Kind, Lost, Observed, Step};
+use crate::device::{Device, Lost, Observed, Step};
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
 use crate::messages::keyboard::{Applied, Description, State, action::Action};
-use crate::screen::Screen;
 
 const MAX_TEXT: usize = 4096;
-/// An X key is this much above the evdev code of the same place.
-const EVDEV: u32 = 8;
+/// A key of a layout is this much above the evdev code of the same place, in X and in Wayland's xkb.
+pub const EVDEV: u8 = 8;
 /// The evdev code of the right Alt key, which many layouts use as AltGr.
 const ALT_GR: u32 = 100;
 
-const RETURN: u32 = 0xff0d;
-const TAB: u32 = 0xff09;
+pub const RETURN: u32 = 0xff0d;
+pub const TAB: u32 = 0xff09;
 /// Keysyms of the keypad's `*` to `9`, in the order of ASCII.
 const KEYPAD: std::ops::RangeInclusive<u32> = 0xffaa..=0xffb9;
 
-/// How long a key keeps its character after its use. A program looks a key's character up only when
+/// How long a key keeps its character after its use. A program on an X screen looks a key's character up only when
 /// it reads the event, so a key given another one too soon would write that instead.
 const REUSE: Duration = Duration::from_millis(100);
 
-/// Names the property of the root window that lists the keys the driver filled, so that the next
-/// driver finds them again.
-const FILLED: &[u8] = b"_MICA_KEYBOARD_FILLED";
-
 /// The two characters of a key, without and with Shift, as keysyms.
-type Symbols = (u32, u32);
+pub type Symbols = (u32, u32);
 
 fn symbol(c: char) -> Option<u32> {
     match c {
@@ -45,7 +38,7 @@ fn symbol(c: char) -> Option<u32> {
     }
 }
 
-fn character(symbol: u32) -> Option<char> {
+pub fn character(symbol: u32) -> Option<char> {
     match symbol {
         0x20..=0x7e | 0xa0..=0xff => char::from_u32(symbol),
         0x0100_0100..=0x0110_ffff => char::from_u32(symbol - 0x0100_0000),
@@ -59,7 +52,7 @@ fn single(mut chars: impl Iterator<Item = char>) -> Option<char> {
 
 /// The key a character is given: both cases of a letter, so that Caps Lock does to it what it does to
 /// any other, and else the same character twice.
-fn symbols(c: char) -> Option<Symbols> {
+pub fn symbols(c: char) -> Option<Symbols> {
     let own = symbol(c)?;
     let lower = single(c.to_lowercase()).and_then(symbol);
     let upper = single(c.to_uppercase()).and_then(symbol);
@@ -71,7 +64,7 @@ fn symbols(c: char) -> Option<Symbols> {
     })
 }
 
-fn is_letter(symbols: Symbols) -> bool {
+pub fn is_letter(symbols: Symbols) -> bool {
     symbols.0 != symbols.1
         && character(symbols.0)
             .is_some_and(|lower| single(lower.to_uppercase()) == character(symbols.1))
@@ -87,48 +80,33 @@ fn writes(symbols: Symbols, shift: bool, lock: bool) -> u32 {
 }
 
 /// The layout, by key.
-struct Layout {
-    first: u8,
-    keys: Vec<Symbols>,
-    /// The keys that write nothing in any state.
-    empty: Vec<u8>,
+pub struct Layout {
+    /// The key that `keys` begin with.
+    pub first: u8,
+    pub keys: Vec<Symbols>,
     /// The keys of each modifier: Shift, Lock, Control and Mod1 to Mod5.
-    modifiers: Vec<Vec<u8>>,
+    pub modifiers: Vec<Vec<u8>>,
+}
+
+/// The keys of a screen, as its server takes them. What was asked is done in its order.
+pub trait Keys {
+    /// The layout, and the keys it leaves empty, which this driver and those before it may have
+    /// filled.
+    fn layout(&mut self) -> Result<(Layout, Vec<u8>), Lost>;
+    /// Whether Shift is down and Caps Lock is on, once everything asked before is done.
+    fn locks(&mut self) -> Result<(bool, bool), Lost>;
+    /// Gives a key the characters.
+    fn fill(&mut self, key: u8, symbols: Symbols) -> Result<(), Lost>;
+    fn key(&mut self, key: u8, down: bool) -> Result<(), Lost>;
+    /// Returns once everything asked before is done.
+    fn sync(&mut self) -> Result<(), Lost>;
+    /// Takes an event of an X screen, and answers whether the layout is another now.
+    fn event(&mut self, _event: &ScreenEvent) -> bool {
+        false
+    }
 }
 
 impl Layout {
-    fn read(screen: &Screen) -> Result<Self, Lost> {
-        let setup = screen.conn.setup();
-        let (first, last) = (setup.min_keycode, setup.max_keycode);
-        let keys = screen.conn.get_keyboard_mapping(first, last - first + 1)?;
-        let modifiers = screen.conn.get_modifier_mapping()?.reply()?;
-        let keys = keys.reply()?;
-        let per = usize::from(keys.keysyms_per_keycode).max(1);
-        let mut layout = Self {
-            first,
-            keys: Vec::new(),
-            empty: Vec::new(),
-            modifiers: modifiers
-                .keycodes
-                .chunks(modifiers.keycodes.len().div_ceil(8).max(1))
-                .map(|keys| keys.iter().copied().filter(|key| *key != 0).collect())
-                .collect(),
-        };
-        for (key, all) in (first..=last).zip(keys.keysyms.chunks(per)) {
-            let one = all.first().copied().unwrap_or(0);
-            let two = all.get(1).copied().unwrap_or(0);
-            // A letter alone stands for its two cases, and any other symbol for both levels.
-            layout.keys.push(match (one, two) {
-                (one, 0) => character(one).and_then(symbols).unwrap_or((one, one)),
-                both => both,
-            });
-            if all.iter().all(|symbol| *symbol == 0) {
-                layout.empty.push(key);
-            }
-        }
-        Ok(layout)
-    }
-
     fn of(&self, key: u8) -> Symbols {
         key.checked_sub(self.first)
             .and_then(|at| self.keys.get(usize::from(at)))
@@ -181,12 +159,11 @@ enum Entry {
     Never,
 }
 
-pub struct Keyboard {
-    screen: Screen,
+pub struct Keyboard<K> {
+    keys: K,
     layout: Layout,
     /// The layout changed since it was read.
     stale: bool,
-    filled: u32,
     held: Vec<Held>,
     spares: Vec<Spare>,
     /// Held keys that are up while text is entered.
@@ -194,30 +171,18 @@ pub struct Keyboard {
     changed: bool,
 }
 
-impl Keyboard {
-    pub fn new(screen: Screen) -> Result<Self, Lost> {
-        screen.needs(x11rb::protocol::xtest::X11_EXTENSION_NAME)?;
-        // A driver before this one may have died with a key down.
-        screen.let_go(Kind::Keyboard)?;
-        let filled = screen.conn.intern_atom(false, FILLED)?.reply()?.atom;
-        let layout = Layout::read(&screen)?;
-        let mut keys = screen
-            .conn
-            .get_property(false, screen.root, filled, AtomEnum::CARDINAL, 0, 256)?
-            .reply()?
-            .value;
-        keys.extend(&layout.empty);
-        keys.sort_unstable();
-        keys.dedup();
+impl<K: Keys> Keyboard<K> {
+    /// The device of a keyboard nothing is held in.
+    pub fn new(mut keys: K) -> Result<Self, Lost> {
+        let (layout, empty) = keys.layout()?;
         let now = Instant::now();
         let used = now.checked_sub(REUSE).unwrap_or(now);
         Ok(Self {
-            screen,
+            keys,
             layout,
             stale: false,
-            filled,
             held: Vec::new(),
-            spares: keys
+            spares: empty
                 .into_iter()
                 .map(|key| Spare {
                     key,
@@ -230,23 +195,9 @@ impl Keyboard {
         })
     }
 
-    /// Shift and Caps Lock as they are now.
-    fn modifiers(&self) -> Result<(bool, bool), Lost> {
-        let state = self
-            .screen
-            .conn
-            .query_pointer(self.screen.root)?
-            .reply()?
-            .mask;
-        Ok((
-            state.contains(KeyButMask::SHIFT),
-            state.contains(KeyButMask::LOCK),
-        ))
-    }
-
     fn refresh(&mut self) -> Result<(), Lost> {
         if std::mem::take(&mut self.stale) {
-            self.layout = Layout::read(&self.screen)?;
+            (self.layout, _) = self.keys.layout()?;
             for spare in &mut self.spares {
                 spare.symbols = spare
                     .symbols
@@ -284,22 +235,7 @@ impl Keyboard {
         if since < REUSE {
             return Ok(Entry::Wait(REUSE - since));
         }
-        let conn = &self.screen.conn;
-        // Named first, so that a driver that dies here leaves no key that the next takes for the
-        // layout's.
-        conn.change_property8(
-            PropMode::APPEND,
-            self.screen.root,
-            self.filled,
-            AtomEnum::CARDINAL,
-            if spare.symbols.is_none() {
-                std::slice::from_ref(&spare.key)
-            } else {
-                &[]
-            },
-        )?;
-        conn.change_keyboard_mapping(1, spare.key, 2, &[symbols.0, symbols.1])?
-            .check()?;
+        self.keys.fill(spare.key, symbols)?;
         spare.symbols = Some(symbols);
         spare.used = now;
         let key = spare.key;
@@ -318,7 +254,7 @@ impl Keyboard {
     fn lift(&mut self, which: impl Fn(&Layout, &Held) -> bool) -> Result<(), Lost> {
         for held in &self.held {
             if which(&self.layout, held) && !self.lifted.contains(&held.key) {
-                self.screen.key(held.key, false)?;
+                self.keys.key(held.key, false)?;
                 self.lifted.push(held.key);
             }
         }
@@ -326,8 +262,9 @@ impl Keyboard {
     }
 
     fn press(&mut self, code: u32, text: &str) -> Result<Result<(), String>, Lost> {
-        let place = u8::try_from(code + EVDEV)
+        let place = u8::try_from(code)
             .ok()
+            .and_then(|code| code.checked_add(EVDEV))
             .filter(|key| code != 0 && *key >= self.layout.first);
         let Some(place) = place else {
             return Ok(Err(format!("the keyboard has no key {code}")));
@@ -337,7 +274,7 @@ impl Keyboard {
         }
         let mut key = place;
         if let Some(c) = single(text.chars()) {
-            let (shift, lock) = self.modifiers()?;
+            let (shift, lock) = self.keys.locks()?;
             let place = self.layout.of(place);
             let keypad = |symbol: u32| KEYPAD.contains(&symbol) && symbol - 0xff80 == u32::from(c);
             let same = symbol(c) == Some(writes(place, shift, lock));
@@ -352,7 +289,7 @@ impl Keyboard {
                 }
             }
         }
-        self.screen.key(key, true)?;
+        self.keys.key(key, true)?;
         self.held.push(Held { code, key });
         Ok(Ok(()))
     }
@@ -360,7 +297,7 @@ impl Keyboard {
     fn release(&mut self, code: u32) -> Result<(), Lost> {
         if let Some(at) = self.held.iter().position(|held| held.code == code) {
             let held = self.held.remove(at);
-            self.screen.key(held.key, false)?;
+            self.keys.key(held.key, false)?;
             if let Some(spare) = self.spares.iter_mut().find(|spare| spare.key == held.key) {
                 spare.used = Instant::now();
             }
@@ -378,7 +315,7 @@ impl Keyboard {
                 return Ok(Step::Failed(format!("no key writes {c:?}")));
             }
             self.lift(|layout, held| layout.modifies(held.key))?;
-            self.screen.sync()?;
+            self.keys.sync()?;
         }
         let applied = |at: usize| {
             applied::Applied::Keyboard(Applied {
@@ -391,7 +328,7 @@ impl Keyboard {
         // A line that ends in both is one line.
         let second = c == '\n' && text[..*at].ends_with('\r');
         if !second {
-            let (_, lock) = self.modifiers()?;
+            let (_, lock) = self.keys.locks()?;
             let (key, shift) = match self.entry(c, lock, None)? {
                 Entry::Key(key, shift) => (key, shift),
                 Entry::Wait(wait) => return Ok(Step::More(applied(*at), wait)),
@@ -406,12 +343,12 @@ impl Keyboard {
                 (true, None) => return Ok(Step::Failed("the layout has no Shift".into())),
             };
             if let Some(shift) = shift {
-                self.screen.key(shift, true)?;
+                self.keys.key(shift, true)?;
             }
-            self.screen.key(key, true)?;
-            self.screen.key(key, false)?;
+            self.keys.key(key, true)?;
+            self.keys.key(key, false)?;
             if let Some(shift) = shift {
-                self.screen.key(shift, false)?;
+                self.keys.key(shift, false)?;
             }
         }
         *at += c.len_utf8();
@@ -423,7 +360,7 @@ impl Keyboard {
     }
 }
 
-impl Device for Keyboard {
+impl<K: Keys> Device for Keyboard<K> {
     fn open(&mut self, _: &Open) -> Result<Result<ready::Description, String>, Lost> {
         self.changed = false;
         Ok(Ok(ready::Description::Keyboard(Description {
@@ -456,26 +393,25 @@ impl Device for Keyboard {
         };
         self.changed |= matches!(step, Step::Done(_));
         // An end is said once the screen has done it.
-        self.screen.sync()?;
+        self.keys.sync()?;
         Ok(step)
     }
 
     fn settle(&mut self) -> Result<(), Lost> {
         for key in std::mem::take(&mut self.lifted) {
             if self.held.iter().any(|held| held.key == key) {
-                self.screen.key(key, true)?;
+                self.keys.key(key, true)?;
             }
         }
-        self.screen.conn.flush()?;
-        Ok(())
+        self.keys.sync()
     }
 
     fn neutral(&mut self) -> Result<(), Lost> {
         self.lifted.clear();
         for held in std::mem::take(&mut self.held) {
-            self.screen.key(held.key, false)?;
+            self.keys.key(held.key, false)?;
         }
-        self.screen.sync()
+        self.keys.sync()
     }
 
     fn holds(&self) -> bool {
@@ -488,11 +424,11 @@ impl Device for Keyboard {
         }
         let held = self.held.iter().map(|held| held.code).collect();
         let event = driver_event::Event::Keyboard(State { held });
-        Ok((Some(Observed { event, answers: 0 }), None))
+        Ok((Some(Observed::now(event)), None))
     }
 
     fn event(&mut self, event: &ScreenEvent, _: Instant) -> Result<(), Lost> {
-        self.stale |= matches!(event, ScreenEvent::MappingNotify(_));
+        self.stale |= self.keys.event(event);
         Ok(())
     }
 }

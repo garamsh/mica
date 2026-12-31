@@ -1,27 +1,44 @@
-//! The pointer, by XTest.
+//! The pointer: what an action does to the pointer of the screen, whichever server the screen has.
 
 use std::time::{Duration, Instant};
 
-use x11rb::protocol::xproto::ConnectionExt as _;
-
-use crate::device::{Device, Kind, Lost, Observed, Step};
+use crate::device::{Device, Lost, Observed, Step};
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
 use crate::messages::pointer::{Applied, Description, Position, State, action::Action};
-use crate::screen::Screen;
 
-/// The buttons by their evdev codes, left, right, middle, side and extra, and what X calls them.
-const BUTTONS: [(u32, u8); 5] = [(272, 1), (273, 3), (274, 2), (275, 8), (276, 9)];
-/// X's wheel has a button for each way it turns.
-const UP: u8 = 4;
-const DOWN: u8 = 5;
-const LEFT: u8 = 6;
-const RIGHT: u8 = 7;
+/// The buttons by their evdev codes: left, right, middle, side and extra.
+pub const BUTTONS: [u32; 5] = [272, 273, 274, 275, 276];
 /// A notch of a wheel, in the units of a Scroll.
 const NOTCH: i64 = 120;
 const MOST_CLICKS: u32 = 3;
 
-pub struct Pointer {
-    screen: Screen,
+/// The ways a wheel turns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// The pointer of a screen, as its server moves it. What was asked is done in its order.
+pub trait Cursor {
+    /// The size of the screen.
+    fn size(&mut self) -> Result<(u32, u32), Lost>;
+    /// Where the pointer is, once everything asked before is done.
+    fn position(&mut self) -> Result<Position, Lost>;
+    /// Moves the pointer to a pixel of the screen.
+    fn go(&mut self, to: &Position) -> Result<(), Lost>;
+    /// Presses or releases one of `BUTTONS`.
+    fn button(&mut self, code: u32, down: bool) -> Result<(), Lost>;
+    /// Turns a wheel by one notch.
+    fn turn(&mut self, way: Way) -> Result<(), Lost>;
+    /// Returns once everything asked before is done.
+    fn sync(&mut self) -> Result<(), Lost>;
+}
+
+pub struct Pointer<C> {
+    cursor: C,
     held: Vec<u32>,
     /// What was turned and is less than a notch, to the right and up.
     turned: (i64, i64),
@@ -30,12 +47,12 @@ pub struct Pointer {
     changed: bool,
 }
 
-fn button(code: u32) -> Result<u8, String> {
-    BUTTONS
-        .iter()
-        .find(|(known, _)| *known == code)
-        .map(|(_, button)| *button)
-        .ok_or_else(|| format!("the pointer has no button {code}"))
+fn known(code: u32) -> Result<(), String> {
+    if BUTTONS.contains(&code) {
+        Ok(())
+    } else {
+        Err(format!("the pointer has no button {code}"))
+    }
 }
 
 /// Splits what was turned into notches and what is left.
@@ -45,65 +62,53 @@ fn notches(turned: &mut i64, by: i32) -> i64 {
     all / NOTCH
 }
 
-impl Pointer {
-    pub fn new(screen: Screen) -> Result<Self, Lost> {
-        screen.needs(x11rb::protocol::xtest::X11_EXTENSION_NAME)?;
-        // A driver before this one may have died with a button down.
-        screen.let_go(Kind::Pointer)?;
-        Ok(Self {
-            screen,
+impl<C: Cursor> Pointer<C> {
+    /// The device of a pointer nothing is held in.
+    pub fn new(cursor: C) -> Self {
+        Self {
+            cursor,
             held: Vec::new(),
             turned: (0, 0),
             turning: (0, 0),
             changed: false,
-        })
-    }
-
-    fn position(&self) -> Result<Position, Lost> {
-        let at = self.screen.conn.query_pointer(self.screen.root)?.reply()?;
-        Ok(Position {
-            x: u32::try_from(at.root_x).unwrap_or(0),
-            y: u32::try_from(at.root_y).unwrap_or(0),
-        })
+        }
     }
 
     /// Moves the pointer, or says why it cannot.
-    fn go(&self, to: Option<&Position>) -> Result<Result<(), String>, Lost> {
+    fn go(&mut self, to: Option<&Position>) -> Result<Result<(), String>, Lost> {
         let Some(to) = to else {
             return Ok(Err("a position is required".into()));
         };
-        let (width, height) = self.screen.size()?;
-        match (i16::try_from(to.x), i16::try_from(to.y)) {
-            (Ok(x), Ok(y)) if to.x < width && to.y < height => {
-                self.screen.move_to(x, y)?;
-                Ok(Ok(()))
-            }
-            _ => Ok(Err(format!(
+        let (width, height) = self.cursor.size()?;
+        if to.x < width && to.y < height {
+            self.cursor.go(to)?;
+            Ok(Ok(()))
+        } else {
+            Ok(Err(format!(
                 "{}, {} is outside the {width}x{height} screen",
                 to.x, to.y
-            ))),
+            )))
         }
     }
 
     /// Does one step, and answers whether the action is done, or why it cannot be.
     fn act(&mut self, action: &Action, at: &mut usize) -> Result<Result<bool, String>, Lost> {
         // Everything is checked before anything is done.
-        let press = match action {
-            Action::Press(press) => button(press.button),
-            Action::Release(release) => button(release.button),
+        let can = match action {
+            Action::Press(press) => known(press.button),
+            Action::Release(release) => known(release.button),
             Action::Click(click) if self.held.contains(&click.button) => {
                 Err("the button is held down".into())
             }
             Action::Click(click) if click.count > MOST_CLICKS => {
                 Err(format!("at most {MOST_CLICKS} clicks are done at once"))
             }
-            Action::Click(click) => button(click.button),
-            Action::Move(_) | Action::Scroll(_) => Ok(0),
+            Action::Click(click) => known(click.button),
+            Action::Move(_) | Action::Scroll(_) => Ok(()),
         };
-        let press = match press {
-            Ok(button) => button,
-            Err(why) => return Ok(Err(why)),
-        };
+        if let Err(why) = can {
+            return Ok(Err(why));
+        }
         let to = match action {
             Action::Move(to) => Some(to.to.as_ref()),
             Action::Click(click) => Some(click.at.as_ref()),
@@ -121,20 +126,20 @@ impl Pointer {
             Action::Press(a) => {
                 if !self.held.contains(&a.button) {
                     self.held.push(a.button);
-                    self.screen.button(press, true)?;
+                    self.cursor.button(a.button, true)?;
                 }
                 Ok(Ok(true))
             }
             Action::Release(a) => {
                 if self.held.contains(&a.button) {
                     self.held.retain(|held| *held != a.button);
-                    self.screen.button(press, false)?;
+                    self.cursor.button(a.button, false)?;
                 }
                 Ok(Ok(true))
             }
             Action::Click(click) => {
-                self.screen.button(press, true)?;
-                self.screen.button(press, false)?;
+                self.cursor.button(click.button, true)?;
+                self.cursor.button(click.button, false)?;
                 *at += 1;
                 Ok(Ok(*at >= click.count.max(1) as usize))
             }
@@ -147,15 +152,14 @@ impl Pointer {
                     *at = 1;
                 }
                 let (left, wheel) = if self.turning.0 != 0 {
-                    (&mut self.turning.0, (RIGHT, LEFT))
+                    (&mut self.turning.0, (Way::Right, Way::Left))
                 } else {
-                    (&mut self.turning.1, (UP, DOWN))
+                    (&mut self.turning.1, (Way::Up, Way::Down))
                 };
                 if *left != 0 {
-                    let wheel = if *left > 0 { wheel.0 } else { wheel.1 };
+                    let way = if *left > 0 { wheel.0 } else { wheel.1 };
                     *left -= left.signum();
-                    self.screen.button(wheel, true)?;
-                    self.screen.button(wheel, false)?;
+                    self.cursor.turn(way)?;
                 }
                 Ok(Ok(self.turning == (0, 0)))
             }
@@ -163,11 +167,11 @@ impl Pointer {
     }
 }
 
-impl Device for Pointer {
+impl<C: Cursor> Device for Pointer<C> {
     fn open(&mut self, _: &Open) -> Result<Result<ready::Description, String>, Lost> {
         self.changed = false;
         Ok(Ok(ready::Description::Pointer(Description {
-            buttons: BUTTONS.iter().map(|(code, _)| *code).collect(),
+            buttons: BUTTONS.to_vec(),
             checks_unchanged: false,
         })))
     }
@@ -186,7 +190,7 @@ impl Device for Pointer {
         self.changed = true;
         // The answer comes after everything asked before it.
         let applied = applied::Applied::Pointer(Applied {
-            position: Some(self.position()?),
+            position: Some(self.cursor.position()?),
         });
         Ok(if done {
             Step::Done(applied)
@@ -202,12 +206,10 @@ impl Device for Pointer {
 
     fn neutral(&mut self) -> Result<(), Lost> {
         for code in std::mem::take(&mut self.held) {
-            if let Ok(button) = button(code) {
-                self.screen.button(button, false)?;
-            }
+            self.cursor.button(code, false)?;
         }
         self.turned = (0, 0);
-        self.screen.sync()
+        self.cursor.sync()
     }
 
     fn holds(&self) -> bool {
@@ -219,11 +221,11 @@ impl Device for Pointer {
             return Ok((None, None));
         }
         let state = State {
-            position: Some(self.position()?),
+            position: Some(self.cursor.position()?),
             held: self.held.clone(),
         };
         let event = driver_event::Event::Pointer(state);
-        Ok((Some(Observed { event, answers: 0 }), None))
+        Ok((Some(Observed::now(event)), None))
     }
 }
 

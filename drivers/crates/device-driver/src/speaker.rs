@@ -119,10 +119,7 @@ impl Device for Speaker {
 
     fn observe(&mut self, _: Instant) -> Result<(Option<Observed>, Option<Instant>), Lost> {
         let sound = locked(&self.recorded).take();
-        let observed = sound.map(|sound| Observed {
-            event: driver_event::Event::Sound(sound),
-            answers: 0,
-        });
+        let observed = sound.map(|sound| Observed::now(driver_event::Event::Sound(sound)));
         Ok((observed, None))
     }
 }

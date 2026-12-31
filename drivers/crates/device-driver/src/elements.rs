@@ -23,8 +23,8 @@ use crate::host::Input;
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
 use crate::messages::elements::{Applied, Description, Node, Tree, action::Action};
 use crate::messages::monitor::Rect;
-use crate::screen::Screen;
 use crate::windows::{Area, shown};
+use crate::x11::screen::Screen;
 
 /// The most nodes and bytes a tree has.
 const MAX_NODES: usize = 4096;
@@ -289,8 +289,8 @@ impl Device for Elements {
         read.tree.read_ns = read.begun.elapsed().as_nanos() as u64;
         self.telling = read.elements;
         let observed = Observed {
-            event: driver_event::Event::Tree(read.tree),
             answers: std::mem::take(&mut self.answers),
+            ..Observed::now(driver_event::Event::Tree(read.tree))
         };
         Ok((Some(observed), None))
     }

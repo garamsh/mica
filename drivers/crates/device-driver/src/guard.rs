@@ -1,5 +1,5 @@
-//! Keeps keys and buttons from staying down when a driver dies. What XTest pressed stays pressed when
-//! the program that pressed it ends, so a device that holds runs as two processes: the driver, and its
+//! Keeps keys and buttons from staying down when a driver dies. What a program pressed stays pressed when
+//! it ends, by XTest and by a compositor's virtual pointer, so a device that holds runs as two processes: the driver, and its
 //! guard, which lets everything go once the driver is gone. When the guard is gone the driver lets go
 //! and ends.
 
@@ -10,15 +10,15 @@ use std::sync::mpsc::SyncSender;
 use std::thread;
 use std::time::Duration;
 
-use crate::device::Kind;
+use crate::device::{Kind, Lost, Server};
 use crate::host::Input;
-use crate::screen::Screen;
+use crate::{wayland, x11};
 
 /// How long after the driver's end its last requests may still reach the screen.
 const LAST_REQUESTS: Duration = Duration::from_millis(100);
 
 /// Runs this program again as the driver, and lets everything go when it ends.
-pub fn run(kind: Kind, guarded: &str, args: &[String]) -> Result<(), String> {
+pub fn run(server: Server, kind: Kind, guarded: &str, args: &[String]) -> Result<(), String> {
     let program = std::env::current_exe().map_err(|e| format!("find this program: {e}"))?;
     let mut driver = Command::new(program)
         .arg(guarded)
@@ -34,16 +34,23 @@ pub fn run(kind: Kind, guarded: &str, args: &[String]) -> Result<(), String> {
         .wait()
         .map_err(|e| format!("wait for the driver: {e}"))?;
     // With no screen there is nothing to let go.
-    if let Ok(screen) = Screen::connect_now() {
-        for _ in 0..2 {
-            screen.let_go(kind).ok();
-            thread::sleep(LAST_REQUESTS);
+    for _ in 0..2 {
+        if let_go(server, kind).is_err() {
+            break;
         }
+        thread::sleep(LAST_REQUESTS);
     }
     if ended.success() {
         Ok(())
     } else {
         Err(format!("the driver ended: {ended}"))
+    }
+}
+
+fn let_go(server: Server, kind: Kind) -> Result<(), Lost> {
+    match server {
+        Server::X => x11::screen::Screen::connect_now()?.let_go(kind),
+        Server::Wayland => wayland::let_go(kind),
     }
 }
 
