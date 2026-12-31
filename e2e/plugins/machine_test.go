@@ -119,6 +119,8 @@ func start(t *testing.T, image string, reaches ...*v1alpha2.NetworkRule) *machin
 		Resources:     &v1alpha2.Resources{CpuCount: 2, MemoryBytes: 1 << 30},
 		RootDiskBytes: 2 << 30,
 		Command:       []string{"/bin/sh", "-c", "exec sleep infinity"},
+		// An image's PATH may lack the directory that a plugin's programs are in.
+		Env:           []*v1alpha2.EnvVar{{Name: "PATH", Value: "/usr/sbin:/usr/bin:/sbin:/bin"}},
 		NetworkPolicy: &v1alpha2.NetworkPolicy{Egress: reaches},
 	})
 	require.NoError(t, err)

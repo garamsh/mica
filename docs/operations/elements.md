@@ -25,7 +25,7 @@ The base must be Debian or Ubuntu: the Feature installs their `dbus-daemon`, `db
 ```sh
 make device-driver
 mica plugin build ./plugins/elements --base <image>@sha256:<digest> --output ./out \
-  --runtime /run/mica/light/micad.sock --service mica-elements
+  --runtime /run/mica/light/micad.sock --service /usr/local/bin/mica-elements
 mica plugin push ./out <repository>/elements --sign-key cosign.key
 ```
 

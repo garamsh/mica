@@ -21,7 +21,7 @@ The base must be Debian 12 or Ubuntu 24.04: the Feature installs their `pipewire
 make device-driver
 mica plugin build ./plugins/sound --base <image>@sha256:<digest> --output ./out \
   --runtime /run/mica/light/micad.sock \
-  --service mica-sound-speaker --service mica-sound-microphone
+  --service /usr/local/bin/mica-sound-speaker --service /usr/local/bin/mica-sound-microphone
 mica plugin push ./out <repository>/sound --sign-key cosign.key
 ```
 

@@ -24,8 +24,8 @@ own=$run/bus.d
 # Anew at each start, with nothing that a bus before left.
 rm -rf "$own" "$run/bus"
 mkdir "$own"
-# The bus, its registry and what asks them run as a user that owns nothing but this directory. D-Bus's daemon starts only
-# as one that the base knows by name.
+# The bus, its registry and what asks them run as a user that owns nothing but this directory. D-Bus's
+# daemon starts only as one that the base knows by name.
 as=()
 if [ "$EUID" -eq 0 ]; then
   chown daemon:daemon "$own"

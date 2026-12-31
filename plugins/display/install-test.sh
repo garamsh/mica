@@ -91,16 +91,17 @@ must_fail "a driver that does not run on the base"
 rm "$work/feature/bin/mica-device-driver"
 must_fail "a Feature without the driver"
 
-# The service programs, against stand-ins that print how they were started.
+# The service programs, against stand-ins that print how they were started. They are started by their
+# paths and with a PATH that lacks their directory, as a container's own PATH can.
 mkdir -p "$work/svc"
 rm "$r/usr/local/bin/mica-device-driver"
-for program in Xvfb openbox x11vnc websockify mica-device-driver; do
+for program in "$work/svc/"{Xvfb,openbox,x11vnc,websockify} "$r/usr/local/bin/mica-device-driver"; do
   # shellcheck disable=SC2016 # the stand-in expands them when it runs
-  printf '#!/bin/sh\necho "%s DISPLAY=${DISPLAY:-} $*" >>"$SVCLOG"\n' "$program" >"$work/svc/$program"
-  chmod +x "$work/svc/$program"
+  printf '#!/bin/sh\necho "%s DISPLAY=${DISPLAY:-} $*" >>"$SVCLOG"\n' "$(basename "$program")" >"$program"
+  chmod +x "$program"
 done
 service() {
-  env -i PATH="$r/usr/local/bin:$work/svc:$work/tools" SVCLOG="$work/svclog" MICA_DISPLAY_ROOT="$r" "$@"
+  env -i PATH="$work/svc:$work/tools" SVCLOG="$work/svclog" MICA_DISPLAY_ROOT="$r" "$r/usr/local/bin/$1"
 }
 : >"$work/svclog"
 service mica-display-screen

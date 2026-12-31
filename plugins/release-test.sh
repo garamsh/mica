@@ -33,13 +33,13 @@ while read -r line; do
       "$here/$id/devcontainer-feature.json" "$option" || fail "$id pins the option $option, which its Feature does not declare"
   done
 done <"$work/build"
-grep -q -- '--service mica-docker' "$work/build" || fail "docker's build names no mica-docker service"
-[ "$(grep -oE -- '--service mica-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
-  "mica-display-screen mica-display-wm mica-display-vnc mica-display-web mica-display-monitor mica-display-pointer mica-display-keyboard " ] \
+grep -q -- '--service /usr/local/bin/mica-docker' "$work/build" || fail "docker's build names no mica-docker service"
+[ "$(grep -oE -- '--service /usr/local/bin/mica-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
+  "/usr/local/bin/mica-display-screen /usr/local/bin/mica-display-wm /usr/local/bin/mica-display-vnc /usr/local/bin/mica-display-web /usr/local/bin/mica-display-monitor /usr/local/bin/mica-display-pointer /usr/local/bin/mica-display-keyboard " ] \
   || fail "display's services are not the screen, wm, vnc, web and the three drivers in order"
-[ "$(grep -oE -- '--service mica-sound-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = "mica-sound-speaker mica-sound-microphone " ] \
+[ "$(grep -oE -- '--service /usr/local/bin/mica-sound-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = "/usr/local/bin/mica-sound-speaker /usr/local/bin/mica-sound-microphone " ] \
   || fail "sound's services are not its two drivers"
-grep -q -- '--service mica-elements' "$work/build" || fail "elements' build names no mica-elements service"
+grep -q -- '--service /usr/local/bin/mica-elements' "$work/build" || fail "elements' build names no mica-elements service"
 [ "$(grep -oE -- '--listen [^ ]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = "unix:/var/run/docker.sock tcp:5900 tcp:6080 " ] \
   || fail "docker is not declared to listen on its socket, and display on 5900 and 6080"
 
