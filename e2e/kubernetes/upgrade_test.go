@@ -171,7 +171,9 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 
 	step("the node's package is upgraded under its VMs", func(t *testing.T) {
 		before := must(t, "systemctl", "show", "--property=MainPID", "k3s")
-		must(t, "apt-get", "install", "-y", u.to.deb(t, "mica-node"))
+		// needrestart, which Ubuntu Server has, restarts k3s for the shims in its unit that run the file
+		// replaced. The step that goes back has it do so.
+		t.Log(must(t, "env", "NEEDRESTART_SUSPEND=1", "apt-get", "install", "-y", u.to.deb(t, "mica-node")))
 		assert.Equal(t, before, must(t, "systemctl", "show", "--property=MainPID", "k3s"), "the package restarts nothing")
 		for _, class := range classes {
 			u.requireKept(t, running[class])
@@ -200,7 +202,7 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "deployment", "--timeout=200s")
 		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "daemonset/mica-node", "--timeout=230s")
 		u.requireAgent(t, u.from)
-		must(t, "apt-get", "install", "-y", "--allow-downgrades", u.from.deb(t, "mica-node"))
+		t.Log(must(t, "apt-get", "install", "-y", "--allow-downgrades", u.from.deb(t, "mica-node")))
 		for _, class := range classes {
 			u.requireKept(t, running[class])
 			u.end(t, u.start(t, "back", class, false))
