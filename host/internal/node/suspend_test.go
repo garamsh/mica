@@ -172,6 +172,7 @@ func TestASuspendedSandboxsVMIsRestoredIntoItsNextPod(t *testing.T) {
 	restore := f.rt.restores["pod-2"]
 	require.NotNil(t, restore, "the next Pod's VM is restored")
 	assert.Equal(t, "suspend-pod-1", restore.GetSnapshotId())
+	assert.Empty(t, restore.GetHostname(), "the same computer, which keeps its identity")
 	assert.NotContains(t, f.rt.created, "pod-2", "and not booted")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-2"))
 

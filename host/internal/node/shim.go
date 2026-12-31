@@ -1076,6 +1076,10 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 		restore, what = &disk, "template snapshot "+disk.Snapshot.ID
 	case c.FromSnapshot != nil:
 		restore, what = &diskSleep{Snapshot: *c.FromSnapshot}, "snapshot "+c.FromSnapshot.ID
+		if !c.FromSuspend {
+			// Another computer than the one of the snapshot, which goes on.
+			restore.Hostname = hostnameOf(c.Pod.Name)
+		}
 	}
 	k := procKey{c.ID, ""}
 	s.busy[k] = "starting"

@@ -41,6 +41,7 @@ use crate::mounts::{
     place_files_in, resolve_target, resolve_within,
 };
 use crate::reaper::start_reaper;
+use crate::restore::rewrite;
 use crate::shared_memory;
 use crate::system::{MERGED_TREES, Medium, Pod, Sandbox, VolumeSpec};
 use crate::uuid::{Filesystem, Uuid};
@@ -141,6 +142,11 @@ fn hosts(network: &NetworkConfig, hostname: &str) -> String {
         text.push_str(&format!("{}\t{hostname}\n", ipv6.address));
     }
     text
+}
+
+/// The kernel's hostname.
+fn hostname() -> io::Result<String> {
+    Ok(nix::unistd::gethostname()?.to_string_lossy().into_owned())
 }
 
 /// A cgroup's `cpu.max` for a bound of `millis` thousandths of a vCPU; 0 is none.
@@ -627,15 +633,11 @@ impl Pod for LinuxPod {
                 Some(SHM_OPTIONS),
             ),
         )?;
-        let hostname = nix::unistd::gethostname()?.to_string_lossy().into_owned();
         fs::create_dir_all("/etc")?;
-        at(
-            "write /etc/hosts",
-            fs::write("/etc/hosts", hosts(network, &hostname)),
-        )?;
+        at("write /etc/hosts", self.write_hosts(network))?;
         at(
             "write /etc/hostname",
-            fs::write("/etc/hostname", format!("{hostname}\n")),
+            fs::write("/etc/hostname", format!("{}\n", hostname()?)),
         )?;
         let mut made = HashMap::new();
         for volume in volumes {
@@ -701,6 +703,10 @@ impl Pod for LinuxPod {
             *lock(&self.shared_pid_ns) = Some(namespace);
         }
         Ok(())
+    }
+
+    fn write_hosts(&self, network: &NetworkConfig) -> io::Result<()> {
+        rewrite(Path::new("/etc/hosts"), &hosts(network, &hostname()?))
     }
 
     fn create(&self, spec: &ContainerSpec, image: &Path) -> io::Result<Arc<dyn Sandbox>> {
@@ -1369,6 +1375,71 @@ mod tests {
                 }
             }
             assert_eq!(opened, [], "these mounts open a device node made in them");
+            umount2(dir.path(), MntFlags::MNT_DETACH)?;
+            Ok(())
+        }
+
+        /// A container that ran before a restore reads the new names in the files bound over its
+        /// `/etc`, and has the new machine ID, but one its Pod mounted there or a read-only root
+        /// keeps what it has.
+        #[test]
+        fn a_running_containers_etc_follows_a_new_identity() -> io::Result<()> {
+            if !root_or_rerun("a_running_containers_etc_follows_a_new_identity")? {
+                return Ok(());
+            }
+            private_namespace()?;
+            let dir = tempfile::tempdir()?;
+            for of_the_tests_own in [Path::new("/run"), Path::new("/etc"), dir.path()] {
+                mount(
+                    Some("tmpfs"),
+                    of_the_tests_own,
+                    Some("tmpfs"),
+                    MsFlags::empty(),
+                    None::<&str>,
+                )?;
+            }
+            create_parents(Path::new(SHM))?;
+            for name in ETC_FILES {
+                fs::write(Path::new("/etc").join(name), "the first computer's\n")?;
+            }
+            fs::create_dir_all(dir.path().join("image/etc"))?;
+            fs::write(dir.path().join("image/etc/machine-id"), "the image's\n")?;
+            fs::write(dir.path().join("given"), "the Pod's\n")?;
+            let assembled = |name: &str, read_only_root: bool| {
+                let spec = spec(
+                    proto::CreateContainerRequest {
+                        read_only_root,
+                        ..Default::default()
+                    },
+                    &[],
+                );
+                let at = dir.path().join(name);
+                let root = at.join("root");
+                let image = dir.path().join("image");
+                LinuxPod::default()
+                    .assemble(&spec, &image, &root, &at.join("layer"), &at)
+                    .map(|()| root)
+            };
+            let (plain, mounted) = (assembled("plain", false)?, assembled("mounted", false)?);
+            let read_only = assembled("read-only", true)?;
+            bind(&dir.path().join("given"), &mounted.join("etc/machine-id"))?;
+
+            for name in ETC_FILES {
+                rewrite(&Path::new("/etc").join(name), "the copy's\n")?;
+                assert_eq!(
+                    fs::read_to_string(plain.join("etc").join(name))?,
+                    "the copy's\n"
+                );
+            }
+            for (root, now) in [
+                (&plain, "0123\n"),
+                (&mounted, "the Pod's\n"),
+                (&read_only, "the image's\n"),
+            ] {
+                crate::restore::take_machine_id(root, "0123")?;
+                assert_eq!(fs::read_to_string(root.join("etc/machine-id"))?, now);
+                assert!(!root.join("etc/machine-id.mica-new").exists());
+            }
             umount2(dir.path(), MntFlags::MNT_DETACH)?;
             Ok(())
         }
