@@ -214,7 +214,11 @@ func TestRestore_SettlesTheMachinesSideBySide(t *testing.T) {
 	e.guest.Silence("find-disk", true)
 	before := e.guest.Calls("find-disk")
 	reopened := make(chan machine.Service, 1)
-	go func() { reopened <- e.reopenedWith(t, machine.SettlingFor(2*time.Second)) }()
+	go func() {
+		svc := e.reopenedWith(t, machine.SettlingFor(2*time.Second))
+		machine.FindRestored(ctx, svc)
+		reopened <- svc
+	}()
 	require.Eventually(t, func() bool { return e.guest.Calls("find-disk") == before+2 }, time.Second, time.Millisecond, "both guests are asked before one has answered")
 	svc := <-reopened
 	for _, id := range []machine.MachineID{"a", "b"} {
@@ -269,6 +273,7 @@ func TestRestore_AMachineHasOneBoundForAllItsDisks(t *testing.T) {
 				machine.AskingAboutDisksFor(each/2), machine.SettlingFor(c.bound))
 			before := e.guest.Calls("find-disk")
 			require.NoError(t, svc.Restore(ctx, time.Now().Add(time.Second)))
+			machine.FindRestored(ctx, svc)
 			found := e.guest.Calls("find-disk") - before
 
 			m, err := svc.Inspect(ctx, "a")
