@@ -45,6 +45,20 @@ func AskingAboutDisksFor(d time.Duration) Option {
 	return func(s *service) { s.diskAnswer = d }
 }
 
+// SettlingFor bounds all the guest of a Machine is asked by Restore by d.
+func SettlingFor(d time.Duration) Option {
+	return func(s *service) { s.settleAnswer = d }
+}
+
+// SnapshotsAtOnce is how many snapshots are written at once.
+const SnapshotsAtOnce = snapshotsAtOnce
+
+// AskingAboutPluginsFor bounds the wait for the guest to merge a list of
+// plugins.
+func AskingAboutPluginsFor(d time.Duration) Option {
+	return func(s *service) { s.pluginsAnswer = d }
+}
+
 // AskingAboutContainersFor bounds the wait for the guest's word on how its
 // containers are by d.
 func AskingAboutContainersFor(d time.Duration) Option {

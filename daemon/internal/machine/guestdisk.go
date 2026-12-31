@@ -11,7 +11,7 @@ import (
 // device to come or to go.
 const diskAnswer = 30 * time.Second
 
-// errStopWaits ends the release of a disk for a stop of the Machine.
+// errStopWaits ends a wait of a call for a stop of its Machine.
 var errStopWaits = errors.New("a stop of the Machine waits")
 
 // guestFindsDisk has the guest find a disk within diskAnswer.
@@ -31,9 +31,18 @@ func (s *service) guestReleasesDisk(ctx context.Context, id MachineID, disk Disk
 		defer cancel()
 		return s.guest.ReleaseDisk(ctx, id, disk)
 	}
+	return s.givingWay(ctx, id, func(ctx context.Context) error {
+		return s.guest.ReleaseDisk(ctx, id, disk)
+	})
+}
+
+// givingWay asks the guest what takes as long as the guest has work to do. It
+// has what is left of the call, and a stop of the Machine ends the wait with
+// errStopWaits. The caller holds the Machine's lock.
+func (s *service) givingWay(ctx context.Context, id MachineID, ask func(context.Context) error) error {
 	ctx, done := s.untilStop(ctx, id)
 	defer done()
-	err := s.guest.ReleaseDisk(ctx, id, disk)
+	err := ask(ctx)
 	if err != nil && errors.Is(context.Cause(ctx), errStopWaits) {
 		return errStopWaits
 	}

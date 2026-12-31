@@ -549,7 +549,7 @@ func (s *service) CreateContainer(ctx context.Context, id MachineID, request Req
 	if err != nil {
 		return s.unplugUnused(ctx, rec, attached, m, spec.Image, err)
 	}
-	status, err := s.guest.CreateContainer(ctx, id, gc)
+	status, err := s.guestCreates(ctx, id, gc)
 	if err != nil {
 		return s.unplugUnused(ctx, rec, attached, m, spec.Image, guestFailure(err, "create container"))
 	}
@@ -560,6 +560,32 @@ func (s *service) CreateContainer(ctx context.Context, id MachineID, request Req
 		return s.unrecorded(rec, err)
 	}
 	return nil
+}
+
+// guestCreates, guestStarts and guestStops have the guest act on a container,
+// giving way to a stop of the Machine, whose lock the caller holds.
+func (s *service) guestCreates(ctx context.Context, id MachineID, c GuestContainer) (status GuestContainerStatus, err error) {
+	err = s.givingWay(ctx, id, func(ctx context.Context) error {
+		status, err = s.guest.CreateContainer(ctx, id, c)
+		return err
+	})
+	return status, err
+}
+
+func (s *service) guestStarts(ctx context.Context, id MachineID, name string) (status GuestContainerStatus, err error) {
+	err = s.givingWay(ctx, id, func(ctx context.Context) error {
+		status, err = s.guest.StartContainer(ctx, id, name)
+		return err
+	})
+	return status, err
+}
+
+func (s *service) guestStops(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) (status GuestContainerStatus, err error) {
+	err = s.givingWay(ctx, id, func(ctx context.Context) error {
+		status, err = s.guest.StopContainer(ctx, id, name, signal, grace)
+		return err
+	})
+	return status, err
 }
 
 // stateOf is the state a guest answered, Created for one that said none.
@@ -700,7 +726,7 @@ func (s *service) StartContainer(ctx context.Context, id MachineID, name string)
 	case ContainerExited:
 		return s.restartContainer(ctx, rec, m, c)
 	}
-	status, err := s.guest.StartContainer(ctx, id, name)
+	status, err := s.guestStarts(ctx, id, name)
 	if err != nil {
 		return guestFailure(err, "start container")
 	}
@@ -738,14 +764,14 @@ func (s *service) restartContainer(ctx context.Context, rec *Record, m Machine, 
 	if err != nil {
 		return err
 	}
-	status, err := s.guest.CreateContainer(ctx, m.ID, gc)
+	status, err := s.guestCreates(ctx, m.ID, gc)
 	if err != nil {
 		return guestFailure(err, "restart container")
 	}
 	if status.State != ContainerCreated {
 		return refused
 	}
-	status, err = s.guest.StartContainer(ctx, m.ID, c.Name)
+	status, err = s.guestStarts(ctx, m.ID, c.Name)
 	if err != nil {
 		return guestFailure(err, "start container")
 	}
@@ -808,7 +834,7 @@ func (s *service) StopContainer(ctx context.Context, id MachineID, name string, 
 	if c.State == ContainerExited && signal == sigKill {
 		// Its process has ended, and what that process started may not have:
 		// SIGKILL ends all of its cgroup (ADR 0245). The record stands.
-		if _, err := s.guest.StopContainer(ctx, id, name, signal, 0); err != nil && !errors.Is(err, ErrContainerAbsent) {
+		if _, err := s.guestStops(ctx, id, name, signal, 0); err != nil && !errors.Is(err, ErrContainerAbsent) {
 			return guestFailure(err, "stop container")
 		}
 		return nil
@@ -816,7 +842,7 @@ func (s *service) StopContainer(ctx context.Context, id MachineID, name string, 
 	if c.State != ContainerRunning {
 		return nil
 	}
-	status, err := s.guest.StopContainer(ctx, id, name, signal, grace)
+	status, err := s.guestStops(ctx, id, name, signal, grace)
 	if err != nil {
 		return guestFailure(err, "stop container")
 	}
@@ -857,7 +883,10 @@ func (s *service) DeleteContainer(ctx context.Context, id MachineID, name string
 	if running {
 		// A guest that restarted under the record has no such container: its
 		// writable layer is on the root disk, and the call is a success.
-		if err := s.guest.DeleteContainer(ctx, id, name); err != nil && !errors.Is(err, ErrContainerAbsent) {
+		err := s.givingWay(ctx, id, func(ctx context.Context) error {
+			return s.guest.DeleteContainer(ctx, id, name)
+		})
+		if err != nil && !errors.Is(err, ErrContainerAbsent) {
 			return guestFailure(err, "delete container")
 		}
 	}
