@@ -130,19 +130,23 @@ func (d *desktop) watch() *host {
 func (h *host) tree(what string, is func(*elementsv1alpha1.Tree) bool) (*elementsv1alpha1.Tree, uint64) {
 	h.t.Helper()
 	var last *elementsv1alpha1.Tree
-	for until := time.Now().Add(20 * time.Second); time.Now().Before(until); {
-		var e *driverv1alpha1.DriverEvent
-		if len(h.events) > 0 {
-			e, h.events = h.events[0], h.events[1:]
-		} else {
-			e = h.receive().GetEvent()
+	over := time.AfterFunc(20*time.Second, func() { _ = h.actions.Close() })
+	defer over.Stop()
+	for {
+		if len(h.events) == 0 {
+			m := &driverv1alpha1.DriverMessage{}
+			_, err := h.actions.Receive(m)
+			require.NoError(h.t, err, "waited for %s; the last tree was %v", what, last)
+			h.events = append(h.events, m.GetEvent())
 		}
-		if last = e.GetTree(); last != nil && is(last) {
-			return last, e.GetSequence()
+		e := h.events[0]
+		h.events = h.events[1:]
+		if tree := e.GetTree(); tree != nil {
+			if last = tree; is(last) {
+				return last, e.GetSequence()
+			}
 		}
 	}
-	require.Fail(h.t, "no tree came", "%s; the last was %v", what, last)
-	return nil, 0
 }
 
 // node answers the node of a role and a name.

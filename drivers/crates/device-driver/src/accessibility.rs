@@ -197,6 +197,7 @@ pub struct Bus {
     connection: Connection,
 }
 
+/// The end of the driver, since the bus is of no more use.
 pub fn lost(why: impl std::fmt::Display) -> Lost {
     Lost::new(format!("the accessibility bus: {why}"))
 }
@@ -236,12 +237,19 @@ struct Limits {
     seen: Mutex<HashSet<Arc<Element>>>,
 }
 
+const NOWHERE: Area = Area {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+};
+
 /// What the elements of a window are seen through.
 #[derive(Clone, Copy)]
 struct View<'a> {
     /// Where the window is, for a program that tells places within it.
     window: Option<Area>,
-    /// The part of the screen that shows the window.
+    /// The part of the screen that shows them.
     clip: Area,
     /// The windows in front of it.
     above: &'a [Area],
@@ -461,7 +469,7 @@ impl Program<'_> {
             // What is scrolled partly away is told by the part that is left.
             let view = match area {
                 Some(area) if role == SCROLL_PANE && has(state, SHOWING) => View {
-                    clip: area.within(view.clip).unwrap_or(area),
+                    clip: area.within(view.clip).unwrap_or(NOWHERE),
                     ..view
                 },
                 _ => view,
@@ -552,6 +560,7 @@ impl Limits {
 }
 
 impl Bus {
+    /// Joins the bus, once its registry answers.
     pub async fn connect() -> Result<Self, zbus::Error> {
         let address = std::env::var("AT_SPI_BUS_ADDRESS")
             .map_err(|_| zbus::Error::Failure("AT_SPI_BUS_ADDRESS is not set".into()))?;
@@ -559,7 +568,6 @@ impl Bus {
             .build()
             .await?;
         let bus = Self { connection };
-        // The registry is there once it answers.
         let _: Vec<Name> = bus
             .call(&registry()?, ACCESSIBLE, "GetChildren", &())
             .await?;
