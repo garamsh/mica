@@ -325,11 +325,12 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 				m.listens(d)
 			}
 			// The server that the second driver starts looks for 5 seconds whether the first one ends.
+			kib := 0
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, kib := m.running()
+				processes, kib = m.running()
 				assert.Equal(c, 6, processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
-				t.Logf("with both devices on: %d KiB in %d processes", kib, processes)
 			}, ready, 200*time.Millisecond)
+			t.Logf("with both devices on: %d KiB in %d processes", kib, processes)
 
 			for _, d := range declared {
 				t.Run(strings.ReplaceAll(d.Kind, "/", "-"), func(t *testing.T) {
