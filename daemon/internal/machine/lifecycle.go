@@ -919,6 +919,9 @@ func (s *service) awaitVMMEnd(ctx context.Context, id MachineID) {
 func (s *service) Pause(ctx context.Context, id MachineID) error {
 	caller := ctx
 	return s.move(ctx, id, "pause", StateRunning, StatePaused, func(ctx context.Context, m Machine) error {
+		if err := s.requireFound(id); err != nil {
+			return err
+		}
 		return s.pauseVM(ctx, caller, m)
 	})
 }

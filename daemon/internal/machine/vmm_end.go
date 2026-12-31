@@ -16,11 +16,11 @@ import (
 // a Machine with no supervisor is one whose VMM has ended or is ending. It also
 // starts the Machines Restore marked for a restart once the Start Permitter permits starts, which is when
 // the fencing deadline is first armed in the boot (ADR 0062), and it ends the
-// VMMs that a call could not (ADR 0226). First it has the guests Restore found
-// with shared memory find it again. It returns when all it began has ended.
+// VMMs that a call could not (ADR 0226). It begins with
+// FindRestored, where that was not called. It returns when all it began has ended.
 func (s *service) Watch(ctx context.Context) {
 	defer s.restarts.Wait()
-	s.findRestored(ctx)
+	s.FindRestored(ctx)
 	tick := time.NewTicker(s.vmmEndPoll)
 	defer tick.Stop()
 	for {

@@ -97,6 +97,41 @@ func TestServe_NoCallIsServedBeforeReconciliation(t *testing.T) {
 	require.NoError(t, conn.Close())
 }
 
+// heldFinds is a Machine service whose FindRestored waits for letGo.
+type heldFinds struct {
+	machine.Service
+	reached, letGo chan struct{}
+}
+
+func (m heldFinds) FindRestored(ctx context.Context) {
+	close(m.reached)
+	<-m.letGo
+	m.Service.FindRestored(ctx)
+}
+
+// The Machines whose guests are to find their disks again are held before a
+// call on one can come.
+func TestServe_NoCallIsServedBeforeTheMachinesToSettleAreHeld(t *testing.T) {
+	a, err := New(config(t))
+	require.NoError(t, err)
+	finds := heldFinds{a.machines, make(chan struct{}), make(chan struct{})}
+	a.machines = finds
+	stop := serve(t, a)
+	defer stop()
+	<-finds.reached
+	select {
+	case <-a.Ready():
+		t.Error("the daemon was ready before the Machines were held")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(finds.letGo)
+	select {
+	case <-a.Ready():
+	case <-time.After(10 * time.Second):
+		t.Error("the daemon never became ready")
+	}
+}
+
 // The first call a client makes sees the reconciled deadline, not a blank one.
 func TestServe_FirstCallSeesTheReconciledDeadline(t *testing.T) {
 	tests := []struct {

@@ -115,8 +115,9 @@ type Tree struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Parents come before their children, and siblings in their order.
 	Nodes []*Node `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	// True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes, or
-	// a name or a value was cut.
+	// True when the tree is not all that the screen shows: it had more nodes than Description.max_nodes,
+	// or than fit in 1,000,000 bytes, a name or a value was cut, reading took longer than it may, or a
+	// program that did not answer is missing.
 	Cut bool `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
 	// How long before it was sent its reading began. What changed on the screen since then may be
 	// missing in it.
