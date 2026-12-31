@@ -419,6 +419,7 @@ impl Driver {
                 (self.kind, asked.watch),
                 (Kind::Monitor, Some(watch::Watch::Monitor(_)))
                     | (Kind::Speaker, Some(watch::Watch::Speaker(_)))
+                    | (Kind::Elements, Some(watch::Watch::Elements(_)))
             )),
             Some(Message::SendWhole(whole)) => {
                 self.device.send_whole(whole.id);
@@ -611,6 +612,7 @@ impl Driver {
             return Ok(());
         };
         pair.sequence += 1;
+        self.device.told(pair.sequence);
         let event = DriverEvent {
             sequence: pair.sequence,
             happened_ns: monotonic_ns(),

@@ -17,6 +17,7 @@ path = "src/unix.rs"
 workspace = true
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 memmap2 = "0.9.12"
 prost = "0.14.6"
 prost-reflect = "0.16.5"
@@ -25,7 +26,9 @@ pulseaudio = "0.3.2"
 rustix = { version = "1.1.7", features = ["fs", "time"] }
 thiserror = "2.0.24"
 vsock = "0.5.5"
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
 x11rb = { version = "0.14.0", features = ["damage", "randr", "shm", "xfixes", "xtest"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [build-dependencies]
 prost = "0.14.6"

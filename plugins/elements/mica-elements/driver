@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Starts the accessibility bus unless it runs, and becomes the driver of the elements, which waits for it.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+run=${MICA_ELEMENTS_RUN:-/run/mica-elements}
+mkdir -p "$run"
+# The bus runs as long as a driver holds this, and the driver does until it ends.
+exec 9>"$run/driver"
+flock -s 9
+# A child of the driver would stay as a dead process, since the driver waits for none.
+("$here/bus" 9>&- &)
+AT_SPI_BUS_ADDRESS=unix:path=$run/bus exec "$here/mica-device-driver" "$@"

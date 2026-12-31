@@ -18,12 +18,17 @@ message Description {
 // Watch is what a client asks for when it acquires the elements.
 message Watch {}
 
-// Tree is the whole tree at one moment.
+// Tree is what the screen shows, from every program: an element that is scrolled away or hidden is
+// not in it. It is also an observation for the pointer, in the pixels of the monitor.
 message Tree {
   // Parents come before their children, and siblings in their order.
   repeated Node nodes = 1;
-  // True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes.
+  // True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes, or
+  // a name or a value was cut.
   bool cut = 2;
+  // How long it took to read, up to when it was sent. What changed on the screen since the reading
+  // began may be missing in it.
+  uint64 read_ns = 3;
 }
 
 // Node is one element.

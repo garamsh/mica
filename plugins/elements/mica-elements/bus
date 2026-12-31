@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The accessibility bus of the elements plugin, with its registry. The driver starts it and holds the lock
+# driver. One that finds another running ends, and the one that runs ends once no driver has held the lock
+# for a while, so with the device off nothing runs, and a driver that is started again finds the programs
+# still on the bus: a program joins it only at its own start.
+set -euo pipefail
+run=${MICA_ELEMENTS_RUN:-/run/mica-elements}
+config=$(cd "$(dirname "$0")" && pwd)
+exec 8>"$run/server" 9>"$run/driver"
+# One that is ending is gone in this time.
+flock -w 5 8 || exit 0
+
+ends() {
+  # The shell says of each that it was killed.
+  exec 2>/dev/null
+  # shellcheck disable=SC2046 # each job is a word
+  kill -KILL $(jobs -p) || true
+  wait
+  rm -f "$run/bus"
+}
+trap ends EXIT
+
+export HOME=$run AT_SPI_BUS_ADDRESS=unix:path=$run/bus
+rm -f "$run/bus" "$run/starting"
+# The socket is for the programs of every user, who find it once the registry is there.
+(umask 0; exec dbus-daemon --config-file="$config/bus.conf" --address="unix:path=$run/starting" --nofork --nopidfile) 8>&- 9>&- &
+until [ -S "$run/starting" ]; do
+  kill -0 $!
+  sleep 0.02
+done
+registry=$(find /usr/libexec /usr/lib -name at-spi2-registryd | head -n 1)
+AT_SPI_BUS_ADDRESS=unix:path=$run/starting "$registry" >/dev/null 8>&- 9>&- &
+until dbus-send --bus="unix:path=$run/starting" --print-reply --dest=org.a11y.atspi.Registry \
+  /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren >/dev/null 2>&1; do
+  [ "$(jobs -pr | wc -l)" -eq 2 ]
+  sleep 0.02
+done
+ln "$run/starting" "$run/bus"
+
+while [ "$(jobs -pr | wc -l)" -eq 2 ]; do
+  if flock -w 1 9; then
+    flock -u 9
+    sleep 5
+    if flock -n 9; then exit 0; fi
+  fi
+done

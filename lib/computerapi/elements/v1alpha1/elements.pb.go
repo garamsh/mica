@@ -109,13 +109,18 @@ func (*Watch) Descriptor() ([]byte, []int) {
 	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{1}
 }
 
-// Tree is the whole tree at one moment.
+// Tree is what the screen shows, from every program: an element that is scrolled away or hidden is
+// not in it. It is also an observation for the pointer, in the pixels of the monitor.
 type Tree struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Parents come before their children, and siblings in their order.
 	Nodes []*Node `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	// True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes.
-	Cut           bool `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
+	// True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes, or
+	// a name or a value was cut.
+	Cut bool `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
+	// How long it took to read, up to when it was sent. What changed on the screen since the reading
+	// began may be missing in it.
+	ReadNs        uint64 `protobuf:"varint,3,opt,name=read_ns,json=readNs,proto3" json:"read_ns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -162,6 +167,13 @@ func (x *Tree) GetCut() bool {
 		return x.Cut
 	}
 	return false
+}
+
+func (x *Tree) GetReadNs() uint64 {
+	if x != nil {
+		return x.ReadNs
+	}
+	return 0
 }
 
 // Node is one element.
@@ -541,10 +553,11 @@ const file_mica_elements_v1alpha1_elements_proto_rawDesc = "" +
 	"%mica/elements/v1alpha1/elements.proto\x12\x16mica.elements.v1alpha1\x1a#mica/monitor/v1alpha1/monitor.proto\"*\n" +
 	"\vDescription\x12\x1b\n" +
 	"\tmax_nodes\x18\x01 \x01(\rR\bmaxNodes\"\a\n" +
-	"\x05Watch\"L\n" +
+	"\x05Watch\"e\n" +
 	"\x04Tree\x122\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x1c.mica.elements.v1alpha1.NodeR\x05nodes\x12\x10\n" +
-	"\x03cut\x18\x02 \x01(\bR\x03cut\"\xd7\x01\n" +
+	"\x03cut\x18\x02 \x01(\bR\x03cut\x12\x17\n" +
+	"\aread_ns\x18\x03 \x01(\x04R\x06readNs\"\xd7\x01\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x16\n" +
 	"\x06parent\x18\x02 \x01(\rR\x06parent\x12\x12\n" +

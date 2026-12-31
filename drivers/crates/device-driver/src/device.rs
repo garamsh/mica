@@ -42,6 +42,7 @@ pub enum Kind {
     Keyboard,
     Speaker,
     Microphone,
+    Elements,
 }
 
 impl Kind {
@@ -53,6 +54,7 @@ impl Kind {
             "keyboard" => Some(Self::Keyboard),
             "speaker" => Some(Self::Speaker),
             "microphone" => Some(Self::Microphone),
+            "elements" => Some(Self::Elements),
             _ => None,
         }
     }
@@ -65,6 +67,7 @@ impl Kind {
             Self::Keyboard => "keyboard/v1alpha1",
             Self::Speaker => "speaker/v1alpha1",
             Self::Microphone => "microphone/v1alpha1",
+            Self::Elements => "elements/v1alpha1",
         }
     }
 
@@ -116,11 +119,13 @@ pub trait Device {
     fn event(&mut self, _event: &ScreenEvent, _now: Instant) -> Result<(), Lost> {
         Ok(())
     }
-    /// Turns the watch on or off; only a monitor and a speaker have one.
+    /// Learns the number of the event that what it observed last was told in.
+    fn told(&mut self, _sequence: u64) {}
+    /// Turns the watch on or off; only a monitor, a speaker and the elements have one.
     fn watch(&mut self, _on: bool) -> Result<(), Lost> {
         Ok(())
     }
-    /// Has the next frame be whole and name `id`.
+    /// Has the next frame or tree be whole and name `id`.
     fn send_whole(&mut self, _id: u64) {}
     /// Takes a slot back.
     fn release_slot(&mut self, _slot: u32) {}

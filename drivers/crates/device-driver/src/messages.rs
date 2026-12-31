@@ -12,6 +12,7 @@ mod generated {
 }
 
 pub use generated::mica::driver::v1alpha1 as driver;
+pub use generated::mica::elements::v1alpha1 as elements;
 pub use generated::mica::keyboard::v1alpha1 as keyboard;
 pub use generated::mica::microphone::v1alpha1 as microphone;
 pub use generated::mica::monitor::v1alpha1 as monitor;
