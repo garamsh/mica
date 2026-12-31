@@ -147,6 +147,11 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 			f.mu.Unlock()
 			return 0, errors.New("a gap")
 		}
+		// Once ctx ended the command is given nothing more, also where it takes more by now.
+		if ctx.Err() != nil {
+			f.mu.Unlock()
+			return uint64(len(c.input)), ctx.Err()
+		}
 		if data = data[min(len(c.input)-int(offset), len(data)):]; c.holds && len(data) > c.takes-len(c.input) {
 			c.input = append(c.input, data[:max(0, c.takes-len(c.input))]...)
 		} else if len(c.input) < c.takes || len(data) == 0 {
@@ -162,9 +167,6 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			return uint64(len(c.input)), ctx.Err()
 		}
 	}
 }

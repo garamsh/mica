@@ -17,6 +17,7 @@ use crate::error::Error;
 use crate::exec::{self, Execs, lock};
 use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, ProbeSpec, Probes, parse_probes};
+use crate::restore::take_machine_id;
 use crate::system::{Console, Layers, Medium, Pod, Sandbox, VolumeSpec};
 use crate::user::{UserSpec, with_groups};
 use crate::uuid::Uuid;
@@ -515,6 +516,21 @@ impl Containers {
     /// The root the file calls on the container `name` resolve beneath.
     pub(crate) fn root(&self, name: &str) -> Result<PathBuf, Error> {
         Ok(self.get(name)?.sandbox.root().to_owned())
+    }
+
+    /// Give the root of every container the guest's new machine ID.
+    pub(crate) async fn take_machine_id(&self, machine_id: String) -> Result<(), Error> {
+        let _turn = self.changes.lock().await;
+        let sandboxes: Vec<_> = lock(&self.table)
+            .values()
+            .map(|container| container.sandbox.clone())
+            .collect();
+        blocking("give the containers the machine ID", move || {
+            sandboxes
+                .iter()
+                .try_for_each(|sandbox| take_machine_id(sandbox.root(), &machine_id))
+        })
+        .await
     }
 
     /// What an exec in the container `name` starts from.

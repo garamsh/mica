@@ -311,7 +311,17 @@ impl Boot {
             return Err(refusal);
         }
         let network = system.network.clone();
-        Ok(blocking(BootStep::Network, move || network.apply(&config)).await?)
+        let applied = config.clone();
+        blocking(BootStep::Network, move || network.apply(&applied)).await?;
+        self.write_hosts(config).await
+    }
+
+    /// Has the names of a Pod-form guest's containers follow its network and its hostname.
+    async fn write_hosts(&self, network: NetworkConfig) -> Result<(), Error> {
+        match self.pod() {
+            Some(host) => io_step("write /etc/hosts", move || host.pod.write_hosts(&network)).await,
+            None => Ok(()),
+        }
     }
 
     /// Make `wanted` the plugins merged over the booted root, once the guest has booted, and
@@ -348,7 +358,7 @@ impl Boot {
     }
 
     /// Catch a restored guest up: entropy, then the clock, then a new identity when the restore
-    /// gives one, then the network. A call with the
+    /// gives one, then the network, whose addresses the containers' `/etc/hosts` has. A call with the
     /// restore ID of the last one that succeeded has nothing left to do.
     ///
     /// A call dropped part-way leaves the ID unrecorded, so a repeat does every step again,
@@ -379,14 +389,17 @@ impl Boot {
         io_step("set the wall clock", move || clock.set_realtime(nanos)).await?;
         if let Some(given) = request.identity {
             let identity = system.identity.clone();
+            let machine_id = given.machine_id.clone();
             io_step("take the new identity", move || {
                 identity.take(&given.hostname, &given.machine_id)
             })
             .await?;
+            self.containers.take_machine_id(machine_id).await?;
         }
         let network = system.network.clone();
-        let config = request.network;
+        let config = request.network.clone();
         io_step("configure the network", move || network.apply(&config)).await?;
+        self.write_hosts(request.network).await?;
         *last = Some(request.restore_id);
         Ok(())
     }

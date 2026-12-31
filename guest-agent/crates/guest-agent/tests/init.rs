@@ -605,6 +605,13 @@ impl Pod for TestPod {
         Ok(())
     }
 
+    fn write_hosts(&self, network: &NetworkConfig) -> io::Result<()> {
+        let address = network.ipv4.map(|own| own.address.to_string());
+        self.log
+            .push(format!("pod hosts {}", address.unwrap_or_default()));
+        Ok(())
+    }
+
     fn remove_layer(&self, name: &str) -> io::Result<()> {
         self.log.push(format!("pod remove layer {name}"));
         Ok(())
@@ -5215,6 +5222,58 @@ async fn the_claim_volumes_are_written_out_frozen_and_thawed_as_asked() -> Resul
             "pod sync claims",
             "pod thaw claims"
         ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copys_containers_have_its_machine_id_and_its_address_and_a_wakes_its_address_alone()
+-> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    for (name, image) in [("a", IMAGE_A), ("b", IMAGE_B)] {
+        agent.run_container(name, image, "sleep 30").await?;
+        fs::create_dir(agent.container_root(name).join("etc"))?;
+    }
+    let machine_id = |name: &str| agent.container_root(name).join("etc/machine-id");
+    let (a, b) = (machine_id("a"), machine_id("b"));
+    fs::write(&a, "the first computer's\n")?;
+    let before = agent.log.entries().len();
+
+    agent.client.catch_up(catch_up_request("wake")).await?;
+    assert_eq!(
+        agent.log.entries().split_off(before),
+        [
+            "pod thaw claims",
+            "entropy",
+            "clock",
+            "network",
+            "pod hosts 10.9.9.9"
+        ]
+    );
+    assert_eq!(fs::read_to_string(&a)?, "the first computer's\n");
+
+    let mut copy = catch_up_request("copy");
+    copy.identity = Some(WireIdentity {
+        hostname: "ws-b".into(),
+        machine_id: "0123456789abcdef0123456789abcdef".into(),
+    });
+    agent.client.catch_up(copy).await?;
+    for file in [a, b] {
+        assert_eq!(
+            fs::read_to_string(file)?,
+            "0123456789abcdef0123456789abcdef\n"
+        );
+    }
+
+    let before = agent.log.entries().len();
+    let moved = UpdateNetworkRequest {
+        network: Some(network_config("10.9.9.7/32", "fd00::7/128")),
+    };
+    agent.client.update_network(moved).await?;
+    assert_eq!(
+        agent.log.entries().split_off(before),
+        ["network", "pod hosts 10.9.9.7"]
     );
     Ok(())
 }

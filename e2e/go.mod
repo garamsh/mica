@@ -11,6 +11,8 @@ require (
 	google.golang.org/protobuf v1.36.12
 )
 
+require github.com/jfreymuth/pulse v0.1.3
+
 require (
 	github.com/coder/websocket v1.8.17 // indirect
 	github.com/jezek/xgb v1.3.1

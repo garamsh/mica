@@ -83,7 +83,8 @@ func (f *fakePods) Pod(_ context.Context, namespace, name string) (Pod, error) {
 
 // cleanPods holds the test Pod, which refers to no secret.
 func cleanPods() *fakePods {
-	return &fakePods{pods: map[string]Pod{"team-a/ws-1": {UID: "uid-1", Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ws", Env: []corev1.EnvVar{{Name: "A", Value: "b"}}}}}}}}
+	spec := corev1.PodSpec{Containers: []corev1.Container{{Name: "ws", Env: []corev1.EnvVar{{Name: "A", Value: "b"}}}}}
+	return &fakePods{pods: map[string]Pod{"team-a/ws-1": {UID: "uid-1", Spec: spec}, "team-a/ws-2": {UID: "uid-2", Spec: spec}}}
 }
 
 func newNodeAPI(t *testing.T) (*httptest.Server, *fakeRuntime, *tableAuthz) {

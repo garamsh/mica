@@ -12,6 +12,7 @@
 // changes five times a second, on the vsock port, prints "monitor PORT" once it is bound, and stays running, "uname" prints the
 // release and the version of the kernel the guest booted, one to a line, "shm" creates a System V
 // shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok",
+// "random" prints 32 bytes of the kernel's random numbers in hex,
 // "timers" prints how finely the kernel's timers fire, in nanoseconds,
 // "map-dax FILE WORDS..." maps the first 2 MiB of a device DAX file, prints the line at its start and
 // writes the words there in its place, and "ignore-term" ignores
@@ -31,6 +32,7 @@ package main
 
 import (
 	"bufio"
+	crand "crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -185,6 +187,13 @@ func command(name string, args []string) {
 			os.Exit(2)
 		}
 		fmt.Println("shm ok")
+	case "random":
+		var drawn [32]byte
+		if _, err := crand.Read(drawn[:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Printf("%x\n", drawn)
 	case "timers":
 		const clockMonotonic = 1
 		var finest syscall.Timespec

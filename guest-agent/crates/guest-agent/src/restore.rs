@@ -11,6 +11,7 @@ use nix::sys::time::{TimeSpec, TimeValLike};
 use nix::time::{ClockId, clock_settime};
 
 use crate::description::ENTROPY_BYTES;
+use crate::mounts::resolve_within;
 use crate::system::{Clock, Entropy, MachineIdentity};
 
 /// `RNDADDENTROPY`, `_IOW('R', 0x03, int[2])` in the kernel's `include/uapi/linux/random.h`: the
@@ -74,8 +75,9 @@ impl Entropy for LinuxEntropy {
     }
 }
 
-/// Sets the kernel's hostname with `sethostname`, which needs `CAP_SYS_ADMIN`, and replaces
-/// `/etc/hostname` and `/etc/machine-id` of the workload's root, which the agent has entered.
+/// Sets the kernel's hostname with `sethostname`, which needs `CAP_SYS_ADMIN`, and writes
+/// `/etc/hostname` and `/etc/machine-id` of the root the agent has entered: the workload's, or its
+/// own in a Pod-form guest.
 #[derive(Debug, Default)]
 pub struct LinuxIdentity;
 
@@ -86,9 +88,39 @@ impl MachineIdentity for LinuxIdentity {
         if !etc.is_dir() {
             return Ok(());
         }
-        replace(&etc.join("hostname"), &format!("{hostname}\n"))?;
+        rewrite(&etc.join("hostname"), &format!("{hostname}\n"))?;
         replace(&etc.join("machine-id"), &format!("{machine_id}\n"))
     }
+}
+
+/// Gives the root of a container, which ran in the guest the snapshot was taken of, the machine ID
+/// of this one. A root with no `/etc` has none, and one whose file is on something mounted there or
+/// is read-only has what its image or its Pod gave it, which the snapshot's guest did not make.
+pub(crate) fn take_machine_id(root: &Path, machine_id: &str) -> io::Result<()> {
+    let etc = resolve_within(root, "/etc")?;
+    if !etc.is_dir() {
+        return Ok(());
+    }
+    match replace(&etc.join("machine-id"), &format!("{machine_id}\n")) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::ReadOnlyFilesystem | io::ErrorKind::ResourceBusy
+            ) =>
+        {
+            Ok(())
+        }
+        done => done,
+    }
+}
+
+/// Writes `content` into the file at `path` and not into a new one, since a container's root has
+/// the file itself mounted and would keep the old one. A link, which may lead anywhere, is replaced.
+pub(crate) fn rewrite(path: &Path, content: &str) -> io::Result<()> {
+    if path.is_symlink() {
+        std::fs::remove_file(path)?;
+    }
+    std::fs::write(path, content)
 }
 
 /// Writes `content` beside `path` and renames it over, so a reader sees the old file or the new
@@ -103,7 +135,9 @@ fn replace(path: &Path, content: &str) -> io::Result<()> {
         .open(&staged)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()?;
-    std::fs::rename(&staged, path)
+    std::fs::rename(&staged, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&staged);
+    })
 }
 
 /// Sets `CLOCK_REALTIME` with `clock_settime`, which needs `CAP_SYS_TIME`.
@@ -135,6 +169,25 @@ mod tests {
         assert_eq!(info.buf_size, 32);
         assert_eq!(&info.buf[..32], &[7; 32]);
         assert_eq!(&info.buf[32..], &[0; 224]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rewritten_file_is_the_file_it_was_and_a_link_is_replaced() -> io::Result<()> {
+        use std::fs;
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir()?;
+        let (file, link) = (dir.path().join("hostname"), dir.path().join("link"));
+        fs::write(&file, "the first computer's name\n")?;
+        let was = fs::metadata(&file)?.ino();
+        rewrite(&file, "ws-b\n")?;
+        assert_eq!(fs::read_to_string(&file)?, "ws-b\n");
+        assert_eq!(fs::metadata(&file)?.ino(), was);
+
+        std::os::unix::fs::symlink(&file, &link)?;
+        rewrite(&link, "of its own\n")?;
+        assert_eq!(fs::read_to_string(&link)?, "of its own\n");
+        assert_eq!(fs::read_to_string(&file)?, "ws-b\n");
         Ok(())
     }
 
