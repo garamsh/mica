@@ -19,12 +19,11 @@ jobs:
           run() { echo "=== $*"; timeout 180 ./session.sh "$@" || true; }
           chrome="google-chrome --no-first-run --no-default-browser-check --disable-gpu --user-data-dir=DATA"
           export -n DBUS_SESSION_BUS_ADDRESS
+          export GNOME_ACCESSIBILITY=1 ACCESSIBILITY_ENABLED=1
           run "" true $chrome
           run "" $m $chrome
           run "" "$m act" $chrome
-          export GNOME_ACCESSIBILITY=1 ACCESSIBILITY_ENABLED=1
-          run "" $m $chrome
-          run "" "$m act" $chrome
+          export MOZ_LOG=accessibility:5; sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0; sed -i "s/^sleep 10/sleep 25/" session.sh
           run "" $m firefox --no-remote --profile DATA
           run "" "$m act" firefox --no-remote --profile DATA
-          tail -5 browser.log
+          tail -30 browser.log

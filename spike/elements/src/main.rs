@@ -12,6 +12,7 @@ async fn call<R: serde_like::D>(b: &Connection, r: &Ref, i: &str, m: &str, body:
 }
 mod serde_like { pub trait D: for<'d> zbus::zvariant::DynamicDeserialize<'d> {} impl<T: for<'d> zbus::zvariant::DynamicDeserialize<'d>> D for T {} }
 async fn node(b: &Connection, r: &Ref) -> zbus::Result<Node> {
+    let _ = call::<HashMap<String, String>>(b, r, A, "GetAttributes", &()).await;
     let (c, ro, s, i, n) = futures_util::join!(call::<Vec<Ref>>(b, r, A, "GetChildren", &()), call::<u32>(b, r, A, "GetRole", &()), call::<Vec<u32>>(b, r, A, "GetState", &()),
         call::<Vec<String>>(b, r, A, "GetInterfaces", &()), call::<OwnedValue>(b, r, P, "Get", &(A, "Name")));
     let s = s?;
@@ -51,19 +52,20 @@ async fn events(b: &Connection) -> zbus::Result<()> {
 }
 async fn act(b: &Connection, apps: &[Ref]) -> zbus::Result<()> {
     for app in apps {
-        for round in 0..2 {
+        for round in 0..4 {
             let all = walk(b, app.clone(), 64, false).await;
             let text = |r: Ref| async move { call::<String>(b, &r, "org.a11y.atspi.Text", "GetText", &(0i32, -1i32)).await };
+            println!("  {round} {} nodes", all.len());
             for (r, n) in &all {
                 if n.role == 83 && (n.name.starts_with("x") || n.name.starts_with("press")) { println!("  {round} heading {:?}", n.name) }
                 if n.name == "Name" {
                     println!("  {round} field {:?} state {:x}", text(r.clone()).await, n.state);
-                    if round == 0 {
+                    if round == 2 {
                         println!("    focus {:?}", call::<bool>(b, r, "org.a11y.atspi.Component", "GrabFocus", &()).await);
                         println!("    set {:?}", call::<bool>(b, r, "org.a11y.atspi.EditableText", "SetTextContents", &("hello",)).await);
                     }
                 }
-                if n.name == "Press me" && round == 0 { println!("    press {:?}", call::<bool>(b, r, "org.a11y.atspi.Action", "DoAction", &(0i32,)).await) }
+                if n.name == "Press me" && round == 2 { println!("    press {:?}", call::<bool>(b, r, "org.a11y.atspi.Action", "DoAction", &(0i32,)).await) }
                 if n.name == "Pass" { println!("  {round} password role {} {:?}", n.role, text(r.clone()).await) }
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
