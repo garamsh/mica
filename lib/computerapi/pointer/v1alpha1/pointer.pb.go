@@ -25,8 +25,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Position is a pixel. From a client it is a pixel of the frame the action names as its
-// observation, and the computer converts it; to and from a driver it is a pixel of the monitor.
+// Position is a pixel. From a client that names a frame as the action's observation it is a pixel of
+// that frame, and the computer converts it; with a tree, and to and from a driver, it is a pixel of the
+// monitor.
 type Position struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	X             uint32                 `protobuf:"varint,1,opt,name=x,proto3" json:"x,omitempty"`
@@ -136,7 +137,7 @@ func (x *Description) GetChecksUnchanged() bool {
 }
 
 // Action is one thing done with the pointer. An action that carries a position needs an
-// observation, which is a frame.
+// observation, which is a frame or a tree of the elements.
 type Action struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Action:
@@ -147,8 +148,8 @@ type Action struct {
 	//	*Action_Click
 	//	*Action_Scroll
 	Action isAction_Action `protobuf_oneof:"action"`
-	// A part of the observed frame that must not have changed since it was taken; the action is
-	// refused when it has.
+	// A part of what was observed, in the pixels a position is in, that must not have changed since;
+	// the action is refused when it has.
 	Unchanged     *v1alpha1.Rect `protobuf:"bytes,6,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -221,8 +221,17 @@ func checkTree(s *suite) {
 	s.Fill()
 	full := h.message("a tree that was cut", 0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree().GetCut() })
 	for _, m := range append(h.all(0, isTree), full) {
-		assert.LessOrEqual(s, len(m.GetEvent().GetTree().GetNodes()), most)
-		assert.LessOrEqual(s, proto.Size(m.GetEvent().GetTree()), 1_000_000)
+		tree := m.GetEvent().GetTree()
+		assert.LessOrEqual(s, len(tree.GetNodes()), most)
+		assert.LessOrEqual(s, proto.Size(tree), 1_000_000)
+		assert.NotZero(s, tree.GetReadNs())
+		assert.LessOrEqual(s, tree.GetReadNs(), uint64(time.Minute))
+		named := map[uint32]bool{0: true}
+		for _, n := range tree.GetNodes() {
+			require.True(s, named[n.GetParent()], "the parent of node %d comes before it", n.GetId())
+			require.False(s, named[n.GetId()], "%d names one node", n.GetId())
+			named[n.GetId()] = true
+		}
 	}
 }
 

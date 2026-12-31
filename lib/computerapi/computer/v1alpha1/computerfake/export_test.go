@@ -107,10 +107,11 @@ var faultNames = map[string]Fault{
 	"an acquire does not wake the computer":                   faultAcquireDoesNotWake,
 	"a bound token is taken as a bearer token":                faultTakesABoundBearer,
 	"a proof is taken for any host":                           faultTakesAProofForAnyHost,
+	"the pointer needs a frame":                               faultPointsInAFrameAlone,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultTakesAProofForAnyHost; f++ {
+	for f := faultLeaseNeverEnds; f <= faultPointsInAFrameAlone; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

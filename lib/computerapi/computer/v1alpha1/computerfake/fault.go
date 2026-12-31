@@ -94,4 +94,5 @@ const (
 	faultAcquireDoesNotWake
 	faultTakesABoundBearer
 	faultTakesAProofForAnyHost
+	faultPointsInAFrameAlone
 )

@@ -897,8 +897,8 @@ func TestComputer_ReadsNoMoreThanTheListenerTakes(t *testing.T) {
 		return err
 	})
 	tree := &elementsv1alpha1.Tree{}
-	for range 16384 {
-		tree.Nodes = append(tree.Nodes, &elementsv1alpha1.Node{})
+	for id := range 16384 {
+		tree.Nodes = append(tree.Nodes, &elementsv1alpha1.Node{Id: uint32(id + 1)})
 	}
 	var sent atomic.Int32
 	go func() {

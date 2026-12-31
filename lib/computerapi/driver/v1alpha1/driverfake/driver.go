@@ -314,7 +314,11 @@ func (d *Driver) observe() {
 				return now.Sub(t.at) > treeMemory || d.faults[faultForgetsTrees]
 			})
 			d.device.trees = append(d.device.trees, sentTree{sequence: d.sequence + 1, at: now})
-			d.event(&driverv1alpha1.DriverEvent{Answers: d.answers(), Event: &driverv1alpha1.DriverEvent_Tree{Tree: d.device.tree(!d.faults[faultCutsNoTree])}})
+			tree := d.device.tree(!d.faults[faultCutsNoTree])
+			if d.faults[faultNamesNoParent] {
+				tree.Nodes = tree.Nodes[1:]
+			}
+			d.event(&driverv1alpha1.DriverEvent{Answers: d.answers(), Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}})
 		}
 	}
 }

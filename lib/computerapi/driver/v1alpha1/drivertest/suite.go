@@ -105,7 +105,7 @@ func Scenarios() []Scenario {
 		{Name: "Resize", Covers: []string{"DC-10", "DC-12"}, Kinds: monitors, run: checkResize},
 		{Name: "SetValue", Covers: []string{"DC-12", "DC-17"}, Kinds: []string{computerapi.CapabilityElements}, run: checkSetValue},
 		{Name: "ManyActions", Covers: []string{"DC-12"}, Kinds: []string{computerapi.CapabilityElements}, run: checkManyActions},
-		{Name: "Tree", Covers: []string{"DC-17"}, Kinds: []string{computerapi.CapabilityElements}, run: checkTree},
+		{Name: "Tree", Covers: []string{"DC-17", "DC-18"}, Kinds: []string{computerapi.CapabilityElements}, run: checkTree},
 		{Name: "Watch", Covers: []string{"DC-11"}, Kinds: watched, run: checkWatch},
 		{Name: "Sound", Kinds: []string{computerapi.CapabilitySpeaker}, run: checkSound},
 		{Name: "Slots", Covers: []string{"DC-13"}, Kinds: monitors, run: checkSlots},

@@ -25,6 +25,7 @@ func actionScenarios() []Scenario {
 		{Name: "Observation", Part: PartSession, Covers: []string{"CC-18"}, Needs: needsPointer, run: checkObservation},
 		{Name: "ObservationHolds", Part: PartSession, Covers: []string{"CC-18"}, Needs: needsPointer, run: checkObservationHolds},
 		{Name: "Elements", Part: PartSession, Covers: []string{"CC-18"}, Needs: needsElements, run: checkElements},
+		{Name: "TreeForThePointer", Part: PartSession, Covers: []string{"CC-18", "CC-19"}, Needs: append(needsElements, needsPointer...), run: checkTreeForThePointer},
 		{Name: "Unchanged", Part: PartSession, Covers: []string{"CC-19"}, Needs: needsPointer, run: checkUnchanged},
 		{Name: "Busy", Part: PartSession, Covers: []string{"CC-20"}, Needs: needsMicrophone, run: checkBusy},
 		{Name: "UncertainWhenTheDeviceEnds", Part: PartSession, Covers: []string{"CC-21"}, Needs: needsMicrophone, run: checkDeviceEnds},
@@ -323,22 +324,43 @@ func checkElements(s *suite) {
 	c.done(focus(node, tree.GetObservation()))
 }
 
+func checkTreeForThePointer(s *suite) {
+	c := s.looks(s.Agent, agent)
+	c.acquire(computerapi.CapabilityElements, agent, watching)
+	tree := c.message("a tree", 0, func(m *computerv1alpha1.MediaMessage) bool { return m.GetEvent().GetTree() != nil }).GetEvent().GetObservation()
+	size := c.frame(0, 0).GetFrame().GetSize()
+	outside := c.click(tree)
+	outside.GetPointer().GetClick().At = &pointerv1alpha1.Position{X: size.GetWidth(), Y: 0}
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, acting(outside))
+	a := c.click(tree)
+	end := c.done(a)
+	assert.True(s, proto.Equal(s.ClickAt, end.GetApplied().GetPointer().GetPosition()), "the pointer is at %v", end.GetApplied().GetPointer().GetPosition())
+	if s.capability(computerapi.CapabilityPointer).GetPointer().GetChecksUnchanged() {
+		// The tree was read before the click changed what is there.
+		c.frameShowing(a.GetKey(), tree)
+		c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(c.checked(tree)))
+	}
+}
+
+// checked is a click that is refused when what it is on has changed.
+func (c *looking) checked(observation uint64) *computerv1alpha1.Act {
+	a := c.click(observation)
+	at := a.GetPointer().GetClick().GetAt()
+	a.GetPointer().Unchanged = &monitorv1alpha1.Rect{X: at.GetX(), Y: at.GetY(), Width: 1, Height: 1}
+	return a
+}
+
 func checkUnchanged(s *suite) {
 	c := s.looks(s.Agent, agent)
 	first := c.frame(0, 0)
-	checked := func(observation uint64) *computerv1alpha1.Act {
-		a := c.click(observation)
-		a.GetPointer().Unchanged = &monitorv1alpha1.Rect{X: s.ClickAt.GetX(), Y: s.ClickAt.GetY(), Width: 1, Height: 1}
-		return a
-	}
 	if !s.capability(computerapi.CapabilityPointer).GetPointer().GetChecksUnchanged() {
-		c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, acting(checked(first.GetObservation())))
+		c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, acting(c.checked(first.GetObservation())))
 		return
 	}
-	a := checked(first.GetObservation())
+	a := c.checked(first.GetObservation())
 	c.done(a)
 	// What the click changed is on the screen once a frame shows it.
 	after := c.frameShowing(a.GetKey(), first.GetObservation())
-	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(checked(first.GetObservation())))
-	c.done(checked(after.GetObservation()))
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(c.checked(first.GetObservation())))
+	c.done(c.checked(after.GetObservation()))
 }

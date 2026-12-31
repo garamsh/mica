@@ -37,7 +37,7 @@ type sentTree struct {
 }
 
 func (v *device) tree(cut bool) *elementsv1alpha1.Tree {
-	t := &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{
+	t := &elementsv1alpha1.Tree{ReadNs: uint64(time.Millisecond), Nodes: []*elementsv1alpha1.Node{
 		{Id: 1, Role: "application", Name: "desk"},
 		{Id: 2, Parent: 1, Role: "textbox", Name: "text", Value: v.value, Focused: true},
 	}}

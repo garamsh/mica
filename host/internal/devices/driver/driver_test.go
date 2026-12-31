@@ -493,8 +493,8 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
 		tree := func(sequence uint64, nodes int) *driverv1alpha1.DriverMessage {
 			tr := &elementsv1alpha1.Tree{}
-			for range nodes {
-				tr.Nodes = append(tr.Nodes, &elementsv1alpha1.Node{})
+			for id := range nodes {
+				tr.Nodes = append(tr.Nodes, &elementsv1alpha1.Node{Id: uint32(id + 1)})
 			}
 			return says(&driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tr}})
 		}
@@ -503,6 +503,24 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		g.say(tree(2, 3))
 		require.ErrorContains(t, ended(t, link), "has 3 nodes")
 	})
+	for name, c := range map[string]struct {
+		tree *elementsv1alpha1.Tree
+		why  string
+	}{
+		"a node named 0":           {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{}}}, "the id 0"},
+		"two nodes of one id":      {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1}, {Id: 1}}}, "the id 1"},
+		"a node in itself":         {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Parent: 1}}}, "the parent of node 1"},
+		"a parent that is late":    {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Parent: 2}, {Id: 2}}}, "the parent of node 1"},
+		"a node beyond any screen": {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Bounds: &monitorv1alpha1.Rect{X: 1 << 31}}}}, "node 1 is at"},
+		"a reading of long ago":    {&elementsv1alpha1.Tree{ReadNs: uint64(time.Hour)}, "the reading of a tree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			link, _, g := opened(t, computerapi.CapabilityElements)
+			require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+			g.say(says(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: c.tree}}))
+			require.ErrorContains(t, ended(t, link), c.why)
+		})
+	}
 }
 
 func TestLink_CutsWhatIsOnlyLong(t *testing.T) {
@@ -1092,8 +1110,11 @@ func TestRelayed_DecodesNoMoreMessagesThanTheDeviceHas(t *testing.T) {
 		return b
 	}
 	nodes := func(n int) []byte {
-		node := &elementsv1alpha1.Node{Bounds: &monitorv1alpha1.Rect{}}
-		return encoded(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: slices.Repeat([]*elementsv1alpha1.Node{node}, n)}}})
+		tree := &elementsv1alpha1.Tree{}
+		for id := range n {
+			tree.Nodes = append(tree.Nodes, &elementsv1alpha1.Node{Id: uint32(id + 1), Bounds: &monitorv1alpha1.Rect{}})
+		}
+		return encoded(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}})
 	}
 	r := driver.NewRelayed(computerapi.CapabilityElements, nil)
 	offer := ready(computerapi.CapabilityElements)

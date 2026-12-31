@@ -10,6 +10,7 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
 	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
@@ -39,6 +40,8 @@ const (
 	// maxNodes is the highest max_nodes a driver may offer, and maxOffered the most formats or buttons.
 	maxNodes   = 16384
 	maxOffered = 64
+	// maxReading is how long before a tree its reading may have begun (DC-18).
+	maxReading = time.Minute
 )
 
 // running is an action that has not ended.
@@ -311,6 +314,31 @@ func (c *checker) aboveLargest(s *monitorv1alpha1.Size) bool {
 	return s.GetWidth() > c.largest.GetWidth() || s.GetHeight() > c.largest.GetHeight()
 }
 
+// tree checks that a reader of the tree finds each node once, and ends.
+func (c *checker) tree(t *elementsv1alpha1.Tree) error {
+	if n := len(t.GetNodes()); uint64(n) > uint64(c.nodes) {
+		return broken("a tree has %d nodes, above its max_nodes, %d", n, c.nodes)
+	}
+	if t.GetReadNs() > uint64(maxReading) {
+		return broken("the reading of a tree began %d ns before it", t.GetReadNs())
+	}
+	named := make(map[uint32]struct{}, len(t.GetNodes())+1)
+	named[0] = struct{}{}
+	for _, n := range t.GetNodes() {
+		if _, ok := named[n.GetParent()]; !ok {
+			return broken("the parent of node %d does not come before it", n.GetId())
+		}
+		if _, ok := named[n.GetId()]; ok {
+			return broken("the id %d names no node or two", n.GetId())
+		}
+		named[n.GetId()] = struct{}{}
+		if b := n.GetBounds(); b.GetX() >= maxSide || b.GetY() >= maxSide || b.GetWidth() > maxSide || b.GetHeight() > maxSide {
+			return broken("node %d is at %d, %d and %d by %d", n.GetId(), b.GetX(), b.GetY(), b.GetWidth(), b.GetHeight())
+		}
+	}
+	return nil
+}
+
 func position(p *pointerv1alpha1.Position) error {
 	if p.GetX() >= maxSide || p.GetY() >= maxSide {
 		return broken("the pointer is at %d, %d", p.GetX(), p.GetY())
@@ -355,9 +383,7 @@ func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
 		}
 	case *driverv1alpha1.DriverEvent_Tree:
 		of = computerapi.CapabilityElements
-		if n := len(o.Tree.GetNodes()); uint64(n) > uint64(c.nodes) {
-			err = broken("a tree has %d nodes, above its max_nodes, %d", n, c.nodes)
-		}
+		err = c.tree(o.Tree)
 	case *driverv1alpha1.DriverEvent_Pointer:
 		of, watched = computerapi.CapabilityPointer, false
 		err = errors.Join(position(o.Pointer.GetPosition()), held(o.Pointer.GetHeld()))

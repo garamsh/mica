@@ -157,16 +157,17 @@ func capabilityOf(r *computerv1alpha1.Act) string {
 	return ""
 }
 
-// observed answers the observation r names, or why it does not do.
-func (c *Computer) observed(s *session, l *lease, r *computerv1alpha1.Act, frame bool) (*observation, computerv1alpha1.RefusalReason) {
+// observed answers the observation r names, or why it does not do. An element is named in a tree, and
+// a position in a frame or a tree.
+func (c *Computer) observed(s *session, l *lease, r *computerv1alpha1.Act, element bool) (*observation, computerv1alpha1.RefusalReason) {
 	i := slices.IndexFunc(s.observed, func(o *observation) bool { return o.id == r.GetObservation() })
-	if i < 0 || s.observed[i].frame != frame {
+	if i < 0 || (element && s.observed[i].frame) || (c.faults[faultPointsInAFrameAlone] && !element && !s.observed[i].frame) {
 		if c.faults[faultNeedsNoObservation] {
-			return &observation{frame: frame, size: [2]int{c.desk.width, c.desk.height}, nodes: maxNodes}, 0
+			return &observation{size: [2]int{c.desk.width, c.desk.height}, nodes: maxNodes}, 0
 		}
 		if r.GetObservation() != 0 && r.GetObservation() <= s.lastObs && i < 0 {
 			if c.faults[faultTakesStaleObservations] {
-				return &observation{frame: frame, size: [2]int{c.desk.width, c.desk.height}, nodes: maxNodes}, 0
+				return &observation{size: [2]int{c.desk.width, c.desk.height}, nodes: maxNodes}, 0
 			}
 			return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE
 		}
@@ -177,7 +178,7 @@ func (c *Computer) observed(s *session, l *lease, r *computerv1alpha1.Act, frame
 	if l.role == person {
 		oldest = c.solid
 	}
-	if (o.generation < oldest || (!frame && time.Since(o.sent) > treeMemory)) && !c.faults[faultTakesStaleObservations] {
+	if (o.generation < oldest || (!o.frame && time.Since(o.sent) > treeMemory)) && !c.faults[faultTakesStaleObservations] {
 		return nil, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE
 	}
 	return o, 0
@@ -223,7 +224,7 @@ func (c *Computer) checkAction(s *session, l *lease, r *computerv1alpha1.Act) (c
 		if a.Elements.GetAction() == nil {
 			return invalid, "the action is empty"
 		}
-		o, reason := c.observed(s, l, r, false)
+		o, reason := c.observed(s, l, r, true)
 		if reason != 0 {
 			return reason, ""
 		}
@@ -265,12 +266,12 @@ func (c *Computer) checkPointer(s *session, l *lease, r *computerv1alpha1.Act, a
 	if needs && at == nil {
 		return invalid, "the position is required"
 	}
-	o, reason := c.observed(s, l, r, true)
+	o, reason := c.observed(s, l, r, false)
 	if reason != 0 {
 		return reason, ""
 	}
 	if needs && (int(at.GetX()) >= o.size[0] || int(at.GetY()) >= o.size[1]) {
-		return invalid, "the position is outside the frame"
+		return invalid, "the position is outside what was observed"
 	}
 	if u := a.GetUnchanged(); u != nil && c.desk.changedSince(o.serial, rect{int(u.GetX()), int(u.GetY()), int(u.GetWidth()), int(u.GetHeight())}) {
 		return computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "the region changed"

@@ -11,7 +11,7 @@ func (d *Driver) Break(f Fault) {
 }
 
 // LastFault is the last there is, so a test can see that it names them all.
-const LastFault = faultCountsEveryChannel
+const LastFault = faultNamesNoParent
 
 // The faults, for the test beside this file.
 const (
@@ -47,4 +47,5 @@ const (
 	DeclaresALongSide     = faultDeclaresALongSide
 	NamesTooMany          = faultNamesTooMany
 	CountsEveryChannel    = faultCountsEveryChannel
+	NamesNoParent         = faultNamesNoParent
 )
