@@ -221,13 +221,13 @@ func rootPathsOf(n *node) []string {
 }
 
 // pidsMaxOf is the Driver's task count for a Machine of the vCPUs, created as createRequest does.
-// Firecracker adds 8 tasks to the vCPUs. Cloud Hypervisor adds 16 and one for each block device,
-// and the Machine has two: its image at position 0 and its root disk at 1.
+// Firecracker adds 8 tasks to the vCPUs. Cloud Hypervisor adds 16, and 2 for each of the 32 devices
+// its PCI bus holds, since any may be a disk that is attached later.
 func pidsMaxOf(vcpus int) int {
 	if driver.driver == "firecracker" {
 		return vcpus + 8
 	}
-	return vcpus + 16 + 2
+	return vcpus + 16 + 2*32
 }
 
 // failures names each assertion the readings of a process do not meet, with what was read. A
