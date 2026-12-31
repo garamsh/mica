@@ -19,7 +19,7 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
 # test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes, test-controller,
-# test-display-plugin and test-sound-plugin.
+# test-display-plugin, test-sound-plugin and test-elements-plugin.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
 REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,plugins_real,ffmpeg_real,chrome_real
 
@@ -248,6 +248,7 @@ test-scripts:
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
 	plugins/sound/install-test.sh
+	plugins/elements/install-test.sh
 	plugins/git-trailer/install-test.sh
 	plugins/node/install-test.sh
 	plugins/python/install-test.sh
@@ -272,8 +273,8 @@ test-go:
 test-display: device-driver
 	plugins/display/display-test.sh
 
-# test-plugins installs the Features of the default plugins node, python, go, rust, docker, sound and git-trailer for
-# real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
+# test-plugins installs the Features of the default plugins node, python, go, rust, docker, sound, elements
+# and git-trailer for real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
 # checks that each wrote nothing a plugin build refuses and runs what it installed as a user
 # (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
 .PHONY: test-plugins
@@ -660,12 +661,12 @@ REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
-# device-driver builds the device driver and leaves it in the Features display and sound, whose install.sh
-# installs it: mica plugin build takes nothing but a Feature's directory. Git ignores it there.
+# device-driver builds the device driver and leaves it in the Features display, sound and elements, whose
+# install.sh installs it: mica plugin build takes nothing but a Feature's directory. Git ignores it there.
 .PHONY: device-driver
 device-driver:
 	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
-	for id in display sound; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
+	for id in display sound elements; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
 
 # test-devices runs the drivers of a computer's devices (drivers/) on real X screens and sound
 # servers, and on the elements of real programs: the tests of e2e/devices/, the Driver contract's suite
@@ -734,6 +735,22 @@ test-sound-plugin:
 	cat $$log; \
 	grep -q "^--- PASS: TestTheSoundPluginServesItsSpeakerAndItsMicrophone " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
 	echo "$@: the sound plugin passed its test and the Driver contract's"
+
+# test-elements-plugin starts the elements plugin of the image layout ELEMENTS_LAYOUT beside the display
+# plugin of DISPLAY_LAYOUT, which mica plugin build made, in VMs of the micad that serves at MICAD_SOCKET and
+# has its layers in MICAD_LAYERS: its driver passes the Driver contract's suite on a dialog that the test
+# installs in the VM from the base's packages, and presses its button (e2e/plugins). The log says how long a
+# reading takes and what memory the driver and its bus have. It runs as root. It is not part of ci:
+# .github/workflows/plugins.yml runs it on the plugins it built.
+ELEMENTS_TEST := $(CURDIR)/e2e/target/elements
+.PHONY: test-elements-plugin
+test-elements-plugin:
+	@set -e; mkdir -p $(ELEMENTS_TEST); log=$(ELEMENTS_TEST)/log; \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 15m -run '^TestTheElementsPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	grep -q "^--- PASS: TestTheElementsPluginReadsAndPressesWhatTheScreenShows " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
+	echo "$@: the elements plugin passed its test and the Driver contract's"
 
 # test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
 # the package mica-node and the chart, built from this tree) and runs the tests of e2e/kubernetes/ on

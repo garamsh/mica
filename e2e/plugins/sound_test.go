@@ -35,24 +35,9 @@ const (
 	clockPort = 2000
 )
 
-// running answers how many processes of the sound plugin run, and the memory of them all in KiB, each with
-// its share of what they have in common.
-func (m *machine) running() (processes, kib int) {
-	m.t.Helper()
-	// Each is started with a path of the plugin's, or is one that its server starts by its name.
-	out, err := m.run(`processes=0 kib=0
-for p in /proc/[0-9]*; do
-  [ $p != /proc/$$ ] || continue
-  case $(tr '\0' ' ' 2>/dev/null <$p/cmdline) in */lib/mica-sound/* | "wireplumber "* | "flock "*) ;; *) continue ;; esac
-  pss=$(sed -n 's/^Pss: *\([0-9]*\) kB/\1/p' $p/smaps_rollup 2>/dev/null)
-  processes=$((processes + 1)) kib=$((kib + ${pss:-0}))
-done
-echo $processes $kib`)
-	require.NoError(m.t, err)
-	_, err = fmt.Sscan(out, &processes, &kib)
-	require.NoError(m.t, err, "%q", out)
-	return processes, kib
-}
+// ofSound are the processes of the sound plugin: each is started with a path of the plugin's, or is one that
+// its server starts by its name.
+const ofSound = `*/lib/mica-sound/* | "wireplumber "* | "flock "*`
 
 // sound begins the guest's program e2e/plugins/sound as a user's shell would, with what the plugin put into
 // the environment, and waits for its first line when it has one.
@@ -60,11 +45,7 @@ func (m *machine) sound(args, first string) *program {
 	m.t.Helper()
 	p, err := m.begin(". /etc/profile && exec /tmp/sound " + args)
 	require.NoError(m.t, err)
-	for !strings.HasPrefix(p.out.String(), first) {
-		more, err := p.more()
-		require.NoError(m.t, err)
-		require.True(m.t, more, "sound %s wrote %q", args, p.out.String())
-	}
+	p.wrote(m.t, first)
 	return p
 }
 
@@ -317,7 +298,7 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			require.Len(t, services, 2)
 			m.wanted[0].Services = nil
 			m.services()
-			processes, _ := m.running()
+			processes, _ := m.running(ofSound)
 			assert.Zero(t, processes, "nothing runs while no device is on")
 			m.wanted[0].Services = services
 			assert.Len(t, m.services(), 2)
@@ -327,7 +308,7 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			// The server that the second driver starts looks for 5 seconds whether the first one ends.
 			kib := 0
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, kib = m.running()
+				processes, kib = m.running(ofSound)
 				assert.Equal(c, 6, processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
 			}, ready, 200*time.Millisecond)
 			t.Logf("with both devices on: %d KiB in %d processes", kib, processes)
@@ -351,7 +332,7 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			m.wanted[0].Services = nil
 			m.services()
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, _ := m.running()
+				processes, _ := m.running(ofSound)
 				assert.Zero(c, processes)
 			}, ready, 200*time.Millisecond, "nothing is left once both devices are off")
 		})
