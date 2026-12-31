@@ -22,7 +22,6 @@ if [ -d /run/systemd/system ]; then
     /usr/lib/systemd/systemd-sysctl "$sysctl"
   fi
   systemctl daemon-reload
-  if [ -e /sys/fs/cgroup/mica-vmm/cgroup.kill ]; then echo 1 >/sys/fs/cgroup/mica-vmm/cgroup.kill; fi
   if [ -n "$upgrade" ] && [ -n "$units$restarts" ]; then
     # shellcheck disable=SC2086
     systemctl try-restart $units $restarts
