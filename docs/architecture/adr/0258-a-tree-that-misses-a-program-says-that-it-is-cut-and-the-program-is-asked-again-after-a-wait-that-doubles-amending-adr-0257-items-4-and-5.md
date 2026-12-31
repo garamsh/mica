@@ -14,7 +14,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 1. **`cut` says that the tree is not all that the screen shows**, so also that a program which did not answer is missing. A client does the same with it whatever the reason.
 2. **A program that did not answer is asked again after 1 second, without waiting for a change.** Each time it does not answer again the wait doubles, up to 60 seconds. One that answers starts over.
-3. **The wait is each program's own, and it is not asked before the wait is over**, so that other programs are read no later for it. The time waited for it does not count in the rest of item 4.
+3. **The wait is each program's own, and it is not asked before the wait is over**, so that other programs are read no later for it. The time waited for it does not count in the rest of item 4. An event of its own says that it may be alive: it is then asked 1 second after it was last asked, and no sooner however often it tells, and its wait keeps doubling.
 4. **Nothing is asked while nobody watches**, and a tree that is read again and is the same as the one before is not sent.
 
 ## What this amends
@@ -24,8 +24,8 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Consequences
 
-- A program that recovers is read within its wait, 60 seconds at most, even when it says nothing.
-- A program that never answers holds up one reading by 500 milliseconds each time its wait ends.
+- A program that recovers is read within a second once it tells of itself, and within its wait, 60 seconds at most, when it says nothing.
+- A program that never answers holds up one reading by 500 milliseconds each time its wait ends, and one that goes on telling of itself, once a second.
 - A tree stays `cut` for as long as a program that does not answer is on the bus.
 
 ## Alternatives rejected

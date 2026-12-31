@@ -616,10 +616,12 @@ impl Bus {
             .deserialize()
     }
 
-    /// Tells `changed` when a program tells of its elements and windows, and ends with the bus.
+    /// Tells `changed` when a program tells of its elements and windows, puts its name in `told`, and
+    /// ends with the bus.
     pub async fn events(
         &self,
         changed: Arc<Notify>,
+        told: Arc<Mutex<HashSet<String>>>,
     ) -> Result<impl Future<Output = ()> + Send + use<>, zbus::Error> {
         let mut streams = Vec::new();
         for interface in EVENTS {
@@ -632,7 +634,13 @@ impl Bus {
         // Nothing else comes from the bus while an event waits, so they are taken by a task of its own.
         let mut events = futures_util::stream::select_all(streams);
         Ok(async move {
-            while events.next().await.is_some() {
+            while let Some(event) = events.next().await {
+                if let Ok(event) = event
+                    && let Some(program) = event.header().sender()
+                {
+                    let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+                    told.insert(program.to_string());
+                }
                 changed.notify_one()
             }
         })
@@ -989,6 +997,22 @@ mod tests {
         assert!(reading.cut, "it is missing whether it was asked or not");
         assert_eq!(reading.unasked, [":1.2"]);
         assert!(begun.elapsed() < ANSWER, "{:?}", begun.elapsed());
+    }
+
+    #[tokio::test]
+    async fn an_event_is_told_with_the_program_that_sent_it() {
+        let (bus, server, _) = programs(0).await;
+        let changed = Arc::new(Notify::new());
+        let told = Arc::new(Mutex::new(HashSet::new()));
+        let events = bus.events(changed.clone(), told.clone()).await.unwrap();
+        tokio::spawn(events);
+        let event = Message::signal("/window", "org.a11y.atspi.Event.Object", "StateChanged")
+            .sender(":1.2")
+            .build(&())
+            .unwrap();
+        server.send(&event).await.unwrap();
+        changed.notified().await;
+        assert_eq!(*told.lock().unwrap(), HashSet::from([":1.2".to_string()]));
     }
 
     #[tokio::test]

@@ -335,32 +335,48 @@ struct Due {
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
-/// The programs that did not answer, each with when it is asked again and how long it was left.
+/// The programs that did not answer, each with when it was last asked and how long it is left.
 #[derive(Default)]
-struct Silent(HashMap<String, (Instant, Duration)>);
+struct Silent {
+    waits: HashMap<String, (Instant, Duration)>,
+    /// Those that told of themselves since they were last asked.
+    told: HashSet<String>,
+}
 
 impl Silent {
-    /// Those that are not asked in a reading that begins `at`.
-    fn unasked(&self, at: Instant) -> HashSet<String> {
-        let waiting = self.0.iter().filter(|(_, (until, _))| *until > at);
-        waiting.map(|(program, _)| program.clone()).collect()
+    /// When it is asked again. One that told of itself may be alive, and is left the shortest wait alone.
+    fn until(&self, program: &str, (asked, wait): (Instant, Duration)) -> Instant {
+        let told = self.told.contains(program);
+        asked + if told { FIRST_WAIT } else { wait }
+    }
+
+    /// A reading begins `at`. Those that are not asked in it.
+    fn begin(&mut self, at: Instant) -> HashSet<String> {
+        let waiting = self.waits.iter();
+        let waiting = waiting.filter(|(program, wait)| self.until(program, **wait) > at);
+        let unasked: HashSet<String> = waiting.map(|(program, _)| program.clone()).collect();
+        self.told.retain(|program| unasked.contains(program));
+        unasked
     }
 
     /// A reading ended `at`, in which `silent` did not answer and `unasked` were not asked. Any other
     /// answered or is gone, and is forgotten.
     fn read(&mut self, at: Instant, silent: &[String], unasked: &[String]) {
-        self.0
+        self.waits
             .retain(|program, _| silent.contains(program) || unasked.contains(program));
         for program in silent {
-            let before = self.0.get(program);
+            let before = self.waits.get(program);
             let wait = before.map_or(FIRST_WAIT, |(_, wait)| (*wait * 2).min(LONGEST_WAIT));
-            self.0.insert(program.clone(), (at + wait, wait));
+            self.waits.insert(program.clone(), (at, wait));
         }
     }
 
     /// When the next of them is asked again.
     fn next(&self) -> Option<Instant> {
-        self.0.values().map(|(until, _)| *until).min()
+        let waits = self.waits.iter();
+        waits
+            .map(|(program, wait)| self.until(program, *wait))
+            .min()
     }
 }
 
@@ -415,7 +431,8 @@ impl Reader {
     /// Reads and acts until the bus is gone or nobody asks.
     async fn run(mut self, mut asked: UnboundedReceiver<Command>) -> Lost {
         let changed = Arc::new(Notify::new());
-        let mut events = match self.bus.events(changed.clone()).await {
+        let told = Arc::new(Mutex::new(HashSet::new()));
+        let mut events = match self.bus.events(changed.clone(), told.clone()).await {
             Ok(events) => tokio::spawn(events),
             Err(error) => return lost(error),
         };
@@ -450,12 +467,16 @@ impl Reader {
                     Some(Command::Act(id, element, ask)) => self.act(id, element, ask),
                     None => return lost("nobody asks"),
                 },
-                () = changed.notified() => due.change(Instant::now()),
+                () = changed.notified() => {
+                    due.change(Instant::now());
+                    let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+                    due.silent.told.extend(told.drain());
+                }
                 _ = &mut events => return lost("it ended"),
                 () = at(next) => {
                     let now = Instant::now();
                     due.begin(now);
-                    reading = Some(self.read(due.silent.unasked(now)));
+                    reading = Some(self.read(due.silent.begin(now)));
                 }
                 read = ended(&mut reading) => {
                     reading = None;
@@ -595,8 +616,8 @@ mod tests {
         let mut due = Due::default();
         due.silent.read(start, std::slice::from_ref(&one), &[]);
         assert_eq!(due.next(), Some(start + second));
-        assert_eq!(due.silent.unasked(start), HashSet::from([one.clone()]));
-        assert!(due.silent.unasked(start + second).is_empty());
+        assert_eq!(due.silent.begin(start), HashSet::from([one.clone()]));
+        assert!(due.silent.begin(start + second).is_empty());
 
         // A reading for another reason leaves its time as it was.
         due.silent.read(start, &[], std::slice::from_ref(&one));
@@ -611,11 +632,39 @@ mod tests {
 
         due.silent
             .read(at, std::slice::from_ref(&other), std::slice::from_ref(&one));
-        assert_eq!(due.silent.0[&other].1, second);
-        assert_eq!(due.silent.0[&one].1, second * 60);
+        assert_eq!(due.silent.waits[&other].1, second);
+        assert_eq!(due.silent.waits[&one].1, second * 60);
 
         due.silent.read(at, &[], &[]);
         assert_eq!(due.next(), None, "one that answered is forgotten");
+    }
+
+    #[test]
+    fn a_silent_program_that_tells_of_itself_is_asked_a_second_after_it_was_last() {
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        let one = "one".to_string();
+        let mut silent = Silent::default();
+        silent.read(start, std::slice::from_ref(&one), &[]);
+        silent.read(start, std::slice::from_ref(&one), &[]);
+        silent.read(start, std::slice::from_ref(&one), &[]);
+        assert_eq!(silent.next(), Some(start + second * 4));
+
+        // However often it tells, it is not asked sooner.
+        silent.told.insert(one.clone());
+        silent.told.insert(one.clone());
+        assert_eq!(silent.next(), Some(start + second));
+        assert_eq!(silent.begin(start), HashSet::from([one.clone()]));
+        assert!(silent.begin(start + second).is_empty());
+
+        // It did not answer: the wait has doubled, and what it told before it was asked is spent.
+        silent.read(start + second, std::slice::from_ref(&one), &[]);
+        assert_eq!(silent.next(), Some(start + second * 9));
+
+        // What it tells while it is asked counts.
+        silent.told.insert(one.clone());
+        silent.read(start + second * 9, std::slice::from_ref(&one), &[]);
+        assert_eq!(silent.next(), Some(start + second * 10));
     }
 
     #[test]
