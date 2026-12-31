@@ -33,7 +33,11 @@ import (
 type fakeRuntime struct {
 	v1alpha2.UnimplementedRuntimeServiceServer
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// silent holds the calls that answer nothing, each by its method and its
+	// machine; asked counts the calls of each since it was last silenced.
+	silent   map[string]chan struct{}
+	asked    map[string]int
 	pulled   []*v1alpha2.ImageRef
 	created  map[string]*v1alpha2.CreateMachineRequest
 	machines map[string]v1alpha2.MachineState
@@ -195,6 +199,7 @@ type fakeExec struct {
 
 func newFakeRuntime() *fakeRuntime {
 	return &fakeRuntime{
+		silent: map[string]chan struct{}{}, asked: map[string]int{},
 		created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{},
 		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
 		entrypoints: map[string]*fakeExec{}, ctrs: map[string][]*fakeCtr{}, snapCtrs: map[string][]*fakeCtr{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
@@ -215,13 +220,50 @@ type fakeLayer struct {
 // serve serves f in-process and answers a client of it.
 func (f *fakeRuntime) serve(t *testing.T) v1alpha2.RuntimeServiceClient {
 	t.Helper()
-	return serveRuntime(t, f)
+	return serveRuntime(t, f, grpc.UnaryInterceptor(f.answers))
 }
 
-func serveRuntime(t *testing.T, server v1alpha2.RuntimeServiceServer) v1alpha2.RuntimeServiceClient {
+// answers has a call wait while silence holds it.
+func (f *fakeRuntime) answers(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if of, ok := req.(interface{ GetMachineId() string }); ok {
+		call := path.Base(info.FullMethod) + " " + of.GetMachineId()
+		f.mu.Lock()
+		f.asked[call]++
+		silent := f.silent[call]
+		f.mu.Unlock()
+		if silent != nil {
+			select {
+			case <-silent:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return handler(ctx, req)
+}
+
+// silence has a call, such as "AttachLayer pod-1", answer nothing until its
+// context ends or speak is called.
+func (f *fakeRuntime) silence(call string) (speak func()) {
+	silent := make(chan struct{})
+	f.set(func() { f.silent[call], f.asked[call] = silent, 0 })
+	return func() {
+		f.set(func() { delete(f.silent, call) })
+		close(silent)
+	}
+}
+
+// askedOf answers how often a call was made.
+func (f *fakeRuntime) askedOf(call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked[call]
+}
+
+func serveRuntime(t *testing.T, server v1alpha2.RuntimeServiceServer, opts ...grpc.ServerOption) v1alpha2.RuntimeServiceClient {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(opts...)
 	v1alpha2.RegisterRuntimeServiceServer(srv, server)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/garamsh/sluice/egressapi"
@@ -83,7 +84,9 @@ type Egress struct {
 	// facts holds, by Pod uid, what the Pod and its Sandbox say of the
 	// workspace, read again once older than factsResync.
 	facts map[string]podFacts
-	// sources holds, by Pod uid, the address its Machine last answered.
+	// sources holds, by Pod uid, the address its Machine last answered; mu
+	// guards it while the addresses are read side by side.
+	mu      sync.Mutex
 	sources map[string]sourceRead
 	now     func() time.Time
 	// set is the table the gateway took last; nil before it took one.
@@ -192,19 +195,12 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	// Every address is read before a workspace is put in: the gateway refuses a
 	// table that gives one address to two, so a kept address another holds now
 	// is known first.
-	sources := map[string]vmSource{}
+	sources := e.sourcesOf(ctx, held)
 	taken := map[netip.Addr]bool{}
-	for _, sandbox := range sandboxes {
-		h := held[sandbox]
+	for _, h := range held {
 		uids[h.podUID] = true
-		if h.stopped {
-			continue
-		}
-		if s, known := e.source(ctx, h); known {
-			sources[h.podUID] = s
-			if s.answered {
-				taken[s.addr] = true
-			}
+		if s, known := sources[h.podUID]; known && s.answered {
+			taken[s.addr] = true
 		}
 	}
 	for _, sandbox := range sandboxes {
@@ -358,11 +354,34 @@ type vmSource struct {
 	answered, fresh bool
 }
 
+// sourcesOf answers the address of each running VM of held, by Pod uid, reading
+// them side by side.
+func (e *Egress) sourcesOf(ctx context.Context, held map[nodeapi.Sandbox]heldVM) map[string]vmSource {
+	out := map[string]vmSource{}
+	var reads sync.WaitGroup
+	for _, h := range held {
+		if h.stopped {
+			continue
+		}
+		reads.Go(func() {
+			if s, known := e.source(ctx, h); known {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				out[h.podUID] = s
+			}
+		})
+	}
+	reads.Wait()
+	return out
+}
+
 // source is the address of h's VM; known is false for a VM micad does not hold,
 // such as one asleep on the node's disk. Where micad does not answer, the
 // address it answered last stands.
 func (e *Egress) source(ctx context.Context, h heldVM) (vmSource, bool) {
 	resp, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	switch {
 	case err == nil:
 		for _, a := range resp.GetMachine().GetAddresses() {

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -107,10 +108,15 @@ type Reporter struct {
 	log       *slog.Logger
 	now       func() time.Time
 
-	// written holds, per Sandbox, what was last written on it and when;
-	// seeded says it was first filled from the records' Reported.
+	// works are the writes and withdrawals of each Sandbox's report.
+	works apart[nodeapi.Sandbox]
+	// seeded says written was first filled from the records' Reported.
+	seeded bool
+
+	mu sync.Mutex
+	// written holds, per Sandbox, what was last written on it and when; mu
+	// guards it.
 	written map[nodeapi.Sandbox]report
-	seeded  bool
 }
 
 // report is what the Reporter writes on one Sandbox; asleep is nil for a VM
@@ -144,12 +150,14 @@ func NewReporter(shim *Shim, sandboxes SandboxWriter, endpoint string, interval 
 	return &Reporter{shim: shim, sandboxes: sandboxes, endpoint: endpoint, interval: interval, log: log, now: time.Now, written: map[nodeapi.Sandbox]report{}}
 }
 
-// Run reports every interval until ctx ends.
+// Run reports every interval until ctx ends, then waits for the reports it
+// started.
 func (r *Reporter) Run(ctx context.Context) {
+	defer r.works.wait()
 	tick := time.NewTicker(r.interval)
 	defer tick.Stop()
 	for {
-		r.report(ctx)
+		r.look(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -226,10 +234,12 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 	return held
 }
 
-// report makes one pass over the node's VMs. The first pass also takes
-// in the Sandboxes the records say were reported on, as written long ago:
-// one still held is written again and one no longer held is withdrawn.
-func (r *Reporter) report(ctx context.Context) {
+// look starts the report of each of the node's VMs, and the withdrawal of each
+// that left. The first look also takes in the Sandboxes the records say were
+// reported on, as written long ago: one still held is written again and one no
+// longer held is withdrawn.
+func (r *Reporter) look(ctx context.Context) {
+	r.mu.Lock()
 	if !r.seeded {
 		for _, sandbox := range r.shim.reported() {
 			if _, ok := r.written[sandbox]; !ok {
@@ -238,34 +248,53 @@ func (r *Reporter) report(ctx context.Context) {
 		}
 		r.seeded = true
 	}
+	written := slices.SortedFunc(maps.Keys(r.written), compareSandbox)
+	r.mu.Unlock()
 	held := r.shim.heldVMs()
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
-		want, ok := r.wanted(ctx, held[sandbox])
-		if !ok {
-			continue
-		}
-		if last, done := r.written[sandbox]; done && last.same(want) && r.now().Sub(last.at) < reportResync {
-			continue
-		}
-		if err := r.write(ctx, sandbox, want); err != nil {
-			r.log.Warn("report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-			continue
-		}
-		want.at = r.now()
-		r.written[sandbox] = want
-		r.shim.setReported(sandbox, true)
+		r.works.start(sandbox, func() { r.reportOn(ctx, sandbox, held[sandbox]) })
 	}
-	for _, sandbox := range slices.SortedFunc(maps.Keys(r.written), compareSandbox) {
-		if _, still := held[sandbox]; still {
-			continue
+	for _, sandbox := range written {
+		if _, still := held[sandbox]; !still {
+			r.works.start(sandbox, func() { r.takeOff(ctx, sandbox) })
 		}
-		if err := r.withdraw(ctx, sandbox); err != nil {
-			r.log.Warn("withdraw the report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-			continue
-		}
-		delete(r.written, sandbox)
-		r.shim.setReported(sandbox, false)
 	}
+}
+
+// reportOn writes what the VM h calls for on its Sandbox, unless the Sandbox holds
+// it already.
+func (r *Reporter) reportOn(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM) {
+	want, ok := r.wanted(ctx, h)
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	last, done := r.written[sandbox]
+	r.mu.Unlock()
+	if done && last.same(want) && r.now().Sub(last.at) < reportResync {
+		return
+	}
+	if err := r.write(ctx, sandbox, want); err != nil {
+		r.log.Warn("report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+		return
+	}
+	want.at = r.now()
+	r.mu.Lock()
+	r.written[sandbox] = want
+	r.mu.Unlock()
+	r.shim.setReported(sandbox, true)
+}
+
+// takeOff withdraws the report of a Sandbox whose Pod left the node.
+func (r *Reporter) takeOff(ctx context.Context, sandbox nodeapi.Sandbox) {
+	if err := r.withdraw(ctx, sandbox); err != nil {
+		r.log.Warn("withdraw the report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+		return
+	}
+	r.mu.Lock()
+	delete(r.written, sandbox)
+	r.mu.Unlock()
+	r.shim.setReported(sandbox, false)
 }
 
 // reported answers the Sandboxes the records say were reported on.

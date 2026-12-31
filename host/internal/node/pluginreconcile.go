@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -65,25 +66,47 @@ type Plugins struct {
 	log       *slog.Logger
 	now       func() time.Time
 
+	// works are the reconciles and withdrawals of each Sandbox.
+	works apart[nodeapi.Sandbox]
+	// known holds the blobs a reclaim found in use, which a later one that
+	// finds them unused removes.
+	known map[string]bool
+
+	// mu guards what follows. Under it the shim's mu and the puller's are
+	// taken, never the other way.
+	mu sync.Mutex
 	// reported holds the Sandboxes a status was written on.
 	reported map[nodeapi.Sandbox]bool
-	// applied is the list each VM's guest merged last, by Machine id, as
-	// appliedKey names it; unsupported holds the Machines whose restart the
-	// runtime refused nested virtualization.
-	applied     map[string]string
-	unsupported map[string]bool
-	// refused holds, by Machine id, the plugins the VM's guest refused for
-	// its base, by name and manifest digest, with the refusal, so each is
-	// not offered it again.
-	refused map[string]map[string]string
-	// restarted is the AnnotationRestartRequested value each VM was last
-	// restarted for, by Machine id.
-	restarted map[string]string
-	// inUse holds the layers each VM had attached when it was last
-	// inspected, by Machine id; known holds the blobs a pass found in use,
-	// which a later pass that finds them unused removes.
-	inUse map[string][]string
-	known map[string]bool
+	// vms holds what the works keep of each Sandbox's VM from one to the next.
+	vms map[nodeapi.Sandbox]*pluginVM
+}
+
+// pluginVM is what the Plugins know of a Sandbox's VM. The Sandbox's work, of
+// which one runs at a time, has it alone but for what the Plugins' mu guards.
+type pluginVM struct {
+	machineID string
+	// applied is the list the VM's guest merged last, as appliedKey names it,
+	// empty when none is known; unsupported is set once the runtime refused
+	// its restart nested virtualization.
+	applied     string
+	unsupported bool
+	// refused holds the plugins the VM's guest refused for its base, by name
+	// and manifest digest, with the refusal, so each is not offered it again.
+	refused map[string]string
+	// restarted is the AnnotationRestartRequested value the VM was last
+	// restarted for.
+	restarted string
+
+	// What follows is guarded by the Plugins' mu and is what a reclaim keeps.
+	// listed is set once the running work, or the last, has read the list,
+	// which wanted then is, with ready the plugins it takes from the cache.
+	listed bool
+	wanted []wantedPlugin
+	ready  []readyPlugin
+	// layers are those the VM had attached when it was last inspected, which
+	// inspected says it was.
+	layers    []string
+	inspected bool
 }
 
 // NewPlugins answers the Plugins of shim's VMs, opening the cache in
@@ -98,8 +121,7 @@ func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, o
 	}
 	p := &Plugins{
 		shim: shim, sandboxes: sandboxes, templates: templates, computers: opts.Computers, endpoint: opts.Endpoint, interval: opts.Interval, log: log, now: time.Now,
-		reported: map[nodeapi.Sandbox]bool{}, applied: map[string]string{}, unsupported: map[string]bool{}, refused: map[string]map[string]string{}, restarted: map[string]string{},
-		inUse: map[string][]string{}, known: map[string]bool{},
+		reported: map[nodeapi.Sandbox]bool{}, vms: map[nodeapi.Sandbox]*pluginVM{}, known: map[string]bool{},
 	}
 	// A blob a node agent before this one kept is unused until a list or a
 	// VM is seen to use it.
@@ -112,89 +134,94 @@ func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, o
 	return p, nil
 }
 
-// Run makes a pass every interval until ctx ends, then waits for the pulls
-// it started.
+// Run looks at the Sandboxes every interval until ctx ends, then waits for the
+// works and the pulls it started. A reclaim comes an interval after a look, whose
+// works have read their lists by then.
 func (p *Plugins) Run(ctx context.Context) {
 	defer p.puller.wait()
+	defer p.works.wait()
 	tick := time.NewTicker(p.interval)
 	defer tick.Stop()
 	for {
-		p.pass(ctx)
+		p.look(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			p.reclaim()
 		}
 	}
 }
 
-// pass reconciles each Sandbox the node holds a VM of and withdraws the
-// status from those it no longer holds.
-func (p *Plugins) pass(ctx context.Context) {
+// look starts the reconcile of each Sandbox the node holds a VM of and the
+// withdrawal of the status from those it no longer holds.
+func (p *Plugins) look(ctx context.Context) {
 	held := p.shim.heldVMs()
 	running := map[string]bool{}
 	for _, h := range held {
 		running[h.key] = !h.stopped
 	}
 	p.computers.keep(running)
-	used := map[string]bool{}
-	complete := true
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
-		if err := p.reconcile(ctx, sandbox, held[sandbox], used); err != nil {
-			complete = false
-			p.log.Warn("report the plugins on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-		}
-	}
-	for machineID := range p.inUse {
-		if !slices.ContainsFunc(slices.Collect(maps.Values(held)), func(h heldVM) bool { return h.machineID == machineID }) {
-			delete(p.inUse, machineID)
-			delete(p.applied, machineID)
-			delete(p.unsupported, machineID)
-			delete(p.refused, machineID)
-		}
-	}
-	for machineID := range p.restarted {
-		if !slices.ContainsFunc(slices.Collect(maps.Values(held)), func(h heldVM) bool { return h.machineID == machineID }) {
-			delete(p.restarted, machineID)
-		}
-	}
-	for _, layers := range p.inUse {
-		for _, d := range layers {
-			used[d] = true
-		}
-	}
-	// A VM not running, as a stopped or sleeping one, is not inspected: the
-	// layers it was last seen with, which its records keep across a restart
-	// of the node agent, stay in use.
-	for _, h := range held {
-		if _, seen := p.inUse[h.machineID]; seen {
-			continue
-		}
-		for _, d := range h.layers {
-			used[d] = true
-		}
-	}
-	// A template snapshot's restore attaches the layers it baked.
-	p.shim.mu.Lock()
-	for _, held := range p.shim.recs.Templates {
-		for _, tp := range held.Plugins {
-			for _, d := range tp.Blobs {
-				used[d] = true
+		p.works.start(sandbox, func() {
+			if err := p.reconcile(ctx, sandbox, held[sandbox]); err != nil {
+				p.log.Warn("report the plugins on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 			}
-		}
+		})
 	}
-	p.shim.mu.Unlock()
-	if complete {
-		p.reclaim(used)
-	}
-	for _, sandbox := range slices.SortedFunc(maps.Keys(p.reported), compareSandbox) {
+	p.mu.Lock()
+	// What a work still uses of a VM that left stays until it ends.
+	maps.DeleteFunc(p.vms, func(sandbox nodeapi.Sandbox, _ *pluginVM) bool {
+		_, still := held[sandbox]
+		return !still && !p.works.busy(sandbox)
+	})
+	reported := slices.SortedFunc(maps.Keys(p.reported), compareSandbox)
+	p.mu.Unlock()
+	for _, sandbox := range reported {
 		if _, still := held[sandbox]; still {
 			continue
 		}
-		if err := p.withdraw(ctx, sandbox); err != nil {
-			p.log.Warn("withdraw the plugins' status from the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-			continue
-		}
+		p.works.start(sandbox, func() {
+			if err := p.withdraw(ctx, sandbox); err != nil {
+				p.log.Warn("withdraw the plugins' status from the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+				return
+			}
+			p.setReported(sandbox, false)
+		})
+	}
+}
+
+// vmOf answers what is kept of the Sandbox's VM for a work that begins, anew for
+// another Machine than the last.
+func (p *Plugins) vmOf(sandbox nodeapi.Sandbox, machineID string) *pluginVM {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	vm := p.vms[sandbox]
+	if vm == nil || vm.machineID != machineID {
+		vm = &pluginVM{machineID: machineID, refused: map[string]string{}}
+		p.vms[sandbox] = vm
+	}
+	vm.listed = false
+	return vm
+}
+
+// takeList has vm want the plugins of wanted and answers their states and those
+// it takes from the cache. Under mu, so that no reclaim comes between the look at
+// the cache and the note of what is used.
+func (p *Plugins) takeList(ctx context.Context, vm *pluginVM, wanted []wantedPlugin) ([]pluginStatus, []readyPlugin) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	statuses, ready := p.statuses(ctx, wanted)
+	vm.listed, vm.wanted, vm.ready = true, wanted, slices.Clone(ready)
+	return statuses, ready
+}
+
+func (p *Plugins) setReported(sandbox nodeapi.Sandbox, on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if on {
+		p.reported[sandbox] = true
+	} else {
 		delete(p.reported, sandbox)
 	}
 }
@@ -223,9 +250,11 @@ func (p *Plugins) list(ctx context.Context, sandbox nodeapi.Sandbox, obj Sandbox
 // reconcile writes the state of the plugins the Sandbox's list wants. A list
 // that is not ADR 0122 item 9's form sets ConditionPlugins false and leaves
 // the statuses as they were.
-func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM, used map[string]bool) error {
+func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM) error {
+	vm := p.vmOf(sandbox, h.machineID)
 	obj, err := p.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
+		p.takeList(ctx, vm, nil)
 		return nil
 	}
 	if err != nil {
@@ -240,17 +269,12 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 	var statuses []pluginStatus
 	var ready []readyPlugin
 	if ok {
-		if wanted, parseErr = parsePlugins(value); parseErr == nil {
-			statuses, ready = p.statuses(ctx, wanted)
-			// The blobs of every plugin the list names stay, turned off or
-			// not, so turning one on again reads nothing from its registry.
-			for _, w := range wanted {
-				for _, d := range p.puller.blobs(w) {
-					used[d.String()] = true
-				}
-			}
-		}
+		wanted, parseErr = parsePlugins(value)
 	}
+	if parseErr != nil {
+		wanted = nil
+	}
+	statuses, ready = p.takeList(ctx, vm, wanted)
 	pulling := 0
 	for _, s := range statuses {
 		if s.State == PluginPulling {
@@ -258,24 +282,24 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 		}
 	}
 	// A restart waits for the plugins still pulled, whose hardware it gives.
-	rv, err := p.restartIfAsked(ctx, sandbox, h, obj, ready, pulling > len(ready))
+	rv, err := p.restartIfAsked(ctx, sandbox, h, vm, obj, ready, pulling > len(ready))
 	if err != nil {
 		return err
 	}
 	obj.ResourceVersion = rv
 	if !ok {
-		if len(p.inUse[h.machineID]) > 0 || p.computers.gaveMemory(h.key) {
+		if len(vm.layers) > 0 || p.computers.gaveMemory(h.key) {
 			// The list was taken off: the guest unmerges every plugin and
 			// the layers are detached.
-			p.applyPlugins(ctx, h, nil, nil, nil)
+			p.applyPlugins(ctx, h, vm, nil, nil, nil)
 		}
 		if err := p.clear(ctx, sandbox, obj); err != nil {
 			return err
 		}
-		delete(p.reported, sandbox)
+		p.setReported(sandbox, false)
 		return nil
 	}
-	p.reported[sandbox] = true
+	p.setReported(sandbox, true)
 	var cond metav1.Condition
 	if parseErr != nil {
 		cond = metav1.Condition{
@@ -288,7 +312,7 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 		}
 		var previous []pluginStatus
 		_ = json.Unmarshal([]byte(obj.Annotations[AnnotationPluginsStatus]), &previous)
-		p.applyPlugins(ctx, h, ready, statuses, previous)
+		p.applyPlugins(ctx, h, vm, ready, statuses, previous)
 		for i := range statuses {
 			statuses[i].Message = message(statuses[i].Message)
 		}
@@ -415,11 +439,19 @@ func (p *Plugins) clear(ctx context.Context, sandbox nodeapi.Sandbox, obj Sandbo
 	return nil
 }
 
-// reclaim removes from the cache each blob a pass found in use before and
-// no list and no VM uses now (ADR 0122 item 2); a blob a pull wrote since is
-// kept until a pass has seen it in use.
-func (p *Plugins) reclaim(used map[string]bool) {
+// reclaim removes from the cache each blob one found in use before and no list,
+// no VM and no template snapshot uses now (ADR 0122 item 2); a blob a pull wrote
+// since is kept until a reclaim has seen it in use. It waits for the list of
+// each Sandbox to be read, not for its work to end.
+func (p *Plugins) reclaim() {
+	held := p.shim.heldVMs()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.puller.busy() {
+		return
+	}
+	used, complete := p.usedLocked(held)
+	if !complete {
 		return
 	}
 	for d := range p.known {
@@ -440,4 +472,52 @@ func (p *Plugins) reclaim(used map[string]bool) {
 	for d := range used {
 		p.known[d] = true
 	}
+}
+
+// usedLocked answers the blobs in use, false when the list of a Sandbox of held
+// was not read. The caller holds p.mu.
+func (p *Plugins) usedLocked(held map[nodeapi.Sandbox]heldVM) (map[string]bool, bool) {
+	used := map[string]bool{}
+	for sandbox, h := range held {
+		vm := p.vms[sandbox]
+		if vm == nil || !vm.listed {
+			return nil, false
+		}
+		// A VM not running, as a stopped or sleeping one, is not inspected: the
+		// layers it was last seen with, which its records keep across a restart
+		// of the node agent, stay in use.
+		if vm.machineID != h.machineID || !vm.inspected {
+			for _, d := range h.layers {
+				used[d] = true
+			}
+		}
+	}
+	for _, vm := range p.vms {
+		// The blobs of every plugin the list names stay, turned off or not, so
+		// turning one on again reads nothing from its registry.
+		for _, w := range vm.wanted {
+			for _, d := range p.puller.blobs(w) {
+				used[d.String()] = true
+			}
+		}
+		for _, r := range vm.ready {
+			for _, d := range r.pulled.blobs {
+				used[d.String()] = true
+			}
+		}
+		for _, d := range vm.layers {
+			used[d] = true
+		}
+	}
+	// A template snapshot's restore attaches the layers it baked.
+	p.shim.mu.Lock()
+	defer p.shim.mu.Unlock()
+	for _, template := range p.shim.recs.Templates {
+		for _, tp := range template.Plugins {
+			for _, d := range tp.Blobs {
+				used[d] = true
+			}
+		}
+	}
+	return used, true
 }
