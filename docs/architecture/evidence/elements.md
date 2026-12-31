@@ -16,5 +16,6 @@ They ran on GitHub's runner (ubuntu-24.04) with Xvfb, so the numbers compare the
 - Programs find the bus by `AT_SPI_BUS_ADDRESS` alone: Chrome, Firefox, GTK 3 (gedit) and GTK 4 (zenity) joined a bus that no D-Bus session knew.
 - A press of a button of the page over AT-SPI ran its script in both browsers. Firefox took a new value for a text field. Chrome has no such interface.
 - Both browsers give the text of a password field as dots, whose number says its length.
-- **A program of GTK 4 tells places within its window alone** and answers 0, 0 for those on the screen. GTK 3 tells them for what is shown and says for the rest that it is not. WebKitGTK 6 leaves the mark of being shown off two elements around a page that is shown.
+- An entry of GTK 4.14 that hides its text gives it whole to `GetText`. One that is no `GtkPasswordEntry` does not say either that it is for a password. `GetStringAtOffset` gives the dot that it draws.
+- **A program of GTK 4 tells places within its window alone** and answers 0, 0 for those on the screen. The place that 4.14 tells for an element is that of what is inside its border and padding, with the size of the whole: 16 and 4 pixels from the corner of a button. GTK 3 tells them for what is shown and says for the rest that it is not. WebKitGTK 6 leaves the mark of being shown off two elements around a page that is shown.
 - `Cache.GetItems`, which gives many elements at once, is missing in Chrome and in GTK 3, and holds in GTK 4 only what was asked before.
