@@ -19,6 +19,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica,
 | [move-from-v0-1.md](./move-from-v0-1.md) | Moving a host or a cluster from v0.1.x, whose names were `mvmd`, `mvmctl` and `mvm-*`: what is lost, the steps for a cluster, a k3s node, a Talos node and a single host, and what callers change |
 | [display.md](./display.md) | A workspace with a screen: the `display` plugin's services, building it, and a template that prebakes it, reached through the node API's port proxy |
 | [sound.md](./sound.md) | A workspace that plays and records sound: the `sound` plugin's drivers and sound server, what programs find, and building it |
+| [elements.md](./elements.md) | A workspace whose screen a client reads as buttons and text: the `elements` plugin's driver and accessibility bus, which programs are in the tree, and building it |
 | [computer-sessions.md](./computer-sessions.md) | Sessions with a workspace's computer over the node API: turning them on, the rights to grant by RBAC or a decision server, seeing the screen from your own machine, and what a halt and a process outlive |
 | [bench.md](./bench.md) | Measuring a Sandbox's latency with `mica-bench`: building and running it, what each scenario times, and the JSON report |
 
