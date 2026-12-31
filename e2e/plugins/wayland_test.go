@@ -79,15 +79,41 @@ func TestTheWaylandPluginServesItsScreenAndItsDrivers(t *testing.T) {
 			assert.Equal(t, int32(9), sway.GetLastEnd().GetTermSignal(), "%v", sway.GetLastEnd())
 
 			// A program of X finds a server of its own there.
+			out, err := m.run(diagnose)
+			t.Logf("%s\n%v", out, err)
 			m.shows("/usr/local/bin/x-window")
 			x := m.running(`"Xwayland "*`)
 			assert.Equal(t, 1, x.processes)
 			assert.Zero(t, x.root)
 			with := m.running(ofWayland)
 			t.Logf("with a program of X on the screen: %d KiB in %d processes, %d of them of Xwayland", with.kib, with.processes, x.kib)
-			out, err := m.run(". /etc/profile && echo $XDG_SESSION_TYPE")
+			out, err = m.run(". /etc/profile && echo $XDG_SESSION_TYPE")
 			require.NoError(t, err)
 			assert.Equal(t, "wayland", strings.TrimSpace(out))
 		})
 	}
 }
+
+const diagnose = `
+exec 2>&1
+as() { setpriv --reuid 65534 --regid 65534 --clear-groups "$@"; }
+for p in $(pidof sway); do echo "sway $p"; tr '\0' '\n' </proc/$p/environ; grep -E 'Sig|Cap|NoNew' /proc/$p/status; cat /proc/$p/limits; done
+ls -la /tmp /tmp/.X11-unix; free -m; df -h /tmp /dev/shm; ls -la /dev | head -40
+export DISPLAY=:0
+(as timeout 4 /usr/local/bin/x-window; echo "rc $?") 2>&1
+echo "sway after: $(pidof sway)"
+dmesg | tail -20
+cp -R /usr/local/lib/mica-wayland /tmp/w
+printf '#!/bin/sh\nXwayland "$@" -ac -verbose 10 >/tmp/xw.log 2>&1; echo "Xwayland ended $?" >>/tmp/xw.log\n' >/tmp/w/xwayland
+sed -i 's/sway --config/sway -d --config/' /tmp/w/screen
+chmod -R a+rX /tmp/w
+mkdir -p /tmp/other
+MICA_WAYLAND_RUN=/tmp/run MICA_WAYLAND_TMP=/tmp/other timeout 12 /tmp/w/screen >/tmp/sway.log 2>&1 &
+sleep 2; ls -la /tmp/.X11-unix
+for d in 1 2; do [ -e /tmp/.X11-unix/X$d ] || continue; (DISPLAY=:$d as timeout 4 /usr/local/bin/x-window; echo "rc $?") 2>&1; done
+echo "== xw.log"; cat /tmp/xw.log
+echo "== sway.log"; grep -iE "xwayland|xwm|error|x11|display" /tmp/sway.log | tail -60
+echo "== by hand"
+(as timeout 3 Xwayland -version; echo "rc $?") 2>&1
+true
+`

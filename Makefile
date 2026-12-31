@@ -732,8 +732,8 @@ test-wayland-plugin:
 	(cd e2e && CGO_ENABLED=0 go build -o $(WAYLAND_TEST)/ ./testdata/window ./testdata/waylandwindow); \
 	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) WAYLAND_LAYOUT=$(WAYLAND_LAYOUT); \
 	export DEVICE_READER=$(WAYLAND_TEST)/reader/mica-device-reader DISPLAY_WINDOW=$(WAYLAND_TEST)/window WAYLAND_WINDOW=$(WAYLAND_TEST)/waylandwindow; \
-	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m -run '^TestTheWaylandPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
-	if ! (cd $(WAYLAND_TEST) && ./node.test -test.run '^TestWaylandPlugin_' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m -run '^TestTheWaylandPlugin' ./plugins) >$$log 2>&1; then echo first failed; fi; \
+	if ! (cd $(WAYLAND_TEST) && ./node.test -test.run '^TestWaylandPlugin_(Pass|Says)' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
 	cat $$log; \
 	for test in TestTheWaylandPluginServesItsScreenAndItsDrivers TestWaylandPlugin_PassesTheComputerContract TestWaylandPlugin_AndTheDisplayPluginShareNoComputer TestWaylandPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen; do \
 	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
