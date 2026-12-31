@@ -501,11 +501,16 @@ func (c *Computer) wentUp(d *device, ready *driverv1alpha1.Ready) {
 		c.proc.send(&readerapi.Hold{Device: d.Capability, Held: true})
 	}
 	c.observe(d)
-	if d.Capability == computerapi.CapabilityMonitor {
+	switch d.Capability {
+	case computerapi.CapabilityMonitor:
 		for _, w := range c.screens {
 			c.openPool(w)
 		}
 		c.encode()
+	case computerapi.CapabilityElements:
+		for _, w := range c.trees {
+			w.whole = 0 // The driver that was asked has ended.
+		}
 	}
 }
 

@@ -117,6 +117,25 @@ func TestDone_LeavesOutTheFirst(t *testing.T) {
 	assert.Empty(t, d.shownBy(4).ids)
 }
 
+func TestRecord_KnowsThePictureOfATime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r record
+		before := time.Now()
+		assert.Zero(t, r.asOf(before))
+		time.Sleep(time.Second)
+		for range 3 {
+			r.add(&monitorv1alpha1.Frame{Size: &monitorv1alpha1.Size{Width: 1, Height: 1}}, false, 1, 1)
+			time.Sleep(time.Second)
+		}
+		assert.Zero(t, r.asOf(before), "none had come")
+		assert.Equal(t, uint64(1), r.asOf(before.Add(time.Second)))
+		assert.Equal(t, uint64(2), r.asOf(before.Add(2500*time.Millisecond)))
+		assert.Equal(t, uint64(3), r.asOf(time.Now()))
+		r.forget()
+		assert.Zero(t, r.asOf(time.Now()))
+	})
+}
+
 func TestRecord(t *testing.T) {
 	rect := func(x, y, w, h uint32) *monitorv1alpha1.Rect {
 		return &monitorv1alpha1.Rect{X: x, Y: y, Width: w, Height: h}

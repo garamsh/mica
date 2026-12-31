@@ -17,7 +17,10 @@ import (
 	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
 )
 
-var onDevices = []string{computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard}
+var onDevices = []string{
+	computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard,
+	computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone, computerapi.CapabilityElements,
+}
 
 // turnOn has the sessions have the devices of the guest, once each is up.
 func turnOn(t *testing.T, c *session.Computer, guest *devicestest.Guest) *computer.Computer {
@@ -48,7 +51,7 @@ func TestTheDevicesPassTheComputerContract(t *testing.T) {
 			}
 			t.Run(name+"/"+s.Name, func(t *testing.T) {
 				t.Parallel()
-				if slices.Contains(needBaseCalls, s.Name) {
+				if slices.Contains(needBaseCalls, s.Name) || s.Name == "UncertainWhenTheComputerSleeps" {
 					t.Skip("it makes a base call")
 				}
 				if strings.HasPrefix(s.Name, "BoundToken") {

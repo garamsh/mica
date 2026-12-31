@@ -454,7 +454,10 @@ func turnOnDesk(t *testing.T, shim *Shim, guest *devicestest.Guest) {
 	}
 }
 
-var deskDevices = []string{computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard}
+var deskDevices = []string{
+	computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard,
+	computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone, computerapi.CapabilityElements,
+}
 
 // TestNodeAPIPassesTheComputerContractWithDevices runs the parts of the suite for the monitor, the
 // pointer and the keyboard.
