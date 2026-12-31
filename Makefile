@@ -18,8 +18,8 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes, test-controller
-# and test-display-plugin.
+# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes, test-controller,
+# test-display-plugin and test-sound-plugin.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
 REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,plugins_real,ffmpeg_real,chrome_real
 
@@ -710,13 +710,29 @@ test-display-plugin:
 	(cd e2e && CGO_ENABLED=0 go build -o $(DISPLAY_TEST)/window ./testdata/window); \
 	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT); \
 	export DEVICE_READER=$(DISPLAY_TEST)/reader/mica-device-reader DISPLAY_WINDOW=$(DISPLAY_TEST)/window; \
-	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m -run '^TestTheDisplayPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
 	if ! (cd $(DISPLAY_TEST) && ./node.test -test.run '^TestDisplayPlugin_' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
 	cat $$log; \
 	for test in TestTheDisplayPluginServesItsScreenAndItsDrivers TestDisplayPlugin_PassesTheComputerContract TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen; do \
 	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
 	done; \
 	echo "$@: the display plugin passed its test and the Computer contract's"
+
+# test-sound-plugin starts the sound plugin of the image layout SOUND_LAYOUT, which mica plugin build made,
+# in VMs of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: its drivers pass the
+# Driver contract's suite, and a program in the VM plays and records with them (e2e/plugins). The log says
+# how long sound takes each way and what memory the drivers and their sound server have. It runs as root. It
+# is not part of ci: .github/workflows/plugins.yml runs it on the plugin it built.
+SOUND_TEST := $(CURDIR)/e2e/target/sound
+.PHONY: test-sound-plugin
+test-sound-plugin:
+	@set -e; mkdir -p $(SOUND_TEST); log=$(SOUND_TEST)/log; \
+	(cd e2e && CGO_ENABLED=0 go build -o $(SOUND_TEST)/sound ./plugins/sound); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) SOUND_LAYOUT=$(SOUND_LAYOUT) SOUND_PROGRAM=$(SOUND_TEST)/sound; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 15m -run '^TestTheSoundPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	grep -q "^--- PASS: TestTheSoundPluginServesItsSpeakerAndItsMicrophone " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
+	echo "$@: the sound plugin passed its test and the Driver contract's"
 
 # test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
 # the package mica-node and the chart, built from this tree) and runs the tests of e2e/kubernetes/ on

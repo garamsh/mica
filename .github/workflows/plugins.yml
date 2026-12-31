@@ -3,8 +3,8 @@ name: plugins
 # Builds the default plugins as the release workflow's plugins job does and pushes nothing: micad
 # comes from this tree's packages (make packages), not a release's, and nothing is signed. A plugin
 # that builds here builds at the next tag, on the same runner label, so a change to plugins/ is proved
-# before a tag is pushed. Then the display plugin it built is started in VMs of each VMM, where its drivers
-# have to pass the Computer contract's suite. It boots VMs, so ci.yml calls it: on every full run, dev's after a merge
+# before a tag is pushed. Then the display and the sound plugin it built are started in VMs of each VMM,
+# where their drivers have to pass the suites of the Computer and the Driver contract. It boots VMs, so ci.yml calls it: on every full run, dev's after a merge
 # among them, and on a pull request that changes how the plugins are built in CI.
 on:
   workflow_call:
@@ -35,13 +35,15 @@ jobs:
       - name: Install Cloud Hypervisor
         run: sudo apt-get install -y --no-install-recommends "$(realpath build/packages/mica-vmm-cloud-hypervisor_*.deb)"
       # A micad of its own for each VMM, on a state of its own: the action stopped the one that built.
-      - name: Start the display plugin in VMs of each VMM
+      - name: Start the display and the sound plugin in VMs of each VMM
         run: |
           for driver in firecracker cloud-hypervisor; do
             dir="$RUNNER_TEMP/$driver"
             sudo DRIVER="$driver" GRPCURL="$RUNNER_TEMP/grpcurl" plugins/release.sh node-start "$dir"
             sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-display-plugin \
               MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display"
+            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-sound-plugin \
+              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound"
             sudo plugins/release.sh node-stop "$dir"
           done
       - name: Stop micad

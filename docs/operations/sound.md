@@ -23,4 +23,4 @@ mica plugin build ./plugins/sound --base <image>@sha256:<digest> --output ./out 
 mica plugin push ./out <repository>/sound --sign-key cosign.key
 ```
 
-`IDS=sound make test-plugins` installs the Feature in containers of both bases and starts its sound server; it needs docker and the network.
+`IDS=sound make test-plugins` installs the Feature in containers of both bases and starts its sound server; it needs docker and the network. `make test-sound-plugin` starts the built plugin in a VM of a micad, where its drivers have to pass the Driver contract's suite and a program plays and records with them; its log has the delay each way and the memory, and `.github/workflows/plugins.yml` runs it.
