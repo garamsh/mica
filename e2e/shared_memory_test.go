@@ -17,8 +17,8 @@ import (
 )
 
 // A program in the guest maps the memory its Machine shares, and writes and reads it there: the host
-// reads what it wrote, and the next program that maps it finds it. A guest kernel without
-// CONFIG_FS_DAX has the device and refuses every map of it.
+// reads what it wrote, and the next program that maps it finds it, root or one of the memory's group. A
+// guest kernel without CONFIG_FS_DAX has the device and refuses every map of it.
 func TestE2E_AGuestProgramMapsTheSharedMemory(t *testing.T) {
 	n := startNodeWith(t, func(n *node, config map[string]any) {
 		config["shared_memory"] = map[string]any{"directory": filepath.Join(n.work, "shared-memory"), "max_bytes": 256 << 20}
@@ -35,8 +35,8 @@ func TestE2E_AGuestProgramMapsTheSharedMemory(t *testing.T) {
 	defer memory.Close()
 
 	was := ""
-	for _, line := range []string{"written first", "written second"} {
-		out, code := n.exec(t, ctx, "shared", strings.ReplaceAll(line, " ", "-"), "/bin/entry", "map-dax", "/dev/dax0.0", line)
+	for user, line := range map[string]string{"0:0": "written by root", "61101:61101": "written by a driver"} {
+		out, code := n.execAs(t, ctx, "shared", strings.ReplaceAll(line, " ", "-"), user, "/bin/entry", "map-dax", "/dev/mica/memory", line)
 		require.Equal(t, int32(0), code, "the guest printed %q", out)
 		assert.Equal(t, was, strings.TrimSpace(out), "what the guest read")
 		got := make([]byte, len(line)+1)
@@ -45,4 +45,7 @@ func TestE2E_AGuestProgramMapsTheSharedMemory(t *testing.T) {
 		assert.Equal(t, line+"\n", string(got), "what the host read")
 		was = line
 	}
+	out, code := n.execAs(t, ctx, "shared", "by-another", "61102:61102", "/bin/entry", "map-dax", "/dev/mica/memory", "written by another")
+	assert.NotZero(t, code, "another user maps it: %q", out)
+	assert.Contains(t, out, "permission denied")
 }
