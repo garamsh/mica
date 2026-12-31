@@ -16,9 +16,6 @@ import (
 )
 
 const (
-	// keptPictures is how many of its last observations a session may name with an area that must not
-	// have changed (CC-19).
-	keptPictures = 1024
 	// maxDamage and maxCauses bound what is gathered for a client that is slow.
 	maxDamage = 64
 	maxCauses = 256
@@ -27,6 +24,39 @@ const (
 	maxWaiting      = 30
 	maxWaitingBytes = 4 << 20
 )
+
+// watch is what a lease that watches a device is sent. c.mu guards it.
+type watch interface {
+	// next answers the next message for the media connection, or nil when nothing waits.
+	next(*Media) (*computerv1alpha1.MediaMessage, *os.File)
+	// anew has what comes next be of now, and whole (CC-33).
+	anew()
+	close()
+}
+
+// watch begins the watch of l that r asks for, or answers why not.
+func (s *Session) watch(l *lease, r *computerv1alpha1.Acquire) (watch, *computerv1alpha1.Refusal) {
+	var w watch
+	var err error
+	switch l.capability {
+	case computerapi.CapabilitySpeaker:
+		w, err = s.watchSpeaker(l, r.GetSpeaker())
+	case computerapi.CapabilityElements:
+		w, err = s.watchElements(l)
+	default:
+		w, err = s.watchMonitor(l, r.GetMonitor())
+	}
+	if err != nil {
+		return nil, s.c.refusedWatch(err)
+	}
+	return w, nil
+}
+
+// monitor answers the lease's watch of the monitor, or nil.
+func (l *lease) monitor() *monitorWatch {
+	w, _ := l.watch.(*monitorWatch)
+	return w
+}
 
 // monitorWatch is a lease that watches the monitor. c.mu guards it.
 type monitorWatch struct {
@@ -37,9 +67,9 @@ type monitorWatch struct {
 	closed bool
 	// pool is what the latest pictures are in, nil until the first one comes.
 	pool *pool
-	// next is the newest picture, until the media connection takes it. damage, causes and skipped are
+	// newest is the newest picture, until the media connection takes it. damage, causes and skipped are
 	// since the one the client was given last, and all says that everything may have changed.
-	next    *devices.Frame
+	newest  *devices.Frame
 	damage  []*monitorv1alpha1.Rect
 	all     bool
 	causes  []*computerv1alpha1.Cause
@@ -73,19 +103,15 @@ type slot struct {
 	slot uint32
 }
 
-// observedPicture is an observation and the picture it was of.
-type observedPicture struct{ observation, picture uint64 }
-
-// watch begins the watch of l that r asks for, or answers why not.
-func (s *Session) watch(l *lease, r *computerv1alpha1.Acquire) (*monitorWatch, *computerv1alpha1.Refusal) {
+func (s *Session) watchMonitor(l *lease, r *monitorv1alpha1.Watch) (watch, error) {
 	w := &monitorWatch{s: s, l: l, on: s.c.on, all: true}
 	who := s.principal.caller()
 	driven, err := w.on.driven.WatchMonitor(devices.MonitorOptions{
-		Formats: slices.DeleteFunc(slices.Clone(r.GetMonitor().GetFormats()), func(f monitorv1alpha1.Format) bool { return !readable(f, s.onHost) }), Readers: max(r.GetMonitor().GetReaders(), 1),
+		Formats: slices.DeleteFunc(slices.Clone(r.GetFormats()), func(f monitorv1alpha1.Format) bool { return !readable(f, s.onHost) }), Readers: max(r.GetReaders(), 1),
 		Caller: fmt.Sprintf("%q %q", who.name, who.actor), Session: s.id, ForPerson: s.named == rolePerson,
 	}, w.shown)
 	if err != nil {
-		return nil, s.c.refusedWatch(err)
+		return nil, err
 	}
 	w.driven, w.film = driven, driven.Format() == monitorv1alpha1.Format_FORMAT_H264
 	return w, nil
@@ -106,7 +132,7 @@ func (c *Computer) refusedWatch(err error) *computerv1alpha1.Refusal {
 	case errors.Is(err, devices.ErrFormat):
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "no such format")
 	}
-	c.log.Error("a watch of a monitor is not begun", "error", err)
+	c.log.Error("a watch is not begun", "error", err)
 	return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN, "")
 }
 
@@ -140,7 +166,7 @@ func (w *monitorWatch) shown(f devices.Frame) {
 		w.waitFor(f)
 		return
 	}
-	w.next = &f
+	w.newest = &f
 	if !w.on.fits(f.Message.GetSize()) {
 		w.leaveOut()
 		return
@@ -228,12 +254,12 @@ func (w *monitorWatch) leaveOut() {
 	w.causes = append(causes, w.causes...)
 	w.causes = w.causes[max(len(w.causes)-maxCauses, 0):]
 	w.waiting, w.waitingBytes = nil, 0
-	if w.next == nil {
+	if w.newest == nil {
 		return
 	}
-	at := w.next.Message.GetSlot()
+	at := w.newest.Message.GetSlot()
 	w.driven.Release(at.GetPool(), at.GetSlot())
-	w.next = nil
+	w.newest = nil
 	w.skipped++
 }
 
@@ -266,21 +292,22 @@ func (s *Session) setReaders(id uint64, r *computerv1alpha1.SetReaders) {
 	case l == nil:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
 		return
-	case l.watch == nil || l.watch.film:
+	case l.monitor() == nil || l.monitor().film:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the lease has no pool")
 		return
 	case r.GetReaders() > s.c.maxReaders():
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "too many readers")
 		return
 	}
-	pool, err := l.watch.driven.SetReaders(max(r.GetReaders(), 1))
+	w := l.monitor()
+	pool, err := w.driven.SetReaders(max(r.GetReaders(), 1))
 	if err != nil {
 		refused := s.c.refusedWatch(err)
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
 		return
 	}
-	l.watch.letGo()
-	l.watch.all, l.watch.damage = true, nil
+	w.letGo()
+	w.all, w.damage = true, nil
 	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_ReadersSet{ReadersSet: &computerv1alpha1.ReadersSet{Pool: pool}}})
 }
 
@@ -288,30 +315,10 @@ func (c *Computer) maxReaders() uint32 {
 	return c.device(computerapi.CapabilityMonitor).detail.GetMonitor().GetMaxReaders()
 }
 
-// observe counts what the session is given now as an observation (CC-18).
-func (s *Session) observe(f *devices.Frame) uint64 {
-	s.observed++
-	s.pictureSize = f.Message.GetSize()
-	s.pictures = append(s.pictures, observedPicture{observation: s.observed, picture: f.Picture})
-	if n := len(s.pictures); n > keptPictures {
-		s.pictures = slices.Delete(s.pictures, 0, n-keptPictures)
-	}
-	return s.observed
-}
-
-// pictureOf answers the picture an observation was of, while it is kept.
-func (s *Session) pictureOf(observation uint64) (uint64, bool) {
-	i, found := slices.BinarySearchFunc(s.pictures, observation, func(o observedPicture, id uint64) int { return int(int64(o.observation - id)) })
-	if !found {
-		return 0, false
-	}
-	return s.pictures[i].picture, true
-}
-
 // leaseOf answers the lease whose watch has its pictures in a pool now, or nil.
 func (s *Session) leaseOf(pool uint64) *lease {
 	for _, l := range s.leases {
-		if l.watch != nil && l.watch.pool != nil && l.watch.pool.id == pool {
+		if w := l.monitor(); w != nil && w.pool != nil && w.pool.id == pool {
 			return l
 		}
 	}
@@ -320,7 +327,7 @@ func (s *Session) leaseOf(pool uint64) *lease {
 
 // watched answers the next message about the session's watches, or nil: first the pools that closed, so
 // that the client lets their memory go, then one that opened, then a picture in one it was given
-// (CC-30, CC-32).
+// or what another device observed (CC-30, CC-32).
 func (m *Media) watched() (*computerv1alpha1.MediaMessage, *os.File) {
 	s := m.s
 	for id := range m.given {
@@ -336,39 +343,44 @@ func (m *Media) watched() (*computerv1alpha1.MediaMessage, *os.File) {
 		return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_PoolClosed{PoolClosed: &computerv1alpha1.PoolClosed{Pool: id}}}, nil
 	}
 	for _, l := range s.leases {
-		w := l.watch
-		if w != nil && len(w.waiting) > 0 {
-			return m.film(w), nil
-		}
-		if w == nil || w.pool == nil {
+		if l.watch == nil {
 			continue
 		}
-		if !m.given[w.pool.id] {
-			file, err := duplicate(w.pool.file)
-			if err != nil {
-				s.c.log.Error("a pool of pictures is not given to its client", "error", err)
-				continue
-			}
-			m.given[w.pool.id] = true
-			return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_PoolOpened{PoolOpened: &computerv1alpha1.PoolOpened{
-				Pool: w.pool.id, Lease: l.id, Slots: w.pool.slots, SlotBytes: w.pool.slotBytes,
-			}}}, file
+		if msg, file := l.watch.next(m); msg != nil {
+			return msg, file
 		}
-		if w.next != nil {
-			return m.picture(w), nil
+	}
+	return nil, nil
+}
+
+func (w *monitorWatch) next(m *Media) (*computerv1alpha1.MediaMessage, *os.File) {
+	switch {
+	case len(w.waiting) > 0:
+		return m.film(w), nil
+	case w.pool != nil && !m.given[w.pool.id]:
+		file, err := duplicate(w.pool.file)
+		if err != nil {
+			w.s.c.log.Error("a pool of pictures is not given to its client", "error", err)
+			return nil, nil
 		}
+		m.given[w.pool.id] = true
+		return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_PoolOpened{PoolOpened: &computerv1alpha1.PoolOpened{
+			Pool: w.pool.id, Lease: w.l.id, Slots: w.pool.slots, SlotBytes: w.pool.slotBytes,
+		}}}, file
+	case w.newest != nil:
+		return m.picture(w), nil
 	}
 	return nil, nil
 }
 
 // picture gives the client the picture that waits in w.
 func (m *Media) picture(w *monitorWatch) *computerv1alpha1.MediaMessage {
-	f := w.next
+	f := w.newest
 	at := f.Message.GetSlot()
 	m.held[slot{pool: at.GetPool(), slot: at.GetSlot()}] = true
 	f.Message.Skipped, f.Message.Damage = w.skipped, w.damage
 	msg := m.shows(w, f, w.causes)
-	w.next, w.skipped, w.damage, w.all, w.causes = nil, 0, nil, false, nil
+	w.newest, w.skipped, w.damage, w.all, w.causes = nil, 0, nil, false, nil
 	return msg
 }
 
@@ -382,12 +394,16 @@ func (m *Media) film(w *monitorWatch) *computerv1alpha1.MediaMessage {
 }
 
 func (m *Media) shows(w *monitorWatch, f *devices.Frame, causes []*computerv1alpha1.Cause) *computerv1alpha1.MediaMessage {
-	m.sequences[w.l.id]++
-	return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_Event{Event: &computerv1alpha1.MediaEvent{
-		Header:      m.s.c.deviceHeader(w.l, m.sequences[w.l.id], says{guest: true, at: f.GuestNs}, causes),
-		Observation: m.s.observe(f),
-		Event:       &computerv1alpha1.MediaEvent_Frame{Frame: f.Message},
-	}}}
+	return m.observed(w.l, f.GuestNs, causes, &computerv1alpha1.MediaEvent{
+		Observation: m.s.seen.frame(f), Event: &computerv1alpha1.MediaEvent_Frame{Frame: f.Message},
+	})
+}
+
+// observed gives the client an event of a device that l watches.
+func (m *Media) observed(l *lease, at uint64, causes []*computerv1alpha1.Cause, e *computerv1alpha1.MediaEvent) *computerv1alpha1.MediaMessage {
+	m.sequences[l.id]++
+	e.Header = m.s.c.deviceHeader(l, m.sequences[l.id], says{guest: true, at: at}, causes)
+	return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_Event{Event: e}}
 }
 
 // release takes a slot back from the client (CC-31).
@@ -401,6 +417,6 @@ func (m *Media) release(r *computerv1alpha1.ReleaseSlot) *computerv1alpha1.Refus
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the slot is not held")
 	}
 	delete(m.held, at)
-	l.watch.driven.Release(at.pool, at.slot)
+	l.monitor().driven.Release(at.pool, at.slot)
 	return nil
 }

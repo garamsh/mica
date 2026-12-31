@@ -142,7 +142,8 @@ type End struct {
 
 // Watch is a watch that was begun.
 type Watch interface {
-	// Whole has the next frame or tree be a whole one, for a new generation or a new connection.
+	// Whole has the next frame or tree be a whole one, for a new generation or a new connection. No tree
+	// comes that the driver made before it was asked.
 	Whole()
 	Close()
 }
@@ -212,7 +213,11 @@ type Frame struct {
 
 // Tree is one tree of the elements.
 type Tree struct {
-	ID      uint64
+	ID uint64
+	// Picture is the Frame.Picture of what the monitor showed when the reading of the tree began, for
+	// Unchanged. It is 0 where nobody watched the monitor then.
+	Picture uint64
+	// Message is shared by every watch, so nobody changes it.
 	Message *elementsv1alpha1.Tree
 	// After and Before are as a Frame's.
 	After   []uint64

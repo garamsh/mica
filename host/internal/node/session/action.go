@@ -43,6 +43,10 @@ type action struct {
 	act        *computerv1alpha1.Act
 	id         uint64
 	generation uint64
+	// tree is what the device calls the tree that names the action's node, and speak how far a Speak got,
+	// until it ended.
+	tree  uint64
+	speak *speaking
 	// guest says that the end is the guest's word.
 	guest bool
 	end   *computerv1alpha1.ActionEnd
@@ -94,7 +98,10 @@ func (s *Session) act(id uint64, r *computerv1alpha1.Act) {
 		return
 	}
 	d := s.c.device(l.capability)
-	a := &action{s: s, lease: l, key: r.GetKey(), digest: sum, expires: s.c.made.Add(time.Duration(r.GetExpiresNs())), act: r}
+	a := &action{s: s, lease: l, key: r.GetKey(), digest: sum, expires: s.c.made.Add(time.Duration(r.GetExpiresNs())), act: r, speak: s.c.speak(r)}
+	if tree, named := s.seen.treeOf(r.GetObservation()); named {
+		a.tree = tree.id
+	}
 	if l.role == rolePerson {
 		s.c.personActs()
 	}
@@ -172,6 +179,10 @@ func (s *Session) refusedAct(l *lease, r *computerv1alpha1.Act) *computerv1alpha
 		refused = s.checkPointer(l, r.GetObservation(), a.Pointer)
 	case *computerv1alpha1.Act_Keyboard:
 		refused = c.checkKeyboard(a.Keyboard)
+	case *computerv1alpha1.Act_Microphone:
+		refused = c.checkMicrophone(a.Microphone)
+	case *computerv1alpha1.Act_Elements:
+		refused = s.checkElements(l, r.GetObservation(), a.Elements)
 	}
 	switch {
 	case refused != nil:
@@ -192,6 +203,10 @@ func capabilityOf(r *computerv1alpha1.Act) string {
 		return computerapi.CapabilityPointer
 	case *computerv1alpha1.Act_Keyboard:
 		return computerapi.CapabilityKeyboard
+	case *computerv1alpha1.Act_Microphone:
+		return computerapi.CapabilityMicrophone
+	case *computerv1alpha1.Act_Elements:
+		return computerapi.CapabilityElements
 	}
 	return ""
 }
@@ -272,22 +287,29 @@ func (s *Session) checkPointer(l *lease, observation uint64, a *pointerv1alpha1.
 	case !needs && area == nil:
 		return nil
 	}
-	if refused := s.observes(l, observation); refused != nil {
+	if refused := s.seen.refused(l.role, observation); refused != nil {
 		return refused
 	}
-	// Every picture of the generations that still hold has one size.
-	size := s.pictureSize
+	// Every frame of the generations that still hold has one size.
+	size := s.seen.frameSize
+	if isTree(observation) {
+		screen := c.device(computerapi.CapabilityMonitor)
+		if screen == nil {
+			return nil // Only the pointer's driver knows the screen.
+		}
+		size = screen.detail.GetMonitor().GetSize()
+	}
 	if needs && (at.GetX() >= size.GetWidth() || at.GetY() >= size.GetHeight()) {
-		return invalidAct("the position is outside the frame")
+		return invalidAct("the position is outside what was observed")
 	}
 	if area == nil {
 		return nil
 	}
 	if area.GetWidth() == 0 || area.GetHeight() == 0 ||
 		uint64(area.GetX())+uint64(area.GetWidth()) > uint64(size.GetWidth()) || uint64(area.GetY())+uint64(area.GetHeight()) > uint64(size.GetHeight()) {
-		return invalidAct("the area is outside the frame")
+		return invalidAct("the area is outside what was observed")
 	}
-	picture, kept := s.pictureOf(observation)
+	picture, kept := s.seen.pictureOf(observation)
 	if kept {
 		same, known := c.on.driven.Unchanged(picture, area)
 		kept = same && known
@@ -298,31 +320,19 @@ func (s *Session) checkPointer(l *lease, observation uint64, a *pointerv1alpha1.
 	return nil
 }
 
-// observes answers why an action under l may not name the observation, or nil (CC-18).
-func (s *Session) observes(l *lease, observation uint64) *computerv1alpha1.Refusal {
-	first := s.present
-	if l.role == rolePerson {
-		first = s.solid
-	}
-	switch {
-	case observation == 0 || observation > s.observed:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED, "")
-	case observation < first:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "")
-	}
-	return nil
-}
-
 // perform hands an action to its device. It is called with the computer locked, which is what raises
 // the generation, so none is done on another screen than it was decided from.
 func (c *Computer) perform(d *device, a *action) error {
 	on := c.on
 	id := on.latest + 1
-	if err := on.driven.Perform(devices.Action{Capability: d.capability, ID: id, Expires: a.expires, Request: a.act}); err != nil {
+	if err := on.driven.Perform(devices.Action{Capability: d.capability, ID: id, Expires: a.expires, Request: a.act, Tree: a.tree}); err != nil {
 		return err
 	}
 	on.latest, on.acts[id] = id, a
 	a.id, a.generation, a.act = id, c.generation, nil
+	if a.speak != nil {
+		c.feed(a)
+	}
 	return nil
 }
 
@@ -381,7 +391,7 @@ func (c *Computer) endAction(a *action, end *computerv1alpha1.ActionEnd) {
 		return
 	}
 	end.Key = a.key
-	a.end, a.ended, a.act = end, time.Now(), nil
+	a.end, a.ended, a.act, a.speak = end, time.Now(), nil, nil
 	a.lease.pending--
 	if a.lease.role == rolePerson {
 		c.person.acted = a.ended
@@ -430,6 +440,10 @@ func appliedOf(a *driverv1alpha1.Applied) *computerv1alpha1.Applied {
 		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Pointer{Pointer: a.Pointer}}
 	case *driverv1alpha1.Applied_Keyboard:
 		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Keyboard{Keyboard: a.Keyboard}}
+	case *driverv1alpha1.Applied_Microphone:
+		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Microphone{Microphone: a.Microphone}}
+	case *driverv1alpha1.Applied_Elements:
+		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Elements{Elements: a.Elements}}
 	}
 	return nil
 }

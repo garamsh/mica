@@ -2,6 +2,7 @@ package computer
 
 import (
 	"slices"
+	"time"
 
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 )
@@ -20,10 +21,12 @@ type picture struct {
 	same bool
 	// skipped is how many the driver left out before it.
 	skipped uint64
-	// sequence is that of its event, size its own, and at when it was made, on the guest's clock.
+	// sequence is that of its event, size its own, at when it was made, on the guest's clock, and came
+	// when it came.
 	sequence uint64
 	size     *monitorv1alpha1.Size
 	at       uint64
+	came     time.Time
 }
 
 // record is the pictures the screen showed one after another, without a gap. The number of a picture
@@ -48,7 +51,7 @@ func (r *record) add(f *monitorv1alpha1.Frame, same bool, sequence, at uint64) {
 	}
 	r.last++
 	r.size = f.GetSize()
-	r.pictures = append(r.pictures, picture{damage: damage, same: same, skipped: f.GetSkipped(), sequence: sequence, size: f.GetSize(), at: at})
+	r.pictures = append(r.pictures, picture{damage: damage, same: same, skipped: f.GetSkipped(), sequence: sequence, size: f.GetSize(), at: at, came: time.Now()})
 	if n := len(r.pictures); n > maxPictures {
 		r.pictures = slices.Delete(r.pictures, 0, n-maxPictures)
 	}
@@ -71,6 +74,16 @@ func (r *record) of(sequence uint64) (p picture, number uint64, there bool) {
 		}
 	}
 	return picture{}, 0, false
+}
+
+// asOf answers the number of the latest picture that had come by then, or 0 when none is remembered.
+func (r *record) asOf(then time.Time) uint64 {
+	for i := len(r.pictures) - 1; i >= 0; i-- {
+		if !r.pictures[i].came.After(then) {
+			return r.last - uint64(len(r.pictures)-1-i)
+		}
+	}
+	return 0
 }
 
 // between answers what changed between the picture of that number and a later one, empty for all of it,

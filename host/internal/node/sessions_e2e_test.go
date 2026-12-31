@@ -77,8 +77,11 @@ func startRealPod(t *testing.T, client v1alpha2.RuntimeServiceClient, shim *Shim
 		}
 	})
 	// The path is the one images have: a plugin's services start with the container's environment, and theirs
-	// are in /usr/local/bin.
-	spec := []byte(`{"process":{"args":["sleep","infinity"],"env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],"cwd":"/","user":{"uid":0,"gid":0}},"annotations":{` +
+	// are in /usr/local/bin. The capabilities are those that containerd gives a container that asks for none.
+	const capabilities = `["CAP_CHOWN","CAP_DAC_OVERRIDE","CAP_FSETID","CAP_FOWNER","CAP_MKNOD","CAP_NET_RAW","CAP_SETGID",` +
+		`"CAP_SETUID","CAP_SETFCAP","CAP_SETPCAP","CAP_NET_BIND_SERVICE","CAP_SYS_CHROOT","CAP_KILL","CAP_AUDIT_WRITE"]`
+	spec := []byte(`{"process":{"args":["sleep","infinity"],"env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],"cwd":"/","user":{"uid":0,"gid":0},` +
+		`"capabilities":{"bounding":` + capabilities + `,"effective":` + capabilities + `,"permitted":` + capabilities + `}},"annotations":{` +
 		`"io.kubernetes.cri.image-name":"` + image + `","io.kubernetes.cri.container-name":"ws",` +
 		`"io.kubernetes.cri.sandbox-namespace":"team-a","io.kubernetes.cri.sandbox-name":"ws-1","io.kubernetes.cri.sandbox-uid":"uid-1"}}`)
 	kinds := map[string]v1alpha1.ContainerKind{pod: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, pod + "-ws": v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER}

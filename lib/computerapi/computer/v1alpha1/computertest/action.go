@@ -1,6 +1,7 @@
 package computertest
 
 import (
+	"slices"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -321,7 +322,14 @@ func checkElements(s *suite) {
 	node := tree.GetTree().GetNodes()[0].GetId()
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED, acting(focus(node, 0)))
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, acting(focus(1<<31, tree.GetObservation())))
-	c.done(focus(node, tree.GetObservation()))
+	last := focus(node, tree.GetObservation())
+	// Not every element takes the keyboard, and a button that is shown is there to be used.
+	if i := slices.IndexFunc(tree.GetTree().GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetRole() == "button" && !n.GetDisabled() }); i >= 0 {
+		last.Action = &computerv1alpha1.Act_Elements{Elements: &elementsv1alpha1.Action{
+			Node: tree.GetTree().GetNodes()[i].GetId(), Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}},
+		}}
+	}
+	c.done(last)
 }
 
 func checkTreeForThePointer(s *suite) {

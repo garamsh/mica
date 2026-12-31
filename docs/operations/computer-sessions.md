@@ -7,7 +7,7 @@ How to let programs open sessions with a Sandbox over the node API, and which ri
 - **The node API**, `node.nodeAPI.tlsSecretName` set ([cluster-install.md](./cluster-install.md) §The Secrets the operator makes first).
 - **Release 26 of the runtime API** in each handler's `micad`, for the processes. The chart's node image holds `mica-node` and `micad` of the same release, so an upgrade of the chart brings both ([cluster-upgrade.md](./cluster-upgrade.md)).
 - **Rights for the callers**, which nobody has at first (§The rights).
-- **For a screen, a pointer or a keyboard**, `node.devices.enabled` ([cluster-install.md](./cluster-install.md) §Values) and a plugin with a driver of it in the Sandbox's list. Sessions without them have processes alone.
+- **For a device**, `node.devices.enabled` ([cluster-install.md](./cluster-install.md) §Values) and a plugin with a driver of it in the Sandbox's list: `display` has the monitor, the pointer and the keyboard, `sound` the speaker and the microphone, and `elements` the buttons and the text of the screen. Sessions without them have processes alone.
 
 ## Turning it on
 
@@ -44,7 +44,7 @@ Where no decision server is set, each question is a SubjectAccessReview on a sub
 
 | ClusterRole | Grants |
 |---|---|
-| `sandbox-sessions-agent` | `get` `describe`; `create` `agent`; `create` `process`; `create` and `delete` `halt`; `get` and `update` `monitor`; `update` `pointer` and `keyboard` |
+| `sandbox-sessions-agent` | `get` `describe`; `create` `agent`; `create` `process`; `create` and `delete` `halt`; `get` and `update` `monitor` and `elements`; `get` `speaker`; `update` `pointer`, `keyboard` and `microphone` |
 | `sandbox-sessions-person` | the same, with `create` `person` in place of `create` `agent` |
 
 On a device `get` is to watch it, and `update` is to control it. To let a program see the screen and do nothing to it, write a role with `get` `describe`, `create` of its role and `get` `monitor`.

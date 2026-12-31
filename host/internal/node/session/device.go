@@ -16,7 +16,13 @@ import (
 )
 
 // served are the devices sessions have leases on, in the order describe lists them.
-var served = []string{computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard}
+var served = []string{
+	computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard,
+	computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone, computerapi.CapabilityElements,
+}
+
+// controllable answers whether a device takes actions.
+func controllable(capability string) bool { return capability != computerapi.CapabilitySpeaker }
 
 // turnedOn is the devices that are on, from TurnOn to TurnOff. It is the Listener of driven, whose
 // calls count for nothing after that. c.mu guards it, but in its own methods, which take it.
@@ -122,9 +128,9 @@ func (c *Computer) raise(solid bool) {
 	}
 	c.generation++
 	for s := range c.sessions {
-		s.present = s.observed + 1
+		s.seen.present = s.seen.latest + 1
 		if solid {
-			s.solid = s.observed + 1
+			s.seen.solid = s.seen.present
 		}
 		for _, l := range s.leases {
 			if l.watch != nil {
@@ -139,6 +145,8 @@ func (c *Computer) raise(solid bool) {
 // (CC-26). What is asked for while it does so is covered by it.
 func (c *Computer) neutral(d *device) {
 	switch {
+	case !controllable(d.capability):
+		return
 	case !d.up:
 		c.tellNeutral(d, false)
 		return
@@ -188,6 +196,9 @@ func (d *device) letGo() {
 }
 
 func (c *Computer) tellNeutral(d *device, confirmed bool) {
+	if !controllable(d.capability) {
+		return
+	}
 	for s := range c.sessions {
 		s.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_DeviceNeutral{
 			DeviceNeutral: &computerv1alpha1.DeviceNeutral{Capability: d.capability, Confirmed: confirmed},
@@ -373,8 +384,10 @@ func (on *turnedOn) Progressed(id uint64, applied *driverv1alpha1.Applied) {
 	if on.c.on != on || a == nil || a.end != nil {
 		return
 	}
+	did := appliedOf(applied)
+	a.hears(did)
 	a.s.leaseEvent(a.lease, says{guest: true}, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_ActionProgress{
-		ActionProgress: &computerv1alpha1.ActionProgress{Key: a.key, Applied: appliedOf(applied)},
+		ActionProgress: &computerv1alpha1.ActionProgress{Key: a.key, Applied: did},
 	}}, "progress "+a.key, causeOf(a))
 }
 
@@ -504,6 +517,9 @@ func (c *Computer) capabilities(onHost bool) []*computerv1alpha1.Capability {
 		}
 		if m := detail.GetMonitor(); m != nil {
 			m.Formats = slices.DeleteFunc(m.Formats, func(f monitorv1alpha1.Format) bool { return !readable(f, onHost) })
+		}
+		if m := detail.GetMicrophone(); m != nil {
+			detail.Detail = &computerv1alpha1.Capability_Microphone{Microphone: microphoneOffers(m)}
 		}
 		all = append(all, detail)
 	}

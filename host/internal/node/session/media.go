@@ -64,7 +64,7 @@ func (s *Session) openMedia(drop func()) (*Media, error) {
 		}
 		for at := range s.media.held {
 			if l := s.leaseOf(at.pool); l != nil {
-				l.watch.driven.Release(at.pool, at.slot)
+				l.monitor().driven.Release(at.pool, at.slot)
 			}
 		}
 	}
@@ -201,6 +201,12 @@ func (m *Media) Handle(req *computerv1alpha1.MediaRequest) {
 			break
 		}
 		refused = m.input(r.ProcessInput)
+	case *computerv1alpha1.MediaRequest_MicrophoneSound:
+		if m.s.lapsed(nil) {
+			refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+			break
+		}
+		refused = m.speaks(r.MicrophoneSound)
 	case *computerv1alpha1.MediaRequest_ReleaseSlot:
 		refused = m.release(r.ReleaseSlot)
 	default:

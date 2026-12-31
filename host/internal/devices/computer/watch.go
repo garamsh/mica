@@ -68,6 +68,8 @@ type treeWatch struct {
 	fn     func(devices.Tree)
 	closed bool
 	done   done
+	// whole is the number of the SendWhole that the next tree has to answer, and 0 when it need not be.
+	whole uint64
 }
 
 // done is the actions done since the last frame or tree of a watch.
@@ -188,7 +190,7 @@ func (c *Computer) WatchElements(fn func(devices.Tree)) (devices.Watch, error) {
 	if len(c.trees) == 1 {
 		c.observe(d)
 	} else {
-		c.wholeTree()
+		c.wholeTree(d)
 	}
 	return w, nil
 }
@@ -323,8 +325,13 @@ func (c *Computer) observed(d *device, e *driverv1alpha1.DriverEvent, same bool)
 	case *driverv1alpha1.DriverEvent_Tree:
 		d.lastTree = d.trees + e.GetSequence()
 		c.taking += len(o.Tree.GetNodes()) * nodeCost
+		picture := c.record.asOf(time.Now().Add(-time.Duration(o.Tree.GetReadNs())))
 		for _, w := range c.trees {
-			t := devices.Tree{ID: d.lastTree, Message: o.Tree, After: w.done.ids, Before: w.done.before, GuestNs: e.GetHappenedNs()}
+			if e.GetAnswers() < w.whole {
+				continue
+			}
+			w.whole = 0
+			t := devices.Tree{ID: d.lastTree, Picture: picture, Message: o.Tree, After: w.done.ids, Before: w.done.before, GuestNs: e.GetHappenedNs()}
 			w.done = done{}
 			c.watch(&w.closed, func() { w.fn(t) })
 		}
@@ -509,17 +516,16 @@ func (w *soundWatch) Close() {
 func (w *treeWatch) Whole() {
 	w.c.mu.Lock()
 	defer w.c.mu.Unlock()
-	if !w.closed {
-		w.c.wholeTree()
+	if d := w.c.devs[computerapi.CapabilityElements]; !w.closed && d.up {
+		w.whole = w.c.wholeTree(d)
 	}
 }
 
-// wholeTree asks for a tree, which every watch is given. c.mu is held.
-func (c *Computer) wholeTree() {
-	if d := c.devs[computerapi.CapabilityElements]; d.up {
-		d.check.SendWhole()
-		c.proc.send(&readerapi.SendWhole{Device: d.Capability})
-	}
+// wholeTree asks for a tree, which every watch is given, and answers the number of the request. c.mu is
+// held.
+func (c *Computer) wholeTree(d *device) uint64 {
+	c.proc.send(&readerapi.SendWhole{Device: d.Capability})
+	return d.check.SendWhole()
 }
 
 func (w *treeWatch) Close() {

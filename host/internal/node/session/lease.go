@@ -111,14 +111,29 @@ func (s *Session) refusedAcquire(r *computerv1alpha1.Acquire) *computerv1alpha1.
 		return refusal(invalid, "still is for a person who controls")
 	case control && r.GetWatch() != nil:
 		return refusal(invalid, "only a watch has what a watch needs")
+	case control && !controllable(capability):
+		return refusal(unsupported, "the device takes no actions")
 	case control:
 		return nil
-	case capability != computerapi.CapabilityMonitor:
+	}
+	switch capability {
+	case computerapi.CapabilityMonitor:
+		switch {
+		case r.GetMonitor() == nil:
+			return refusal(invalid, "a watch of the monitor names its formats")
+		case r.GetMonitor().GetReaders() > s.c.maxReaders():
+			return refusal(invalid, "too many readers")
+		}
+	case computerapi.CapabilitySpeaker:
+		if r.GetSpeaker().GetFormat() == nil {
+			return refusal(invalid, "a watch of the speaker names its format")
+		}
+	case computerapi.CapabilityElements:
+		if r.GetElements() == nil {
+			return refusal(invalid, "a watch of the elements says so")
+		}
+	default:
 		return refusal(unsupported, "its state comes with its control")
-	case r.GetMonitor() == nil:
-		return refusal(invalid, "a watch of the monitor names its formats")
-	case r.GetMonitor().GetReaders() > s.c.maxReaders():
-		return refusal(invalid, "too many readers")
 	}
 	return nil
 }
@@ -197,7 +212,10 @@ func (s *Session) grant(id uint64, r *computerv1alpha1.Acquire) {
 			s.refuse(id, refused.GetReason(), refused.GetDetail())
 			return
 		}
-		l.watch, got.Format = w, w.driven.Format()
+		l.watch = w
+		if m := l.monitor(); m != nil {
+			got.Format = m.driven.Format()
+		}
 	}
 	if l.control {
 		got.MaxPending = maxPending

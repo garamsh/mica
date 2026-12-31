@@ -279,7 +279,7 @@ func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, err
 	s := &Session{
 		c: c, id: rand.Text(), mediaToken: rand.Text(), kept: full, role: role, named: role, principal: p, nonce: rand.Text(),
 		epoch: 1, until: time.Now().Add(sessionTTL), leases: map[string]*lease{}, procs: map[string]*process{}, sequences: map[string]uint64{},
-		acts: map[string]*action{}, present: 1, solid: 1,
+		acts: map[string]*action{}, seen: observations{present: 1, solid: 1},
 		requests: make(chan queued, waitingRequests), halting: make(chan struct{}, waitingRequests),
 		waiting: map[uint64]bool{}, ready: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}

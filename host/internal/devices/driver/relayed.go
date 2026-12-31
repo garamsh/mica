@@ -41,12 +41,15 @@ func (r *Relayed) Ready(raw []byte) (*driverv1alpha1.Ready, error) {
 	return ready, err
 }
 
-// Perform, Watch and SendWhole note what the process was asked.
+// Perform, Watch and SendWhole note what the process was asked. SendWhole answers its number.
 func (r *Relayed) Perform(p *driverv1alpha1.Perform) error { return r.check.perform(p) }
 
 func (r *Relayed) Watch(w *driverv1alpha1.Watch) error { return r.check.watch(w) }
 
-func (r *Relayed) SendWhole() { r.check.asked++ }
+func (r *Relayed) SendWhole() uint64 {
+	r.check.asked++
+	return r.check.asked
+}
 
 // Sound notes samples the process was given for a Speak.
 func (r *Relayed) Sound(id uint64, s *microphonev1alpha1.Sound) { r.check.sound(id, s) }

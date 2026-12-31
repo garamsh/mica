@@ -19,6 +19,7 @@ import (
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
 	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
 	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
@@ -30,6 +31,10 @@ const (
 	monitor  = computerapi.CapabilityMonitor
 	pointer  = computerapi.CapabilityPointer
 	keyboard = computerapi.CapabilityKeyboard
+
+	speaker    = computerapi.CapabilitySpeaker
+	microphone = computerapi.CapabilityMicrophone
+	elements   = computerapi.CapabilityElements
 
 	reasonHeld     = computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD
 	reasonDown     = computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN
@@ -61,6 +66,11 @@ type driven struct {
 	neutrals []string
 	held     map[string]bool
 	watch    *drivenWatch
+	trees    *drivenTrees
+	sounds   *drivenSounds
+	// busy has Sound take nothing. spoken is what it took.
+	busy     bool
+	spoken   []*microphonev1alpha1.Sound
 	pools    uint64
 	pictures uint64
 	changed  bool
@@ -73,7 +83,10 @@ func (d *driven) Capabilities() []*computerv1alpha1.Capability {
 			Size: size(100, 50), MaxSize: size(200, 100), Formats: []monitorv1alpha1.Format{raw, film}, MaxReaders: 4,
 		}}},
 		{Name: pointer, Detail: &computerv1alpha1.Capability_Pointer{Pointer: &pointerv1alpha1.Description{Buttons: []uint32{1}}}},
-		{Name: computerapi.CapabilitySpeaker},
+		{Name: "scent/v1alpha1"},
+		{Name: speaker, Detail: &computerv1alpha1.Capability_Speaker{Speaker: &speakerv1alpha1.Description{Formats: []*speakerv1alpha1.Format{heard}}}},
+		{Name: microphone, Detail: &computerv1alpha1.Capability_Microphone{Microphone: &microphonev1alpha1.Description{Formats: []*microphonev1alpha1.Format{spoken}, MaxAhead: 1 << 40}}},
+		{Name: elements, Detail: &computerv1alpha1.Capability_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 100}}},
 	}
 }
 
@@ -222,17 +235,13 @@ func (w *drivenWatch) picture(t *testing.T, at uint32, of *monitorv1alpha1.Size,
 	w.show(f)
 }
 
-func (d *driven) WatchSpeaker(*speakerv1alpha1.Format, func(*speakerv1alpha1.Sound)) (devices.Watch, error) {
-	return nil, devices.ErrFormat
-}
-func (d *driven) WatchElements(func(devices.Tree)) (devices.Watch, error) {
-	return nil, devices.ErrFormat
-}
-func (d *driven) Sound(uint64, *microphonev1alpha1.Sound) error { return devices.ErrDown }
-func (d *driven) SessionEnded(string)                           {}
-func (d *driven) Close()                                        {}
+func (d *driven) SessionEnded(string) {}
+func (d *driven) Close()              {}
 
-// onDevices is run for a computer with the three devices, which are up.
+// controlled are the devices that take actions.
+var controlled = slices.DeleteFunc(slices.Clone(served), func(name string) bool { return !controllable(name) })
+
+// onDevices is run for a computer with every device, which are up.
 func onDevices(t *testing.T, test func(t *testing.T, c *Computer, d *driven)) {
 	t.Helper()
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
@@ -283,6 +292,10 @@ func (c *client) act(lease, key string, action any, edit ...func(*computerv1alph
 		a.Action = &computerv1alpha1.Act_Pointer{Pointer: action}
 	case *monitorv1alpha1.Action:
 		a.Action = &computerv1alpha1.Act_Monitor{Monitor: action}
+	case *elementsv1alpha1.Action:
+		a.Action = &computerv1alpha1.Act_Elements{Elements: action}
+	case *microphonev1alpha1.Action:
+		a.Action = &computerv1alpha1.Act_Microphone{Microphone: action}
 	}
 	for _, e := range edit {
 		e(a)
@@ -339,7 +352,7 @@ func TestAPersonTakesTheDevices(t *testing.T) {
 		assert.Equal(t, before+1, state.GetGeneration())
 		assert.Equal(t, cancelled, agent.end("runs"))
 		synctest.Wait()
-		assert.ElementsMatch(t, served, d.takeNeutrals())
+		assert.ElementsMatch(t, controlled, d.takeNeutrals())
 		assert.Equal(t, []string{"runs", "first"}, d.keys(keyboard))
 		d.end(nil)
 		assert.Equal(t, done, person.end("first"))
@@ -351,7 +364,7 @@ func TestAPersonTakesTheDevices(t *testing.T) {
 		agent.refused(reasonHeld, agent.act(agents, "early", typing("a")))
 		state = agent.stateIs(func(s *computerv1alpha1.State) bool { return !s.GetPersonActive() })
 		assert.Equal(t, before+2, state.GetGeneration())
-		assert.ElementsMatch(t, served, d.takeNeutrals(), "nothing the person held down passes to the agent")
+		assert.ElementsMatch(t, controlled, d.takeNeutrals(), "nothing the person held down passes to the agent")
 		agent.must(agent.act(agents, "now", typing("a")))
 	})
 }
@@ -613,7 +626,15 @@ func TestAWatchThatIsRefused(t *testing.T) {
 		other = watches(roleAgent)
 		other.GetAcquire().Capability = keyboard
 		agent.refused(reasonUnsupported, other)
-		other.GetAcquire().Capability = computerapi.CapabilitySpeaker
+		other.GetAcquire().Capability = "scent/v1alpha1"
+		agent.refused(reasonUnsupported, other)
+		agent.refused(reasonUnsupported, controls(speaker, roleAgent))
+		for _, name := range []string{speaker, elements} {
+			other.GetAcquire().Capability = name
+			agent.refused(reasonInvalid, other)
+		}
+		other = listens()
+		other.GetAcquire().GetSpeaker().Format.Rate = 8000
 		agent.refused(reasonUnsupported, other)
 		assert.Empty(t, agent.s.leases)
 
@@ -784,7 +805,7 @@ func TestAHaltOfTheComputerLetsTheDevicesGo(t *testing.T) {
 		assert.Equal(t, cancelled, agent.end("runs"))
 		person.next(neutralOf(monitor))
 		synctest.Wait()
-		assert.ElementsMatch(t, served, d.takeNeutrals())
+		assert.ElementsMatch(t, controlled, d.takeNeutrals())
 		agent.must(renew(""))
 		agent.refused(reasonHalted, agent.act(agents, "halted", typing("a")))
 

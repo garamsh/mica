@@ -213,8 +213,11 @@ func (c *session) checkTrust(e *computerv1alpha1.ControlEvent) {
 	want := computerv1alpha1.Trust_TRUST_HOST
 	switch v := e.GetEvent().(type) {
 	case *computerv1alpha1.ControlEvent_ActionEnd:
-		if v.ActionEnd.GetApplied() != nil || v.ActionEnd.GetOutcome() == computerv1alpha1.Outcome_OUTCOME_DONE || v.ActionEnd.GetOutcome() == computerv1alpha1.Outcome_OUTCOME_FAILED {
+		switch out := v.ActionEnd.GetOutcome(); {
+		case v.ActionEnd.GetApplied() != nil || out == computerv1alpha1.Outcome_OUTCOME_DONE || out == computerv1alpha1.Outcome_OUTCOME_FAILED:
 			want = computerv1alpha1.Trust_TRUST_GUEST
+		case out != computerv1alpha1.Outcome_OUTCOME_UNCERTAIN:
+			return // One that did not begin was in the computer's queue or in the driver's.
 		}
 	case *computerv1alpha1.ControlEvent_ActionProgress, *computerv1alpha1.ControlEvent_Pointer, *computerv1alpha1.ControlEvent_Keyboard:
 		want = computerv1alpha1.Trust_TRUST_GUEST

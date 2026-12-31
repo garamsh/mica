@@ -817,6 +817,42 @@ func TestWatch_TakesTwoAnswersToOneSendWhole(t *testing.T) {
 	}
 }
 
+// A tree that was made before it was asked for a whole one is of the generation before.
+func TestWatch_LeavesOutTheTreesFromBeforeAWhole(t *testing.T) {
+	x, k := started(t, elements)
+	var w devices.Watch
+	settled(t, func() (err error) { w, err = x.WatchElements(x.tree); return err })
+	sequence := uint64(0)
+	tell := func(node uint32, answers uint64, after ...uint64) {
+		sequence++
+		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: sequence, Answers: answers, After: after, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: node}}}}})})
+	}
+	tell(1, 0)
+	assert.EqualValues(t, 1, next[devices.Tree](x.told).Message.GetNodes()[0].GetId())
+	w.Whole()
+	w.Whole()
+	tell(2, 0)
+	tell(3, 1)
+	tell(4, 2)
+	tell(5, 0)
+	assert.EqualValues(t, 4, next[devices.Tree](x.told).Message.GetNodes()[0].GetId())
+	assert.EqualValues(t, 5, next[devices.Tree](x.told).Message.GetNodes()[0].GetId())
+
+	// The driver that was asked has ended.
+	w.Whole()
+	k.say(&readerapi.Down{Device: elements})
+	next[down](x.told)
+	m, files := asked[*readerapi.ToReader_Attach](k)
+	for _, f := range files {
+		_ = f.Close()
+	}
+	k.say(&readerapi.Up{Device: m.Attach.GetDevice(), Ready: raw(t, ready(elements))})
+	next[up](x.told)
+	sequence = 0
+	tell(6, 0)
+	assert.EqualValues(t, 6, next[devices.Tree](x.told).Message.GetNodes()[0].GetId())
+}
+
 func TestWatch_OneFormatOfTheSpeakerAtATime(t *testing.T) {
 	x, _ := started(t, speaker)
 	settled(t, func() error {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -71,15 +70,11 @@ type Session struct {
 	// first, until they are forgotten.
 	acts      map[string]*action
 	endedActs []*action
-	// observed is the number of its last observation, and present and solid the first of the generation
-	// that an agent and that a person may name. pictures are the last ones', and pictureSize the size
-	// of the last.
-	observed, present, solid uint64
-	pictures                 []observedPicture
-	pictureSize              *monitorv1alpha1.Size
-	outbox                   []outgoing
-	unread                   int
-	sequences                map[string]uint64
+	// seen is what the session may name in an action.
+	seen      observations
+	outbox    []outgoing
+	unread    int
+	sequences map[string]uint64
 }
 
 // queued is a request that waits for its turn.
@@ -110,9 +105,9 @@ type lease struct {
 	ttl   time.Duration
 	until time.Time
 	timer *time.Timer
-	// pending are its actions that have not ended, and watch is what it is sent of the monitor.
+	// pending are its actions that have not ended, and watch is what it is sent of the device, or nil.
 	pending int
-	watch   *monitorWatch
+	watch   watch
 }
 
 func byID(a, b *lease) int { return strings.Compare(a.id, b.id) }
