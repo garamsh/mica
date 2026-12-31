@@ -19,9 +19,9 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
 # test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes,
-# test-kubernetes-upgrade, test-controller, test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
+# test-kubernetes-upgrade, test-host-upgrade, test-controller, test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,plugins_real,ffmpeg_real,chrome_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,host_upgrade,plugins_real,ffmpeg_real,chrome_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -832,6 +832,21 @@ test-kubernetes-upgrade:
 	tooling/previous-release/fetch.sh tooling/previous-release/target
 	$(call build_kubernetes_tree,$(UPGRADE_VERSION))
 	$(call run_kubernetes_tests,kubernetes_upgrade,$(KUBERNETES_BEFORE),40m,UPGRADE_FROM="$(KUBERNETES_BEFORE)" UPGRADE_TO="$(call kubernetes_tree,$(UPGRADE_VERSION))")
+
+# test-host-upgrade installs the release before's packages on this machine, has systemd run micad
+# with Machines, upgrades the packages to the tree's and goes back, by docs/operations/upgrade.md, on
+# each VMM. It needs what test-kubernetes-upgrade needs but helm.
+.PHONY: test-host-upgrade
+test-host-upgrade:
+	$(require_disposable_machine)
+	tooling/previous-release/fetch.sh tooling/previous-release/target
+	$(MAKE) packages VERSION=$(UPGRADE_VERSION) PACKAGES_KERNEL=$(GUEST_VMLINUX)
+	sudo e2e/kubernetes/registry.sh $(CURDIR)/build/test-images
+	@set -e; mkdir -p $(BUILD)/host; \
+	(cd e2e && go test -c -tags host_upgrade -o $(BUILD)/host/host.test ./host); \
+	image=$$(grep -oE 'registry\.test:5443/library/busybox@sha256:[0-9a-f]{64}' e2e/kubernetes/cluster_test.go); \
+	sudo MICA_DISPOSABLE_MACHINE=1 UPGRADE_IMAGE="$$image" UPGRADE_FROM="$(PREVIOUS_RELEASE) $(PREVIOUS_RELEASE_DIR)" \
+	  UPGRADE_TO="$(UPGRADE_VERSION) $(PACKAGES_DIR)" $(BUILD)/host/host.test -test.v -test.timeout 30m
 
 # bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
 # assets, into $(BUNDLE_DIR) for VERSION: the chart as mica-chart-<VERSION>.tgz, the same objects

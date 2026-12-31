@@ -3,9 +3,10 @@ name: kubernetes
 # Makes the runner one real Kubernetes node with k3s, the package mica-node and the chart of the
 # tree, as docs/operations describes, and runs Pods of mica-light with a claim on it (make
 # test-kubernetes). ci.yml calls it on a full run, which the release procedure asks for before a tag,
-# and on a pull request that changes what makes the node; workflow_dispatch runs it alone. A second
-# job, on a full run and a dispatch, does the same with the release before and upgrades it to the tree
-# (make test-kubernetes-upgrade).
+# and on a pull request that changes what makes the node; workflow_dispatch runs it alone. On a
+# full run and a dispatch, a second job does the same with the release before and upgrades it to the
+# tree (make test-kubernetes-upgrade), and a third does so with the packages of a host outside
+# Kubernetes (make test-host-upgrade).
 on:
   workflow_call:
     inputs:
@@ -15,7 +16,7 @@ on:
         required: false
         default: ""
       upgrade:
-        description: Whether the job that upgrades the release before to the tree runs too.
+        description: Whether the jobs that upgrade the release before to the tree run too.
         type: boolean
         required: false
         default: false
@@ -30,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: ${{ fromJSON((github.event_name == 'workflow_dispatch' || inputs.upgrade) && '["kubernetes", "kubernetes-upgrade"]' || '["kubernetes"]') }}
+        test: ${{ fromJSON((github.event_name == 'workflow_dispatch' || inputs.upgrade) && '["kubernetes", "kubernetes-upgrade", "host-upgrade"]' || '["kubernetes"]') }}
     # A hosted runner label cannot be pinned. It names the version, and the setup action records what
     # it resolved to. Moved by: the PM, when GitHub announces the label's retirement.
     runs-on: ubuntu-24.04
@@ -52,13 +53,13 @@ jobs:
         with:
           path: tooling/k3s/target
           key: k3s-${{ runner.os }}-${{ runner.arch }}-${{ steps.k3s.outputs.key }}
-      # The release before's package, chart and images, which fetch.sh checks against its pins on each use.
+      # The release before's packages, chart and images, which fetch.sh checks against its pins on each use.
       - name: Key the release before
         id: previous
-        if: ${{ matrix.test == 'kubernetes-upgrade' }}
+        if: ${{ matrix.test != 'kubernetes' }}
         run: echo "key=$(grep -E '^RELEASE_[A-Z0-9_]+=' tooling/previous-release/fetch.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/cache
-        if: ${{ matrix.test == 'kubernetes-upgrade' }}
+        if: ${{ matrix.test != 'kubernetes' }}
         with:
           path: tooling/previous-release/target
           key: previous-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.previous.outputs.key }}
