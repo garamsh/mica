@@ -514,7 +514,7 @@ func (s *service) locate(ctx context.Context, disk DiskID) (string, error) {
 // happened.
 func (s *service) plug(ctx context.Context, rec *Record, a DiskAttachment, dev BlockDevice, without Machine) error {
 	id, disk := rec.ID, dev.Disk
-	if err := s.driver.AttachDisk(ctx, id, dev); err != nil {
+	if err := s.plugDrive(ctx, id, dev); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if cerr := s.commit(ctx, rec, without); cerr != nil {

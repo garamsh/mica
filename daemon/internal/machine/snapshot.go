@@ -62,6 +62,9 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	default:
 		return fail(ErrPreconditionFailed, "Machine %q is %s; snapshot needs Running or Paused", id, m.State)
 	}
+	if err := s.requireFound(id); err != nil {
+		return fail(ErrFailed, "snapshot: %v", err)
+	}
 	if m.State != StatePaused && len(m.Pod.claimVolumes()) > 0 {
 		// The VM would run on after the snapshot and write to the claims, which
 		// would leave the snapshot stale at once (ADR 0221).

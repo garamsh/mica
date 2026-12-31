@@ -270,7 +270,7 @@ jobs:
             vm-data:
               - daemon/internal/{catalog,claimfile,diskfile,disksnapshotstore,imagestore}/**
               - daemon/internal/{layerdir,pageserver,snapshotroom,snapshotstore,sparsecopy}/**
-              - daemon/internal/machine/{catalog,claims,disk,disks,diskstream,disksnapshots,guestdisk}.go
+              - daemon/internal/machine/{catalog,claims,disk,disks,diskstream,disksnapshots,findrestored,guestdisk}.go
               - daemon/internal/machine/{disksnapshotstore,imagestore,layers,restore,snapshot}.go
               - daemon/internal/machine/{snapshotstore,unwind}.go
               - host/internal/node/{claims,disksleep,reclaim,sleep,snapshot,suspend}.go

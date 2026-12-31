@@ -251,6 +251,24 @@ func (d *driver) inner(t *testing.T) int {
 	return child
 }
 
+// stop returns once no thread of the process runs any more. One still may when the signal was sent.
+func stop(t *testing.T, process int) {
+	t.Helper()
+	require.NoError(t, syscall.Kill(process, syscall.SIGSTOP))
+	require.Eventually(t, func() bool {
+		threads, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", process))
+		for _, thread := range threads {
+			// The state comes after the name, which is in brackets.
+			stat, gone := os.ReadFile(thread)
+			_, state, _ := strings.Cut(string(stat), ") ")
+			if gone != nil || !strings.HasPrefix(state, "T") {
+				return false
+			}
+		}
+		return err == nil && len(threads) > 0
+	}, 5*time.Second, time.Millisecond, "the process stops")
+}
+
 func TestNothingStaysDownWhenTheDriverOrItsGuardDies(t *testing.T) {
 	for _, kind := range []string{pointer, keyboard} {
 		for _, dies := range []string{"driver", "guard"} {
@@ -316,10 +334,11 @@ func TestADriverThatStartsLetsGoWhatTheOneBeforeLeft(t *testing.T) {
 				h.done(press)
 				require.Equal(t, []uint32{one}, held())
 				inner := d.inner(t)
-				// Both die at once: the guard cannot act, and neither can the driver.
-				require.NoError(t, syscall.Kill(inner, syscall.SIGSTOP))
-				require.NoError(t, syscall.Kill(d.cmd.Process.Pid, syscall.SIGKILL))
+				// Both die at once. It is the guard that stands still for it: a stopped driver would go on
+				// once its guard died, as the system has it for a group that nobody is left to continue.
+				stop(t, d.cmd.Process.Pid)
 				require.NoError(t, syscall.Kill(inner, syscall.SIGKILL))
+				require.NoError(t, syscall.Kill(d.cmd.Process.Pid, syscall.SIGKILL))
 				time.Sleep(200 * time.Millisecond)
 				if _, compositor := s.(*waylandScreen); compositor && kind == keyboard {
 					// A compositor's keys belong to the keyboard that pressed them, and go with it.

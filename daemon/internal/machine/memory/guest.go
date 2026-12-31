@@ -28,24 +28,28 @@ import (
 type Guest struct {
 	Failures
 
-	mu         sync.Mutex
-	silent     map[string]bool
-	denied     map[string]error
-	files      map[machine.MachineID]map[string][]byte
-	owners     map[machine.MachineID]map[string]machine.IDs
-	special    map[machine.MachineID]map[string]bool
-	execs      map[machine.ExecID]*guestExec
-	signals    map[machine.ExecID][]int32
-	catchUps   map[machine.MachineID][]machine.CatchUp
-	boots      map[machine.MachineID][]machine.GuestBoot
-	bootTimes  map[machine.MachineID][]int64
-	refused    map[machine.ExecID]string
-	loseExec   bool
-	retention  int
-	ends       func(machine.MachineID)
-	refuse     error
-	terms      map[machine.MachineID]int
-	found      map[machine.MachineID]map[machine.DiskID]bool
+	mu        sync.Mutex
+	silent    map[string]bool
+	denied    map[string]error
+	files     map[machine.MachineID]map[string][]byte
+	owners    map[machine.MachineID]map[string]machine.IDs
+	special   map[machine.MachineID]map[string]bool
+	execs     map[machine.ExecID]*guestExec
+	signals   map[machine.ExecID][]int32
+	catchUps  map[machine.MachineID][]machine.CatchUp
+	boots     map[machine.MachineID][]machine.GuestBoot
+	bootTimes map[machine.MachineID][]int64
+	refused   map[machine.ExecID]string
+	loseExec  bool
+	retention int
+	ends      func(machine.MachineID)
+	refuse    error
+	terms     map[machine.MachineID]int
+	found     map[machine.MachineID]map[machine.DiskID]bool
+	// drives answers the drives a VMM has since boot, nil where no test told
+	// (SeesDrivesOf); took are the ones a guest took for another disk.
+	drives     func(machine.MachineID) []machine.DiskID
+	took       map[machine.MachineID]map[machine.DiskID]machine.DiskID
 	finds      map[machine.MachineID][]machine.DiskAttachment
 	released   map[machine.MachineID]map[machine.DiskID]bool
 	held       map[machine.MachineID]map[machine.DiskID]bool
@@ -881,9 +885,66 @@ func (g *Guest) FindDisk(ctx context.Context, id machine.MachineID, a machine.Di
 	if g.found[id] == nil {
 		g.found[id] = make(map[machine.DiskID]bool)
 	}
+	if !g.found[id][disk] {
+		if err := g.takeNew(id, disk); err != nil {
+			return err
+		}
+	}
 	g.found[id][disk] = true
 	g.finds[id] = append(g.finds[id], a)
 	delete(g.released[id], disk)
+	return nil
+}
+
+// SeesDrivesOf has each guest see the drives d has put on its VMM since boot,
+// and find a disk as the Guest Agent does: by its being the one device that is
+// not accounted for.
+func (g *Guest) SeesDrivesOf(d *Driver) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.drives, g.took = d.HotDisks, map[machine.MachineID]map[machine.DiskID]machine.DiskID{}
+}
+
+// TookFor is the disk whose device the guest took for disk, disk itself where
+// it took the right one.
+func (g *Guest) TookFor(id machine.MachineID, disk machine.DiskID) machine.DiskID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if other, wrong := g.took[id][disk]; wrong {
+		return other
+	}
+	return disk
+}
+
+// takeNew has the guest take the one new device for disk. The caller holds mu.
+func (g *Guest) takeNew(id machine.MachineID, disk machine.DiskID) error {
+	if g.drives == nil {
+		return nil
+	}
+	accounted := map[machine.DiskID]bool{}
+	for have := range g.found[id] {
+		if other, ok := g.took[id][have]; ok {
+			have = other
+		}
+		accounted[have] = true
+	}
+	var unaccounted []machine.DiskID
+	for _, drive := range g.drives(id) {
+		if !accounted[drive] {
+			unaccounted = append(unaccounted, drive)
+		}
+	}
+	switch len(unaccounted) {
+	case 0:
+		return errors.New("no unaccounted virtio block device appeared after the rescan")
+	case 1:
+	default:
+		return errors.New("more than one unaccounted virtio block device")
+	}
+	if g.took[id] == nil {
+		g.took[id] = map[machine.DiskID]machine.DiskID{}
+	}
+	g.took[id][disk] = unaccounted[0]
 	return nil
 }
 
