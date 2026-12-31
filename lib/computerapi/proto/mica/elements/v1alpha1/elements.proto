@@ -26,8 +26,8 @@ message Tree {
   // True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes, or
   // a name or a value was cut.
   bool cut = 2;
-  // How long it took to read, up to when it was sent. What changed on the screen since the reading
-  // began may be missing in it.
+  // How long before it was sent its reading began. What changed on the screen since then may be
+  // missing in it.
   uint64 read_ns = 3;
 }
 

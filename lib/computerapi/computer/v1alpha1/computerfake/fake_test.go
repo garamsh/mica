@@ -295,6 +295,7 @@ var scenariosThatFail = map[string]string{
 	"an acquire does not wake the computer":                   "ProcessesOverASleep",
 	"a bound token is taken as a bearer token":                "BoundToken",
 	"a proof is taken for any host":                           "BoundTokenElsewhere",
+	"the pointer needs a frame":                               "TreeForThePointer",
 }
 
 func TestABrokenFakeFailsTheSuite(t *testing.T) {

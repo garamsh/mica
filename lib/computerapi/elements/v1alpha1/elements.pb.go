@@ -118,8 +118,8 @@ type Tree struct {
 	// True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes, or
 	// a name or a value was cut.
 	Cut bool `protobuf:"varint,2,opt,name=cut,proto3" json:"cut,omitempty"`
-	// How long it took to read, up to when it was sent. What changed on the screen since the reading
-	// began may be missing in it.
+	// How long before it was sent its reading began. What changed on the screen since then may be
+	// missing in it.
 	ReadNs        uint64 `protobuf:"varint,3,opt,name=read_ns,json=readNs,proto3" json:"read_ns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

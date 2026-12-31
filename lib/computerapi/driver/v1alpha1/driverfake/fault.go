@@ -36,4 +36,5 @@ const (
 	faultDeclaresALongSide
 	faultNamesTooMany
 	faultCountsEveryChannel
+	faultNamesNoParent
 )

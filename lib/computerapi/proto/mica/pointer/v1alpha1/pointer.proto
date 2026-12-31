@@ -8,8 +8,9 @@ import "mica/monitor/v1alpha1/monitor.proto";
 
 option go_package = "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1;pointerv1alpha1";
 
-// Position is a pixel. From a client it is a pixel of the frame the action names as its
-// observation, and the computer converts it; to and from a driver it is a pixel of the monitor.
+// Position is a pixel. From a client that names a frame as the action's observation it is a pixel of
+// that frame, and the computer converts it; with a tree, and to and from a driver, it is a pixel of the
+// monitor.
 message Position {
   uint32 x = 1;
   uint32 y = 2;
@@ -25,7 +26,7 @@ message Description {
 }
 
 // Action is one thing done with the pointer. An action that carries a position needs an
-// observation, which is a frame.
+// observation, which is a frame or a tree of the elements.
 message Action {
   oneof action {
     Move move = 1;
@@ -34,8 +35,8 @@ message Action {
     Click click = 4;
     Scroll scroll = 5;
   }
-  // A part of the observed frame that must not have changed since it was taken; the action is
-  // refused when it has.
+  // A part of what was observed, in the pixels a position is in, that must not have changed since;
+  // the action is refused when it has.
   mica.monitor.v1alpha1.Rect unchanged = 6;
 }
 

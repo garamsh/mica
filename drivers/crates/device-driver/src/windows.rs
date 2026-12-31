@@ -1,7 +1,7 @@
 //! The windows of the X screen, which say where a program's elements are and which of them another
 //! window covers.
 
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, MapState, Window as Id};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, MapState, Window as Id, WindowClass};
 
 use crate::device::Lost;
 use crate::screen::Screen;
@@ -47,6 +47,8 @@ impl Area {
 #[derive(Debug, Clone)]
 pub struct Window {
     pub title: String,
+    /// The process it says it is of.
+    pub process: Option<u32>,
     /// The program's own window.
     pub area: Area,
     /// With what the window manager puts around it.
@@ -58,10 +60,11 @@ pub fn shown(screen: &Screen) -> Result<Vec<Window>, Lost> {
     let conn = &screen.conn;
     let atom =
         |name: &[u8]| -> Result<u32, Lost> { Ok(conn.intern_atom(false, name)?.reply()?.atom) };
-    let (state, title, utf8) = (
+    let (state, title, utf8, process) = (
         atom(b"WM_STATE")?,
         atom(b"_NET_WM_NAME")?,
         atom(b"UTF8_STRING")?,
+        atom(b"_NET_WM_PID")?,
     );
     let mut all = Vec::new();
     // The tree has the lowest first. A window may go at any moment, and is then left out.
@@ -91,6 +94,10 @@ pub fn shown(screen: &Screen) -> Result<Vec<Window>, Lost> {
             title: text(title, utf8)
                 .or_else(|| text(AtomEnum::WM_NAME.into(), AtomEnum::ANY.into()))
                 .unwrap_or_default(),
+            process: conn
+                .get_property(false, own, process, AtomEnum::CARDINAL, 0, 1)
+                .ok()
+                .and_then(|asked| asked.reply().ok()?.value32()?.next()),
             area: inside,
             outer: outside,
         });
@@ -102,7 +109,7 @@ pub fn shown(screen: &Screen) -> Result<Vec<Window>, Lost> {
 fn area(screen: &Screen, window: Id) -> Option<Area> {
     let conn = &screen.conn;
     let attributes = conn.get_window_attributes(window).ok()?.reply().ok()?;
-    if attributes.map_state != MapState::VIEWABLE {
+    if attributes.map_state != MapState::VIEWABLE || attributes.class == WindowClass::INPUT_ONLY {
         return None;
     }
     let size = conn.get_geometry(window).ok()?.reply().ok()?;

@@ -95,6 +95,7 @@ const CHECKABLE: u32 = 41;
 
 const FILLER: u32 = 20;
 const SCROLL_PANE: u32 = 49;
+const VIEWPORT: u32 = 68;
 const PASSWORD: u32 = 40;
 
 /// The WAI-ARIA role of a role of AT-SPI, or none for one that only arranges others.
@@ -425,8 +426,9 @@ impl Program<'_> {
             let (Some(state), Some(role)) = (state, role) else {
                 return Vec::new();
             };
-            // WebKitGTK does not mark the two elements around a page as shown.
-            let around = matches!(role, FILLER | SCROLL_PANE);
+            // WebKitGTK does not mark the two elements around a page as shown, nor GTK 3 a viewport that
+            // was scrolled. What is in them says for itself whether it is.
+            let around = matches!(role, FILLER | SCROLL_PANE | VIEWPORT);
             if !has(state, SHOWING) && !around {
                 return Vec::new();
             }
@@ -436,7 +438,8 @@ impl Program<'_> {
             } else {
                 None
             };
-            if !has(state, SHOWING) && toolkit.as_deref() != Some("WebKitGTK") {
+            let shown = has(state, SHOWING) || role == VIEWPORT;
+            if !shown && toolkit.as_deref() != Some("WebKitGTK") {
                 return Vec::new();
             }
             if !limits.takes(&limits.read, READ) {
@@ -455,6 +458,14 @@ impl Program<'_> {
             if name.is_empty() && aria != "textbox" && interfaces.iter().any(|i| i == TEXT) {
                 name = self.text(&element).await;
             }
+            // What is scrolled partly away is told by the part that is left.
+            let view = match area {
+                Some(area) if role == SCROLL_PANE && has(state, SHOWING) => View {
+                    clip: area.within(view.clip).unwrap_or(area),
+                    ..view
+                },
+                _ => view,
+            };
             let inside = join_all(
                 children
                     .unwrap_or_default()
@@ -643,6 +654,18 @@ impl Bus {
         })
     }
 
+    /// The process of a program, as the bus knows it.
+    async fn process(&self, root: &Element) -> Option<u32> {
+        const BUS: &str = "org.freedesktop.DBus";
+        let bus = Element {
+            program: BUS.into(),
+            path: "/org/freedesktop/DBus".try_into().ok()?,
+        };
+        self.call(&bus, BUS, "GetConnectionUnixProcessID", &(&root.program,))
+            .await
+            .ok()
+    }
+
     /// What the windows of a program show, each with its place from the front.
     async fn program(
         &self,
@@ -661,7 +684,8 @@ impl Bus {
             silent: AtomicBool::new(false),
             in_window: false,
         };
-        let (toolkit, version, own) = tokio::join!(
+        let (process, toolkit, version, own) = tokio::join!(
+            self.process(&root),
             program.property::<String>(&root, APPLICATION, "ToolkitName"),
             program.property::<String>(&root, APPLICATION, "Version"),
             program.ask::<Vec<Name>>(&root, ACCESSIBLE, "GetChildren", &()),
@@ -687,7 +711,7 @@ impl Bus {
                     return None;
                 }
                 let title = title.unwrap_or_default();
-                let place = find(windows, &title, area, program.in_window);
+                let place = find(windows, process, &title, area, program.in_window);
                 let on_screen = place.map(|place| windows[place].area);
                 let above: Vec<Area> = windows[..place.unwrap_or(0)]
                     .iter()
@@ -725,8 +749,12 @@ impl Bus {
     }
 
     async fn acts(&self, element: &Element, ask: Ask) -> zbus::Result<bool> {
+        // A program may complain in its log of being asked for what an element is not.
+        let interfaces: Vec<String> = self.call(element, ACCESSIBLE, "GetInterfaces", &()).await?;
+        let has = |interface: &str| interfaces.iter().any(|i| i == interface);
+        let refused = |why: &str| Err(zbus::Error::Failure(why.into()));
         match ask {
-            Ask::Invoke => {
+            Ask::Invoke if has(ACTION) => {
                 // The names in the list itself are in the language of the person.
                 let all: Vec<(String, String, String)> =
                     self.call(element, ACTION, "GetActions", &()).await?;
@@ -736,27 +764,21 @@ impl Bus {
                         return self.call(element, ACTION, "DoAction", &(at,)).await;
                     }
                 }
-                Err(zbus::Error::Failure(
-                    "the element has nothing that a click does".into(),
-                ))
+                refused("the element has nothing that a click does")
             }
+            Ask::Invoke => refused("the element has nothing that is done to it"),
             Ask::Focus => self.call(element, COMPONENT, "GrabFocus", &()).await,
+            Ask::SetValue(value) if has(EDITABLE) => {
+                self.call(element, EDITABLE, "SetTextContents", &(value,))
+                    .await
+            }
             Ask::SetValue(value) => {
-                let interfaces: Vec<String> =
-                    self.call(element, ACCESSIBLE, "GetInterfaces", &()).await?;
-                if interfaces.iter().any(|i| i == EDITABLE) {
-                    return self
-                        .call(element, EDITABLE, "SetTextContents", &(value,))
-                        .await;
-                }
                 let number = value
                     .parse::<f64>()
                     .ok()
-                    .filter(|_| interfaces.iter().any(|i| i == VALUE));
+                    .filter(|n| n.is_finite() && has(VALUE));
                 let Some(number) = number else {
-                    return Err(zbus::Error::Failure(
-                        "the element takes no such value".into(),
-                    ));
+                    return refused("the element takes no such value");
                 };
                 let number = zbus::zvariant::Value::from(number);
                 self.call::<()>(element, PROPERTIES, "Set", &(VALUE, "CurrentValue", number))
@@ -775,18 +797,28 @@ fn registry() -> Result<Element, zbus::Error> {
 }
 
 /// Which of the screen's windows is the one a program tells of: that of its place, and of several there
-/// the one of its title. A program that does not know its place is found by its size and title.
-fn find(windows: &[Window], title: &str, area: Area, in_window: bool) -> Option<usize> {
+/// the one of its title. A program that does not know its place is found by its size and title. Those that
+/// say they are of its process go first.
+fn find(
+    windows: &[Window],
+    process: Option<u32>,
+    title: &str,
+    area: Area,
+    in_window: bool,
+) -> Option<usize> {
     let named = |window: &Window| window.title == title;
-    if in_window {
-        let size = |area: Area| (area.width, area.height);
-        return windows
-            .iter()
-            .position(|w| size(w.area) == size(area) && named(w));
-    }
-    let there = |window: &Window| window.area == area || window.outer == area;
-    windows
-        .iter()
-        .position(|w| there(w) && named(w))
-        .or_else(|| windows.iter().position(there))
+    let size = |area: Area| (area.width, area.height);
+    let there = |window: &Window| {
+        if in_window {
+            size(window.area) == size(area) && named(window)
+        } else {
+            window.area == area || window.outer == area
+        }
+    };
+    let own = |window: &Window| window.process == process;
+    let first = |fits: &dyn Fn(&Window) -> bool| windows.iter().position(|w| there(w) && fits(w));
+    first(&|w| own(w) && named(w))
+        .or_else(|| first(&own))
+        .or_else(|| first(&named))
+        .or_else(|| first(&|_| true))
 }

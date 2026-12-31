@@ -57,6 +57,7 @@ enum Command {
 struct Read {
     /// The number of the latest `Anew` before it began.
     anew: u64,
+    begun: Instant,
     tree: Tree,
     elements: Vec<Arc<Element>>,
 }
@@ -261,7 +262,8 @@ impl Device for Elements {
     fn observe(&mut self, _: Instant) -> Result<(Option<Observed>, Option<Instant>), Lost> {
         // A reading that began before the latest action does not show what it did.
         let read = locked(&self.found).read.take();
-        let Some(read) = read.filter(|read| self.damage.is_some() && read.anew == self.anew) else {
+        let Some(mut read) = read.filter(|read| self.damage.is_some() && read.anew == self.anew)
+        else {
             return Ok((None, None));
         };
         let same = |last: &Tree| last.nodes == read.tree.nodes && last.cut == read.tree.cut;
@@ -270,6 +272,7 @@ impl Device for Elements {
         }
         self.wanted = false;
         self.last = Some(read.tree.clone());
+        read.tree.read_ns = read.begun.elapsed().as_nanos() as u64;
         self.telling = read.elements;
         let observed = Observed {
             event: driver_event::Event::Tree(read.tree),
@@ -349,7 +352,7 @@ async fn at(when: Option<Instant>) {
     }
 }
 
-type Outcome = Result<(Reading, Duration), Lost>;
+type Outcome = Result<(Reading, Instant), Lost>;
 
 async fn ended(reading: &mut Option<JoinHandle<Outcome>>) -> Outcome {
     match reading {
@@ -406,10 +409,10 @@ impl Reader {
                 read = ended(&mut reading) => {
                     reading = None;
                     match read {
-                        Ok((read, took)) => {
-                            due.rest(Instant::now(), took);
-                            let (tree, elements) = tree(read, took);
-                            locked(&self.found).read = Some(Read { anew: self.anew, tree, elements });
+                        Ok((read, begun)) => {
+                            due.rest(Instant::now(), begun.elapsed());
+                            let (tree, elements) = tree(read);
+                            locked(&self.found).read = Some(Read { anew: self.anew, begun, tree, elements });
                             self.inputs.send(Input::Woken).ok();
                         }
                         Err(error) => return error,
@@ -431,7 +434,7 @@ impl Reader {
                 height: height as i32,
             };
             let read = bus.read(&shown(&screen)?, whole).await.map_err(lost)?;
-            Ok((read, begun.elapsed()))
+            Ok((read, begun))
         })
     }
 
@@ -446,12 +449,12 @@ impl Reader {
 }
 
 /// The tree of a reading, and the element of each of its nodes in their order.
-fn tree(read: Reading, took: Duration) -> (Tree, Vec<Arc<Element>>) {
+fn tree(read: Reading) -> (Tree, Vec<Arc<Element>>) {
     let mut making = Making {
         tree: Tree {
             nodes: Vec::new(),
             cut: read.cut,
-            read_ns: took.as_nanos() as u64,
+            read_ns: 0,
         },
         elements: Vec::new(),
         bytes: 0,

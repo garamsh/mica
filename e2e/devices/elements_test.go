@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,7 @@ const elements = computerapi.CapabilityElements
 type desktop struct {
 	*screen
 	env []string
+	bus *exec.Cmd
 }
 
 func startDesktop(t *testing.T) *desktop {
@@ -52,7 +54,7 @@ func startDesktop(t *testing.T) *desktop {
 		"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "MICA_ELEMENTS_RUN=" + dir, "DISPLAY=" + s.display,
 		"AT_SPI_BUS_ADDRESS=unix:path=" + filepath.Join(dir, "bus"), "GNOME_ACCESSIBILITY=1", "GSK_RENDERER=cairo", "GTK_THEME=Adwaita",
 	}}
-	d.start("../../plugins/elements/mica-elements/bus")
+	d.bus = d.start("../../plugins/elements/mica-elements/bus")
 	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "bus")); return err == nil }, 10*time.Second, 5*time.Millisecond,
 		"the tests need dbus-daemon and at-spi2-core")
 	return d
@@ -129,7 +131,12 @@ func (h *host) tree(what string, is func(*elementsv1alpha1.Tree) bool) (*element
 	h.t.Helper()
 	var last *elementsv1alpha1.Tree
 	for until := time.Now().Add(20 * time.Second); time.Now().Before(until); {
-		e := h.receive().GetEvent()
+		var e *driverv1alpha1.DriverEvent
+		if len(h.events) > 0 {
+			e, h.events = h.events[0], h.events[1:]
+		} else {
+			e = h.receive().GetEvent()
+		}
 		if last = e.GetTree(); last != nil && is(last) {
 			return last, e.GetSequence()
 		}
@@ -175,6 +182,20 @@ func (d *desktop) colour(x, y uint32) uint32 {
 	return uint32(picture.Data[0]) | uint32(picture.Data[1])<<8 | uint32(picture.Data[2])<<16
 }
 
+// windows answers the windows that are shown, the lowest first.
+func (d *desktop) windows() (shown []xproto.Window) {
+	d.t.Helper()
+	tree, err := xproto.QueryTree(d.conn, d.root).Reply()
+	require.NoError(d.t, err)
+	for _, w := range tree.Children {
+		a, err := xproto.GetWindowAttributes(d.conn, w).Reply()
+		if err == nil && a.MapState == xproto.MapStateViewable && a.Class == xproto.WindowClassInputOutput {
+			shown = append(shown, w)
+		}
+	}
+	return shown
+}
+
 func fields(tree *elementsv1alpha1.Tree) (all []*elementsv1alpha1.Node) {
 	for _, n := range tree.GetNodes() {
 		if n.GetRole() == "textbox" {
@@ -188,13 +209,29 @@ func rect(r *monitorv1alpha1.Rect) [4]uint32 {
 	return [4]uint32{r.GetX(), r.GetY(), r.GetWidth(), r.GetHeight()}
 }
 
-func (h *host) acts(tree uint64, node uint32, a *elementsv1alpha1.Action) *driverv1alpha1.ActionEnd {
-	h.t.Helper()
+func on(tree uint64, node uint32, a *elementsv1alpha1.Action) *driverv1alpha1.Perform {
 	a.Node = node
-	return h.end(h.perform(&driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: tree, Action: a}}}))
+	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: tree, Action: a}}}
+}
+
+func invoking() *elementsv1alpha1.Action {
+	return &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}}
+}
+
+func focusing() *elementsv1alpha1.Action {
+	return &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_Focus{Focus: &elementsv1alpha1.Focus{}}}
+}
+
+func setting(value string) *elementsv1alpha1.Action {
+	return &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: value}}}
+}
+
+func says(tree *elementsv1alpha1.Tree, text string) bool {
+	return slices.ContainsFunc(tree.GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetName() == text })
 }
 
 func TestTheElementsPassTheSuite(t *testing.T) {
+	t.Parallel()
 	d := startDesktop(t)
 	w := d.show("3", 0, 0)
 	drivertest.Run(t, drivertest.Config{
@@ -207,8 +244,10 @@ const magenta = 0xff00ff
 
 // What the screen shows of a program is in the tree, where its picture shows it, and nothing else is.
 func TestTheElementsAreWhereThePictureShowsThem(t *testing.T) {
+	t.Parallel()
 	for _, gtk := range []string{"3", "4"} {
 		t.Run("GTK "+gtk, func(t *testing.T) {
+			t.Parallel()
 			d := startDesktop(t)
 			w := d.show(gtk, 120, 60)
 			w.do("secret")
@@ -241,12 +280,151 @@ func TestTheElementsAreWhereThePictureShowsThem(t *testing.T) {
 				assert.NotContains(t, all, hidden)
 			}
 
-			assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE, h.acts(number, press.GetId(), &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}}).GetOutcome())
+			h.done(on(number, press.GetId(), invoking()))
 			w.hears("pressed")
 			w.do("change")
-			h.tree("one with the new text", func(tree *elementsv1alpha1.Tree) bool {
-				return slices.ContainsFunc(tree.GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetName() == "says 1" })
+			h.tree("one with the new text", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 1") })
+		})
+	}
+}
+
+func TestAnElementTakesAValueAndTheFocus(t *testing.T) {
+	t.Parallel()
+	for _, gtk := range []string{"3", "4"} {
+		t.Run("GTK "+gtk, func(t *testing.T) {
+			t.Parallel()
+			d := startDesktop(t)
+			w := d.show(gtk, 0, 0)
+			w.do("secret")
+			h := d.watch()
+			tree, number := h.tree("one with both fields", func(tree *elementsv1alpha1.Tree) bool { return len(fields(tree)) == 2 })
+			field, secret := fields(tree)[0].GetId(), fields(tree)[1].GetId()
+			h.done(on(number, field, setting("a value of 한글")))
+			h.tree("one with the value", func(tree *elementsv1alpha1.Tree) bool { return fields(tree)[0].GetValue() == "a value of 한글" })
+			if gtk == "3" {
+				h.done(on(number, secret, focusing()))
+			} else {
+				// GTK 4 gives nobody the focus this way.
+				h.failed(on(number, secret, focusing()))
+			}
+			h.done(on(number, secret, setting("told to nobody")))
+			w.do("change")
+			tree, _ = h.tree("one with the focus moved", func(tree *elementsv1alpha1.Tree) bool {
+				return says(tree, "says 1") && fields(tree)[1].GetFocused() == (gtk == "3")
 			})
+			assert.Equal(t, gtk == "4", fields(tree)[0].GetFocused())
+			assert.Empty(t, fields(tree)[1].GetValue())
+
+			bar := node(tree, "scrollbar", "")
+			h.done(on(number, bar.GetId(), setting("340")))
+			h.tree("one with the rows further down", func(tree *elementsv1alpha1.Tree) bool {
+				return node(tree, "scrollbar", "").GetValue() == "340" && says(tree, "row 20") && !says(tree, "row 19")
+			})
+			h.failed(on(number, bar.GetId(), setting("far down")))
+
+			label := tree.GetNodes()[1].GetId()
+			h.failed(on(number, label, invoking()))
+			h.failed(on(number, label, setting("a label takes none")))
+			h.failed(on(number, uint32(len(tree.GetNodes())+100), invoking()))
+			h.failed(on(number+1000, field, invoking()))
+		})
+	}
+}
+
+// A window is told of as the screen has it: at its new place once it moved, and without what another covers.
+func TestTheTreeFollowsTheWindowsOfTheScreen(t *testing.T) {
+	t.Parallel()
+	d := startDesktop(t)
+	d.show("3", 0, 0)
+	h := d.watch()
+	h.tree("one with the button", func(tree *elementsv1alpha1.Tree) bool { return node(tree, "button", "Press") != nil })
+	first := d.windows()
+	require.Len(t, first, 1)
+
+	require.NoError(t, xproto.ConfigureWindowChecked(d.conn, first[0], xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{200, 100}).Check())
+	h.tree("one with the button where it moved", func(tree *elementsv1alpha1.Tree) bool {
+		press := node(tree, "button", "Press")
+		return press != nil && rect(press.GetBounds()) == rect(d.painted(magenta))
+	})
+
+	// The second has the same title and size.
+	w := d.show("3", 200, 100)
+	w.do("change")
+	covered := func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 1") && !says(tree, "says 0") }
+	tree, number := h.tree("one of the window in front alone", covered)
+	h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
+	w.hears("pressed")
+
+	require.NoError(t, xproto.ConfigureWindowChecked(d.conn, first[0], xproto.ConfigWindowStackMode, []uint32{xproto.StackModeAbove}).Check())
+	h.tree("one of the window that is in front now", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 0") && !says(tree, "says 1") })
+}
+
+// A program that hangs is left out, and holds nobody else up.
+func TestAProgramThatHangsIsLeftOut(t *testing.T) {
+	t.Parallel()
+	d := startDesktop(t)
+	hangs, goes := d.show("3", 0, 0), d.show("4", 0, 0)
+	hangs.do("change")
+	h := d.watch()
+	h.tree("one of the program in front", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 0") })
+	hangs.do("hang")
+	goes.do("change")
+	tree, number := h.tree("one without the program that hangs", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 1") })
+	assert.Less(t, time.Duration(tree.GetReadNs()), 2*time.Second)
+	h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
+	goes.hears("pressed")
+}
+
+func TestTheElementsEndWithTheirBus(t *testing.T) {
+	t.Parallel()
+	d := startDesktop(t)
+	driver := drive(t, elements, d.env...)
+	h := driver.open(t, elements)
+	require.NoError(t, d.bus.Process.Signal(syscall.SIGTERM))
+	for {
+		if _, err := h.actions.Receive(&driverv1alpha1.DriverMessage{}); err != nil {
+			break
+		}
+	}
+	require.Eventually(t, func() bool {
+		said, err := os.ReadFile(driver.log)
+		return err == nil && strings.Contains(string(said), "the accessibility bus: ")
+	}, 5*time.Second, 5*time.Millisecond, "the driver says why it ends")
+}
+
+const page = `<!doctype html><title>A page</title><style>#press{position:absolute;left:203px;top:117px;width:91px;height:33px;border:0;border-radius:0;background:#f0f;color:#f0f}</style>
+<button id=press onclick="document.getElementById('says').textContent='pressed'">Press</button><p id=says>says 0</p><input type=password value=secret>
+<div style="height:5000px"></div><p>far below</p>`
+
+// A button of a page of each browser is where the picture shows it, and works.
+func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string][]string{
+		"Chrome":  {"google-chrome", "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "--user-data-dir="},
+		"Firefox": {"firefox", "--no-remote", "--profile"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := startDesktop(t)
+			profile := t.TempDir()
+			if last := len(command) - 1; strings.HasSuffix(command[last], "=") {
+				command[last] += profile
+			} else {
+				command = append(command, profile)
+			}
+			d.start(command[0], append(command[1:], "data:text/html,"+url.PathEscape(page))...)
+			h := d.watch()
+			tree, number := h.tree("one with the button of the page", func(tree *elementsv1alpha1.Tree) bool {
+				press := node(tree, "button", "Press")
+				return press != nil && rect(press.GetBounds()) == rect(d.painted(magenta))
+			})
+			assert.False(t, says(tree, "far below"))
+			for _, n := range tree.GetNodes() {
+				assert.NotContains(t, n.GetValue(), "•")
+				assert.NotContains(t, n.GetValue(), "secret")
+			}
+			h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
+			h.tree("one with what the button did", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "pressed") })
 		})
 	}
 }
