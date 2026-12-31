@@ -180,7 +180,7 @@ func TestSoundPlugin_SaysHowLongSoundTakesThroughASession(t *testing.T) {
 				}
 				after, _ := guestAhead(t, clock)
 				var took times
-				for _, line := range strings.Split(strings.TrimSpace(written.String()), "\n") {
+				for line := range strings.SplitSeq(strings.TrimSpace(written.String()), "\n") {
 					var number, from, many int
 					var got time.Duration
 					_, err := fmt.Sscan(line, &number, &from, &many, (*int64)(&got))
