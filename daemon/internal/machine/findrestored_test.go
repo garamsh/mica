@@ -155,3 +155,97 @@ func TestFindRestored_TheSharedMemoryGivesWayToAStop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, machine.StateStopped, m.State, m.FailureReason)
 }
+
+// A guest tells a disk by its being the one new device, so a call that waited
+// before the stop did, and takes its turn once the asking gave way, brings no
+// other device and turns no Machine until the guest is done.
+func TestFindRestored_ACallThatWaitedBeforeTheStopDoesNotComeBetween(t *testing.T) {
+	ctx := context.Background()
+	neverBegan := fmt.Errorf("no supervisor answers: %w", machine.ErrNotAttempted)
+	for _, c := range []struct {
+		name string
+		call func(machine.Service) error
+		done func(*testing.T, *env, machine.Service)
+	}{
+		{"attach a disk", func(s machine.Service) error { return s.AttachDisk(ctx, "m", rw("d2")) }, func(t *testing.T, e *env, _ machine.Service) {
+			assert.Equal(t, machine.DiskID("d2"), e.guest.TookFor("m", "d2"))
+		}},
+		{"attach a layer", func(s machine.Service) error { return s.AttachLayer(ctx, "m", usrLayer) }, func(t *testing.T, e *env, _ machine.Service) {
+			assert.Equal(t, machine.DiskID("layer/"+usrLayer), e.guest.TookFor("m", "layer/"+usrLayer))
+		}},
+		{"pause", func(s machine.Service) error { return s.Pause(ctx, "m") }, func(t *testing.T, _ *env, s machine.Service) {
+			m, err := s.Inspect(ctx, "m")
+			require.NoError(t, err)
+			assert.Equal(t, machine.StatePaused, m.State)
+		}},
+		{"snapshot", func(s machine.Service) error { return s.Snapshot(ctx, "m", "s", "take-s") }, func(*testing.T, *env, machine.Service) {}},
+	} {
+		for _, stop := range []struct {
+			name string
+			err  error
+		}{{"that ends the VMM", nil}, {"that never began", neverBegan}} {
+			t.Run(c.name+", a stop "+stop.name, func(t *testing.T) {
+				e := newEnvWith(append([]machine.Capability{machine.CapabilitySnapshot}, hotplugAndResize...), machine.WithLayers(layerDir{}))
+				e.guest.Layer("layer/"+usrLayer, usrUUID)
+				e.disks.Provide("d")
+				e.disks.Provide("d2")
+				e.inState(t, "m", machine.StateRunning)
+				require.NoError(t, e.svc.AttachDisk(ctx, "m", rw("d")))
+				require.NoError(t, e.guest.ReleaseDisk(ctx, "m", "d"))
+				svc := e.reopenedWith(t, machine.WithLayers(layerDir{}))
+
+				e.guest.Silence("find-disk", true)
+				before := e.guest.Calls("find-disk")
+				svc.FindRestored(ctx)
+				require.Eventually(t, func() bool { return e.guest.Calls("find-disk") > before }, patience, time.Millisecond)
+				e.guest.Silence("find-disk", false) // the question that waits goes on waiting
+				if stop.err != nil {
+					e.sup.FailAt("terminate", stop.err)
+				}
+				plugs := e.driver.Calls("attach")
+				called := inGo(func() error {
+					err := c.call(svc)
+					if err == nil && stop.err != nil {
+						assert.True(t, e.guest.DiskFound("m", "d"), "the call came before the guest was done")
+					}
+					return err
+				})
+				require.Eventually(t, func() bool { return machine.LockUsers(svc, "m") == 2 }, patience, time.Millisecond)
+				err := requireSoon(t, inGo(func() error { return svc.Stop(ctx, "m", 0) }), "the stop does not end")
+				require.Equal(t, stop.err != nil, err != nil, "%v", err)
+				if err := requireSoon(t, called, "the call does not end"); err != nil {
+					assert.Equal(t, plugs, e.driver.Calls("attach"), "a refused call plugs nothing: %v", err)
+				}
+				if stop.err == nil {
+					return
+				}
+
+				machine.FindRestored(ctx, svc)
+				assert.True(t, e.guest.DiskFound("m", "d"))
+				assert.Equal(t, machine.DiskID("d"), e.guest.TookFor("m", "d"))
+				require.NoError(t, c.call(svc), "a repeat succeeds")
+				c.done(t, e, svc)
+			})
+		}
+	}
+}
+
+// The next start of micad asks the guest, so nothing is plugged before it.
+func TestFindRestored_NothingIsPluggedOnceItsContextEnded(t *testing.T) {
+	e := attachedRunning(t)
+	e.disks.Provide("d2")
+	require.NoError(t, e.guest.ReleaseDisk(context.Background(), "m", "d"))
+	svc := e.reopenedWith(t)
+	e.guest.Silence("find-disk", true)
+	before := e.guest.Calls("find-disk")
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.FindRestored(ctx)
+	require.Eventually(t, func() bool { return e.guest.Calls("find-disk") > before }, patience, time.Millisecond)
+	plugs := e.driver.Calls("attach")
+	called := inGo(func() error { return svc.AttachDisk(context.Background(), "m", rw("d2")) })
+	require.Eventually(t, func() bool { return machine.LockUsers(svc, "m") == 2 }, patience, time.Millisecond)
+	cancel()
+	require.ErrorIs(t, requireSoon(t, called, "the attach does not end"), machine.ErrFailed)
+	assert.Equal(t, plugs, e.driver.Calls("attach"))
+	assert.Equal(t, []machine.DiskAttachment{rw("d")}, attached(t, e, "m"))
+}

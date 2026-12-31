@@ -290,3 +290,44 @@ func TestRestore_AMachineHasOneBoundForAllItsDisks(t *testing.T) {
 		})
 	}
 }
+
+// A stop waits for none of the calls before it: neither the one the guest is
+// asked for nor those that wait their turn.
+func TestGuestDisk_EachCallBeforeAStopGivesWay(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, step string
+		first      func(machine.Service) error
+	}{
+		{"an attach is asked", "find-disk", func(s machine.Service) error { return s.AttachDisk(ctx, "m", rw("d")) }},
+		{"a detach of what is only read is asked", "release-disk", func(s machine.Service) error { return s.DetachLayer(ctx, "m", usrLayer) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnvWith(hotplugAndResize, machine.WithLayers(layerDir{}))
+			e.guest.Layer("layer/"+usrLayer, usrUUID)
+			for _, d := range []machine.DiskID{"d", "d2", "d3"} {
+				e.disks.Provide(d)
+			}
+			e.inState(t, "m", machine.StateRunning)
+			svc := e.reopenedWith(t, machine.WithLayers(layerDir{}), machine.AskingAboutDisksFor(time.Hour))
+			require.NoError(t, svc.AttachLayer(ctx, "m", usrLayer))
+
+			e.guest.Silence("find-disk", true)
+			e.guest.Silence("release-disk", true)
+			first := e.inBackground(t, c.step, func() error { return c.first(svc) })
+			plugs, finds := e.driver.Calls("attach"), e.guest.Calls("find-disk")
+			second := inGo(func() error { return svc.AttachDisk(ctx, "m", rw("d2")) })
+			third := inGo(func() error { return svc.AttachDisk(ctx, "m", rw("d3")) })
+			require.Eventually(t, func() bool { return machine.LockUsers(svc, "m") == 3 }, patience, time.Millisecond)
+
+			require.NoError(t, requireSoon(t, inGo(func() error { return svc.Stop(ctx, "m", 0) }), "the stop does not end"))
+			require.ErrorIs(t, requireSoon(t, first, "the first call does not end"), machine.ErrFailed)
+			// One that took its turn after the stop attached to a Stopped Machine.
+			_ = requireSoon(t, second, "the second call does not end")
+			_ = requireSoon(t, third, "the third call does not end")
+			assert.Equal(t, plugs, e.driver.Calls("attach"), "nothing more is plugged")
+			assert.Equal(t, finds, e.guest.Calls("find-disk"), "the guest is asked nothing more")
+			e.requireStored(t, "m", machine.StateStopped)
+		})
+	}
+}
