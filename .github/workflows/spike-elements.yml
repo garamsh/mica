@@ -16,11 +16,15 @@ jobs:
       - run: |
           export DISPLAY=:7; Xvfb :7 -screen 0 1280x800x24 & sleep 2; openbox & 
           cd spike/elements; m=$PWD/target/release/spike-elements
-          run() { echo "=== $*"; timeout 180 dbus-run-session -- ./session.sh "$@" || true; }
-          run "" true
-          run "" $m
-          READER=1 run "" $m
-          run "" $m --force-renderer-accessibility
-          run "#live" "$m events" --force-renderer-accessibility
-          run "" "/usr/bin/python3 cdp.py" --remote-debugging-port=9333
-          tail -5 chrome.log
+          run() { echo "=== $*"; timeout 180 ./session.sh "$@" || true; }
+          chrome="google-chrome --no-first-run --no-default-browser-check --disable-gpu --user-data-dir=DATA"
+          export -n DBUS_SESSION_BUS_ADDRESS
+          run "" true $chrome
+          run "" $m $chrome
+          run "" "$m act" $chrome
+          export GNOME_ACCESSIBILITY=1 ACCESSIBILITY_ENABLED=1
+          run "" $m $chrome
+          run "" "$m act" $chrome
+          run "" $m firefox --no-remote --profile DATA
+          run "" "$m act" firefox --no-remote --profile DATA
+          tail -5 browser.log

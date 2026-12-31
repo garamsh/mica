@@ -49,18 +49,41 @@ async fn events(b: &Connection) -> zbus::Result<()> {
     println!("events {n:?}; from the change to its event: {} p50 {:?} max {:?}", lat.len(), lat.get(lat.len() / 2), lat.last());
     Ok(())
 }
+async fn act(b: &Connection, apps: &[Ref]) -> zbus::Result<()> {
+    for app in apps {
+        for round in 0..2 {
+            let all = walk(b, app.clone(), 64, false).await;
+            let text = |r: Ref| async move { call::<String>(b, &r, "org.a11y.atspi.Text", "GetText", &(0i32, -1i32)).await };
+            for (r, n) in &all {
+                if n.role == 83 && (n.name.starts_with("x") || n.name.starts_with("press")) { println!("  {round} heading {:?}", n.name) }
+                if n.name == "Name" {
+                    println!("  {round} field {:?} state {:x}", text(r.clone()).await, n.state);
+                    if round == 0 {
+                        println!("    focus {:?}", call::<bool>(b, r, "org.a11y.atspi.Component", "GrabFocus", &()).await);
+                        println!("    set {:?}", call::<bool>(b, r, "org.a11y.atspi.EditableText", "SetTextContents", &("hello",)).await);
+                    }
+                }
+                if n.name == "Press me" && round == 0 { println!("    press {:?}", call::<bool>(b, r, "org.a11y.atspi.Action", "DoAction", &(0i32,)).await) }
+                if n.name == "Pass" { println!("  {round} password role {} {:?}", n.role, text(r.clone()).await) }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+    Ok(())
+}
 async fn run() -> zbus::Result<()> {
-    let s = Connection::session().await?;
-    let addr: String = s.call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &()).await?.body().deserialize()?;
+    let addr = std::env::var("AT_SPI_BUS_ADDRESS").unwrap();
     let b = connection::Builder::address(addr.as_str())?.build().await?;
     if std::env::args().nth(1).as_deref() == Some("events") { return events(&b).await }
     let root: Ref = ("org.a11y.atspi.Registry".into(), "/org/a11y/atspi/accessible/root".try_into().unwrap());
     let apps: Vec<Ref> = call(&b, &root, A, "GetChildren", &()).await?;
+    if std::env::args().nth(1).as_deref() == Some("act") { return act(&b, &apps).await }
     for app in apps {
         let tk: OwnedValue = call(&b, &app, P, "Get", &("org.a11y.atspi.Application", "ToolkitName")).await?;
         let ver: OwnedValue = call(&b, &app, P, "Get", &("org.a11y.atspi.Application", "Version")).await?;
         println!("app {} {tk:?} {ver:?}", app.0);
         for round in 0..3 {
+            if round > 0 { std::thread::sleep(std::time::Duration::from_secs(2)) }
             let t = Instant::now();
             let cache = (app.0.clone(), OwnedObjectPath::try_from("/org/a11y/atspi/cache").unwrap());
             match call::<Vec<Item>>(&b, &cache, "org.a11y.atspi.Cache", "GetItems", &()).await { Ok(i) => println!("  {round} cache {} items {} ms", i.len(), ms(t)), Err(e) => println!("  {round} cache {e} {} ms", ms(t)) }
