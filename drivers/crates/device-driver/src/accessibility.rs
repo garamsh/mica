@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures_util::future::{BoxFuture, join_all};
 use futures_util::{FutureExt, StreamExt};
 use tokio::sync::{Notify, Semaphore};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, sleep, timeout_at};
 use zbus::export::serde::Serialize;
 use zbus::message::Type as MessageType;
 use zbus::wire::{DynamicDeserialize, DynamicType};
@@ -46,6 +46,9 @@ const ANSWER: Duration = Duration::from_millis(500);
 const READING: Duration = Duration::from_secs(2);
 /// How long a program may take to do an action, which may be the start of another program.
 const ACT: Duration = Duration::from_secs(5);
+/// How often a program that says that an element does nothing is asked, and how long after each time.
+const GATHERED: usize = 20;
+const AGAIN: Duration = Duration::from_millis(50);
 /// How many questions wait for their answers at a time.
 const AT_ONCE: usize = 64;
 /// How many elements are asked in one reading whether they are shown, how many of those are read, and
@@ -764,15 +767,26 @@ impl Bus {
         match ask {
             Ask::Invoke if has(ACTION) => {
                 // The names in the list itself are in the language of the person.
-                let all: Vec<(String, String, String)> =
-                    self.call(element, ACTION, "GetActions", &()).await?;
+                let mut all: Vec<(String, String, String)> = Vec::new();
+                // Firefox gathers what its elements do once it is first asked, and says none until then.
+                for _ in 0..GATHERED {
+                    all = self.call(element, ACTION, "GetActions", &()).await?;
+                    if !all.is_empty() {
+                        break;
+                    }
+                    sleep(AGAIN).await;
+                }
+                let mut names = Vec::new();
                 for at in 0..all.len() as i32 {
                     let name: String = self.call(element, ACTION, "GetName", &(at,)).await?;
                     if CLICKS.contains(&name.as_str()) {
                         return self.call(element, ACTION, "DoAction", &(at,)).await;
                     }
+                    names.push(name);
                 }
-                refused("the element has nothing that a click does")
+                refused(&format!(
+                    "a click does none of what the element has: {names:?}"
+                ))
             }
             Ask::Invoke => refused("the element has nothing that is done to it"),
             Ask::Focus => self.call(element, COMPONENT, "GrabFocus", &()).await,

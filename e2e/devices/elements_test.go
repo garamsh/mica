@@ -396,7 +396,7 @@ func TestTheElementsEndWithTheirBus(t *testing.T) {
 }
 
 const page = `<!doctype html><title>A page</title><style>#press{position:absolute;left:203px;top:117px;width:91px;height:33px;border:0;border-radius:0;background:#f0f;color:#f0f}</style>
-<button id=press onclick="document.getElementById('says').textContent='pressed'">Press</button><p id=says>says 0</p><input type=password value=hidden>
+<button id=press onclick="document.getElementById('says').textContent='pressed'">Press</button><p id=says>says 0</p><input type=password value=hidden><input value=shown>
 <div style="height:5000px"></div><p>far below</p>`
 
 // A button of a page of each browser is where the picture shows it, and works. Neither browser's sandbox
@@ -420,9 +420,10 @@ func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
 			require.NoError(t, os.WriteFile(file, []byte(page), 0o600))
 			d.start(command[0], append(command[1:], "file://"+file)...)
 			h := d.watch()
-			tree, number := h.tree("one with the button of the page", func(tree *elementsv1alpha1.Tree) bool {
+			tree, number := h.tree("one with the button and the field of the page", func(tree *elementsv1alpha1.Tree) bool {
 				press := node(tree, "button", "Press")
-				return press != nil && rect(press.GetBounds()) == rect(d.painted(magenta))
+				return press != nil && rect(press.GetBounds()) == rect(d.painted(magenta)) &&
+					slices.ContainsFunc(tree.GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetValue() == "shown" })
 			})
 			assert.False(t, says(tree, "far below"))
 			for _, n := range tree.GetNodes() {
