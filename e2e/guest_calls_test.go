@@ -339,3 +339,16 @@ func TestE2E_AGuestHasSystemVSharedMemory(t *testing.T) {
 	require.Equal(t, int32(0), code, "the guest printed %q", out)
 	assert.Equal(t, "shm ok", strings.TrimSpace(out))
 }
+
+// The guest kernel's timers fire when a program asks (CONFIG_HIGH_RES_TIMERS) and not at the next tick,
+// one in 4 ms, with which a sound server that wakes more often runs behind the time.
+func TestE2E_AGuestsTimersAreFinerThanItsTick(t *testing.T) {
+	n := startNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	n.startRunning(t, ctx, "timers")
+
+	out, code := n.exec(t, ctx, "timers", "timers-1", "/bin/entry", "timers")
+	require.Equal(t, int32(0), code, "the guest printed %q", out)
+	assert.Equal(t, "1", strings.TrimSpace(out), "the nanoseconds between the times a timer can fire at")
+}
