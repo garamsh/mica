@@ -5,7 +5,7 @@ How to turn the `elements` plugin on: the buttons, the fields and the text that 
 ## What runs in the VM
 
 - `mica-elements` — the [driver](../architecture/device-driver.md) of the elements, on the vsock port 1106, which only the VM's host reaches. The Guest Agent runs it while its device is on.
-- The accessibility bus, which the driver starts: D-Bus's daemon and the registry of AT-SPI, apart from any D-Bus session of the workspace. It goes on for about 5 seconds after the driver ended, so that a driver that is started again finds the programs that were on it. With the device off nothing runs.
+- The accessibility bus, which the driver starts: D-Bus's daemon and the registry of AT-SPI, apart from any D-Bus session of the workspace, both as the user `daemon` of the base. It goes on for about 5 seconds after the driver ended, so that a driver that is started again finds the programs that were on it. With the device off nothing runs.
 
 **A program is in the tree when it was started with the plugin's environment while the device was on.** `AT_SPI_BUS_ADDRESS` names the bus, and `GNOME_ACCESSIBILITY=1` has Chrome join it. A program that was started before is there once it is started again. Any program of the VM may use the bus, as any may use the screen.
 
