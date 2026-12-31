@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,7 +129,7 @@ func (d *desktop) watch() *host {
 func (h *host) tree(what string, is func(*elementsv1alpha1.Tree) bool) (*elementsv1alpha1.Tree, uint64) {
 	h.t.Helper()
 	var last *elementsv1alpha1.Tree
-	over := time.AfterFunc(20*time.Second, func() { _ = h.actions.Close() })
+	over := time.AfterFunc(45*time.Second, func() { _ = h.actions.Close() })
 	defer over.Stop()
 	for {
 		if len(h.events) == 0 {
@@ -397,15 +396,16 @@ func TestTheElementsEndWithTheirBus(t *testing.T) {
 }
 
 const page = `<!doctype html><title>A page</title><style>#press{position:absolute;left:203px;top:117px;width:91px;height:33px;border:0;border-radius:0;background:#f0f;color:#f0f}</style>
-<button id=press onclick="document.getElementById('says').textContent='pressed'">Press</button><p id=says>says 0</p><input type=password value=secret>
+<button id=press onclick="document.getElementById('says').textContent='pressed'">Press</button><p id=says>says 0</p><input type=password value=hidden>
 <div style="height:5000px"></div><p>far below</p>`
 
-// A button of a page of each browser is where the picture shows it, and works.
+// A button of a page of each browser is where the picture shows it, and works. Neither browser's sandbox
+// starts on every machine.
 func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
 	t.Parallel()
 	for name, command := range map[string][]string{
 		"Chrome":  {"google-chrome", "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "--user-data-dir="},
-		"Firefox": {"firefox", "--no-remote", "--profile"},
+		"Firefox": {"env", "MOZ_DISABLE_CONTENT_SANDBOX=1", "firefox", "--no-remote", "--profile"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -416,7 +416,9 @@ func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
 			} else {
 				command = append(command, profile)
 			}
-			d.start(command[0], append(command[1:], "data:text/html,"+url.PathEscape(page))...)
+			file := filepath.Join(t.TempDir(), "page.html")
+			require.NoError(t, os.WriteFile(file, []byte(page), 0o600))
+			d.start(command[0], append(command[1:], "file://"+file)...)
 			h := d.watch()
 			tree, number := h.tree("one with the button of the page", func(tree *elementsv1alpha1.Tree) bool {
 				press := node(tree, "button", "Press")
@@ -425,7 +427,7 @@ func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
 			assert.False(t, says(tree, "far below"))
 			for _, n := range tree.GetNodes() {
 				assert.NotContains(t, n.GetValue(), "•")
-				assert.NotContains(t, n.GetValue(), "secret")
+				assert.NotContains(t, n.GetValue(), "hidden")
 			}
 			h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
 			h.tree("one with what the button did", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "pressed") })

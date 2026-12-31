@@ -28,7 +28,8 @@ until [ -S "$run/starting" ]; do
   kill -0 $!
   sleep 0.02
 done
-AT_SPI_BUS_ADDRESS=unix:path=$run/starting PATH=$PATH:/usr/libexec at-spi2-registryd >/dev/null 8>&- 9>&- &
+# It would wait for the screen, of which it needs nothing here.
+env -u DISPLAY AT_SPI_BUS_ADDRESS="unix:path=$run/starting" PATH="$PATH:/usr/libexec" at-spi2-registryd >/dev/null 8>&- 9>&- &
 until dbus-send --bus="unix:path=$run/starting" --print-reply --dest=org.a11y.atspi.Registry \
   /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren >/dev/null 2>&1; do
   [ "$(jobs -pr | wc -l)" -eq 2 ]
