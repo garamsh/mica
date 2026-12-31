@@ -16,7 +16,7 @@ metadata: {name: $1, namespace: bodies}
 spec:
   hostUsers: false
   terminationGracePeriodSeconds: 1
-  securityContext: {runAsNonRoot: true, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
   resourceClaims: [{name: one, resourceClaimTemplateName: one}, {name: two, resourceClaimTemplateName: two}]
   containers:
 Y
