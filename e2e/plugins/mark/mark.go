@@ -25,22 +25,25 @@ func Sound(number int) []int16 {
 	return samples
 }
 
-// Heard is a mark that was heard.
+// Heard is a mark that was heard, or a piece of one that silence cut.
 type Heard struct {
 	Number int
-	// Samples is less than a mark has when it was cut.
-	Samples int
+	// From is the place of its first sample in the mark, and Samples how many it has.
+	From, Samples int
 	// At is when the piece of sound with its first sample came.
 	At time.Duration
 }
+
+// Last answers whether nothing comes after it.
+func (h Heard) Last() bool { return h.Number == Count && h.From+h.Samples == Samples }
 
 // Finder finds the marks in a sound.
 type Finder struct {
 	now Heard
 }
 
-// Take answers the marks that ended in the next piece of the sound. It fails for a sample that is neither
-// silence nor the next one of a mark.
+// Take answers the marks that ended in the next piece of the sound. It fails for a sample that follows
+// another than the one before it in its mark.
 func (f *Finder) Take(piece []int16, at time.Duration) ([]Heard, error) {
 	var ended []Heard
 	end := func() {
@@ -57,10 +60,12 @@ func (f *Finder) Take(piece []int16, at time.Duration) ([]Heard, error) {
 		number, place := int(s)/Samples, int(s)%Samples
 		if place == 0 {
 			end()
-			f.now = Heard{Number: number, At: at}
 		}
-		if number != f.now.Number || place != f.now.Samples {
-			return ended, fmt.Errorf("sample %d of mark %d follows %d samples of mark %d", place, number, f.now.Samples, f.now.Number)
+		if f.now.Samples == 0 {
+			f.now = Heard{Number: number, From: place, At: at}
+		}
+		if number != f.now.Number || place != f.now.From+f.now.Samples {
+			return ended, fmt.Errorf("sample %d of mark %d follows sample %d of mark %d", place, number, f.now.From+f.now.Samples-1, f.now.Number)
 		}
 		f.now.Samples++
 	}
