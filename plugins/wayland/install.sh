@@ -53,7 +53,7 @@ rc=0
 "$driver" 2>/dev/null || rc=$?
 [ "$rc" -eq 2 ] || fail "$driver does not run on this base: exit status $rc"
 
-apt_install sway xwayland
+apt_install sway xwayland strace procps
 
 mkdir -p "$prefix/bin" "$prefix/lib/mica-wayland"
 cp -R "$here/mica-wayland/." "$prefix/lib/mica-wayland/"

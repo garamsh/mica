@@ -97,23 +97,30 @@ func TestTheWaylandPluginServesItsScreenAndItsDrivers(t *testing.T) {
 const diagnose = `
 exec 2>&1
 as() { setpriv --reuid 65534 --regid 65534 --clear-groups "$@"; }
-for p in $(pidof sway); do echo "sway $p"; tr '\0' '\n' </proc/$p/environ; grep -E 'Sig|Cap|NoNew' /proc/$p/status; cat /proc/$p/limits; done
-ls -la /tmp /tmp/.X11-unix; free -m; df -h /tmp /dev/shm; ls -la /dev | head -40
 export DISPLAY=:0
-(as timeout 4 /usr/local/bin/x-window; echo "rc $?") 2>&1
-echo "sway after: $(pidof sway)"
-dmesg | tail -20
-cp -R /usr/local/lib/mica-wayland /tmp/w
-printf '#!/bin/sh\nXwayland "$@" -ac -verbose 10 >/tmp/xw.log 2>&1; echo "Xwayland ended $?" >>/tmp/xw.log\n' >/tmp/w/xwayland
-sed -i 's/sway --config/sway -d --config/' /tmp/w/screen
-chmod -R a+rX /tmp/w
-mkdir -p /tmp/other
-MICA_WAYLAND_RUN=/tmp/run MICA_WAYLAND_TMP=/tmp/other timeout 12 /tmp/w/screen >/tmp/sway.log 2>&1 &
-sleep 2; ls -la /tmp/.X11-unix
-for d in 1 2; do [ -e /tmp/.X11-unix/X$d ] || continue; (DISPLAY=:$d as timeout 4 /usr/local/bin/x-window; echo "rc $?") 2>&1; done
-echo "== xw.log"; cat /tmp/xw.log
-echo "== sway.log"; grep -iE "xwayland|xwm|error|x11|display" /tmp/sway.log | tail -60
-echo "== by hand"
-(as timeout 3 Xwayland -version; echo "rc $?") 2>&1
+w=/usr/local/lib/mica-wayland/xwayland
+try() {
+  echo "== $1"; as timeout 5 /usr/local/bin/x-window; echo "client $?"; sleep 1
+  grep -v "Could not resolve keysym" /tmp/xw.log | tail -60; : >/tmp/xw.log; chmod 666 /tmp/xw.log
+}
+echo "$(date +%s.%N) up $(cat /proc/uptime)"; ip a 2>/dev/null; cat /proc/net/dev; hostname; cat /etc/hosts
+cat >$w <<'X'
+#!/bin/sh
+echo "START $*" >>/tmp/xw.log
+Xwayland "$@" -ac -verbose 10 >>/tmp/xw.log 2>&1
+echo "ENDED $?" >>/tmp/xw.log
+X
+: >/tmp/xw.log; chmod 666 /tmp/xw.log
+try "log 1"; try "log 2"; try "log 3"
+cat >$w <<'X'
+#!/bin/sh
+echo "START $*" >>/tmp/xw.log
+strace -f -tt -s 80 -o /tmp/xw.strace Xwayland "$@" -ac -verbose 10 >>/tmp/xw.log 2>&1
+echo "ENDED $?" >>/tmp/xw.log
+X
+try "strace 1"; wc -l /tmp/xw.strace; tail -250 /tmp/xw.strace | cut -c1-170
+echo "== sway"
+(strace -f -tt -s 80 -o /tmp/sway.strace -p $(pidof sway) & sleep 1; as timeout 5 /usr/local/bin/x-window; sleep 1; pkill strace) 2>&1 | tail -3
+grep -v "clock_gettime\|xkb" /tmp/sway.strace | tail -80 | cut -c1-170
 true
 `
