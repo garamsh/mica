@@ -218,6 +218,35 @@ func (conflictOnce) SetAnnotation(context.Context, nodeapi.Sandbox, string, stri
 	return "", ErrSandboxConflict
 }
 
+// A Pod's VM leaves and the next Pod's VM, whose report is the same, comes
+// before the withdrawal is finished: the withdrawal had taken the endpoint off
+// and lost the conditions to another writer.
+func TestReporterWritesAgainAfterAWithdrawalThatStoppedHalfway(t *testing.T) {
+	r, rt, sandboxes, client := newReporter(t)
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1"})
+	r.report(t.Context())
+	require.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
+
+	deletePod(t, client, "pod-1", "ctr-1")
+	r.sandboxes = conflictOnConditions{fakeSandboxes: sandboxes}
+	r.report(t.Context())
+	require.NotContains(t, sandboxes.objects[ws1].Annotations, AnnotationNodeEndpoint, "the setup: the withdrawal took the endpoint off")
+
+	startPod(t, client, "pod-2", "ctr-2")
+	rt.setGuest("pod-2", &v1alpha2.GuestAgent{Version: "1"})
+	r.sandboxes = sandboxes
+	r.report(t.Context())
+	assert.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
+	assert.Equal(t, metav1.ConditionTrue, guestCondition(t, sandboxes).Status)
+}
+
+// conflictOnConditions refuses every write of the conditions as a conflict.
+type conflictOnConditions struct{ *fakeSandboxes }
+
+func (conflictOnConditions) SetConditions(context.Context, nodeapi.Sandbox, string, []metav1.Condition) (string, error) {
+	return "", ErrSandboxConflict
+}
+
 func testLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // deletePod deletes the Pod's container, its VM gone, and its sandbox, as

@@ -114,8 +114,8 @@ type Reporter struct {
 	seeded bool
 
 	mu sync.Mutex
-	// written holds, per Sandbox, what was last written on it and when; mu
-	// guards it.
+	// written holds, per Sandbox, what was last written on it and when, the
+	// zero report where that is not known; mu guards it.
 	written map[nodeapi.Sandbox]report
 }
 
@@ -275,6 +275,7 @@ func (r *Reporter) reportOn(ctx context.Context, sandbox nodeapi.Sandbox, h held
 		return
 	}
 	if err := r.write(ctx, sandbox, want); err != nil {
+		r.distrust(sandbox)
 		r.log.Warn("report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 		return
 	}
@@ -288,6 +289,7 @@ func (r *Reporter) reportOn(ctx context.Context, sandbox nodeapi.Sandbox, h held
 // takeOff withdraws the report of a Sandbox whose Pod left the node.
 func (r *Reporter) takeOff(ctx context.Context, sandbox nodeapi.Sandbox) {
 	if err := r.withdraw(ctx, sandbox); err != nil {
+		r.distrust(sandbox)
 		r.log.Warn("withdraw the report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 		return
 	}
@@ -295,6 +297,14 @@ func (r *Reporter) takeOff(ctx context.Context, sandbox nodeapi.Sandbox) {
 	delete(r.written, sandbox)
 	r.mu.Unlock()
 	r.shim.setReported(sandbox, false)
+}
+
+// distrust makes the next look write or withdraw the report of sandbox, whose
+// annotation and conditions a write that failed may have left halfway.
+func (r *Reporter) distrust(sandbox nodeapi.Sandbox) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.written[sandbox] = report{}
 }
 
 // reported answers the Sandboxes the records say were reported on.
