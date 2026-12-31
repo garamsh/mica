@@ -1,6 +1,6 @@
 # A workspace whose screen a client reads as buttons and text
 
-How to turn the `elements` plugin on: the buttons, the fields and the text that the screen of a workspace VM shows, each with its place, for a client that would otherwise find them in the picture. The Feature is `plugins/elements/`, and the screen is the one of the `display` plugin ([display.md](./display.md)).
+How to turn the `elements` plugin on: the buttons, the fields and the text that the screen of a workspace VM shows, each with its place, for a client that would otherwise find them in the picture. The Feature is `plugins/elements/`, and the screen is the one of the `display` plugin ([display.md](./display.md)). A client reads them and presses them in a session with the computer ([computer-sessions.md](./computer-sessions.md)).
 
 ## What runs in the VM
 
@@ -29,4 +29,4 @@ mica plugin build ./plugins/elements --base <image>@sha256:<digest> --output ./o
 mica plugin push ./out <repository>/elements --sign-key cosign.key
 ```
 
-`IDS=elements make test-plugins` installs the Feature in containers of both bases and starts its bus; it needs docker and the network. `make test-elements-plugin` starts the built plugin beside a built `display` in a VM of a micad, where its driver has to pass the Driver contract's suite on a window of GTK and press its button; its log has the time of a reading and the memory, and `.github/workflows/plugins.yml` runs it.
+`IDS=elements make test-plugins` installs the Feature in containers of both bases and starts its bus; it needs docker and the network. `make test-elements-plugin` starts the built plugin beside a built `display` in a VM of a micad, where its driver has to pass the Driver contract's suite on a window of GTK and press its button; its log has the time of a reading and the memory, and `.github/workflows/plugins.yml` runs it. `make test-desk-plugins` turns the display, the sound and the elements plugin on in one VM and uses them through a session.

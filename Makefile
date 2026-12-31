@@ -19,7 +19,7 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
 # test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes, test-controller,
-# test-display-plugin, test-sound-plugin and test-elements-plugin.
+# test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
 REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,plugins_real,ffmpeg_real,chrome_real
 
@@ -751,6 +751,24 @@ test-elements-plugin:
 	cat $$log; \
 	grep -q "^--- PASS: TestTheElementsPluginReadsAndPressesWhatTheScreenShows " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
 	echo "$@: the elements plugin passed its test and the Driver contract's"
+
+# test-desk-plugins turns on the display, the sound and the elements plugins of the image layouts
+# DISPLAY_LAYOUT, SOUND_LAYOUT and ELEMENTS_LAYOUT, which mica plugin build made, by a Sandbox's list in one
+# VM of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: in a session with that
+# computer their drivers pass what the Computer contract's suite asks of the speaker, the microphone and the
+# elements (host/internal/node). It runs as root. It is not part of ci: .github/workflows/plugins.yml runs it
+# on the plugins it built.
+DESK_TEST := $(CURDIR)/e2e/target/desk
+.PHONY: test-desk-plugins
+test-desk-plugins:
+	@set -e; mkdir -p $(DESK_TEST)/reader; log=$(DESK_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(DESK_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(DESK_TEST)/node.test ./internal/node); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) SOUND_LAYOUT=$(SOUND_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
+	export DEVICE_READER=$(DESK_TEST)/reader/mica-device-reader ELEMENTS_WINDOW=$(CURDIR)/e2e/testdata/elements/window.py; \
+	if ! (cd $(DESK_TEST) && ./node.test -test.run '^TestDesk_' -test.v -test.timeout 15m) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	grep -q "^--- PASS: TestDesk_PassesTheComputerContractWithEveryDevice " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
+	echo "$@: the three plugins passed the Computer contract's suite"
 
 # test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
 # the package mica-node and the chart, built from this tree) and runs the tests of e2e/kubernetes/ on

@@ -1,6 +1,6 @@
 # A workspace with sound
 
-How to turn the `sound` plugin on: a speaker that a client hears and a microphone that it speaks into, for the programs of a workspace VM, which has no sound hardware. The Feature is `plugins/sound/`.
+How to turn the `sound` plugin on: a speaker that a client hears and a microphone that it speaks into, for the programs of a workspace VM, which has no sound hardware. The Feature is `plugins/sound/`. A client hears and speaks in a session with the computer ([computer-sessions.md](./computer-sessions.md)).
 
 ## What runs in the VM
 
