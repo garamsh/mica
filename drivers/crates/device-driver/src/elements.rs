@@ -74,6 +74,15 @@ fn locked(found: &Mutex<Found>) -> MutexGuard<'_, Found> {
     found.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+impl Found {
+    /// Keeps what came of an action, unless that of a later one waits.
+    fn done(&mut self, id: u64, done: Result<(), String>) {
+        if self.acted.as_ref().is_none_or(|(waits, _)| *waits < id) {
+            self.acted = Some((id, done));
+        }
+    }
+}
+
 /// Whether a tree and the elements of its nodes are those of another.
 fn same(last: &(Tree, Vec<Arc<Element>>), tree: &Tree, elements: &[Arc<Element>]) -> bool {
     last.0.nodes == tree.nodes && last.0.cut == tree.cut && last.1 == elements
@@ -447,7 +456,7 @@ impl Reader {
         let (bus, found, inputs) = (self.bus.clone(), self.found.clone(), self.inputs.clone());
         tokio::spawn(async move {
             let done = bus.act(&element, ask).await;
-            locked(&found).acted = Some((id, done));
+            locked(&found).done(id, done);
             inputs.send(Input::Woken).ok();
         });
     }
@@ -535,5 +544,15 @@ mod tests {
         let last = (tree.clone(), button("/before"));
         assert!(same(&last, &tree, &button("/before")));
         assert!(!same(&last, &tree, &button("/after")));
+    }
+
+    #[test]
+    fn an_action_that_ended_late_leaves_the_outcome_of_a_later_one() {
+        let mut found = Found::default();
+        found.done(2, Ok(()));
+        found.done(1, Err("late".into()));
+        assert_eq!(found.acted, Some((2, Ok(()))));
+        found.done(3, Ok(()));
+        assert_eq!(found.acted, Some((3, Ok(()))));
     }
 }
