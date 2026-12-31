@@ -85,6 +85,8 @@ func TestAWatchOfTheElements(t *testing.T) {
 		wholes := w.wholes
 		d.to.Down(monitor)
 		assert.Greater(t, w.wholes, wholes)
+		before, _ := m.m.next()
+		assert.Nil(t, before)
 		w.tree(1)
 		assert.Equal(t, c.generation, m.tree().GetHeader().GetGeneration())
 		more, _ := m.m.next()
