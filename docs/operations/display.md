@@ -1,6 +1,6 @@
 # A workspace with a screen
 
-How to turn the `display` plugin on: a virtual screen, a VNC server and websockify in the workspace VM, baked into a template snapshot so a new workspace shows its screen without booting ([ADR 0122](../architecture/adr/0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md) items 7 and 8). The Feature is `plugins/display/`.
+How to turn the `display` plugin on: a virtual screen, a VNC server and websockify in the workspace VM, baked into a template snapshot so a new workspace shows its screen without booting ([ADR 0122](../architecture/adr/0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md) items 7 and 8). The Feature is `plugins/display/`. The same screen for programs of Wayland is [wayland.md](./wayland.md).
 
 ## What runs in the VM
 
