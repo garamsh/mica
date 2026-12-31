@@ -420,6 +420,11 @@ func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
 			require.NoError(t, os.WriteFile(file, []byte(page), 0o600))
 			d.start(command[0], append(command[1:], "file://"+file)...)
 			h := d.watch()
+			spike := time.AfterFunc(40*time.Second, func() {
+				out, _ := exec.Command("bash", "-c", "echo SPIKE "+name+"; ps -eo pid,ppid,etimes,time,stat,args | grep -i '[f]irefox' | cut -c1-200; xwininfo -display "+d.display+" -root -tree | head -40; import -display "+d.display+" -window root /tmp/spike-$$.png; identify /tmp/spike-$$.png; convert /tmp/spike-$$.png -resize 60x20! -colorspace gray txt: | awk -F'[(,)]' '{print $2}' | tr '\\n' ' ' | cut -c1-250; export AT_SPI_BUS_ADDRESS="+d.env[5][len("AT_SPI_BUS_ADDRESS="):]+"; dbus-send --bus=$AT_SPI_BUS_ADDRESS --print-reply --dest=org.a11y.atspi.Registry /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren; dbus-send --bus=$AT_SPI_BUS_ADDRESS --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames").CombinedOutput()
+				fmt.Println(string(out))
+			})
+			defer spike.Stop()
 			tree, number := h.tree("one with the button and the field of the page", func(tree *elementsv1alpha1.Tree) bool {
 				press := node(tree, "button", "Press")
 				return press != nil && rect(press.GetBounds()) == rect(d.painted(magenta)) &&

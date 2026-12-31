@@ -1,0 +1,36 @@
+name: spike-firefox
+on:
+  push:
+    branches: [spike/1556-firefox]
+permissions:
+  contents: read
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb sway xwayland pipewire wireplumber pulseaudio-utils dbus at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 x11-apps imagemagick
+      - run: cd drivers && cargo build --locked --bin mica-device-driver-unix
+      - run: |
+          export MICA_DEVICE_DRIVER=$PWD/drivers/target/debug/mica-device-driver-unix
+          cd e2e && go test -c -tags devices_real -o /tmp/devices.test ./devices && cd devices
+          for i in 1 2 3 4 5 6 7 8; do
+            timeout 200 /tmp/devices.test -test.v >/tmp/run-$i 2>&1 || true
+            grep "PageAre.*fox\|^--- FAIL" /tmp/run-$i
+            grep -A60 "SPIKE" /tmp/run-$i | cut -c1-300 | head -120
+          done
+          true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: seen-${{ matrix.n }}
+          path: /tmp/spike-*
+          if-no-files-found: ignore
