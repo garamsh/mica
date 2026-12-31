@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# real-install-test.sh installs each default plugin's Feature that this script names (node, python,
-# go, rust, docker, sound, elements and git-trailer) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
+# real-install-test.sh installs the Feature of each plugin that this script names (node, python,
+# go, rust, docker, sound, elements, git-trailer and wayland) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
 # default or the images given as arguments, with the network, as root as mica plugin build runs
 # it. For each it checks that the install wrote nothing outside /usr, /opt and /etc but the trees a
 # build drops, compared as the build compares them (ADR 0152 item 3), so a build would not refuse
 # it, and that what it installed runs, for a user other than root where a workspace's user runs it.
-# The servers of sound and elements, which the Guest Agent's drivers start as root, it starts as root too,
+# The servers of sound, elements and wayland, which the Guest Agent starts as root, it starts as root too,
 # twice, the second over what the first left, and checks that they run as their own users.
 # IDS, a space-separated list, names fewer of them. It needs docker, the network and what make
 # device-driver builds, so make test does not run it: make test-plugins does.
@@ -25,6 +25,7 @@ declare -A checks=(
   [docker]='docker --version && docker compose version && dockerd --version && test -x /usr/local/bin/mica-docker && /usr/sbin/iptables --version | grep -q legacy'
   [sound]='export MICA_SOUND_RUN=$(mktemp -d) && export PIPEWIRE_RUNTIME_DIR=$MICA_SOUND_RUN && flock -s "$MICA_SOUND_RUN/drivers" timeout 20 bash -c "/usr/local/lib/mica-sound/server & until pw-metadata | grep default.audio.source.*mica-microphone; do sleep 0.1; done; pw-metadata | grep default.audio.sink.*mica-speaker"'
   [elements]='export MICA_ELEMENTS_RUN=$(mktemp -d) && flock -s "$MICA_ELEMENTS_RUN/driver" timeout 20 bash -c "/usr/local/lib/mica-elements/bus & until [ -S $MICA_ELEMENTS_RUN/bus ]; do sleep 0.1; done; dbus-send --bus=unix:path=$MICA_ELEMENTS_RUN/bus --print-reply --dest=org.a11y.atspi.Registry /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren"'
+  [wayland]='export MICA_WAYLAND_RUN=$(mktemp -d) MICA_WAYLAND_TMP=$(mktemp -d) && timeout 20 bash -c "/usr/local/lib/mica-wayland/screen & until SWAYSOCK=$MICA_WAYLAND_RUN/screen.d/control/sway swaymsg -t get_outputs | grep -q 1280; do sleep 0.1; done"'
   [git-trailer]='cd "$(mktemp -d)" && git init -q && git config user.name n && git config user.email n@example.test && echo a >a && git add a && COMMIT_TRAILERS="Acting-As: bot" git commit -q -m m && git log -1 --format=%B | grep -qx "Acting-As: bot"'
 )
 
@@ -51,10 +52,22 @@ for start in first second; do
   runs_as dbus-daemon "$(id -u daemon)" && runs_as at-spi2-registr "$(id -u daemon)"
   end dbus-daemon && wait $server
 done'
+  # Another user reaches the screen, and the server of X it starts for the first program, and not what
+  # controls it. Killed, it leaves what the second start has to go over.
+  [wayland]='own=/run/mica-wayland/screen.d
+for start in first second; do
+  /usr/local/lib/mica-wayland/screen & server=$!
+  answers $server "perl -MIO::Socket::UNIX -e \"IO::Socket::UNIX->new(q($own/wayland-1)) or die\""
+  answers $server "perl -MIO::Socket::UNIX -e \"my \\\$x = IO::Socket::UNIX->new(q(/tmp/.X11-unix/X0)) or die; \\\$x->syswrite(pack q(CxS4x2), 0x6c, 11); \\\$x->sysread(my \\\$said, 1); exit(ord(\\\$said) != 1)\""
+  runs_as sway 61101 && runs_as Xwayland 61101
+  ! SWAYSOCK=$own/control/sway su -s /bin/bash nobody -c "swaymsg -t get_version" || fail "another user controls the screen"
+  kill -9 $server
+  wait $server || true
+done'
 )
 
 for base in "$@"; do
-  for id in ${IDS:-node python go rust docker sound elements git-trailer}; do
+  for id in ${IDS:-node python go rust docker sound elements git-trailer wayland}; do
     # The Feature's containerEnv, as the plugin's /etc/profile.d script exports it.
     env_sh=$(python3 -I -c 'import json, sys
 for k, v in json.load(open(sys.argv[1])).get("containerEnv", {}).items():

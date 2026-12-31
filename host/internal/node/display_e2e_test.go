@@ -199,6 +199,7 @@ func (d *realDesks) desk(t *testing.T) *realDesk {
 	s.serve(t, shim, true)
 	statuses := func(t *testing.T) (all []pluginStatus) {
 		t.Helper()
+		plugins.pass(t.Context())
 		require.NoError(t, json.Unmarshal([]byte(sandboxes.objects[testSandbox].Annotations[AnnotationPluginsStatus]), &all))
 		return all
 	}
@@ -323,7 +324,7 @@ func TestWaylandPlugin_AndTheDisplayPluginShareNoComputer(t *testing.T) {
 			// The first plugin's drivers are the ones that run.
 			drives := map[string]string{"display": "", "wayland": "wayland "}[first]
 			ran := startInGuest(t, r.guest, `for p in /proc/[0-9]*; do
-  case $(tr '\0' ' ' <$p/cmdline) in */mica-device-driver*) tr '\0' ' ' <$p/cmdline; echo; esac
+  case $(readlink $p/exe) in */mica-device-driver) tr '\0' ' ' <$p/cmdline; echo; esac
 done 2>/dev/null | sed 's/.*mica-device-driver //' | sort -u`).stdout(3)
 			assert.Equal(t, fmt.Sprintf("%[1]skeyboard --port 1103 \n%[1]smonitor --port 1101 \n%[1]spointer --port 1102 \n", drives), ran)
 		})
