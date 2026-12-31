@@ -12,8 +12,8 @@ use tokio::sync::{Notify, Semaphore};
 use tokio::time::{Instant, timeout_at};
 use zbus::export::serde::Serialize;
 use zbus::message::Type as MessageType;
-use zbus::zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValue};
-use zbus::{Connection, MatchRule, MessageStream, connection};
+use zbus::wire::{DynamicDeserialize, DynamicType};
+use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, connection};
 
 use crate::device::Lost;
 use crate::windows::{Area, Window};
@@ -284,13 +284,13 @@ impl Program<'_> {
         }
     }
 
-    async fn property<R: TryFrom<OwnedValue>>(
+    async fn property<R: TryFrom<OwnedVariant>>(
         &self,
         element: &Element,
         interface: &str,
         name: &str,
     ) -> Option<R> {
-        let value: OwnedValue = self
+        let value: OwnedVariant = self
             .ask(element, PROPERTIES, "Get", &(interface, name))
             .await?;
         R::try_from(value).ok()
@@ -564,7 +564,7 @@ impl Bus {
     pub async fn connect() -> Result<Self, zbus::Error> {
         let address = std::env::var("AT_SPI_BUS_ADDRESS")
             .map_err(|_| zbus::Error::Failure("AT_SPI_BUS_ADDRESS is not set".into()))?;
-        let connection = connection::Builder::address(address.as_str())?
+        let connection = connection::Builder::address(address.as_str())
             .build()
             .await?;
         let bus = Self { connection };
@@ -606,8 +606,8 @@ impl Bus {
         for interface in EVENTS {
             let rule = MatchRule::builder()
                 .msg_type(MessageType::Signal)
-                .interface(interface)?
-                .build();
+                .interface(interface)
+                .build()?;
             streams.push(MessageStream::for_match_rule(rule, &self.connection, None).await?);
         }
         // Nothing else comes from the bus while an event waits, so they are taken by a task of its own.
@@ -788,7 +788,7 @@ impl Bus {
                 let Some(number) = number else {
                     return refused("the element takes no such value");
                 };
-                let number = zbus::zvariant::Value::from(number);
+                let number = zbus::Variant::from(number);
                 self.call::<()>(element, PROPERTIES, "Set", &(VALUE, "CurrentValue", number))
                     .await?;
                 Ok(true)
