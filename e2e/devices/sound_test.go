@@ -30,12 +30,11 @@ const (
 	frameBytes = 4
 )
 
-// soundServer is a PipeWire of a test's own, with the sinks of testdata/sound.
+// soundServer is the sound server of the sound plugin, one of a test's own.
 type soundServer struct {
-	t   *testing.T
-	env []string
-	// protocol is the program that serves the socket.
-	protocol *exec.Cmd
+	t       *testing.T
+	env     []string
+	process *exec.Cmd
 }
 
 func startSoundServer(t *testing.T) *soundServer {
@@ -44,30 +43,24 @@ func startSoundServer(t *testing.T) *soundServer {
 	dir, err := os.MkdirTemp("", "snd")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	config, err := filepath.Abs("testdata/sound")
+	// It runs as long as someone holds this lock, as the plugin's drivers do.
+	drivers, err := os.Create(filepath.Join(dir, "drivers"))
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = drivers.Close() })
+	require.NoError(t, syscall.Flock(int(drivers.Fd()), syscall.LOCK_SH))
 	s := &soundServer{t: t, env: []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "PIPEWIRE_RUNTIME_DIR=" + dir, "PULSE_RUNTIME_PATH=" + dir,
-		"PULSE_SERVER=unix:" + filepath.Join(dir, "native"), "WIREPLUMBER_CONFIG_DIR=" + config,
+		"PATH=" + os.Getenv("PATH"), "MICA_SOUND_RUN=" + dir, "HOME=" + dir, "PULSE_SERVER=unix:" + filepath.Join(dir, "native"),
 	}}
-	s.run("pipewire", "-c", filepath.Join(config, "pipewire.conf"))
-	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "pipewire-0")); return err == nil }, 10*time.Second, 5*time.Millisecond, "PipeWire listens")
-	s.protocol = s.run("pipewire", "-c", filepath.Join(config, "pipewire-pulse.conf"))
-	s.run("wireplumber")
-	return s
-}
-
-// run starts a program of the sound server, which ends with the test.
-func (s *soundServer) run(name string, args ...string) *exec.Cmd {
-	s.t.Helper()
-	p := exec.Command(name, args...)
-	p.Env, p.Stderr = s.env, os.Stderr
-	require.NoError(s.t, p.Start(), "the tests need PipeWire and WirePlumber")
-	s.t.Cleanup(func() {
-		_ = p.Process.Signal(syscall.SIGTERM)
-		_ = p.Wait()
+	s.process = exec.Command("../../plugins/sound/mica-sound/server")
+	s.process.Env, s.process.Stderr = s.env, os.Stderr
+	require.NoError(t, s.process.Start())
+	t.Cleanup(func() {
+		_ = s.process.Process.Signal(syscall.SIGTERM)
+		_ = s.process.Wait()
 	})
-	return p
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "native")); return err == nil }, 10*time.Second, 5*time.Millisecond,
+		"the tests need PipeWire and WirePlumber")
+	return s
 }
 
 func (s *soundServer) drive(kind string) *driver {
@@ -240,7 +233,7 @@ func TestTheSpeakerEndsWithItsSoundServer(t *testing.T) {
 	h := d.open(t, speaker)
 	h.watchSpeaker(true)
 	h.piece()
-	require.NoError(t, s.protocol.Process.Kill())
+	require.NoError(t, s.process.Process.Signal(syscall.SIGTERM))
 	for {
 		if _, err := h.actions.Receive(&driverv1alpha1.DriverMessage{}); err != nil {
 			break

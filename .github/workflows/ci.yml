@@ -182,6 +182,7 @@ jobs:
               - *check-host
             go-shim-e2e:
               - e2e/**
+              - plugins/sound/mica-sound/**
               - packaging/containerd/20-mica.toml
               - packaging/systemd/micad.service
               - *lib-computerapi
@@ -221,6 +222,7 @@ jobs:
             rust-drivers:
               - drivers/**
               - e2e/devices/**
+              - plugins/sound/mica-sound/**
               - *lib-computerapi
               - *lib-initrd
               - *check-host
@@ -642,7 +644,7 @@ jobs:
         if: ${{ matrix.name == 'drivers' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb pipewire pipewire-pulse wireplumber pulseaudio-utils
+          sudo apt-get install -y --no-install-recommends xvfb pipewire wireplumber pulseaudio-utils
       - name: Test the device drivers
         if: ${{ matrix.name == 'drivers' }}
         run: make test-devices

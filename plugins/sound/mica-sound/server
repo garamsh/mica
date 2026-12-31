@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# The sound server of the drivers of the sound plugin: PipeWire, and WirePlumber, which connects programs
+# to the speaker and the microphone. Each driver starts it and holds the lock drivers. One that finds
+# another running ends, and the one that runs ends with the last driver, so with no sound device on nothing
+# runs. When a part of it ends all of it does, and then the drivers do, which the Guest Agent starts again.
+set -euo pipefail
+run=${MICA_SOUND_RUN:-/run/mica-sound}
+config=$(cd "$(dirname "$0")" && pwd)
+exec 8>"$run/server" 9>"$run/drivers"
+# One that is ending is gone in this time.
+flock -w 5 8 || exit 0
+# The last driver may have ended meanwhile.
+if flock -n 9; then exit 0; fi
+
+ends() {
+  # The shell says of each that it was killed.
+  exec 2>/dev/null
+  # shellcheck disable=SC2046 # each job is a word
+  kill -KILL $(jobs -p) || true
+  wait
+  # Before the lock drivers, which the driver that starts the next server waits for.
+  exec 8>&-
+}
+trap ends EXIT
+
+own=$run/server.d
+mkdir -p "$own"
+rm -f {"$run","$own"}/{pipewire-0,native}
+export HOME=$run PIPEWIRE_RUNTIME_DIR=$own PULSE_RUNTIME_PATH=$own WIREPLUMBER_CONFIG_DIR=$config
+# Its sockets are for the programs of every user.
+(umask 0; exec pipewire -c "$config/pipewire.conf") 8>&- 9>&- &
+until [ -S "$own/pipewire-0" ]; do
+  kill -0 $!
+  sleep 0.02
+done
+wireplumber 8>&- 9>&- &
+flock 9 &
+# WirePlumber refuses a program that comes before it knows the devices, so programs find the sockets only
+# once it does.
+until [ "$(pw-metadata | grep -c "key:'default.audio.s.* value:.*mica-")" -eq 2 ]; do
+  [ "$(jobs -pr | wc -l)" -eq 3 ]
+  sleep 0.02
+done
+ln "$own/pipewire-0" "$own/native" "$run"
+wait -n

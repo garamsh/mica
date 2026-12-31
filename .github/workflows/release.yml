@@ -58,7 +58,7 @@ name: release
 # build fails.
 #
 # The plugins job builds the default plugins (ADR 0122 item 14: node, python, go, rust, docker,
-# display and git-trailer, plugins/release.sh), each on debian:bookworm and ubuntu:24.04 by digest, amd64 only, with
+# display, sound and git-trailer, plugins/release.sh), each on debian:bookworm and ubuntu:24.04 by digest, amd64 only, with
 # mica plugin build against this release's own micad, which it installs from the release's packages
 # and starts on the runner's KVM; pushes them to <PLUGIN_PREFIX>/<id> under lib/plugin's tag
 # (ADR 0182) and signs each by its digest with cosign, keyless, as the images. A plugin whose tags
@@ -559,7 +559,7 @@ jobs:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
 
-      # Go for the KVM action's record, and Rust for the display plugin's driver.
+      # Go for the KVM action's record, and Rust for the device driver of display and sound.
       - uses: ./.github/actions/setup
 
       - uses: ./.github/actions/kvm

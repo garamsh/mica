@@ -247,6 +247,7 @@ test-scripts:
 	packaging/bundle/talos-image-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
+	plugins/sound/install-test.sh
 	plugins/git-trailer/install-test.sh
 	plugins/node/install-test.sh
 	plugins/python/install-test.sh
@@ -268,15 +269,15 @@ test-go:
 # websockify (plugins/display/display-test.sh). It needs docker and the network, so it is not part
 # of ci.
 .PHONY: test-display
-test-display: display-driver
+test-display: device-driver
 	plugins/display/display-test.sh
 
-# test-plugins installs the Features of the default plugins node, python, go, rust, docker and git-trailer for
+# test-plugins installs the Features of the default plugins node, python, go, rust, docker, sound and git-trailer for
 # real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
 # checks that each wrote nothing a plugin build refuses and runs what it installed as a user
 # (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
 .PHONY: test-plugins
-test-plugins:
+test-plugins: device-driver
 	plugins/real-install-test.sh
 
 # GUEST_VMLINUX is the guest kernel the Driver tests and the e2e tests boot: the one make guest-kernel
@@ -659,12 +660,12 @@ REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
-# display-driver builds the device driver and leaves it in the display Feature, whose install.sh installs
-# it: mica plugin build takes nothing but the Feature's directory. Git ignores it there.
-.PHONY: display-driver
-display-driver:
+# device-driver builds the device driver and leaves it in the Features display and sound, whose install.sh
+# installs it: mica plugin build takes nothing but a Feature's directory. Git ignores it there.
+.PHONY: device-driver
+device-driver:
 	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
-	install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/display/bin/mica-device-driver
+	for id in display sound; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
 
 # test-devices runs the drivers of a computer's devices (drivers/) on real X screens and sound
 # servers: the tests of e2e/devices/, the Driver contract's suite among them. It needs Xvfb,

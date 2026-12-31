@@ -1,0 +1,3 @@
+#!/bin/sh
+# The microphone of the sound plugin.
+exec "$(dirname "$0")/../lib/mica-sound/driver" microphone --port 1105
