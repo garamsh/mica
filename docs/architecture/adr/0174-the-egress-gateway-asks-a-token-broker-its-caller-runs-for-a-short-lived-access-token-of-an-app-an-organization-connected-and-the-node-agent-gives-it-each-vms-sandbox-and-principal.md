@@ -1,6 +1,6 @@
 # ADR 0174: The egress gateway asks a token broker its caller runs for a short-lived access token of an app an organization connected, and the node agent gives it each VM's Sandbox and principal
 
-> Status: proposed; item 6's connection of a route amended by [ADR 0229](./0229-a-model-api-is-a-cluster-scoped-modelprovider-which-takes-egressroutes-place-and-adds-no-host-to-the-workspaces-that-name-it.md); items 2 and 7, for a container of a Pod that is not a VM, amended by [ADR 0260](./0260-a-container-of-a-pod-that-is-not-a-vm-gets-its-gateway-socket-through-a-resource-claim-that-names-its-egresspolicy-amending-adr-0174-items-2-and-7.md)
+> Status: proposed; item 6's connection of a route amended by [ADR 0229](./0229-a-model-api-is-a-cluster-scoped-modelprovider-which-takes-egressroutes-place-and-adds-no-host-to-the-workspaces-that-name-it.md); items 2 and 7, for a container of a Pod that is not a VM, amended by [ADR 0261](./0261-a-container-of-a-pod-that-is-not-a-vm-gets-its-gateway-socket-through-a-resource-claim-that-names-its-egresspolicy-amending-adr-0174-items-2-and-7.md)
 > Date: 2026-12-18
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

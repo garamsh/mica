@@ -1,4 +1,4 @@
-# ADR 0260: A container of a Pod that is not a VM gets its gateway socket through a resource claim that names its EgressPolicy, amending ADR 0174 items 2 and 7
+# ADR 0261: A container of a Pod that is not a VM gets its gateway socket through a resource claim that names its EgressPolicy, amending ADR 0174 items 2 and 7
 
 > Status: accepted
 > Date: 2027-01-01
