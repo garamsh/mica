@@ -27,8 +27,8 @@ own=$run/server.d
 # Anew at each start, with nothing that a server before left.
 rm -rf "$own" "$run"/{pipewire-0,native}
 mkdir "$own"
-# The server and what asks it run as a user of its own, which owns nothing but this directory, at the nice level that
-# pipewire.conf has it take. The number is of none that Debian or systemd gives out.
+# The server and what asks it run as a user of its own, which owns nothing but this directory, at the
+# nice level that pipewire.conf has it take. The number is of none that Debian or systemd gives out.
 as=()
 if [ "$EUID" -eq 0 ]; then
   user=61100
