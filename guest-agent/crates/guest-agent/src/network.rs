@@ -14,6 +14,7 @@ use nix::sys::socket::{
 };
 
 use crate::description::NetworkConfig;
+use crate::restore::rewrite;
 use crate::system::Network;
 
 const RTM_NEWLINK: u16 = 16;
@@ -176,10 +177,8 @@ impl Network for LinuxNetwork {
             netlink.request(request)?;
         }
 
-        // A symbolic link in the image would point outside what the root disk holds.
-        let _ = fs::remove_file(RESOLV_CONF);
         fs::create_dir_all("/etc")?;
-        fs::write(RESOLV_CONF, resolv_conf(&config.resolvers))
+        rewrite(Path::new(RESOLV_CONF), &resolv_conf(&config.resolvers))
     }
 }
 

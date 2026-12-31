@@ -167,7 +167,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 
 - **[CC-40]** `Acquire` wakes a sleeping computer, as a base call does. An action on a sleeping computer is refused as `ASLEEP`, and so are the start of a process and a signal. Input for a process is taken and given to it after the wake. An `Acquire` that cannot wake the computer, as while its Sandbox is being suspended, is refused as `ASLEEP` too. Leases go on through sleep while they are renewed.
 - **[CC-41]** A wake raises the generation, makes every device neutral and opens a new pool for each watch. Until a device's driver is connected again, an `Act` on it is refused as `DEVICE_DOWN`.
-- A copy is a computer with an identifier of its own and has no session.
+- A copy is a computer with an identifier of its own and has no session. It has an address, a hostname and a machine ID of its own, and random numbers and a clock that are not the snapshot's. Everything else is as it was in the snapshot: a program that ran goes on, with whatever it had read or drawn before, and so do the kernel's boot ID, the files and any login made in the computer.
 
 ## Rationale
 
