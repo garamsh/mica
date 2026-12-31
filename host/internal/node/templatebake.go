@@ -45,7 +45,7 @@ type prebake struct {
 // starts services, and needs no hardware, which a template's VM is not given.
 // Any other is attached after a restore.
 func bakes(c plugin.Config) bool {
-	return len(c.Services) > 0 && !c.Requires.NestedVirtualization && !c.Requires.GPU
+	return len(c.Services) > 0 && !c.Engine && !c.Requires.NestedVirtualization && !c.Requires.GPU
 }
 
 // bakedOf answers the plugins of wanted a template snapshot bakes, in its

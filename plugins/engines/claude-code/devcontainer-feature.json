@@ -18,5 +18,10 @@
   },
   "containerEnv": {
     "DISABLE_AUTOUPDATER": "1"
+  },
+  "customizations": {
+    "mica": {
+      "engine": true
+    }
   }
 }
