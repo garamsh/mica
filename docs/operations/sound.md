@@ -5,7 +5,7 @@ How to turn the `sound` plugin on: a speaker that a client hears and a microphon
 ## What runs in the VM
 
 - `mica-sound-speaker` and `mica-sound-microphone` — the [drivers](../architecture/device-driver.md) of the two devices, on the vsock ports 1104 and 1105, which only the VM's host reaches. The Guest Agent runs each while its device is on.
-- The sound server, which the first driver starts and which ends with the last: PipeWire with the sink `mica-speaker` and the source `mica-microphone`, and WirePlumber, which connects programs to them. With neither device on nothing runs. When a part of it ends, the drivers end too, and the Guest Agent starts them again with a new server.
+- The sound server, which the first driver starts and which ends with the last: PipeWire with the sink `mica-speaker` and the source `mica-microphone`, and WirePlumber, which connects programs to them, both as the user 61100, which nothing else is. With neither device on nothing runs. When a part of it ends, the drivers end too, and the Guest Agent starts them again with a new server.
 
 A program plays and records by PulseAudio's protocol, by ALSA or by PipeWire's own: `PULSE_SERVER` and `PIPEWIRE_RUNTIME_DIR` in the plugin's environment name the server's sockets in `/run/mica-sound`, and the two devices are its defaults. The sockets are there once the server connects programs to both devices. While neither device is on, a program finds no sound server, as on a machine without sound, and one that was playing when the last was turned off loses it.
 

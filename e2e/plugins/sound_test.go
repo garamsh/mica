@@ -329,6 +329,9 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 				both = m.running(ofSound)
 				assert.Equal(c, 6, both.processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
 			}, ready, 200*time.Millisecond)
+			server := m.running(`"pipewire "* | "wireplumber "*`)
+			assert.Equal(t, 2, server.processes)
+			assert.Zero(t, server.root, "the server is a user's of its own")
 			t.Logf("with both devices on: %d KiB in %d processes", both.kib, both.processes)
 
 			for _, d := range declared {

@@ -20,22 +20,32 @@ ends() {
 }
 trap ends EXIT
 
-export HOME=$run AT_SPI_BUS_ADDRESS=unix:path=$run/bus
-rm -f "$run/bus" "$run/starting"
+own=$run/bus.d
+# Anew at each start, with nothing that a bus before left.
+rm -rf "$own" "$run/bus"
+mkdir "$own"
+# The bus, its registry and what asks them run as a user that owns nothing but this directory. D-Bus's daemon starts only
+# as one that the base knows by name.
+as=()
+if [ "$EUID" -eq 0 ]; then
+  chown daemon:daemon "$own"
+  as=(setpriv --reuid daemon --regid daemon --clear-groups --no-new-privs --)
+fi
+export HOME=$own AT_SPI_BUS_ADDRESS=unix:path=$own/bus
 # The socket is for the programs of every user, who find it once the registry is there.
-(umask 0; exec dbus-daemon --config-file="$config/bus.conf" --address="unix:path=$run/starting" --nofork --nopidfile) 8>&- 9>&- &
-until [ -S "$run/starting" ]; do
+(umask 0; exec "${as[@]}" dbus-daemon --config-file="$config/bus.conf" --address="$AT_SPI_BUS_ADDRESS" --nofork --nopidfile) 8>&- 9>&- &
+until [ -S "$own/bus" ]; do
   kill -0 $!
   sleep 0.02
 done
 # It would wait for the screen, of which it needs nothing here.
-env -u DISPLAY AT_SPI_BUS_ADDRESS="unix:path=$run/starting" PATH="$PATH:/usr/libexec" at-spi2-registryd >/dev/null 8>&- 9>&- &
-until dbus-send --bus="unix:path=$run/starting" --print-reply --dest=org.a11y.atspi.Registry \
+env -u DISPLAY PATH="$PATH:/usr/libexec" "${as[@]}" at-spi2-registryd >/dev/null 8>&- 9>&- &
+until "${as[@]}" dbus-send --bus="$AT_SPI_BUS_ADDRESS" --print-reply --dest=org.a11y.atspi.Registry \
   /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren >/dev/null 2>&1; do
   [ "$(jobs -pr | wc -l)" -eq 2 ]
   sleep 0.02
 done
-ln "$run/starting" "$run/bus"
+ln "$own/bus" "$run"
 
 while [ "$(jobs -pr | wc -l)" -eq 2 ]; do
   if flock -w 1 9; then

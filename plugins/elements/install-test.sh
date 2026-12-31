@@ -35,7 +35,7 @@ stay() { printf '#!/bin/sh\necho "%s $*" >>"$SAID"\n%s\nexec sleep 60.5\n' "$(ba
 stay "$p/lib/mica-elements/mica-device-driver"
 stay "$work/bin/at-spi2-registryd"
 # shellcheck disable=SC2016 # the stand-in expands it when it runs
-stay "$work/bin/dbus-daemon" 'python3 -I -c "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$MICA_ELEMENTS_RUN/starting"'
+stay "$work/bin/dbus-daemon" 'python3 -I -c "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$HOME/bus"'
 printf '#!/bin/sh\n[ -e "%s/answers" ]\n' "$work" >"$work/bin/dbus-send"
 chmod +x "$work/bin/dbus-send"
 : >"$work/said"
@@ -58,7 +58,7 @@ runs() {
   done
   fail "$(pgrep -cxf 'sleep 60.5' -s 0) of the service's programs run, not $1: $2"
 }
-bus="dbus-daemon --config-file=$p/lib/mica-elements/bus.conf --address=unix:path=$run/starting --nofork --nopidfile"$'\nat-spi2-registryd '
+bus="dbus-daemon --config-file=$p/lib/mica-elements/bus.conf --address=unix:path=$run/bus.d/bus --nofork --nopidfile"$'\nat-spi2-registryd '
 driver='mica-device-driver elements --port 1106'
 
 start
@@ -81,6 +81,9 @@ kill "$one"
 runs 0 "no driver runs"
 [ ! -e "$run/bus" ] || fail "programs find a bus that is gone"
 
+# What a bus left does not keep the next from its start.
+rm -f "$run/bus.d"/*
+mkdir -p "$run/bus.d/bus/left"
 : >"$work/said"
 start
 one=$!
