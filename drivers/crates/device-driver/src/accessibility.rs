@@ -193,8 +193,14 @@ pub struct Shown {
 pub struct Reading {
     /// The windows, the one in front first.
     pub windows: Vec<Shown>,
-    /// There was more than was read, or it was longer.
+    /// It is not all that the screen shows: there was more, it was longer, or a program is missing.
     pub cut: bool,
+    /// The programs that were asked and did not answer in time.
+    pub silent: Vec<String>,
+    /// The programs that were left out without being asked.
+    pub unasked: Vec<String>,
+    /// How long the slowest of those that answered took.
+    pub busy: Duration,
 }
 
 /// What an action asks of an element.
@@ -650,8 +656,14 @@ impl Bus {
         Ok(())
     }
 
-    /// Reads what the screen shows. `windows` are those of the screen, the one in front first.
-    pub async fn read(&self, windows: &[Window], screen: Area) -> Result<Reading, zbus::Error> {
+    /// Reads what the screen shows. `windows` are those of the screen, the one in front first. The
+    /// programs in `not` are not asked.
+    pub async fn read(
+        &self,
+        windows: &[Window],
+        screen: Area,
+        not: &HashSet<String>,
+    ) -> Result<Reading, zbus::Error> {
         let limits = Limits {
             until: Instant::now() + READING,
             questions: Semaphore::new(AT_ONCE),
@@ -663,15 +675,33 @@ impl Bus {
         let programs: Vec<Name> = self
             .call(&registry()?, ACCESSIBLE, "GetChildren", &())
             .await?;
-        let read = programs
+        let (unasked, programs): (Vec<Name>, Vec<Name>) = programs
             .into_iter()
-            .map(|program| self.program(program, &limits, windows, screen));
-        let mut all: Vec<(usize, Vec<Shown>)> =
-            join_all(read).await.into_iter().flatten().collect();
+            .partition(|program| not.contains(&program.0));
+        let limits = &limits;
+        let read = programs.into_iter().map(|program| async move {
+            let (name, begun) = (program.0.clone(), Instant::now());
+            let shown = self.program(program, limits, windows, screen).await;
+            (name, shown, begun.elapsed())
+        });
+        let (mut all, mut silent, mut busy) = (Vec::new(), Vec::new(), Duration::ZERO);
+        for (name, shown, took) in join_all(read).await {
+            match shown {
+                Some(shown) => {
+                    all.extend(shown);
+                    busy = busy.max(took);
+                }
+                None => silent.push(name),
+            }
+        }
         all.sort_by_key(|(place, _)| *place);
+        let missing = !silent.is_empty() || !unasked.is_empty();
         Ok(Reading {
             windows: all.into_iter().flat_map(|(_, shown)| shown).collect(),
-            cut: limits.cut.load(Ordering::Relaxed),
+            cut: limits.cut.load(Ordering::Relaxed) || missing,
+            silent,
+            unasked: unasked.into_iter().map(|program| program.0).collect(),
+            busy,
         })
     }
 
@@ -687,14 +717,15 @@ impl Bus {
             .ok()
     }
 
-    /// What the windows of a program show, each with its place from the front.
+    /// What the windows of a program show, each with its place from the front, or none when it did not
+    /// answer in time.
     async fn program(
         &self,
         root: Name,
         limits: &Limits,
         windows: &[Window],
         screen: Area,
-    ) -> Vec<(usize, Vec<Shown>)> {
+    ) -> Option<Vec<(usize, Vec<Shown>)>> {
         let root = Element {
             program: root.0,
             path: root.1,
@@ -750,9 +781,9 @@ impl Bus {
             });
         let read = join_all(read).await;
         if program.silent.load(Ordering::Relaxed) {
-            return Vec::new();
+            return None;
         }
-        read.into_iter().flatten().collect()
+        Some(read.into_iter().flatten().collect())
     }
 
     /// Has a program do something to its element, or says why it did not.
@@ -853,4 +884,125 @@ fn find(
         .or_else(|| first(&own))
         .or_else(|| first(&named))
         .or_else(|| first(&|_| true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+    use zbus::{Guid, Message};
+
+    /// How long the second program takes to answer, in milliseconds; `NEVER` for no answer.
+    type Delay = Arc<AtomicUsize>;
+    const NEVER: usize = usize::MAX;
+
+    /// A registry with the programs `:1.1` and `:1.2`, each with one window.
+    async fn programs(delay: usize) -> (Bus, Connection, Delay) {
+        let delay = Delay::new(delay.into());
+        let (one, other) = UnixStream::pair().unwrap();
+        let (bus, server) = tokio::join!(
+            connection::Builder::unix_stream(one).p2p().build(),
+            connection::Builder::unix_stream(other)
+                .server(Guid::generate())
+                .p2p()
+                .build(),
+        );
+        let (bus, server) = (bus.unwrap(), server.unwrap());
+        let mut asked = MessageStream::from(&server);
+        let (answers, late) = (server.clone(), delay.clone());
+        tokio::spawn(async move {
+            while let Some(Ok(question)) = asked.next().await {
+                let (answers, late) = (answers.clone(), late.load(Ordering::Relaxed));
+                tokio::spawn(async move { answer(&answers, question, late).await });
+            }
+        });
+        (Bus { connection: bus }, server, delay)
+    }
+
+    async fn answer(to: &Connection, question: Message, late: usize) {
+        let header = question.header();
+        let program = header.destination().unwrap().to_string();
+        let path = header.path().unwrap().as_str().to_owned();
+        if program == ":1.2" {
+            if late == NEVER {
+                return;
+            }
+            sleep(Duration::from_millis(late as u64)).await;
+        }
+        let at = |program: &str, path: &str| -> Name {
+            (program.into(), OwnedObjectPath::try_from(path).unwrap())
+        };
+        let member = header.member().unwrap().as_str();
+        let sent = match (member, path.as_str()) {
+            ("GetChildren", ROOT) if program == REGISTRY => {
+                to.reply(&header, &vec![at(":1.1", ROOT), at(":1.2", ROOT)])
+                    .await
+            }
+            ("GetChildren", ROOT) => to.reply(&header, &vec![at(&program, "/window")]).await,
+            ("GetChildren", _) => to.reply(&header, &Vec::<Name>::new()).await,
+            ("GetState", _) => {
+                to.reply(&header, &vec![1u32 << SHOWING | 1 << SENSITIVE, 0])
+                    .await
+            }
+            ("GetRole", _) => to.reply(&header, &23u32).await,
+            ("GetExtents", _) => to.reply(&header, &(0, 0, 100, 100)).await,
+            ("Get", _) => {
+                let (_, name): (String, String) = question.body().deserialize().unwrap();
+                let value = if name == "Name" { program.as_str() } else { "" };
+                to.reply(&header, &zbus::Variant::from(value)).await
+            }
+            _ => {
+                to.reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"no")
+                    .await
+            }
+        };
+        // The reader may be gone by the time of a late answer.
+        sent.ok();
+    }
+
+    async fn read(bus: &Bus, not: &[&str]) -> (Vec<String>, Reading) {
+        let screen = Area {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+        };
+        let not = not.iter().map(|program| program.to_string()).collect();
+        let read = bus.read(&[], screen, &not).await.unwrap();
+        let mut names: Vec<String> = read.windows.iter().map(|w| w.name.clone()).collect();
+        names.sort();
+        (names, read)
+    }
+
+    #[tokio::test]
+    async fn a_program_that_never_answers_is_missing_from_a_tree_that_says_so() {
+        let (bus, _server, _) = programs(NEVER).await;
+        let (names, reading) = read(&bus, &[]).await;
+        assert_eq!(names, [":1.1"]);
+        assert!(reading.cut);
+        assert_eq!(reading.silent, [":1.2"]);
+        assert!(reading.busy < ANSWER, "{:?}", reading.busy);
+
+        let begun = Instant::now();
+        let (names, reading) = read(&bus, &[":1.2"]).await;
+        assert_eq!(names, [":1.1"]);
+        assert!(reading.cut, "it is missing whether it was asked or not");
+        assert_eq!(reading.unasked, [":1.2"]);
+        assert!(begun.elapsed() < ANSWER, "{:?}", begun.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_program_that_answers_late_is_read_once_it_answers_in_time() {
+        let (bus, _server, delay) = programs(2 * ANSWER.as_millis() as usize).await;
+        let (names, reading) = read(&bus, &[]).await;
+        assert_eq!(names, [":1.1"]);
+        assert!(reading.cut);
+        assert_eq!(reading.silent, [":1.2"]);
+
+        delay.store(0, Ordering::Relaxed);
+        let (names, reading) = read(&bus, &[]).await;
+        assert_eq!(names, [":1.1", ":1.2"]);
+        assert!(!reading.cut);
+        assert!(reading.silent.is_empty());
+    }
 }

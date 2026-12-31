@@ -374,8 +374,25 @@ func TestAProgramThatHangsIsLeftOut(t *testing.T) {
 	goes.do("change")
 	tree, number := h.tree("one without the program that hangs", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 1") })
 	assert.Less(t, time.Duration(tree.GetReadNs()), 2*time.Second)
+	assert.True(t, tree.GetCut(), "it says that a program is missing")
 	h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
 	goes.hears("pressed")
+}
+
+// A program that answers nothing for a while is left out, and read again once it answers.
+func TestAProgramThatAnswersLateIsReadAgain(t *testing.T) {
+	t.Parallel()
+	d := startDesktop(t)
+	// The one that stalls lies behind, to the side, so that the other covers none of its labels.
+	stalls, goes := d.show("3", 300, 0), d.show("4", 0, 0)
+	stalls.do("change")
+	stalls.do("change")
+	h := d.watch()
+	h.tree("one of the program in front", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 0") })
+	stalls.do("stall")
+	goes.do("change")
+	h.tree("one without the program that stalls", func(tree *elementsv1alpha1.Tree) bool { return tree.GetCut() && says(tree, "says 1") && !says(tree, "says 2") })
+	h.tree("one with it again", func(tree *elementsv1alpha1.Tree) bool { return !tree.GetCut() && says(tree, "says 2") })
 }
 
 func TestTheElementsEndWithTheirBus(t *testing.T) {

@@ -1,8 +1,8 @@
 """A program of GTK 3 or 4 whose elements the tests of e2e/devices look for. Usage: window.py 3|4 x y
 
 Each line on its standard input has it do something: "change" changes the text it shows, "fill" shows more
-elements than one tree holds, "secret" shows a field for a password, "hang" has it
-answer nothing more. It writes "shown" once its window is there, and "pressed" when its button is."""
+elements than one tree holds, "secret" shows a field for a password, "stall" has it
+answer nothing for some seconds, "hang" nothing more. It writes "shown" once its window is there, and "pressed" when its button is."""
 
 import sys
 import threading
@@ -100,6 +100,8 @@ def main():
                 scrolled.set_child(many)
         elif what == "secret":
             secret.set_visible(True)
+        elif what == "stall":
+            time.sleep(3)
         elif what == "hang":
             time.sleep(3600)
 

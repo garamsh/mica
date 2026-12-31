@@ -1,7 +1,7 @@
 //! The elements: the buttons and the text that the screen shows, read again when a program or the screen
 //! says that something changed. A thread of its own reads, so that a stop waits for no program.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -327,6 +327,41 @@ struct Due {
     /// Once more after the last change.
     settled: Option<Instant>,
     rested: Option<Instant>,
+    /// Once more for the programs that did not answer.
+    silent: Silent,
+}
+
+/// How long a program that did not answer is left unasked, the first time and at most.
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// The programs that did not answer, each with when it is asked again and how long it was left.
+#[derive(Default)]
+struct Silent(HashMap<String, (Instant, Duration)>);
+
+impl Silent {
+    /// Those that are not asked in a reading that begins `at`.
+    fn unasked(&self, at: Instant) -> HashSet<String> {
+        let waiting = self.0.iter().filter(|(_, (until, _))| *until > at);
+        waiting.map(|(program, _)| program.clone()).collect()
+    }
+
+    /// A reading ended `at`, in which `silent` did not answer and `unasked` were not asked. Any other
+    /// answered or is gone, and is forgotten.
+    fn read(&mut self, at: Instant, silent: &[String], unasked: &[String]) {
+        self.0
+            .retain(|program, _| silent.contains(program) || unasked.contains(program));
+        for program in silent {
+            let before = self.0.get(program);
+            let wait = before.map_or(FIRST_WAIT, |(_, wait)| (*wait * 2).min(LONGEST_WAIT));
+            self.0.insert(program.clone(), (at + wait, wait));
+        }
+    }
+
+    /// When the next of them is asked again.
+    fn next(&self) -> Option<Instant> {
+        self.0.values().map(|(until, _)| *until).min()
+    }
 }
 
 impl Due {
@@ -342,7 +377,8 @@ impl Due {
         } else if self.changed {
             Some(rested)
         } else {
-            self.settled.map(|at| at.max(rested))
+            let next = [self.settled, self.silent.next()];
+            next.into_iter().flatten().min().map(|at| at.max(rested))
         }
     }
 
@@ -417,14 +453,18 @@ impl Reader {
                 () = changed.notified() => due.change(Instant::now()),
                 _ = &mut events => return lost("it ended"),
                 () = at(next) => {
-                    due.begin(Instant::now());
-                    reading = Some(self.read());
+                    let now = Instant::now();
+                    due.begin(now);
+                    reading = Some(self.read(due.silent.unasked(now)));
                 }
                 read = ended(&mut reading) => {
                     reading = None;
                     match read {
                         Ok((read, begun)) => {
-                            due.rest(Instant::now(), begun.elapsed());
+                            let now = Instant::now();
+                            due.silent.read(now, &read.silent, &read.unasked);
+                            // The time waited for a program that did not answer is no cost to the others.
+                            due.rest(now, read.busy);
                             let (tree, elements) = tree(read);
                             locked(&self.found).read = Some(Read { anew: self.anew, begun, tree, elements });
                             self.inputs.send(Input::Woken).ok();
@@ -436,7 +476,7 @@ impl Reader {
         }
     }
 
-    fn read(&self) -> JoinHandle<Outcome> {
+    fn read(&self, not: HashSet<String>) -> JoinHandle<Outcome> {
         let (bus, screen) = (self.bus.clone(), self.screen.clone());
         tokio::spawn(async move {
             let begun = Instant::now();
@@ -447,7 +487,8 @@ impl Reader {
                 width: width as i32,
                 height: height as i32,
             };
-            let read = bus.read(&shown(&screen)?, whole).await.map_err(lost)?;
+            let windows = shown(&screen)?;
+            let read = bus.read(&windows, whole, &not).await.map_err(lost)?;
             Ok((read, begun))
         })
     }
@@ -544,6 +585,37 @@ mod tests {
         let last = (tree.clone(), button("/before"));
         assert!(same(&last, &tree, &button("/before")));
         assert!(!same(&last, &tree, &button("/after")));
+    }
+
+    #[test]
+    fn a_silent_program_is_asked_again_later_each_time_by_itself() {
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        let (one, other) = ("one".to_string(), "other".to_string());
+        let mut due = Due::default();
+        due.silent.read(start, std::slice::from_ref(&one), &[]);
+        assert_eq!(due.next(), Some(start + second));
+        assert_eq!(due.silent.unasked(start), HashSet::from([one.clone()]));
+        assert!(due.silent.unasked(start + second).is_empty());
+
+        // A reading for another reason leaves its time as it was.
+        due.silent.read(start, &[], std::slice::from_ref(&one));
+        assert_eq!(due.next(), Some(start + second));
+
+        let mut at = start + second;
+        for wait in [2, 4, 8, 16, 32, 60, 60] {
+            due.silent.read(at, std::slice::from_ref(&one), &[]);
+            assert_eq!(due.next(), Some(at + second * wait));
+            at += second * wait;
+        }
+
+        due.silent
+            .read(at, std::slice::from_ref(&other), std::slice::from_ref(&one));
+        assert_eq!(due.silent.0[&other].1, second);
+        assert_eq!(due.silent.0[&one].1, second * 60);
+
+        due.silent.read(at, &[], &[]);
+        assert_eq!(due.next(), None, "one that answered is forgotten");
     }
 
     #[test]
