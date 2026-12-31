@@ -766,13 +766,17 @@ impl Bus {
                 // The names in the list itself are in the language of the person.
                 let all: Vec<(String, String, String)> =
                     self.call(element, ACTION, "GetActions", &()).await?;
+                let mut names = Vec::new();
                 for at in 0..all.len() as i32 {
                     let name: String = self.call(element, ACTION, "GetName", &(at,)).await?;
                     if CLICKS.contains(&name.as_str()) {
                         return self.call(element, ACTION, "DoAction", &(at,)).await;
                     }
+                    names.push(name);
                 }
-                refused("the element has nothing that a click does")
+                refused(&format!(
+                    "a click does none of what the element has: {names:?}"
+                ))
             }
             Ask::Invoke => refused("the element has nothing that is done to it"),
             Ask::Focus => self.call(element, COMPONENT, "GrabFocus", &()).await,
