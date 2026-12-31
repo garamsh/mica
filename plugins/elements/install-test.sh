@@ -81,6 +81,9 @@ kill "$one"
 runs 0 "no driver runs"
 [ ! -e "$run/bus" ] || fail "programs find a bus that is gone"
 
+# What a bus left does not keep the next from its start.
+rm -f "$run/bus.d"/*
+mkdir -p "$run/bus.d/bus/left"
 : >"$work/said"
 start
 one=$!

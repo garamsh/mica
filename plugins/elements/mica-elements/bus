@@ -21,13 +21,14 @@ ends() {
 trap ends EXIT
 
 own=$run/bus.d
-mkdir -p "$own"
-rm -f {"$run","$own"}/bus
-# The bus and its registry run as a user that owns nothing but this directory. D-Bus's daemon starts only
+# Anew at each start, with nothing that a bus before left.
+rm -rf "$own" "$run/bus"
+mkdir "$own"
+# The bus, its registry and what asks them run as a user that owns nothing but this directory. D-Bus's daemon starts only
 # as one that the base knows by name.
 as=()
 if [ "$EUID" -eq 0 ]; then
-  chown -R daemon:daemon "$own"
+  chown daemon:daemon "$own"
   as=(setpriv --reuid daemon --regid daemon --clear-groups --no-new-privs --)
 fi
 export HOME=$own AT_SPI_BUS_ADDRESS=unix:path=$own/bus
@@ -39,7 +40,7 @@ until [ -S "$own/bus" ]; do
 done
 # It would wait for the screen, of which it needs nothing here.
 env -u DISPLAY PATH="$PATH:/usr/libexec" "${as[@]}" at-spi2-registryd >/dev/null 8>&- 9>&- &
-until dbus-send --bus="$AT_SPI_BUS_ADDRESS" --print-reply --dest=org.a11y.atspi.Registry \
+until "${as[@]}" dbus-send --bus="$AT_SPI_BUS_ADDRESS" --print-reply --dest=org.a11y.atspi.Registry \
   /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren >/dev/null 2>&1; do
   [ "$(jobs -pr | wc -l)" -eq 2 ]
   sleep 0.02

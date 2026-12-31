@@ -128,13 +128,25 @@ pub(crate) fn rewrite(path: &Path, content: &str) -> io::Result<()> {
 /// opened whatever they rename meanwhile.
 fn etc_of(root: &Path) -> io::Result<Option<OwnedFd>> {
     let directory = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
-    let root = nix::fcntl::open(root, directory, Mode::empty())?;
+    let root = match nix::fcntl::open(root, directory, Mode::empty()) {
+        Ok(root) => root,
+        Err(Errno::ENOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     let how = OpenHow::new()
         .flags(directory)
         .resolve(ResolveFlag::RESOLVE_IN_ROOT | ResolveFlag::RESOLVE_NO_MAGICLINKS);
-    match openat2(&root, "etc", how) {
+    // The kernel answers EAGAIN where something in the guest was renamed while it followed a `..`.
+    let mut opened = Err(Errno::EAGAIN);
+    for _ in 0..1000 {
+        opened = openat2(&root, "etc", how);
+        if !matches!(opened, Err(Errno::EAGAIN)) {
+            break;
+        }
+    }
+    match opened {
         Ok(etc) => Ok(Some(etc)),
-        Err(Errno::ENOENT | Errno::ENOTDIR) => Ok(None),
+        Err(Errno::ENOENT | Errno::ENOTDIR | Errno::ELOOP) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -205,8 +217,11 @@ mod tests {
         let away = made("away");
         std::fs::create_dir(&away)?;
         symlink(&outside, away.join("etc"))?;
+        let looped = made("looped");
+        std::fs::create_dir(&looped)?;
+        symlink("etc", looped.join("etc"))?;
 
-        for root in [&linked, &piped, &moved, &away] {
+        for root in [&linked, &piped, &moved, &away, &looped, &made("gone")] {
             take_machine_id(root, "0123")?;
         }
         for file in ["linked/etc", "piped/etc", "moved/real"] {

@@ -99,6 +99,9 @@ runs 0 "no device is on"
 sleep 0.5
 said "$microphone"$'\n'"$speaker"$'\n'"$server"
 
+# What a server left does not keep the next from its start.
+rm -f "$sound/server.d"/*
+mkdir -p "$sound/server.d/native/left"
 : >"$work/said"
 start mica-sound-speaker
 one=$!
