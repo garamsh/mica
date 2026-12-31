@@ -140,6 +140,7 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 
 	step("the new node agent works with the old shim and keeps every VM", func(t *testing.T) {
 		u.releaseRollout(t)
+		must(t, "find", "/mnt/mica-e2e/suspended-light", "-type", "f", "-delete")
 		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "daemonset/mica-node", "--timeout=230s")
 		u.requireAgent(t, u.to)
 		for _, class := range classes {
