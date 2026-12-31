@@ -1,0 +1,26 @@
+name: spike-elements
+# Measures the ways to read the elements of a screen for #1522, on this branch alone.
+on:
+  push:
+    branches: [spike/1522-elements]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox at-spi2-core dbus-daemon python3-websockets libglib2.0-bin bc
+      - run: google-chrome --version; cd spike/elements && cargo build --release
+      - run: |
+          cd spike/elements; export DISPLAY=:7 ; Xvfb :7 -screen 0 1280x800x24 & sleep 2; openbox & 
+          cd spike/elements; m=$PWD/target/release/spike-elements
+          run() { echo "=== $*"; timeout 180 dbus-run-session -- ./session.sh "$@" || true; }
+          run "" true
+          run "" $m
+          READER=1 run "" $m
+          run "" $m --force-renderer-accessibility
+          run "#live" "$m events" --force-renderer-accessibility
+          run "" "/usr/bin/python3 cdp.py" --remote-debugging-port=9333
+          tail -5 chrome.log

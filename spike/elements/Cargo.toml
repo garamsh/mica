@@ -1,0 +1,10 @@
+[package]
+name = "spike-elements"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+zbus = "5"
+futures-util = "0.3"
+[profile.release]
+debug = false
+[workspace]
