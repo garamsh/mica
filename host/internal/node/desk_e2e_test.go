@@ -79,6 +79,7 @@ func TestDesk_PassesTheComputerContractWithEveryDevice(t *testing.T) {
 				cfg := r.policy.config(r.listen(t, onSocket))
 				r.give(&cfg)
 				cfg.ClickAt = box
+				r.up(t)
 				require.True(t, scenario.Applies(cfg, append([]string{computerapi.CapabilitySession, computerapi.CapabilityProcess}, desks.devices()...)), scenario.Name)
 				t.Run(scenario.Name, func(t *testing.T) { scenario.Check(t, cfg) })
 				ran++

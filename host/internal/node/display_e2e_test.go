@@ -133,7 +133,7 @@ func (d *realDesks) devices() []string {
 	return all
 }
 
-// deviceWait is how long a VM's devices may take from its start until they are up.
+// deviceWait is how long a VM's devices may take from its start, or from a driver's end, until they are up.
 const deviceWait = 2 * time.Minute
 
 // realDesk is one of them, with the VM it is and what the plugins were built on.
@@ -143,6 +143,8 @@ type realDesk struct {
 	base plugin.Base
 	// guest is the node API, as a client on the node reaches it.
 	guest wire.Endpoint
+	// up waits until every device is up, as after one whose driver was ended.
+	up func(*testing.T)
 }
 
 // desk is a Sandbox whose list turns the devices on, each with its driver's defaults.
@@ -180,23 +182,19 @@ func (d *realDesks) desk(t *testing.T) *realDesk {
 	clear(plugins.known) // The others' VMs use what is there.
 
 	key := shim.heldVMs()[testSandbox].key
-	up := func() bool {
-		states := computers.states(key)
-		for _, device := range d.devices() {
-			if !states[device].Up {
-				return false
-			}
+	up := func(t *testing.T) {
+		t.Helper()
+		down := func(device string) bool { return !computers.states(key)[device].Up }
+		for end := time.Now().Add(deviceWait); slices.ContainsFunc(d.devices(), down); time.Sleep(100 * time.Millisecond) {
+			plugins.pass(t.Context())
+			require.True(t, time.Now().Before(end), "the devices are not up: %v\n%s", computers.states(key), sandboxes.objects[testSandbox].Annotations[AnnotationPluginsStatus])
 		}
-		return true
 	}
-	for end := time.Now().Add(deviceWait); !up(); time.Sleep(100 * time.Millisecond) {
-		plugins.pass(t.Context())
-		require.True(t, time.Now().Before(end), "the devices are not up: %v\n%s", computers.states(key), sandboxes.objects[testSandbox].Annotations[AnnotationPluginsStatus])
-	}
+	up(t)
 	plugins.puller.wait()
 
 	s.serve(t, shim, true)
-	r := &realDesk{servedComputer: s, vm: vm, base: base, guest: s.listen(t, true)}
+	r := &realDesk{servedComputer: s, vm: vm, base: base, guest: s.listen(t, true), up: up}
 	s.give = func(cfg *computertest.Config) {
 		cfg.ClickAt, cfg.KnowsCauses = &pointerv1alpha1.Position{X: 20, Y: 40}, true
 		toDriver := func(does string) func(string) {
