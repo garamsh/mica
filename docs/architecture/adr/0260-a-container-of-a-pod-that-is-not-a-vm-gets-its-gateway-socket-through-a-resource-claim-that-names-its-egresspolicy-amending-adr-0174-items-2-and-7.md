@@ -13,6 +13,7 @@ Decided for garamsh/mica#1572. Not built.
 - The containers of a Pod share one address, so the gateway cannot tell them apart by it. The namespace is at the Pod Security level `restricted`, which refuses `hostPath`.
 - sluice already serves this: a workspace of its table may be known by its sockets, with rules, secrets and records of its own (garamsh/sluice at `dca580c5ad3c0253c92b81d16e30417d037c5f19`, `docs/architecture/egress.md`). The node agent, `mica-node`, writes that table whole and is its one writer ([ADR 0173](./0173-a-node-sends-a-workspaces-tcp-80-and-443-and-port-53-to-the-egress-gateway-and-drops-its-other-udp-icmp-and-ipv6-and-the-node-agent-gives-the-gateway-each-vm-with-the-hosts-of-the-egresspolicy-its-pod-names.md) item 6).
 - Kubernetes has a way for a node's program to give one container something: Dynamic Resource Allocation (DRA). It cannot be turned off in 1.35, the oldest release the chart takes, and containerd 2, which MICA requires, reads its device files by default.
+- The way was tried on 2026-12-31 in CI, on a node made for it (k3s v1.36.8+k3s1, containerd 2.3.8), with a small driver that listens in the gateway's place, in a container that is not privileged and has no capability. The program is on the branch `spike/1572-container-socket` at `ff9fd9f99de49750410c9233fa17e3bf644eeaf2`, its runs are 53054832757 and 53055806411. "Tried" below means there. sluice and `mica-node` were not part of it.
 
 A *door* below is one container's directory with its sockets.
 
@@ -20,9 +21,10 @@ A *door* below is one container's directory with its sockets.
 
 ### How the socket gets into one container
 
-1. **`mica-node` is a DRA driver, `gateway-socket.sandbox.garam.sh`, whose devices are doors.** It uses Kubernetes' own helper for drivers, `k8s.io/dynamic-resource-allocation/kubeletplugin`. A Pod names a claim template, and one container names the claim in its `resources.claims`. The kubelet asks the driver before the container starts, and containerd mounts what the driver answers in that container and no other.
-2. **The door is mounted read-only at `/run/sandbox/gateway`.** It holds `gateway.sock`, the proxy; `llm.sock`, the listener for model APIs; and `ca.pem`, the certificate of the CA the gateway made for this door.
+1. **`mica-node` is a DRA driver, `gateway-socket.sandbox.garam.sh`, whose devices are doors.** It uses Kubernetes' own helper for drivers, `k8s.io/dynamic-resource-allocation/kubeletplugin`. A Pod names a claim template, and one container names the claim in its `resources.claims`. The kubelet asks the driver before the container starts, and containerd mounts what the driver answers in that container and no other. Tried in a namespace at `restricted`, with `hostUsers: false`: two containers got a door each and a third none.
+2. **The door is mounted read-only at `/run/sandbox/gateway`.** It holds `gateway.sock`, the proxy; `llm.sock`, the listener for model APIs; and, where the gateway puts a secret in for the door, `ca.pem`, the certificate of the CA it made for it.
    - On the node it is `/run/sluice/doors/<claim uid>/`, below the directory the gateway has already. `doors` is mode 0700 and root's. The node agent makes the sockets 0666: who has the mount may use them, and nobody else reaches them.
+   - The node agent sees to every door's directory before it sets a table, since the gateway refuses a whole table for one socket it cannot open.
 3. **The kubelet is answered once the gateway has taken the table with the door in it.** Until then the Pod waits, so a container never starts without its socket.
 4. **Each node offers a number of doors**, 256 unless the chart says otherwise. The scheduler places a Pod only where one is free, so never on a node without the gateway.
 
@@ -34,7 +36,7 @@ A *door* below is one container's directory with its sockets.
    - the claim was made from a template for this Pod, and is reserved for it alone;
    - exactly one container names it, init containers counted, and that container names no other door;
    - the Pod is not of a MICA RuntimeClass: a VM has its door already, and a socket of the node does not reach into it.
-8. **The API server refuses to reserve a door's claim for a Pod it was not made for.** Without this another Pod of the namespace could name the claim and get the same door, since the kubelet does not ask the driver again for a claim it has prepared. A `ValidatingAdmissionPolicy` on `resourceclaims/status` holds it, for claims given a device of this driver alone.
+8. **The API server refuses to reserve a door's claim for a Pod it was not made for.** Without this another Pod of the namespace could name the claim and get the same door, since the kubelet does not ask the driver again for a claim it has prepared. A `ValidatingAdmissionPolicy` on `resourceclaims/status` holds it, for claims given a device of this driver alone. Tried: without the policy the second Pod got the first one's door, with it that Pod stays `Pending`.
 
 ### Who asks
 
@@ -52,14 +54,16 @@ A *door* below is one container's directory with its sockets.
 
 ### When something starts again
 
-12. | What | What happens |
+12. **No container that runs is left without its door:**
+
+    | What | What happens |
     |---|---|
     | the gateway | The directory stays, so the mounts do. Open connections end. The node agent sees that the gateway has no table, sets it within 5 seconds, and the sockets are there again. No container starts again |
-    | the node agent | The gateway keeps its table and serves on. The agent keeps its doors in its state directory and has them in the first table it sets. A Pod that starts meanwhile waits |
+    | the node agent | The gateway keeps its table and serves on. The agent keeps its doors in its state directory and has them in the first table it sets. A Pod that starts meanwhile waits until the kubelet asks again, 46 seconds after the driver was back where it was tried |
     | a container | containerd mounts the same door. Nobody is asked |
     | the Pod | A new Pod is a new claim and a new door. The old door closes when the kubelet gives the claim back, and its id and tokens go with it |
     | the kubelet | It keeps what it prepared, and asks again for what it had not finished. Both answers are the same |
-    | the node | `/run` is empty. The node agent makes the directories and the device files again from its state directory, and a container that is started before that is tried again by the kubelet |
+    | the node | `/run` is empty. The node agent makes the directories and the device files again from its state directory. The kubelet starts no container of the Pod before the driver is there. Tried by ending every container and emptying `/run`: the doors were back 74 seconds after k3s was |
 
 ### The chart
 
@@ -119,7 +123,7 @@ Each is one pull request.
 ## Consequences
 
 - A Pod with doors names a claim template for each, and whoever makes the Pod makes and deletes those too.
-- A Pod cannot start on a node whose node agent or gateway is away. One that runs goes on.
+- A Pod cannot start on a node whose node agent or gateway is away, and starts up to a minute or so after they are back. One that runs goes on.
 - The node agent follows one more interface of the kubelet.
 
 ## Signs the decision was wrong
