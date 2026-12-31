@@ -21,7 +21,7 @@ The node agent and the shim work with any low of their own mid and with the mid 
 
 ## Before the tag
 
-`.github/workflows/release.yml` checks no tree itself. It refuses a tag unless a full run of `ci.yml` passed on the tag's commit: a run of this repository, started by `workflow_dispatch` or a push to `dev` or `main`, with every job passed and none skipped, `ci-ok`, `kubernetes` and `kubernetes-upgrade` among them (`.github/scripts/release-ci-run.py`). A pull request's run does not count.
+`.github/workflows/release.yml` checks no tree itself. It refuses a tag unless a full run of `ci.yml` passed on the tag's commit: a run of this repository, started by `workflow_dispatch` or a push to `dev` or `main`, with every job passed and none skipped, `ci-ok`, `kubernetes`, `kubernetes-upgrade` and `host-upgrade` among them (`.github/scripts/release-ci-run.py`). A pull request's run does not count.
 
 Merges that land while a run of `dev` is going are checked together, on the newest of them, so a commit between them has no full run and a tag on it is refused. Dispatch `ci` on a branch whose head is that commit, or tag a commit that has its run.
 

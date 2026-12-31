@@ -889,7 +889,8 @@ jobs:
           retention-days: 1
 
   # MICA on one real Kubernetes node, installed from this tree, and on a full run a second one,
-  # installed from the release before and upgraded to this tree.
+  # installed from the release before and upgraded to this tree, and a host outside Kubernetes
+  # upgraded the same way.
   kubernetes:
     needs: [changes, guest-kernel]
     if: ${{ needs.changes.outputs.kubernetes == 'true' }}
