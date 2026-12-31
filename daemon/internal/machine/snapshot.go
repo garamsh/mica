@@ -70,16 +70,25 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	if m.KernelDigest == "" {
 		return fail(ErrPreconditionFailed, "Machine %q records no kernel digest, so a snapshot of it could not be restored; restart it, which records one", id)
 	}
+	written, err := s.snapshotPlace(ctx, id)
+	if err != nil {
+		return fail(ErrFailed, "wait for the snapshots under way: %v", err)
+	}
+	// The wait is not part of the time the snapshot has.
+	ctx, cancelWriting := s.accepted(ctx, 0)
+	defer cancelWriting()
 	// The guest is held paused for the whole capture, so its memory and its
 	// disk are one pair. The Machine's recorded state does not change: it is
 	// returned to what it was.
 	resume := m.State == StateRunning
 	if resume {
 		if err := s.driver.Pause(ctx, id); err != nil {
+			written()
 			return fail(ErrFailed, "pause for the snapshot: %v", err)
 		}
 	}
 	captured := s.capture(ctx, m, snapshot, request, info)
+	written()
 	if resume {
 		// Returning the guest to Running is compensation for the pause, whatever
 		// became of the capture.
@@ -102,6 +111,27 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 		}
 	}
 	return captured
+}
+
+// snapshotsAtOnce is how many snapshots are written at once. Each writes the
+// whole memory of a Machine and a copy of its root disk, and holds its guest
+// paused meanwhile: many side by side share the node's disk and all take long,
+// while with one a small Machine would wait for a large one.
+const snapshotsAtOnce = 4
+
+// snapshotPlace waits for a place among the snapshots written at once, which
+// written gives back. It is taken before the guest is paused, so that none is
+// paused for the wait, and is held for the writing alone. A stop of the Machine,
+// whose lock the caller holds, ends the wait.
+func (s *service) snapshotPlace(ctx context.Context, id MachineID) (written func(), err error) {
+	ctx, done := s.untilStop(ctx, id)
+	defer done()
+	select {
+	case s.snapshotting <- struct{}{}:
+		return func() { <-s.snapshotting }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
 }
 
 // capture has the Driver write the paused Machine and hands the files, with a

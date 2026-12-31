@@ -314,9 +314,13 @@ type service struct {
 	// online in SetResources, and for the guest to see the new size of a disk
 	// in ResizeDisk.
 	resizeTimeout time.Duration
-	// diskAnswer bounds a guest's answer about a disk, and containersAnswer its
-	// answers about the containers an Inspect asks for.
-	diskAnswer, containersAnswer time.Duration
+	// diskAnswer bounds a guest's answer about a disk, containersAnswer its
+	// answers about the containers an Inspect asks for, and pluginsAnswer its
+	// answer about a list of plugins. settleAnswer bounds all a guest is asked
+	// when micad starts.
+	diskAnswer, containersAnswer, pluginsAnswer, settleAnswer time.Duration
+	// snapshotting has a place for each snapshot written at once.
+	snapshotting chan struct{}
 	// vmmEndPoll is how often Watch looks for a VMM that has ended.
 	vmmEndPoll time.Duration
 	// callTimeout bounds an accepted call; callContext applies it, detaching
@@ -525,6 +529,9 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		resizeTimeout:      DefaultResizeTimeout,
 		diskAnswer:         diskAnswer,
 		containersAnswer:   containersAnswer,
+		pluginsAnswer:      pluginsAnswer,
+		settleAnswer:       settleAnswer,
+		snapshotting:       make(chan struct{}, snapshotsAtOnce),
 		catalog:            noCatalog{},
 		freezeBound:        freezeBound,
 		sharedMemoryAnswer: sharedMemoryAnswer,

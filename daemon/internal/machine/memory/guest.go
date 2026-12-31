@@ -952,8 +952,8 @@ func (g *Guest) ReleaseSharedMemory(ctx context.Context, _ machine.MachineID) er
 	return g.answer(ctx, "release-shared-memory")
 }
 
-// Silence has the guest never answer a step about its shared memory, about a disk
-// or "start-container", or answer it again.
+// Silence has the guest never answer a step about its shared memory, about a
+// disk, about a container or "apply-plugins", or answer it again.
 func (g *Guest) Silence(step string, silent bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -1114,8 +1114,8 @@ func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins 
 	if err := g.enter("apply-plugins"); err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "apply-plugins"); err != nil {
+		return nil, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

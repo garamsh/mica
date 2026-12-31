@@ -35,7 +35,7 @@ type fakeRuntime struct {
 
 	mu sync.Mutex
 	// silent holds the calls that answer nothing, each by its method and its
-	// machine; asked counts the calls of each since it was last silenced.
+	// machine or, for DeleteSnapshot, its snapshot; asked counts the calls of each since it was last silenced.
 	silent   map[string]chan struct{}
 	asked    map[string]int
 	pulled   []*v1alpha2.ImageRef
@@ -225,8 +225,15 @@ func (f *fakeRuntime) serve(t *testing.T) v1alpha2.RuntimeServiceClient {
 
 // answers has a call wait while silence holds it.
 func (f *fakeRuntime) answers(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if of, ok := req.(interface{ GetMachineId() string }); ok {
-		call := path.Base(info.FullMethod) + " " + of.GetMachineId()
+	of := ""
+	switch r := req.(type) {
+	case interface{ GetMachineId() string }:
+		of = r.GetMachineId()
+	case *v1alpha2.DeleteSnapshotRequest:
+		of = r.GetSnapshotId()
+	}
+	if of != "" {
+		call := path.Base(info.FullMethod) + " " + of
 		f.mu.Lock()
 		f.asked[call]++
 		silent := f.silent[call]

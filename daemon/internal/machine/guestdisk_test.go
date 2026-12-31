@@ -3,6 +3,7 @@ package machine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // patience is how long a test waits for what comes at once when the bound under
@@ -212,12 +214,74 @@ func TestRestore_SettlesTheMachinesSideBySide(t *testing.T) {
 	e.guest.Silence("find-disk", true)
 	before := e.guest.Calls("find-disk")
 	reopened := make(chan machine.Service, 1)
-	go func() { reopened <- e.reopenedWith(t, machine.AskingAboutDisksFor(2*time.Second)) }()
+	go func() { reopened <- e.reopenedWith(t, machine.SettlingFor(2*time.Second)) }()
 	require.Eventually(t, func() bool { return e.guest.Calls("find-disk") == before+2 }, time.Second, time.Millisecond, "both guests are asked before one has answered")
 	svc := <-reopened
 	for _, id := range []machine.MachineID{"a", "b"} {
 		m, err := svc.Inspect(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, machine.StateFaulted, m.State)
+	}
+}
+
+// slowToFind is a guest that finds each disk of one Machine after a while.
+type slowToFind struct {
+	*memory.Guest
+	id   machine.MachineID
+	each time.Duration
+}
+
+func (g slowToFind) FindDisk(ctx context.Context, id machine.MachineID, a machine.DiskAttachment) error {
+	if id == g.id {
+		select {
+		case <-time.After(g.each):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return g.Guest.FindDisk(ctx, id, a)
+}
+
+func TestRestore_AMachineHasOneBoundForAllItsDisks(t *testing.T) {
+	ctx := context.Background()
+	const disks, each = 10, 100 * time.Millisecond
+	for _, c := range []struct {
+		name  string
+		bound time.Duration
+		want  machine.State
+	}{
+		{"that all of them take longer than", 3 * each, machine.StateFaulted},
+		{"that all of them are found within", 100 * each, machine.StateRunning},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnvWith(hotplugAndResize, machine.WithLayers(layerDir{}))
+			e.guest.Layer("layer/"+usrLayer, usrUUID)
+			e.inState(t, "a", machine.StateRunning)
+			for i := range disks {
+				d := machine.DiskID(fmt.Sprintf("d%d", i))
+				e.disks.Provide(d)
+				require.NoError(t, e.svc.AttachDisk(ctx, "a", machine.DiskAttachment{Disk: d}))
+			}
+			require.NoError(t, e.svc.AttachLayer(ctx, "a", usrLayer))
+			// Each question is within a call's bound for one, or past it.
+			svc := machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, slowToFind{e.guest, "a", each}, e.clock, e.store, e.permit,
+				machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels()), machine.WithCatalog(e.catalog), machine.WithLayers(layerDir{}),
+				machine.AskingAboutDisksFor(each/2), machine.SettlingFor(c.bound))
+			before := e.guest.Calls("find-disk")
+			require.NoError(t, svc.Restore(ctx, time.Now().Add(time.Second)))
+			found := e.guest.Calls("find-disk") - before
+
+			m, err := svc.Inspect(ctx, "a")
+			require.NoError(t, err)
+			assert.Equal(t, c.want, m.State, m.FailureReason)
+			assert.Len(t, m.Disks, disks)
+			if c.want == machine.StateFaulted {
+				assert.Less(t, found, 4, "nothing more is asked once the bound has passed")
+				rec, _ := e.store.Record("a")
+				assert.Equal(t, machine.StateFaulted, rec.Machine.State, "the finding is recorded")
+			} else {
+				assert.Equal(t, disks+1, found)
+			}
+		})
 	}
 }

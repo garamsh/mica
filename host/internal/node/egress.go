@@ -419,8 +419,9 @@ type podFacts struct {
 // factsResync is how long what a Pod and its Sandbox give is used before it is read again, so a
 // principal set on the Sandbox after its Pod started, or taken off, is seen. readKept is how long
 // after its last read what a Pod, its Sandbox or its Machine gave still stands while reading it
-// fails. With the table's interval readKept stays within 30 seconds, so what is taken back while
-// the reads fail is taken from the gateway within them too.
+// fails. What is taken back while the reads fail is taken from the gateway by the first table made
+// after readKept: about 30 seconds after the last read, with the table's interval, and as much later
+// as the table takes to be read.
 const (
 	factsResync = 15 * time.Second
 	readKept    = 25 * time.Second

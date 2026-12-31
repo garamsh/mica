@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // FeaturePlugins is the Guest Agent's feature of ApplyPlugins (guest.md
@@ -360,6 +361,12 @@ func (s *service) plugLayersAtStart(ctx context.Context, m Machine) error {
 	return nil
 }
 
+// pluginsAnswer is how long a guest may take to merge a list of plugins. It
+// gives each service the list leaves out ten seconds to end, one after another.
+// A change the call did not wait for goes on in the guest, and a repeat of the
+// list answers it.
+const pluginsAnswer = 2 * time.Minute
+
 // ApplyPlugins has the guest of the Running Machine merge the plugins, the
 // whole list, the first lowest (ADR 0180 item 4), and returns each service's
 // exec. Every layer a plugin names must be attached; the guest takes each by
@@ -406,6 +413,8 @@ func (s *service) ApplyPlugins(ctx context.Context, id MachineID, plugins []Plug
 	if len(missing) > 0 {
 		return nil, fail(ErrPreconditionFailed, "Machine %q has not attached the layers %s", id, strings.Join(missing, ", "))
 	}
+	ctx, cancel := context.WithTimeout(ctx, s.pluginsAnswer)
+	defer cancel()
 	execs, err := s.guest.ApplyPlugins(ctx, id, guest)
 	var refused *PluginRefusedError
 	switch {
