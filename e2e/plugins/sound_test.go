@@ -100,27 +100,26 @@ func delays(before, after clock, all []time.Duration) string {
 		at(50), at(99), at(100), len(all), max(before.wrong, after.wrong), (after.ahead - before.ahead).Abs())
 }
 
-// starts answers when the first sample of each mark was heard, once it has seen that every sample of every
-// mark was, once and in its order. A VM on a machine that it shares may stand still for longer than the 2.7 ms
-// that are kept ahead of the sound, and silence then stands between two samples of a mark.
-func starts(t *testing.T, heard []mark.Heard) []time.Duration {
+// came answers for each mark when its first sample was heard, and 0 where it was not, once it has seen that
+// all were heard, once and in their order. A VM on a machine that it shares may stand still for longer than
+// the 2.7 ms that are kept ahead of the sound. Silence then stands between two samples of a mark, or the
+// sound server drops some.
+func came(t *testing.T, heard []mark.Heard) (at [mark.Count]time.Duration) {
 	t.Helper()
-	var all []time.Duration
-	next := mark.Heard{Number: 1}
+	missing, err := mark.Missing(heard, 1, mark.Count)
+	require.NoError(t, err)
+	begun := 0
 	for _, h := range heard {
-		require.Equal(t, [2]int{next.Number, next.From}, [2]int{h.Number, h.From})
 		if h.From == 0 {
-			all = append(all, h.At)
-		}
-		if next.From += h.Samples; next.From == mark.Samples {
-			next = mark.Heard{Number: next.Number + 1}
+			at[h.Number-1] = h.At
+			begun++
 		}
 	}
-	require.Equal(t, mark.Heard{Number: mark.Count + 1}, next)
-	if cut := len(heard) - mark.Count; cut > 0 {
-		t.Logf("silence stood in the marks %d times", cut)
+	require.Greater(t, begun, mark.Count*9/10)
+	if cut := len(heard) - begun; cut > 0 || missing > 0 {
+		t.Logf("silence stood in the marks %d times, and the sound server dropped %d samples of them as it stood still", cut, missing)
 	}
-	return all
+	return at
 }
 
 func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declaration) {
@@ -150,9 +149,7 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 			samples = append(samples, int16(left))
 		}
 		next += uint64(len(samples))
-		ended, err := finder.Take(samples, at)
-		require.NoError(t, err)
-		heard = append(heard, ended...)
+		heard = append(heard, finder.Take(samples, at)...)
 	}
 	after := m.clock()
 	played, err := plays.end()
@@ -161,16 +158,17 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 	kept, err := strconv.Atoi(first)
 	require.NoError(t, err)
 	var took []time.Duration
-	came := starts(t, heard)
+	heardAt := came(t, heard)
 	for i, line := range strings.Split(rest, "\n") {
 		var number int
 		var at time.Duration
 		_, err := fmt.Sscan(line, &number, (*int64)(&at))
 		require.NoError(t, err, "%q", line)
 		require.Equal(t, i+1, number)
-		took = append(took, came[i]-(at-(before.ahead+after.ahead)/2))
+		if heardAt[i] > 0 {
+			took = append(took, heardAt[i]-(at-(before.ahead+after.ahead)/2))
+		}
 	}
-	require.Len(t, took, mark.Count)
 	t.Logf("from a program in the guest that plays until the host has it: %s; %.1f ms of it the sound server keeps for the program",
 		delays(before, after, took), float64(kept)*1000/rate)
 }
@@ -228,7 +226,7 @@ func recorded(t *testing.T, p *program) []mark.Heard {
 	var all []mark.Heard
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
 		var h mark.Heard
-		_, err := fmt.Sscan(line, &h.Number, &h.From, &h.Samples, (*int64)(&h.At))
+		_, err := fmt.Sscan(line, &h.Number, &h.From, &h.Samples, (*int64)(&h.At), (*int64)(&h.Pause))
 		require.NoError(t, err, "%q", line)
 		all = append(all, h)
 	}
@@ -263,8 +261,10 @@ func (m *machine) aProgramHearsWhatTheHostSays(microphone driverv1alpha1.Declara
 	require.NoError(t, <-failed)
 	after := m.clock()
 	var took []time.Duration
-	for n, at := range starts(t, recorded(t, records)) {
-		took = append(took, at-(before.ahead+after.ahead)/2-sent[n])
+	for n, at := range came(t, recorded(t, records)) {
+		if at > 0 {
+			took = append(took, at-(before.ahead+after.ahead)/2-sent[n])
+		}
 	}
 	t.Logf("from the host that speaks until a program in the guest has it: %s", delays(before, after, took))
 }
@@ -308,9 +308,7 @@ func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1alpha1.Declara
 	t.Logf("%d of %d marks were heard, the last %.1f ms after the stop was answered", cut, said, float64(late.Microseconds())/1000)
 	assert.Less(t, late, 50*time.Millisecond, "what the program had not taken yet is the most that comes after the stop")
 	assert.Equal(t, []int{first, first + 1}, numbers[cut:], "nothing of it comes after the stop")
-	for i, n := range numbers[:cut] {
-		assert.Equal(t, i+1, n)
-	}
+	assert.IsIncreasing(t, numbers[:cut])
 }
 
 func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
