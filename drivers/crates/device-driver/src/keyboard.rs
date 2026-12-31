@@ -21,8 +21,8 @@ pub const TAB: u32 = 0xff09;
 /// Keysyms of the keypad's `*` to `9`, in the order of ASCII.
 const KEYPAD: std::ops::RangeInclusive<u32> = 0xffaa..=0xffb9;
 
-/// How long a key keeps its character after its use. A program on an X screen looks a key's character up only when
-/// it reads the event, so a key given another one too soon would write that instead.
+/// How long a key keeps its character after its use. A program on an X screen looks a key's character
+/// up only when it reads the event, so a key given another one too soon would write that instead.
 const REUSE: Duration = Duration::from_millis(100);
 
 /// The two characters of a key, without and with Shift, as keysyms.

@@ -1,6 +1,6 @@
 //! The devices of a screen that a Wayland compositor draws. The compositor has to offer wlroots'
 //! protocols for screen copies, output management and virtual pointers, and the one for virtual
-//! keyboards (ADR 0258).
+//! keyboards (ADR 0259).
 
 pub mod keyboard;
 pub mod monitor;
