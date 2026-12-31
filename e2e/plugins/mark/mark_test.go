@@ -19,39 +19,35 @@ func TestAMarkIsFoundWhereverTheSoundIsCut(t *testing.T) {
 			at++
 		}
 		came := func(first int) time.Duration { return time.Duration(first / piece) }
-		for i := range heard {
-			heard[i].Pause = 0
-		}
 		require.Equal(t, []Heard{
-			{1, 0, Samples, came(5), 0}, {Count, 0, Samples, came(5 + Samples + 3), 0}, {Count, 0, Samples, came(5 + 2*Samples + 3), 0},
+			{1, 0, Samples, came(5)}, {Count, 0, Samples, came(5 + Samples + 3)}, {Count, 0, Samples, came(5 + 2*Samples + 3)},
 		}, heard, "in pieces of %d", piece)
 	}
 }
 
-func TestWhatIsMissingIsAnErrorUnlessTheSoundStoodStill(t *testing.T) {
-	seven, eight := Sound(7), Sound(8)
-	silence := make([]int16, 1)
+func TestWhatIsMissingIsCountedAndWhatComesTwiceIsAnError(t *testing.T) {
+	seven, eight, silence := Sound(7), Sound(8), make([]int16, 1)
 	for name, c := range map[string]struct {
 		sound   []int16
-		pause   time.Duration
 		missing int
 		wrong   string
 	}{
-		"all of it":                    {slices.Concat(seven, silence, eight), Still, 0, ""},
-		"with silence in a mark":       {slices.Concat(seven[:10], silence, seven[10:], silence, eight), Still - 1, 0, ""},
-		"one sample missing":           {slices.Concat(seven[:3], seven[4:], silence, eight), Still - 1, 1, "sample 4 of mark 7 comes where sample 3"},
-		"one missing after a pause":    {slices.Concat(seven[:3], seven[4:], silence, eight), Still, 1, ""},
-		"from one mark into the next":  {slices.Concat(seven[:60], eight[2:]), Still, 6, ""},
-		"twice, and a pause before it": {slices.Concat(seven, seven, eight), Still, 0, "sample 0 of mark 7 comes where sample 0 of mark 8"},
-		"no end":                       {slices.Concat(seven, silence, eight[:60]), Still, 0, "it ended 4 samples before the end of mark 8"},
+		"all of it":              {slices.Concat(seven, silence, eight), 0, ""},
+		"silence in a mark":      {slices.Concat(seven[:10], silence, seven[10:], eight), 0, ""},
+		"a sample":               {slices.Concat(seven[:3], seven[4:], eight), 1, ""},
+		"an end and a beginning": {slices.Concat(seven[:60], eight[2:]), 6, ""},
+		"the first mark":         {eight, Samples, ""},
+		"the last sample":        {slices.Concat(seven, eight[:Samples-1]), 1, ""},
+		"everything":             {silence, 2 * Samples, ""},
+		"a mark twice":           {slices.Concat(seven, seven, eight), 0, "sample 0 of mark 7 comes after sample 63 of mark 7"},
+		"a sample twice":         {slices.Concat(seven[:9], seven[8:], eight), 0, "sample 8 of mark 7 comes after sample 8 of mark 7"},
+		"an earlier mark":        {slices.Concat(eight, seven), 0, "sample 0 of mark 7 comes after sample 63 of mark 8"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// The pause comes after the first sample, so what follows the first piece knows of it.
 			var finder Finder
-			heard := slices.Concat(finder.Take(c.sound[:1], 1), finder.Take(append(slices.Clone(c.sound[1:]), 0), 1+c.pause))
-			missing, err := Missing(heard, 7, 8)
+			missing, err := Missing(finder.Take(append(c.sound, 0), 1), 7, 8)
 			if c.wrong != "" {
-				require.ErrorContains(t, err, c.wrong)
+				require.EqualError(t, err, c.wrong)
 				return
 			}
 			require.NoError(t, err)

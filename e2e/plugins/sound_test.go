@@ -101,13 +101,14 @@ func delays(before, after clock, all []time.Duration) string {
 }
 
 // came answers for each mark when its first sample was heard, and 0 where it was not, once it has seen that
-// all were heard, once and in their order. A VM on a machine that it shares may stand still for longer than
-// the 2.7 ms that are kept ahead of the sound. Silence then stands between two samples of a mark, or the
-// sound server drops some.
+// nothing was heard twice or out of order, and nearly all of it was heard. A VM on a machine that it shares
+// may stand still for longer than the 2.7 ms that are kept ahead of the sound. Silence then stands between
+// two samples of a mark, or the sound server drops some. That the drivers lose none is for e2e/devices.
 func came(t *testing.T, heard []mark.Heard) (at [mark.Count]time.Duration) {
 	t.Helper()
 	missing, err := mark.Missing(heard, 1, mark.Count)
 	require.NoError(t, err)
+	require.Less(t, missing, mark.Count*mark.Samples/20)
 	begun := 0
 	for _, h := range heard {
 		if h.From == 0 {
@@ -115,9 +116,8 @@ func came(t *testing.T, heard []mark.Heard) (at [mark.Count]time.Duration) {
 			begun++
 		}
 	}
-	require.Greater(t, begun, mark.Count*9/10)
 	if cut := len(heard) - begun; cut > 0 || missing > 0 {
-		t.Logf("silence stood in the marks %d times, and the sound server dropped %d samples of them as it stood still", cut, missing)
+		t.Logf("as the VM stood still, silence cut the marks %d times and %d of their samples were dropped", cut, missing)
 	}
 	return at
 }
@@ -133,8 +133,9 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 	plays := m.sound("play", "")
 	var finder mark.Finder
 	var heard []mark.Heard
-	next := uint64(0)
-	for len(heard) == 0 || !heard[len(heard)-1].Last() {
+	// Half a second of silence is the end: the marks come more than ten times as often.
+	next, last := uint64(0), uint64(0)
+	for len(heard) == 0 || next < last+rate/2 {
 		said := &driverv1alpha1.DriverMessage{}
 		_, err := actions.Receive(said)
 		require.NoError(t, err)
@@ -149,7 +150,9 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 			samples = append(samples, int16(left))
 		}
 		next += uint64(len(samples))
-		heard = append(heard, finder.Take(samples, at)...)
+		if ended := finder.Take(samples, at); len(ended) > 0 {
+			heard, last = append(heard, ended...), next
+		}
 	}
 	after := m.clock()
 	played, err := plays.end()
@@ -226,7 +229,7 @@ func recorded(t *testing.T, p *program) []mark.Heard {
 	var all []mark.Heard
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
 		var h mark.Heard
-		_, err := fmt.Sscan(line, &h.Number, &h.From, &h.Samples, (*int64)(&h.At), (*int64)(&h.Pause))
+		_, err := fmt.Sscan(line, &h.Number, &h.From, &h.Samples, (*int64)(&h.At))
 		require.NoError(t, err, "%q", line)
 		all = append(all, h)
 	}

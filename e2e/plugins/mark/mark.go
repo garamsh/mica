@@ -14,9 +14,6 @@ const (
 	Samples = 64
 	// Count is how many marks there are, from 1.
 	Count = 500
-	// Still is how long no sound comes for only where the sound server stood still, three times as long as
-	// it takes for a piece.
-	Still = 8 * time.Millisecond
 )
 
 // Sound answers a mark. None of its samples is silence.
@@ -35,46 +32,30 @@ type Heard struct {
 	From, Samples int
 	// At is when the piece of sound with its first sample came.
 	At time.Duration
-	// Pause is the longest that no sound came for since the piece before it was heard.
-	Pause time.Duration
 }
 
-// Last answers whether nothing comes after it.
-func (h Heard) Last() bool { return h.Number == Count && h.From+h.Samples == Samples }
-
-// Missing answers how many samples of the marks from first to last were not heard. A sound server that stood
-// still drops some of what it was to pass on meanwhile, so it is an error only where none stood still: that,
-// and a sample that comes twice or before an earlier one.
+// Missing answers how many samples of the marks from first to last were not heard. It fails for one that
+// comes twice or before an earlier one.
 func Missing(heard []Heard, first, last int) (int, error) {
 	missing, next := 0, first*Samples
 	for _, h := range heard {
 		begins := h.Number*Samples + h.From
-		if begins < next || begins > next && h.Pause < Still {
-			return missing, fmt.Errorf("sample %d of mark %d comes where sample %d of mark %d was to, with no pause above %v",
-				h.From, h.Number, next%Samples, next/Samples, h.Pause)
+		if begins < next {
+			return 0, fmt.Errorf("sample %d of mark %d comes after sample %d of mark %d", h.From, h.Number, (next-1)%Samples, (next-1)/Samples)
 		}
 		missing += begins - next
 		next = begins + h.Samples
 	}
-	if end := (last + 1) * Samples; next != end {
-		return missing, fmt.Errorf("it ended %d samples before the end of mark %d", end-next, last)
-	}
-	return missing, nil
+	return missing + (last+1)*Samples - next, nil
 }
 
 // Finder finds the marks in a sound.
 type Finder struct {
-	now   Heard
-	at    time.Duration
-	pause time.Duration
+	now Heard
 }
 
 // Take answers the marks, and the pieces of them, that ended in the next piece of the sound.
 func (f *Finder) Take(piece []int16, at time.Duration) []Heard {
-	if f.at > 0 {
-		f.pause = max(f.pause, at-f.at)
-	}
-	f.at = at
 	var ended []Heard
 	end := func() {
 		if f.now.Samples > 0 {
@@ -92,8 +73,7 @@ func (f *Finder) Take(piece []int16, at time.Duration) []Heard {
 			end()
 		}
 		if f.now.Samples == 0 {
-			f.now = Heard{Number: number, From: place, At: at, Pause: f.pause}
-			f.pause = 0
+			f.now = Heard{Number: number, From: place, At: at}
 		}
 		f.now.Samples++
 	}
