@@ -6,6 +6,8 @@ Devcontainer Features that put an agent engine into a workspace VM on a cluster,
 - `codex/` — OpenAI's Codex CLI, its official statically linked release binary, unchanged.
 - `install-test.sh` — runs both `install.sh` against stand-in downloads; `make test` runs it.
 
+Each says in its `devcontainer-feature.json` that it is an engine, `customizations.mica.engine: true`. A workspace that turns it on gets the annotation `sandbox.garam.sh/engine-inside: "true"`, which is never taken off, and no `SandboxSnapshot` is taken of it from then on: a person may sign in to the engine, and what they signed in to is not copied ([ADR 0256](../../docs/architecture/adr/0256-a-sandbox-with-an-engine-inside-carries-an-annotation-that-is-never-taken-off-which-mica-node-sets-before-it-turns-on-an-engine-plugin-and-no-sandboxsnapshot-is-taken-of-it-amending-adr-0169-item-3.md)). A `Sandbox` whose image holds an engine is given the annotation by whoever makes it.
+
 Both take `version` (the vendor's channel or a release) and `prefix` (`/usr/local`). A base needs bash, curl and tar.
 
 ## Building

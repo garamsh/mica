@@ -12,9 +12,15 @@ import (
 )
 
 const (
-	// overheadTasks is an estimate of the VMM's tasks beside its vCPUs, not
-	// measured for Cloud Hypervisor.
+	// overheadTasks is the VMM's tasks beside its vCPUs and its disks: 11 were
+	// measured of v54.2 with a network device and vsock.
 	overheadTasks = 16
+	// diskTasks is the tasks of the most disks that the VMM can have, whenever
+	// they are attached: each of the 32 devices of its PCI bus
+	// (pci/src/bus.rs) as a disk, with the thread of its queue and one io_uring
+	// worker. Where the VMM cannot start a disk's thread it stops answering, and
+	// the VM with it.
+	diskTasks = 32 * 2
 	// tapDescriptor is the descriptor the supervisor passes the tap as.
 	tapDescriptor = 3
 	// netID names the network device, so that a restore's net_fds says which
@@ -115,7 +121,7 @@ func (d *Driver) process(spec machine.BootSpec, args []string, boot []machine.Fi
 		EndOn:           machine.PipeTrigger{FD: eventDescriptor, Match: rebootingEvent},
 		Overhead: machine.ProcessOverhead{
 			MemoryBytes: vmmboot.OverheadMemory,
-			Tasks:       ceiling(spec).VCPUs + overheadTasks + uint32(len(spec.Devices)),
+			Tasks:       ceiling(spec).VCPUs + overheadTasks + diskTasks,
 			CPUs:        vmmboot.OverheadCPUs,
 		},
 	}, nil

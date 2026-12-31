@@ -52,6 +52,7 @@ type Metadata struct {
 		Mica struct {
 			Drivers json.RawMessage                    `json:"drivers"`
 			Restart map[string]libplugin.RestartPolicy `json:"restart"`
+			Engine  bool                               `json:"engine"`
 		} `json:"mica"`
 	} `json:"customizations"`
 	Raw map[string]any `json:"-"`

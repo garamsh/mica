@@ -169,6 +169,13 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 	if !running {
 		return s.fail(ctx, snap, workspaceapi.ReasonVMNotRunning, "the Sandbox's VM is not running")
 	}
+	obj, err := s.sandboxes.Sandbox(ctx, sandbox)
+	if err != nil {
+		return fmt.Errorf("read the Sandbox: %w", err)
+	}
+	if workspaceapi.EngineInside(obj.Annotations) {
+		return s.fail(ctx, snap, workspaceapi.ReasonEngineInside, "the Sandbox has an engine in it by its annotation "+workspaceapi.AnnotationEngineInside+", and what a person signed in to there is not copied")
+	}
 	runtime, ok := s.shim.runtimes[snap.Status.Handler]
 	if !ok {
 		return fmt.Errorf("its snapshot is on handler %q, which this node does not serve", snap.Status.Handler)

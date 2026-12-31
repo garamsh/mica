@@ -124,6 +124,8 @@ if not m.get("version"):
     problems.append("it has no version")
 if set(m.get("options", {})) != {"version", "prefix"}:
     problems.append("its options are not version and prefix, which install.sh reads")
+if m.get("customizations", {}).get("mica", {}).get("engine") is not True:
+    problems.append("it does not say that it is an engine")
 refused = ["entrypoint", "mounts", "privileged", "capAdd", "securityOpt", "init", "onCreateCommand",
            "updateContentCommand", "postCreateCommand", "postStartCommand", "postAttachCommand"]
 problems += ["it sets " + k for k in refused if m.get(k) not in (None, False)]
