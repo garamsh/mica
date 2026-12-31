@@ -165,6 +165,16 @@ pub struct Element {
     path: OwnedObjectPath,
 }
 
+#[cfg(test)]
+impl Element {
+    pub fn at(program: &str, path: &'static str) -> Self {
+        Self {
+            program: program.into(),
+            path: OwnedObjectPath::try_from(path).unwrap(),
+        }
+    }
+}
+
 /// An element that the screen shows, with those in it.
 #[derive(Debug, Clone)]
 pub struct Shown {
