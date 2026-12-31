@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,11 +23,25 @@ import (
 // fakeSandboxes holds Sandboxes in memory, each write bumping its version
 // and one against an older version refused as a conflict.
 type fakeSandboxes struct {
+	mu      sync.Mutex
 	objects map[nodeapi.Sandbox]*SandboxObject
+	reads   map[nodeapi.Sandbox]int
 	writes  int
 }
 
+func (f *fakeSandboxes) readsOf(ref nodeapi.Sandbox) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads[ref]
+}
+
 func (f *fakeSandboxes) Sandbox(_ context.Context, ref nodeapi.Sandbox) (SandboxObject, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reads == nil {
+		f.reads = map[nodeapi.Sandbox]int{}
+	}
+	f.reads[ref]++
 	o, ok := f.objects[ref]
 	if !ok {
 		return SandboxObject{}, ErrSandboxNotFound
@@ -38,6 +53,7 @@ func (f *fakeSandboxes) Sandbox(_ context.Context, ref nodeapi.Sandbox) (Sandbox
 	return out, nil
 }
 
+// bump takes a write of ref. The caller holds f.mu.
 func (f *fakeSandboxes) bump(ref nodeapi.Sandbox, rv string) (*SandboxObject, error) {
 	o, ok := f.objects[ref]
 	if !ok {
@@ -53,6 +69,8 @@ func (f *fakeSandboxes) bump(ref nodeapi.Sandbox, rv string) (*SandboxObject, er
 }
 
 func (f *fakeSandboxes) SetAnnotation(_ context.Context, ref nodeapi.Sandbox, rv, key string, value *string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	o, err := f.bump(ref, rv)
 	if err != nil {
 		return "", err
@@ -66,6 +84,8 @@ func (f *fakeSandboxes) SetAnnotation(_ context.Context, ref nodeapi.Sandbox, rv
 }
 
 func (f *fakeSandboxes) SetConditions(_ context.Context, ref nodeapi.Sandbox, rv string, conditions []metav1.Condition) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	o, err := f.bump(ref, rv)
 	if err != nil {
 		return "", err

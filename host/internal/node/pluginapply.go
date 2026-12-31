@@ -67,7 +67,7 @@ func (r readyPlugin) layers() []string {
 // A plugin that needs hardware the VM was not started with, or a VM whose
 // Guest Agent does not state plugins/v1, is RestartRequired; a VM that does
 // not run keeps each plugin's last state.
-func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugin, statuses []pluginStatus, previous []pluginStatus) {
+func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, vm *pluginVM, ready []readyPlugin, statuses []pluginStatus, previous []pluginStatus) {
 	set := func(r readyPlugin, state PluginState, reason, format string, args ...any) {
 		statuses[r.at].State, statuses[r.at].Reason, statuses[r.at].Message = state, reason, fmt.Sprintf(format, args...)
 	}
@@ -83,11 +83,12 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		return
 	}
 	m := resp.GetMachine()
-	p.inUse[h.machineID] = nil
+	attached := map[string]bool{}
 	for _, l := range m.GetLayers() {
-		p.inUse[h.machineID] = append(p.inUse[h.machineID], l.GetDigest())
+		attached[l.GetDigest()] = true
 	}
-	defer p.recordLayers(h)
+	p.saw(vm, attached)
+	defer p.recordLayers(h, vm)
 	if !slices.Contains(m.GetGuestAgent().GetFeatures(), featurePlugins) {
 		for _, r := range ready {
 			set(r, PluginRestartRequired, ReasonAgentLacksPlugins, "the VM's Guest Agent does not state %s; a restart boots the node's agent", featurePlugins)
@@ -101,15 +102,15 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		switch {
 		case req.GPU:
 			set(r, PluginRestartRequired, ReasonNeedsHardware, "it needs a GPU, which this node's runtime cannot give a VM yet")
-		case req.NestedVirtualization && p.unsupported[h.machineID]:
+		case req.NestedVirtualization && vm.unsupported:
 			set(r, PluginFailed, ReasonHardwareUnsupported, "it needs nested virtualization, which the node's runtime refused at the VM's restart")
 		case req.NestedVirtualization && !m.GetHardware().GetNestedVirtualization():
 			set(r, PluginRestartRequired, ReasonNeedsHardware, "it needs nested virtualization, which a restart gives the VM")
 		case req.MemoryBytes > m.GetResources().GetMemoryBytes():
 			set(r, PluginFailed, ReasonNeedsMemory, "it needs %d bytes of memory and the VM has %d; give the Pod more memory", req.MemoryBytes, m.GetResources().GetMemoryBytes())
-		case p.refused[h.machineID][pluginKey(r)] != "":
+		case vm.refused[pluginKey(r)] != "":
 			// Offered again it is refused again, and the list merged twice.
-			set(r, PluginFailed, ReasonBaseMismatch, "%s", p.refused[h.machineID][pluginKey(r)])
+			set(r, PluginFailed, ReasonBaseMismatch, "%s", vm.refused[pluginKey(r)])
 		default:
 			name := cmp.Or(r.want.Container, h.main)
 			switch {
@@ -122,10 +123,6 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 				apply = append(apply, r)
 			}
 		}
-	}
-	attached := map[string]bool{}
-	for _, l := range m.GetLayers() {
-		attached[l.GetDigest()] = true
 	}
 	apply = slices.DeleteFunc(apply, func(r readyPlugin) bool {
 		for _, d := range r.layers() {
@@ -141,30 +138,22 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		return false
 	})
 	notes := p.chooseDevices(m, apply)
-	for d := range attached {
-		if !slices.Contains(p.inUse[h.machineID], d) {
-			p.inUse[h.machineID] = append(p.inUse[h.machineID], d)
-		}
-	}
+	p.saw(vm, attached)
 	for {
 		key := appliedKey(apply)
-		last, known := p.applied[h.machineID]
 		// A guest with no layer attached has nothing merged.
-		if known && last == key || !known && len(apply) == 0 && len(attached) == 0 {
+		if vm.applied == key || vm.applied == "" && len(apply) == 0 && len(attached) == 0 {
 			break
 		}
-		err := h.applyAll(ctx, apply, last)
+		err := h.applyAll(ctx, apply, vm.applied)
 		if err == nil {
-			p.applied[h.machineID] = key
+			vm.applied = key
 			break
 		}
 		if name := refusedPlugin(err); name != "" {
 			if i := slices.IndexFunc(apply, func(r readyPlugin) bool { return r.want.Name == name }); i >= 0 {
 				set(apply[i], PluginFailed, ReasonBaseMismatch, "the VM's guest refused it: %v", err)
-				if p.refused[h.machineID] == nil {
-					p.refused[h.machineID] = map[string]string{}
-				}
-				p.refused[h.machineID][pluginKey(apply[i])] = statuses[apply[i].at].Message
+				vm.refused[pluginKey(apply[i])] = statuses[apply[i].at].Message
 				apply = slices.Delete(apply, i, i+1)
 				notes = p.chooseDevices(m, apply)
 				continue
@@ -199,10 +188,18 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 	p.detachUnused(ctx, h, &v1alpha2.Machine{Layers: layersOf(attached)}, apply)
 }
 
+// saw keeps the layers attached to vm.
+func (p *Plugins) saw(vm *pluginVM, attached map[string]bool) {
+	layers := slices.Sorted(maps.Keys(attached))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	vm.layers, vm.inspected = layers, true
+}
+
 // recordLayers keeps in h's records the layers its VM was seen with, when
 // they changed.
-func (p *Plugins) recordLayers(h heldVM) {
-	layers := slices.Sorted(slices.Values(p.inUse[h.machineID]))
+func (p *Plugins) recordLayers(h heldVM, vm *pluginVM) {
+	layers := vm.layers
 	if slices.Equal(layers, h.layers) {
 		return
 	}
@@ -420,7 +417,7 @@ func (s *Shim) replayContainers(ctx context.Context, h heldVM) error {
 // again. A VM that sleeps or is stopped is restarted once it is awake, and
 // one whose list has plugins still pulled once they are pulled. It answers the
 // Sandbox's resource version after its writes.
-func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM, obj SandboxObject, ready []readyPlugin, pulling bool) (string, error) {
+func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM, vm *pluginVM, obj SandboxObject, ready []readyPlugin, pulling bool) (string, error) {
 	rv := obj.ResourceVersion
 	requested := obj.Annotations[AnnotationRestartRequested]
 	if requested == "" || requested == obj.Annotations[AnnotationRestartObserved] {
@@ -428,7 +425,7 @@ func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h
 	}
 	// A restart whose write of the value failed, such as on a Sandbox
 	// changed while the VM restarted, writes it again without restarting.
-	if p.restarted[h.machineID] == requested {
+	if vm.restarted == requested {
 		return p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationRestartObserved, &requested)
 	}
 	if pulling || h.stopped || h.disk != nil {
@@ -446,16 +443,16 @@ func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h
 	err := p.shim.restartVM(ctx, h, hardware)
 	switch {
 	case errors.Is(err, errHardwareUnsupported):
-		p.unsupported[h.machineID] = true
+		vm.unsupported = true
 		p.log.Warn("restart the VM without the hardware its plugins need", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 	case err != nil:
 		return rv, fmt.Errorf("restart the VM for %s %q: %w", AnnotationRestartRequested, requested, err)
 	default:
-		delete(p.unsupported, h.machineID)
+		vm.unsupported = false
 	}
 	// The guest booted again and merged nothing.
-	delete(p.applied, h.machineID)
-	delete(p.refused, h.machineID)
-	p.restarted[h.machineID] = requested
+	vm.applied = ""
+	clear(vm.refused)
+	vm.restarted = requested
 	return p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationRestartObserved, &requested)
 }

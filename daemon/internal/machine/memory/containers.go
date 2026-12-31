@@ -110,8 +110,8 @@ func (g *Guest) StartContainer(ctx context.Context, id machine.MachineID, name s
 	if err := g.enter("start-container"); err != nil {
 		return machine.GuestContainerStatus{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return machine.GuestContainerStatus{}, errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "start-container"); err != nil {
+		return machine.GuestContainerStatus{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

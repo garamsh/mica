@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -300,6 +301,7 @@ type IdlePauser struct {
 	after    time.Duration
 	interval time.Duration
 	log      *slog.Logger
+	pauses   apart[nodeapi.Sandbox]
 }
 
 // NewIdlePauser answers an IdlePauser over shim's VMs that pauses a VM
@@ -311,8 +313,10 @@ func NewIdlePauser(shim *Shim, after, interval time.Duration, log *slog.Logger) 
 	return &IdlePauser{shim: shim, after: after, interval: interval, log: log}
 }
 
-// Run looks for idle VMs every interval until ctx ends.
+// Run looks for idle VMs every interval until ctx ends, then waits for the
+// pauses it started.
 func (p *IdlePauser) Run(ctx context.Context) {
+	defer p.pauses.wait()
 	tick := time.NewTicker(p.interval)
 	defer tick.Stop()
 	for {
@@ -320,13 +324,13 @@ func (p *IdlePauser) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			p.pass(ctx)
+			p.look(ctx)
 		}
 	}
 }
 
-// pass pauses each held VM idle for the idle time.
-func (p *IdlePauser) pass(ctx context.Context) {
+// look starts the pause of each held VM idle for the idle time.
+func (p *IdlePauser) look(ctx context.Context) {
 	held := p.shim.heldVMs()
 	keys := map[string]bool{}
 	for _, h := range held {
@@ -342,8 +346,10 @@ func (p *IdlePauser) pass(ctx context.Context) {
 		// The VM is judged again once no wake can run beside the pause: a
 		// use begun since the first look keeps it running.
 		idle := func() bool { return p.shim.sleep.idleFor(h.key) >= p.after }
-		if _, err := pauseVMIf(ctx, h.vm(p.shim), cause, idle); err != nil && !errors.Is(err, errNotAwake) && !errors.Is(err, errInUse) {
-			p.log.Warn("pause an idle VM", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-		}
+		p.pauses.start(sandbox, func() {
+			if _, err := pauseVMIf(ctx, h.vm(p.shim), cause, idle); err != nil && !errors.Is(err, errNotAwake) && !errors.Is(err, errInUse) {
+				p.log.Warn("pause an idle VM", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			}
+		})
 	}
 }

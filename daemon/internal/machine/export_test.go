@@ -39,12 +39,35 @@ func AskingAboutSharedMemoryFor(d time.Duration) Option {
 	return func(s *service) { s.sharedMemoryAnswer = d }
 }
 
+// AskingAboutDisksFor bounds each wait for the guest about a disk it does not
+// write to by d.
+func AskingAboutDisksFor(d time.Duration) Option {
+	return func(s *service) { s.diskAnswer = d }
+}
+
+// AskingAboutContainersFor bounds the wait for the guest's word on how its
+// containers are by d.
+func AskingAboutContainersFor(d time.Duration) Option {
+	return func(s *service) { s.containersAnswer = d }
+}
+
 // LockCount returns how many per-Machine locks the service holds.
 func LockCount(s Service) int {
 	svc := s.(*service)
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	return len(svc.locks)
+}
+
+// LockUsers returns how many calls hold or wait for the Machine's lock.
+func LockUsers(s Service, id MachineID) int {
+	svc := s.(*service)
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if l := svc.locks[id]; l != nil {
+		return l.users
+	}
+	return 0
 }
 
 // SnapshotLockCount returns how many snapshot locks the service holds.

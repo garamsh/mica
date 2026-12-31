@@ -873,8 +873,8 @@ func (g *Guest) FindDisk(ctx context.Context, id machine.MachineID, a machine.Di
 	if err := g.enter("find-disk"); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "find-disk"); err != nil {
+		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -914,8 +914,8 @@ func (g *Guest) ReleaseDisk(ctx context.Context, id machine.MachineID, disk mach
 	if err := g.enter("release-disk"); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "release-disk"); err != nil {
+		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -952,8 +952,8 @@ func (g *Guest) ReleaseSharedMemory(ctx context.Context, _ machine.MachineID) er
 	return g.answer(ctx, "release-shared-memory")
 }
 
-// Silence has the guest never answer a step about its shared memory, or answer
-// it again.
+// Silence has the guest never answer a step about its shared memory, about a disk
+// or "start-container", or answer it again.
 func (g *Guest) Silence(step string, silent bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
