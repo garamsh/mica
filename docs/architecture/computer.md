@@ -178,6 +178,6 @@ The computer asks the policy when a right is taken, not at each action: the deci
 ## Open questions
 
 - [CC-13] and [CC-48] have no scenario: when a computer goes to sleep by itself is its owner's rule, which the suite cannot set, and where a picture was encoded does not show in it.
-- How a tree of elements and a frame are joined under one observation: with the `elements` driver ([#1375](https://github.com/garamsh/mica/issues/1375)).
+- Decided by [ADR 0257](./adr/0257-the-elements-of-a-screen-are-what-it-shows-read-over-at-spi-from-every-program-the-browser-too-and-a-tree-is-an-observation-for-the-pointer-as-well-as-for-its-nodes.md) and not in this contract yet: a tree holds what the screen shows and is an observation for the pointer too, whose `unchanged` counts from when the reading of the tree began. It comes with the `elements` driver ([#1522](https://github.com/garamsh/mica/issues/1522)).
 - `touch`, `camera`, `clipboard`, `snapshot`, `restore` and `copy` have names and no messages.
 - A second monitor of one computer: the contract has one device of each kind.

@@ -42,6 +42,7 @@ The steps an operator runs to install, upgrade and recover micad, and naru's ope
 Evidence:
 
 - [evidence/drivers.md](./evidence/drivers.md) — the measured paths for screen, input, sound and wake behind the drivers of MICA v0.5.0, with [drivers-results.txt](./evidence/drivers-results.txt)
+- [evidence/elements.md](./evidence/elements.md) — the two ways to read the elements of a screen, AT-SPI and CDP, measured in Chrome and Firefox
 
 Decisions:
 
@@ -276,5 +277,6 @@ Decisions:
 - [ADR 0254](./adr/0254-a-dpop-proof-names-a-host-the-node-agent-is-served-as-and-after-a-start-none-is-taken-that-an-earlier-run-may-have-taken-amending-adr-0252-items-3-and-4.md) — a DPoP proof names a host the node agent is served as, by its serving certificate or its endpoint, its time is at most 5 seconds ahead, and after a start none is taken that an earlier run may have taken (it amends ADR 0252 items 3 and 4)
 - [ADR 0255](./adr/0255-the-h264-of-a-computers-screen-is-written-by-an-encoder-of-micas-own-in-the-process-that-reads-the-guest-and-a-slow-client-goes-on-with-a-whole-picture.md) — the H.264 of a computer's screen is written by an encoder of MICA's own in Go, in the confined process that reads the guest, at a fixed quality; the watches share it, and a client that falls behind goes on with a whole picture
 - [ADR 0256](./adr/0256-a-sandbox-with-an-engine-inside-carries-an-annotation-that-is-never-taken-off-which-mica-node-sets-before-it-turns-on-an-engine-plugin-and-no-sandboxsnapshot-is-taken-of-it-amending-adr-0169-item-3.md) — a Sandbox with an engine inside carries the annotation `sandbox.garam.sh/engine-inside`, which is never taken off and which `mica-node` sets before it merges a plugin whose config says that it is an engine, and no `SandboxSnapshot` is taken of it
+- [ADR 0257](./adr/0257-the-elements-of-a-screen-are-what-it-shows-read-over-at-spi-from-every-program-the-browser-too-and-a-tree-is-an-observation-for-the-pointer-as-well-as-for-its-nodes.md) — the elements of a screen are what it shows, read over AT-SPI from every program, the browser too, so nothing opens the browser's debugging protocol; a tree says how long it took to read, and is an observation for the pointer as well as for its nodes
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).
