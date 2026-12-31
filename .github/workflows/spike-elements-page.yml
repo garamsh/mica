@@ -1,0 +1,20 @@
+name: spike-elements-page
+on:
+  push:
+    branches: [spike/1522-elements-page]
+permissions:
+  contents: read
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb dbus at-spi2-core
+      - run: cd drivers && cargo build --locked --bin mica-device-driver-unix
+      - run: |
+          export MICA_DEVICE_DRIVER=$PWD/drivers/target/debug/mica-device-driver-unix
+          cd e2e && go test -c -tags devices_real -o /tmp/devices.test ./devices && cd devices
+          timeout 200 /tmp/devices.test -test.count=4 -test.v -test.run TestTheElementsOfAPage >/tmp/run 2>&1 || true
+          grep -h -B22 "^ *--- FAIL" /tmp/run | cut -c1-2500 | head -100; grep "^ *---" /tmp/run
