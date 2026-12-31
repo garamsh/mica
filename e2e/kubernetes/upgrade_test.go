@@ -74,6 +74,8 @@ type upgrade struct {
 	node        string
 	certificate string
 	mica        string
+	// revision is the Helm revision of the release before, which going back names.
+	revision string
 }
 
 // The steps are docs/operations/cluster-upgrade.md's, in its order. Each is a subtest, and one that
@@ -93,6 +95,7 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 	step("the release before serves Sandboxes", func(t *testing.T) {
 		u.serveNodeAPI(t)
 		u.helmUpgrade(t, u.from)
+		u.revision = strings.TrimSpace(must(t, "kubectl", "-n", "mica-system", "get", "secrets", "-l", "owner=helm,status=deployed", "-o", "jsonpath={.items[*].metadata.labels.version}"))
 		u.requireAgent(t, u.from)
 		for _, class := range classes {
 			running[class] = u.start(t, "running", class, true)
@@ -179,6 +182,63 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 		assert.NotContains(t, out, u.from.tag, "every step is taken")
 		assert.NotContains(t, out, "warnings")
 		assert.Contains(t, u.check(t, u.from.tag, false), "is older than", "going back is not the check's")
+	})
+
+	// Cloud Hypervisor's version differs between the two, so what the new one saved the old one does
+	// not restore. Firecracker's does not.
+	kept, cold, dozing := map[string]*saved{}, (*saved)(nil), (*saved)(nil)
+	step("going back keeps the VMs and what it cannot restore", func(t *testing.T) {
+		for _, class := range classes {
+			kept[class] = u.start(t, "kept", class, false)
+			suspend(t, kept[class].name, nil)
+		}
+		cold, dozing = u.start(t, "cold", "mica-computer", true), u.start(t, "dozing", "mica-computer", false)
+		suspend(t, cold.name, nil)
+		u.sleepOnDisk(t, dozing.name)
+
+		must(t, "helm", "rollback", "mica", u.revision, "--namespace", "mica-system")
+		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "deployment", "--timeout=200s")
+		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "daemonset/mica-node", "--timeout=230s")
+		u.requireAgent(t, u.from)
+		must(t, "apt-get", "install", "-y", "--allow-downgrades", u.from.deb(t, "mica-node"))
+		for _, class := range classes {
+			u.requireKept(t, running[class])
+			u.end(t, u.start(t, "back", class, false))
+		}
+		resume(t, kept["mica-light"].name)
+		u.requireKept(t, kept["mica-light"])
+
+		name := kept["mica-computer"].name
+		patch(t, name, object{"spec": object{"operatingMode": "Running"}})
+		eventually(t, name+" is refused", func() error {
+			events, err := run("", "kubectl", "get", "events", "--field-selector", "involvedObject.kind=Pod,involvedObject.name="+name, "-o", "jsonpath={.items[*].message}")
+			if err == nil && !strings.Contains(events, "was made by") {
+				err = fmt.Errorf("the Pod's events are %q", events)
+			}
+			return err
+		})
+		require.NotEmpty(t, annotation(t, name, suspendAnnotation), "the snapshot is kept")
+
+		out, err := run("", "kubectl", "exec", dozing.name, "--", "true")
+		require.Error(t, err)
+		assert.Contains(t, out, "was made by")
+		require.True(t, onDisk(t, dozing.name))
+
+		must(t, "kubectl", "annotate", "sandbox", cold.name, suspendAnnotation+"-")
+		resume(t, cold.name)
+		assert.NotEqual(t, cold.boot, bootID(t, cold.name), "it boots cold")
+		assert.Equal(t, cold.files, sh(t, cold.name, listTree))
+	})
+
+	step("upgrading again restores it", func(t *testing.T) {
+		u.helmUpgrade(t, u.to)
+		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "daemonset/mica-node", "--timeout=230s")
+		u.requireAgent(t, u.to)
+		must(t, "apt-get", "install", "-y", u.to.deb(t, "mica-node"))
+		ready(t, kept["mica-computer"].name)
+		for _, b := range []*saved{kept["mica-computer"], dozing, running["mica-light"], running["mica-computer"]} {
+			u.requireKept(t, b)
+		}
 	})
 
 	step("the claims' files outlive their VMs", func(t *testing.T) {
