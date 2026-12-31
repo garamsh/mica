@@ -137,7 +137,7 @@ func (v *volume) requireFree(t *testing.T) {
 }
 
 // counter counts in the memory of its VM alone, and ends at a SIGTERM.
-const counter = `trap 'exit 0' TERM; n=0; while :; do n=$((n+1)); echo $n >/memory/count; sleep 1 & wait $!; done`
+const counter = `trap 'exit 0' TERM; n=0; while :; do n=$((n+1)); echo $n >/memory/next; mv /memory/next /memory/count; sleep 1 & wait $!; done`
 
 // tree makes files of several modes, links and a directory with a sticky bit, and syncs none.
 const tree = `cd /workspace; umask 022
