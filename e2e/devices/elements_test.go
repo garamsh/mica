@@ -391,7 +391,9 @@ func TestAProgramThatAnswersLateIsReadAgain(t *testing.T) {
 	h.tree("one of the program in front", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 0") })
 	stalls.do("stall")
 	goes.do("change")
-	h.tree("one without the program that stalls", func(tree *elementsv1alpha1.Tree) bool { return tree.GetCut() && says(tree, "says 1") && !says(tree, "says 2") })
+	h.tree("one without the program that stalls", func(tree *elementsv1alpha1.Tree) bool {
+		return tree.GetCut() && says(tree, "says 1") && !says(tree, "says 2")
+	})
 	h.tree("one with it again", func(tree *elementsv1alpha1.Tree) bool { return !tree.GetCut() && says(tree, "says 2") })
 }
 
