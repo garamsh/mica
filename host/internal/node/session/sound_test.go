@@ -194,5 +194,6 @@ func TestASpeakWithAPieceThatIsRefused(t *testing.T) {
 		agent.must(agent.act(lease, "second", speaking48k()))
 		m.says("first", 1, 0, 1, false)
 		assert.Equal(t, cancelled, agent.end("first"))
+		assert.Nil(t, agent.s.acts["first"].speak, "its key is remembered, and not its sound")
 	})
 }

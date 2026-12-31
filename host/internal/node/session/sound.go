@@ -20,9 +20,9 @@ const (
 	sampleBytes = 2
 	// maxHeard bounds the sound that waits for a client: above two seconds of 48 kHz in two channels.
 	maxHeard = 512 << 10
-	// maxAhead bounds the sound of one Speak that waits, whatever the driver offers: above twenty
-	// seconds of 48 kHz in two channels. spokenPiece is the most the driver is given at once.
-	maxAhead    = 4 << 20
+	// maxAhead bounds the sound of one Speak that waits, whatever the driver offers: above five seconds
+	// of 48 kHz in two channels. spokenPiece is the most the driver is given at once.
+	maxAhead    = 1 << 20
 	spokenPiece = 256 << 10
 )
 
@@ -89,7 +89,7 @@ func (w *speakerWatch) close() {
 	w.driven.Close()
 }
 
-// speaking is how far a Speak got (CC-22), in samples of one channel.
+// speaking is how far a Speak got (CC-22), in samples of one channel. Nothing of it is kept once it ended.
 type speaking struct {
 	channels uint64
 	// ahead is how far received may be before heard.
@@ -135,7 +135,7 @@ func (c *Computer) speak(r *computerv1alpha1.Act) *speaking {
 func (m *Media) speaks(r *computerv1alpha1.MicrophoneSound) *computerv1alpha1.Refusal {
 	s := m.s
 	a := s.acts[r.GetAction()]
-	if a == nil || a.speak == nil || a.end != nil {
+	if a == nil || a.speak == nil {
 		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such Speak, or it ended")
 	}
 	if s.stops(a.lease, r.GetEpoch()) {
@@ -168,7 +168,7 @@ func (m *Media) speaks(r *computerv1alpha1.MicrophoneSound) *computerv1alpha1.Re
 // feed gives the device what waits of a Speak that it has, as far as it takes it.
 func (c *Computer) feed(a *action) {
 	p := a.speak
-	if c.on == nil || a.id == 0 || c.on.acts[a.id] != a || a.end != nil {
+	if p == nil || c.on == nil || a.id == 0 || c.on.acts[a.id] != a {
 		return
 	}
 	for len(p.waiting) > 0 {
@@ -188,14 +188,15 @@ func (c *Computer) feed(a *action) {
 }
 
 func (c *Computer) feedLater(a *action) {
-	if a.speak.retrying {
+	p := a.speak
+	if p.retrying {
 		return
 	}
-	a.speak.retrying = true
+	p.retrying = true
 	time.AfterFunc(pumpAgain, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		a.speak.retrying = false
+		p.retrying = false
 		c.feed(a)
 	})
 }

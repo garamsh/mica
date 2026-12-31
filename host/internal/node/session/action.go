@@ -43,7 +43,8 @@ type action struct {
 	act        *computerv1alpha1.Act
 	id         uint64
 	generation uint64
-	// tree is what the device calls the tree that names the action's node, and speak how far a Speak got.
+	// tree is what the device calls the tree that names the action's node, and speak how far a Speak got,
+	// until it ended.
 	tree  uint64
 	speak *speaking
 	// guest says that the end is the guest's word.
@@ -390,7 +391,7 @@ func (c *Computer) endAction(a *action, end *computerv1alpha1.ActionEnd) {
 		return
 	}
 	end.Key = a.key
-	a.end, a.ended, a.act = end, time.Now(), nil
+	a.end, a.ended, a.act, a.speak = end, time.Now(), nil, nil
 	a.lease.pending--
 	if a.lease.role == rolePerson {
 		c.person.acted = a.ended
