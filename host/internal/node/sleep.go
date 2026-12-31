@@ -104,6 +104,14 @@ func (b *sleepBook) turning(key string) (unlock func()) {
 	return u.turning.Unlock
 }
 
+// tryTurning is turning when nothing else holds it, or false.
+func (b *sleepBook) tryTurning(key string) (unlock func(), ok bool) {
+	b.mu.Lock()
+	u := b.entry(key)
+	b.mu.Unlock()
+	return u.turning.Unlock, u.turning.TryLock()
+}
+
 // use opens a use of key, which keeps it from counting as idle until
 // the answered func closes it.
 func (b *sleepBook) use(key string) (done func()) {

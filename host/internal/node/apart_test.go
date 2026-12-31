@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/plugin"
@@ -44,6 +45,17 @@ func (r *Reporter) report(ctx context.Context) {
 func (s *Snapshotter) pass(ctx context.Context) error {
 	defer s.works.wait()
 	return s.look(ctx)
+}
+
+func (d *DiskSleeper) pass(ctx context.Context) {
+	d.repair(ctx)
+	d.repairs.wait()
+	d.look(ctx)
+}
+
+func (r *Reclaimer) pass(ctx context.Context) {
+	r.look(ctx)
+	r.works.wait()
 }
 
 // soon waits for what comes at once.
@@ -262,4 +274,147 @@ func TestTemplates_EachClaimedSandboxIsRestoredOnItsOwn(t *testing.T) {
 	runs(t, templates.Run)
 	soon(t, "the second is restored", func() bool { return rt.exists("sb-p2-r1") })
 	soon(t, "the first is asked", func() bool { return rt.askedOf("RestoreMachine sb-p1-r1") == 1 })
+}
+
+func TestDiskSleeper_MovesAVMToTheDiskWhateverAnotherAnswers(t *testing.T) {
+	setup := func(t *testing.T) (*fakeRuntime, *Shim, *DiskSleeper) {
+		_, rt, _, shim := newNodeAPIWith(t, cleanPods())
+		startPodNamed(t, shim, "pod-2", "ctr-2", "ws-2", "uid-2")
+		rt.set(func() { rt.machines["pod-2"] = v1alpha2.MachineState_MACHINE_STATE_PAUSED })
+		return rt, shim, NewDiskSleeper(shim, DiskSleeperOptions{After: time.Nanosecond, Interval: 10 * time.Millisecond}, testLog())
+	}
+
+	t.Run("one that is awake", func(t *testing.T) {
+		rt, _, d := setup(t)
+		rt.silence("InspectMachine pod-1")
+		runs(t, d.Run)
+		soon(t, "ws-2's VM is on the disk", func() bool { return !rt.exists("pod-2") })
+	})
+
+	t.Run("one that is being turned", func(t *testing.T) {
+		rt, shim, d := setup(t)
+		shim.sleep.paused("pod-1", "asked")
+		rt.set(func() { rt.machines["pod-1"] = v1alpha2.MachineState_MACHINE_STATE_PAUSED })
+		turned := shim.sleep.turning("pod-1")
+		runs(t, d.Run)
+		soon(t, "ws-2's VM is on the disk", func() bool { return !rt.exists("pod-2") })
+		assert.True(t, rt.exists("pod-1"))
+		turned()
+		soon(t, "ws-1's VM follows once it is let go", func() bool { return !rt.exists("pod-1") })
+	})
+
+	t.Run("one whose old snapshot is deleted", func(t *testing.T) {
+		rt, shim, d := setup(t)
+		shim.update("pod-1", func(c *container) { c.StaleSnapshots = []snapshotRef{{ID: "pod-1-s0"}} })
+		speak := rt.silence("DeleteSnapshot pod-1-s0")
+		runs(t, d.Run)
+		soon(t, "ws-2's VM is on the disk", func() bool { return !rt.exists("pod-2") })
+		assert.Len(t, record(t, shim, "pod-1").StaleSnapshots, 1)
+		speak()
+		soon(t, "the snapshot is dropped", func() bool { return len(record(t, shim, "pod-1").StaleSnapshots) == 0 })
+	})
+
+	t.Run("one a restart left half way", func(t *testing.T) {
+		rt, shim, d := setup(t)
+		shim.update("pod-1", func(c *container) {
+			c.Disk = &diskSleep{Snapshot: snapshotRef{ID: "pod-1-s0"}, Restoring: "pod-1-r1", Ended: true}
+		})
+		rt.silence("InspectMachine pod-1-r1")
+		runs(t, d.Run)
+		soon(t, "ws-2's VM is on the disk", func() bool { return !rt.exists("pod-2") })
+		soon(t, "ws-1's VM is asked", func() bool { return rt.askedOf("InspectMachine pod-1-r1") == 1 })
+	})
+}
+
+// What the VMs on the wake reserve need is counted over all of them and once for
+// each, whatever is under way for one VM.
+func TestDiskSleeper_CoversTheReserveBesideARepair(t *testing.T) {
+	_, rt, _, shim := newNodeAPIWith(t, cleanPods())
+	clock := newTestClock()
+	shim.sleep.now = clock.now
+	for _, n := range []string{"2", "3", "4", "5"} {
+		startPodNamed(t, shim, "pod-"+n, "ctr-"+n, "ws-"+n, "uid-"+n)
+	}
+	d := NewDiskSleeper(shim, DiskSleeperOptions{Interval: time.Hour}, testLog())
+	// ws-3, ws-4 and ws-5 sleep in memory, ws-3 longest.
+	asleep := []string{"pod-3", "pod-4", "pod-5"}
+	for _, key := range asleep {
+		rt.set(func() { rt.machines[key] = v1alpha2.MachineState_MACHINE_STATE_PAUSED })
+		shim.sleep.paused(key, "asked")
+		clock.advance(time.Minute)
+	}
+	inMemory := func() (left []string) {
+		for _, key := range asleep {
+			if rt.exists(key) {
+				left = append(left, key)
+			}
+		}
+		return left
+	}
+	// ws-1 woke with no record of it, and ws-2 woke onto the reserve.
+	shim.update("pod-1", func(c *container) {
+		c.Disk = &diskSleep{Snapshot: snapshotRef{ID: "pod-1-s0"}, Restoring: "pod-1-r1", Ended: true, MemoryBytes: fakeMemory}
+		c.Memory = &podMemory{Shrunk: true}
+	})
+	rt.set(func() { rt.machines["pod-1-r1"] = v1alpha2.MachineState_MACHINE_STATE_RUNNING })
+	shim.update("pod-2", func(c *container) { c.Memory = &podMemory{Shrunk: true, Reserve: fakeMemory} })
+	speak := rt.silence("InspectMachine pod-1-r1")
+
+	for range 3 {
+		d.repair(t.Context())
+		d.look(t.Context())
+	}
+	require.True(t, d.repairs.busy(ws1), "the setup: ws-1 is still repaired")
+	assert.Equal(t, []string{"pod-4", "pod-5"}, inMemory(), "the longest sleeper alone makes room for ws-2, once")
+	assert.True(t, record(t, shim, "pod-2").Memory.Covered)
+
+	speak()
+	d.repairs.wait()
+	require.Equal(t, uint64(fakeMemory), record(t, shim, "pod-1").Memory.Reserve, "the setup: ws-1 is on the reserve")
+	for range 3 {
+		d.pass(t.Context())
+	}
+	assert.Equal(t, []string{"pod-5"}, inMemory(), "the next makes room for ws-1, once")
+	assert.True(t, record(t, shim, "pod-1").Memory.Covered)
+}
+
+// The request of a VM that runs, and that the records take to be on the disk, is
+// not shrunk under it.
+func TestDiskSleeper_ShrinksNoRequestWhileTheVMIsRepaired(t *testing.T) {
+	cluster := newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
+	_, rt, _, shim := newNodeAPIWith(t, cluster)
+	d := NewDiskSleeper(shim, DiskSleeperOptions{SleepRequest: resource.MustParse("16Mi"), Pods: cluster, Resizer: cluster, Interval: time.Hour}, testLog())
+	shim.update("pod-1", func(c *container) {
+		c.Disk = &diskSleep{Snapshot: snapshotRef{ID: "pod-1-s0"}, Restoring: "pod-1-r1", Ended: true}
+	})
+	speak := rt.silence("InspectMachine pod-1-r1")
+	d.repair(t.Context())
+	d.look(t.Context())
+	assert.Equal(t, "1Gi", cluster.request("team-a/ws-1"))
+	speak()
+	d.pass(t.Context())
+	assert.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "no restore had made a VM, so it is on the disk")
+}
+
+func TestReclaimer_EachReclaimIsOnItsOwnAndCountsOnce(t *testing.T) {
+	f := newReclaimFixture(t, templateStore{})
+	lost := []string{"lost-1", "lost-2"}
+	for _, id := range lost {
+		f.machine(id, map[string]string{annotationSandboxID: "sb-lost"})
+	}
+	f.passAt(t, 0)
+	speak := f.rt.silence("StopMachine lost-1")
+	f.clock = f.clock.Add(testGrace)
+	f.r.look(t.Context())
+	soon(t, "lost-2 is reclaimed", func() bool { return !f.rt.exists("lost-2") && len(f.events.recorded()) == 1 })
+	soon(t, "lost-1 is asked to stop", func() bool { return f.rt.askedOf("StopMachine lost-1") == 1 })
+	f.r.look(t.Context())
+	speak()
+	f.r.works.wait()
+	assert.Equal(t, 1, f.rt.askedOf("StopMachine lost-1"), "a reclaim under way is not started again")
+	assert.False(t, f.rt.exists("lost-1"))
+	f.passAt(t, testGrace+time.Minute)
+	assert.Len(t, f.events.recorded(), 2, "each is reclaimed once")
+	_, reclaimed := f.r.diskUsage()
+	assert.EqualValues(t, 2, reclaimed[holderMachine])
 }
