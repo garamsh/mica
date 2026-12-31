@@ -101,6 +101,29 @@ func starts(t *testing.T, heard []mark.Heard) []time.Duration {
 	return all
 }
 
+// starts answers when the first sample of each mark was heard, once it has seen that every sample of every
+// mark was, once and in its order. A VM on a machine that it shares may stand still for longer than the 2.7 ms
+// that are kept ahead of the sound, and silence then stands between two samples of a mark.
+func starts(t *testing.T, heard []mark.Heard) []time.Duration {
+	t.Helper()
+	var all []time.Duration
+	next := mark.Heard{Number: 1}
+	for _, h := range heard {
+		require.Equal(t, [2]int{next.Number, next.From}, [2]int{h.Number, h.From})
+		if h.From == 0 {
+			all = append(all, h.At)
+		}
+		if next.From += h.Samples; next.From == mark.Samples {
+			next = mark.Heard{Number: next.Number + 1}
+		}
+	}
+	require.Equal(t, mark.Heard{Number: mark.Count + 1}, next)
+	if cut := len(heard) - mark.Count; cut > 0 {
+		t.Logf("silence stood in the marks %d times", cut)
+	}
+	return all
+}
+
 func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declaration) {
 	t := m.t
 	t.Helper()
