@@ -129,14 +129,10 @@ func record(long time.Duration) error {
 			begun = true
 			fmt.Println("records")
 		}
-		heard, err := finder.Take(samples, mark.Now())
-		for _, h := range heard {
+		for _, h := range finder.Take(samples, mark.Now()) {
 			fmt.Println(h.Number, h.From, h.Samples, int64(h.At))
 		}
-		if err != nil {
-			fmt.Println(err)
-		}
-		return len(samples), err
+		return len(samples), nil
 	}), pulse.RecordSampleRate(rate), pulse.RecordMono, pulse.RecordLatency(float64(period)/rate))
 	if err != nil {
 		return err

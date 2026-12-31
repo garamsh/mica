@@ -15,9 +15,7 @@ func TestAMarkIsFoundWhereverTheSoundIsCut(t *testing.T) {
 		var heard []Heard
 		at := time.Duration(0)
 		for part := range slices.Chunk(sound, piece) {
-			ended, err := finder.Take(part, at)
-			require.NoError(t, err)
-			heard = append(heard, ended...)
+			heard = append(heard, finder.Take(part, at)...)
 			at++
 		}
 		came := func(first int) time.Duration { return time.Duration(first / piece) }
@@ -27,11 +25,33 @@ func TestAMarkIsFoundWhereverTheSoundIsCut(t *testing.T) {
 	}
 }
 
-func TestAMarkThatSilenceCutsIsHeardInPiecesAndOneThatMissesASampleIsWrong(t *testing.T) {
-	var finder Finder
-	heard, err := finder.Take(slices.Concat(Sound(7)[:10], []int16{0}, Sound(7)[10:], []int16{0}), 1)
-	require.NoError(t, err)
-	require.Equal(t, []Heard{{7, 0, 10, 1}, {7, 10, Samples - 10, 1}}, heard)
-	_, err = finder.Take(slices.Delete(Sound(7), 3, 4), 2)
-	require.ErrorContains(t, err, "sample 4 of mark 7 follows sample 2 of mark 7")
+func TestWhatIsMissingIsCountedAndWhatComesTwiceIsAnError(t *testing.T) {
+	seven, eight, silence := Sound(7), Sound(8), make([]int16, 1)
+	for name, c := range map[string]struct {
+		sound   []int16
+		missing int
+		wrong   string
+	}{
+		"all of it":              {slices.Concat(seven, silence, eight), 0, ""},
+		"silence in a mark":      {slices.Concat(seven[:10], silence, seven[10:], eight), 0, ""},
+		"a sample":               {slices.Concat(seven[:3], seven[4:], eight), 1, ""},
+		"an end and a beginning": {slices.Concat(seven[:60], eight[2:]), 6, ""},
+		"the first mark":         {eight, Samples, ""},
+		"the last sample":        {slices.Concat(seven, eight[:Samples-1]), 1, ""},
+		"everything":             {silence, 2 * Samples, ""},
+		"a mark twice":           {slices.Concat(seven, seven, eight), 0, "sample 0 of mark 7 comes after sample 63 of mark 7"},
+		"a sample twice":         {slices.Concat(seven[:9], seven[8:], eight), 0, "sample 8 of mark 7 comes after sample 8 of mark 7"},
+		"an earlier mark":        {slices.Concat(eight, seven), 0, "sample 0 of mark 7 comes after sample 63 of mark 8"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var finder Finder
+			missing, err := Missing(finder.Take(append(c.sound, 0), 1), 7, 8)
+			if c.wrong != "" {
+				require.EqualError(t, err, c.wrong)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, c.missing, missing)
+		})
+	}
 }
