@@ -219,9 +219,8 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 		})
 		require.NotEmpty(t, annotation(t, name, suspendAnnotation), "the snapshot is kept")
 
-		out, err := run("", "kubectl", "exec", dozing.name, "--", "true")
-		require.Error(t, err)
-		assert.Contains(t, out, "was made by")
+		_, err := run("", "kubectl", "exec", dozing.name, "--", "true")
+		require.ErrorContains(t, err, "was made by")
 		require.True(t, onDisk(t, dozing.name))
 
 		must(t, "kubectl", "annotate", "sandbox", cold.name, suspendAnnotation+"-")
@@ -464,6 +463,7 @@ func (u *upgrade) check(t *testing.T, tag string, passes bool) string {
 		require.NoError(t, err)
 	} else {
 		require.Error(t, err)
+		out += err.Error()
 	}
 	return out
 }
