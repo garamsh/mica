@@ -522,15 +522,18 @@ impl Containers {
     pub(crate) async fn take_machine_id(&self, machine_id: String) -> Result<(), Error> {
         let _turn = self.changes.lock().await;
         let sandboxes: Vec<_> = lock(&self.table)
-            .values()
-            .map(|container| container.sandbox.clone())
+            .iter()
+            .map(|(name, container)| (name.clone(), container.sandbox.clone()))
             .collect();
-        blocking("give the containers the machine ID", move || {
-            sandboxes
-                .iter()
-                .try_for_each(|sandbox| take_machine_id(sandbox.root(), &machine_id))
-        })
-        .await
+        for (name, sandbox) in sandboxes {
+            let machine_id = machine_id.clone();
+            blocking(
+                &format!("write the machine ID on the disk of container {name}"),
+                move || take_machine_id(sandbox.root(), &machine_id),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// What an exec in the container `name` starts from.

@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Seek};
+use std::net::IpAddr;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -129,19 +130,73 @@ pub struct LinuxPod {
     /// The root of each claim volume's filesystem, open since it was mounted: a write-out through
     /// it reports every error since then.
     claims: Mutex<Vec<File>>,
+    /// What `/etc/hosts` was last written with, once it was.
+    named: Mutex<Option<Named>>,
 }
 
-/// The text of `/etc/hosts`: the loopback names, and `hostname` at each address of the Machine.
-fn hosts(network: &NetworkConfig, hostname: &str) -> String {
-    let mut text =
-        String::from("127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n");
-    if let Some(ipv4) = &network.ipv4 {
-        text.push_str(&format!("{}\t{hostname}\n", ipv4.address));
+/// What `/etc/hosts` says of the Machine itself: its hostname, at its address of each family.
+#[derive(Debug, Clone)]
+struct Named {
+    addresses: [Option<IpAddr>; 2],
+    hostname: String,
+}
+
+impl Named {
+    fn new(network: &NetworkConfig, hostname: String) -> Self {
+        Self {
+            addresses: [
+                network.ipv4.as_ref().map(|ipv4| ipv4.address.into()),
+                network.ipv6.as_ref().map(|ipv6| ipv6.address.into()),
+            ],
+            hostname,
+        }
     }
-    if let Some(ipv6) = &network.ipv6 {
-        text.push_str(&format!("{}\t{hostname}\n", ipv6.address));
+
+    /// The text of the file as the agent makes it: the loopback names and the Machine's.
+    fn hosts(&self) -> String {
+        let mut text =
+            String::from("127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n");
+        for address in self.addresses.iter().flatten() {
+            text.push_str(&format!("{address}\t{}\n", self.hostname));
+        }
+        text
     }
-    text
+
+    /// The text `hosts`, which says what the Machine was before, with what it is now. A name that a
+    /// program or a person gave an address of the Machine goes with the address, and every other
+    /// line stays.
+    fn follow(&self, before: &Self, hosts: &str) -> String {
+        let mut lines: Vec<String> = hosts.lines().map(str::to_owned).collect();
+        for (was, now) in before.addresses.iter().zip(&self.addresses) {
+            let was = was.map(|address| address.to_string());
+            let its =
+                |line: &String| was.is_some() && line.split_whitespace().next() == was.as_deref();
+            let Some(now) = now else {
+                lines.retain(|line| !its(line));
+                continue;
+            };
+            let mut found = false;
+            for line in lines.iter_mut().filter(|line| its(line)) {
+                found = true;
+                let names: Vec<_> = line
+                    .split_whitespace()
+                    .skip(1)
+                    .map(|name| {
+                        if name == before.hostname {
+                            &self.hostname
+                        } else {
+                            name
+                        }
+                    })
+                    .collect();
+                *line = format!("{now}\t{}", names.join(" "));
+            }
+            if !found {
+                lines.push(format!("{now}\t{}", self.hostname));
+            }
+        }
+        lines.iter().map(|line| format!("{line}\n")).collect()
+    }
 }
 
 /// The kernel's hostname.
@@ -706,7 +761,16 @@ impl Pod for LinuxPod {
     }
 
     fn write_hosts(&self, network: &NetworkConfig) -> io::Result<()> {
-        rewrite(Path::new("/etc/hosts"), &hosts(network, &hostname()?))
+        let path = Path::new("/etc/hosts");
+        let now = Named::new(network, hostname()?);
+        let mut named = lock(&self.named);
+        let text = match &*named {
+            Some(before) => now.follow(before, &String::from_utf8_lossy(&fs::read(path)?)),
+            None => now.hosts(),
+        };
+        rewrite(path, &text)?;
+        *named = Some(now);
+        Ok(())
     }
 
     fn create(&self, spec: &ContainerSpec, image: &Path) -> io::Result<Arc<dyn Sandbox>> {
@@ -1118,7 +1182,6 @@ impl Sandbox for LinuxSandbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::description::Addressing;
 
     fn layer_with_a_file(disk: &Path) -> PathBuf {
         let layer = disk.join("containers/web");
@@ -1210,21 +1273,43 @@ mod tests {
         assert_eq!(memory_volume_options(4096), "mode=1777,size=4096");
     }
 
+    fn named(ipv4: Option<&str>, ipv6: Option<&str>, hostname: &str) -> Named {
+        Named {
+            addresses: [ipv4, ipv6].map(|address| address.map(|text| text.parse().unwrap())),
+            hostname: hostname.into(),
+        }
+    }
+
+    const LOOPBACK: &str = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n";
+
     #[test]
     fn hosts_names_the_hostname_at_each_address() {
-        let network = NetworkConfig {
-            ipv4: Some(Addressing {
-                address: "10.0.0.2".parse().unwrap(),
-                prefix_len: 24,
-                gateway: "10.0.0.1".parse().unwrap(),
-            }),
-            ipv6: None,
-            resolvers: Vec::new(),
-        };
         assert_eq!(
-            hosts(&network, "pod"),
-            "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n10.0.0.2\tpod\n"
+            named(Some("10.0.0.2"), Some("fd00::2"), "pod").hosts(),
+            format!("{LOOPBACK}10.0.0.2\tpod\nfd00::2\tpod\n")
         );
+    }
+
+    #[test]
+    fn a_new_address_and_hostname_change_their_own_lines_of_hosts_alone() {
+        let first = named(Some("10.0.0.2"), None, "first");
+        let copy = named(Some("10.0.0.20"), None, "copy");
+        let added = "10.0.0.2 first db # mine\n10.0.0.21\tfirst-friend\n# 10.0.0.2 first\n";
+        assert_eq!(
+            copy.follow(&first, &format!("{}{added}", first.hosts())),
+            format!(
+                "{}10.0.0.20\tcopy db # mine\n10.0.0.21\tfirst-friend\n# 10.0.0.2 first\n",
+                copy.hosts()
+            )
+        );
+        assert_eq!(
+            copy.follow(&first, LOOPBACK),
+            copy.hosts(),
+            "a line taken out comes back"
+        );
+        let both = named(Some("10.0.0.20"), Some("fd00::2"), "copy");
+        assert_eq!(both.follow(&copy, &copy.hosts()), both.hosts());
+        assert_eq!(copy.follow(&both, &both.hosts()), copy.hosts());
     }
 
     /// Tests that need root, as the agent is in the guest. A caller that is not root runs the
@@ -1232,9 +1317,11 @@ mod tests {
     /// is not there the test fails: it does not skip.
     mod real_kernel {
         use super::*;
+        use crate::description::Addressing;
         use crate::system::Medium;
         use crate::v1alpha1 as proto;
         use nix::unistd::Pid;
+        use std::io::Write;
         use std::os::unix::process::ExitStatusExt;
         use std::process::Command;
 
@@ -1380,8 +1467,8 @@ mod tests {
         }
 
         /// A container that ran before a restore reads the new names in the files bound over its
-        /// `/etc`, and has the new machine ID, but one its Pod mounted there or a read-only root
-        /// keeps what it has.
+        /// `/etc`, beside what a person wrote there, and has the new machine ID, but one its Pod
+        /// mounted there or a read-only root keeps what it has.
         #[test]
         fn a_running_containers_etc_follows_a_new_identity() -> io::Result<()> {
             if !root_or_rerun("a_running_containers_etc_follows_a_new_identity")? {
@@ -1431,6 +1518,31 @@ mod tests {
                     "the copy's\n"
                 );
             }
+            let pod = LinuxPod::default();
+            let at = |address: &str| NetworkConfig {
+                ipv4: Some(Addressing {
+                    address: address.parse().unwrap(),
+                    prefix_len: 24,
+                    gateway: "10.0.0.1".parse().unwrap(),
+                }),
+                ipv6: None,
+                resolvers: Vec::new(),
+            };
+            pod.write_hosts(&at("10.0.0.2"))?;
+            let hosts = plain.join("etc/hosts");
+            let added = b"10.0.0.9\tof-a-person \xff\n";
+            File::options()
+                .append(true)
+                .open(&hosts)?
+                .write_all(added)?;
+            pod.write_hosts(&at("10.0.0.20"))?;
+            let text = String::from_utf8_lossy(&fs::read(&hosts)?).into_owned();
+            assert!(
+                text.contains(&format!("\n10.0.0.20\t{}\n", hostname()?)),
+                "{text}"
+            );
+            assert!(!text.contains("10.0.0.2\t"), "{text}");
+            assert!(text.contains("\n10.0.0.9\tof-a-person"), "{text}");
             for (root, now) in [
                 (&plain, "0123\n"),
                 (&mounted, "the Pod's\n"),
