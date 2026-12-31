@@ -12,5 +12,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - run: make device-driver
-      - run: IDS=wayland plugins/real-install-test.sh
-      - run: sudo apt-get install -y -qq shellcheck >/dev/null; shellcheck plugins/*.sh plugins/wayland/*.sh plugins/wayland/services/* plugins/wayland/mica-wayland/{as-user,driver,screen,xwayland}
+      - run: (cd e2e && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/x-window" ./testdata/window)
+      - run: ls plugins/wayland/bin; docker run --rm -v "$PWD/plugins/wayland:/feature:ro" -v "$RUNNER_TEMP/x-window:/x-window:ro" -v "$PWD/spike-debian.sh:/s.sh:ro" --security-opt seccomp=unconfined debian:12 bash /s.sh
