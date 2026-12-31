@@ -33,6 +33,10 @@ wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 x11rb = { version = "0.14.0", features = ["damage", "randr", "shm", "xfixes", "xtest"] }
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 
+[dev-dependencies]
+# A bus of two ends, for a test to answer as the programs on it.
+zbus = { version = "6", default-features = false, features = ["p2p", "tokio"] }
+
 [build-dependencies]
 prost = "0.14.6"
 prost-build = "0.14.6"

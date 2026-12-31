@@ -86,10 +86,13 @@ type Plugins struct {
 type pluginVM struct {
 	machineID string
 	// applied is the list the VM's guest merged last, as appliedKey names it,
-	// empty when none is known; unsupported is set once the runtime refused
-	// its restart nested virtualization.
+	// empty when none is known, as after one that failed; unsupported is set
+	// once the runtime refused its restart nested virtualization.
 	applied     string
 	unsupported bool
+	// into holds the containers, by their names in the Machine, that a plugin
+	// may be merged into.
+	into map[string]bool
 	// refused holds the plugins the VM's guest refused for its base, by name
 	// and manifest digest, with the refusal, so each is not offered it again.
 	refused map[string]string
@@ -198,7 +201,7 @@ func (p *Plugins) vmOf(sandbox nodeapi.Sandbox, machineID string) *pluginVM {
 	defer p.mu.Unlock()
 	vm := p.vms[sandbox]
 	if vm == nil || vm.machineID != machineID {
-		vm = &pluginVM{machineID: machineID, refused: map[string]string{}}
+		vm = &pluginVM{machineID: machineID, refused: map[string]string{}, into: map[string]bool{}}
 		p.vms[sandbox] = vm
 	}
 	vm.listed = false

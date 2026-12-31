@@ -160,6 +160,11 @@ type fakeRuntime struct {
 	hardware   map[string]*v1alpha2.Hardware
 	merged     map[string][]*v1alpha2.Plugin
 	applies    map[string]int
+	// mergedIn is merged by machine and container, as "pod-1/ctr-1", by the
+	// plugins' names; cutApplies has each ApplyPlugins of a list with one of
+	// them merge it and answer a failure.
+	mergedIn   map[string][]string
+	cutApplies map[string]bool
 	noPlugins  map[string]bool
 	// noNested, when set, makes the Driver refuse nested virtualization.
 	noNested bool
@@ -199,7 +204,7 @@ type fakeExec struct {
 
 func newFakeRuntime() *fakeRuntime {
 	return &fakeRuntime{
-		silent: map[string]chan struct{}{}, asked: map[string]int{},
+		silent: map[string]chan struct{}{}, asked: map[string]int{}, mergedIn: map[string][]string{}, cutApplies: map[string]bool{},
 		created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{},
 		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
 		entrypoints: map[string]*fakeExec{}, ctrs: map[string][]*fakeCtr{}, snapCtrs: map[string][]*fakeCtr{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
@@ -1151,6 +1156,15 @@ func (f *fakeRuntime) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPlugins
 	}
 	f.merged[id] = req.GetPlugins()
 	f.applies[id]++
+	in, cut := id+"/"+req.GetContainer(), false
+	f.mergedIn[in] = nil
+	for _, p := range req.GetPlugins() {
+		f.mergedIn[in] = append(f.mergedIn[in], p.GetName())
+		cut = cut || f.cutApplies[p.GetName()]
+	}
+	if cut {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "apply plugins: context deadline exceeded")
+	}
 	resp := &v1alpha2.ApplyPluginsResponse{}
 	for _, p := range req.GetPlugins() {
 		for _, s := range p.GetServices() {

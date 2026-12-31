@@ -28,6 +28,12 @@ type Service interface {
 	// call. It waits for VMMs to end no longer than endBy, and leaves one that
 	// has not to Watch.
 	Restore(ctx context.Context, endBy time.Time) error
+	// FindRestored has the guest of each Machine Restore left Running find
+	// again what its VMM has, until ctx ends. It returns at once, holding those
+	// Machines: a call on one waits for its guest, and a stop ends that wait.
+	// The composition site calls it after the fencing Reconcile and before it
+	// serves a call.
+	FindRestored(ctx context.Context)
 	// Create configures a Machine without booting it.
 	Create(ctx context.Context, id MachineID, request RequestID, spec Spec) error
 	Start(ctx context.Context, id MachineID) error
@@ -366,11 +372,10 @@ type service struct {
 	probeRetry         time.Duration
 	// boot names the host's boot, or is nil where the node names none.
 	boot BootIdentity
-	// unfound has the SharedMemoryID of each Machine whose guest is to find its shared memory again
-	// after Restore; mu guards it.
-	unfound map[MachineID]string
-	// restarts counts what Watch has begun and has not ended: restarts, ends of VMMs, and guests asked for
-	// their shared memory.
+	// unfound has what the guest of each Machine is to find again after Restore; mu guards it.
+	unfound map[MachineID]*unfound
+	// restarts counts what Watch has begun and has not ended: restarts, ends of VMMs, and guests asked by
+	// FindRestored.
 	restarts sync.WaitGroup
 	// endWarned is when the log last said that the VMM of a Machine marked
 	// EndPending still does not end; mu guards it.
@@ -553,7 +558,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		events:             events,
 		records:            make(map[MachineID]*Record),
 		locks:              make(map[MachineID]*machineLock),
-		unfound:            make(map[MachineID]string),
+		unfound:            make(map[MachineID]*unfound),
 		endWarned:          make(map[MachineID]time.Time),
 		held:               make(map[DiskID]MachineID),
 		following:          make(map[MachineID]*probeFollow),

@@ -141,14 +141,25 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, vm *pluginVM, read
 	p.saw(vm, attached)
 	for {
 		key := appliedKey(apply)
-		// A guest with no layer attached has nothing merged.
-		if vm.applied == key || vm.applied == "" && len(apply) == 0 && len(attached) == 0 {
+		// A guest with no layer attached, and no list that failed, has
+		// nothing merged.
+		if vm.applied == key || vm.applied == "" && len(apply) == 0 && len(attached) == 0 && len(vm.into) == 0 {
 			break
 		}
-		err := h.applyAll(ctx, apply, vm.applied)
+		groups := h.groupsOf(apply, vm.into)
+		err := h.applyAll(ctx, groups)
 		if err == nil {
-			vm.applied = key
+			vm.applied, vm.into = key, map[string]bool{}
+			for _, r := range apply {
+				vm.into[r.in] = true
+			}
 			break
+		}
+		// The guest may have merged any of it: the next list is sent
+		// whatever it is, to every container named until then.
+		vm.applied = ""
+		for in := range groups {
+			vm.into[in] = true
 		}
 		if name := refusedPlugin(err); name != "" {
 			if i := slices.IndexFunc(apply, func(r readyPlugin) bool { return r.want.Name == name }); i >= 0 {
@@ -248,26 +259,28 @@ func appliedKey(apply []readyPlugin) string {
 	return b.String()
 }
 
-// applyAll has the guest merge apply into the roots of their containers, each
-// container its own plugins in order, and unmerge every plugin of a container
-// last named, which apply no longer names. A VM whose list is empty and never
-// merged one has its main container's unmerged.
-func (h heldVM) applyAll(ctx context.Context, apply []readyPlugin, last string) error {
+// groupsOf is apply by container, each its own plugins in order, with none for
+// a running container of into that apply does not name. With no container
+// named, the main one has none.
+func (h heldVM) groupsOf(apply []readyPlugin, into map[string]bool) map[string][]readyPlugin {
 	groups := map[string][]readyPlugin{}
 	for _, r := range apply {
 		groups[r.in] = append(groups[r.in], r)
 	}
-	running := slices.Collect(maps.Values(h.running))
-	for entry := range strings.SplitSeq(strings.TrimPrefix(last, "applied:"), ";") {
-		if in, _, ok := strings.Cut(entry, "/"); ok && slices.Contains(running, in) {
-			if _, named := groups[in]; !named {
-				groups[in] = nil
-			}
+	for _, in := range h.running {
+		if _, named := groups[in]; !named && into[in] {
+			groups[in] = nil
 		}
 	}
 	if len(groups) == 0 {
 		groups[h.running[h.main]] = nil
 	}
+	return groups
+}
+
+// applyAll has the guest merge the plugins of each container into its root, and
+// unmerge every plugin of a container that has none.
+func (h heldVM) applyAll(ctx context.Context, groups map[string][]readyPlugin) error {
 	for _, in := range slices.Sorted(maps.Keys(groups)) {
 		if _, err := h.runtime.ApplyPlugins(ctx, &v1alpha2.ApplyPluginsRequest{MachineId: h.machineID, Container: in, Plugins: guestPlugins(groups[in])}); err != nil {
 			return err
@@ -452,6 +465,7 @@ func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h
 	}
 	// The guest booted again and merged nothing.
 	vm.applied = ""
+	clear(vm.into)
 	clear(vm.refused)
 	vm.restarted = requested
 	return p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationRestartObserved, &requested)

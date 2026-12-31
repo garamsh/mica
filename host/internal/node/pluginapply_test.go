@@ -295,3 +295,91 @@ func countCalls(calls []string, call string) int {
 func applyCalls(rt *fakeRuntime, machine string) int {
 	return len(slices.DeleteFunc(rt.callsMade(), func(c string) bool { return c != "ApplyPlugins "+machine }))
 }
+
+// A list whose merge failed may have been merged, so the next list is sent
+// though it is the one merged before.
+func TestPlugins_AListTakenBackAfterAFailedMergeIsMergedAgain(t *testing.T) {
+	f := newPlugins(t, nil, nil)
+	a, b := addPluginOf(t, f.reg, "a", "ubuntu", plugin.Requirements{}), addPluginOf(t, f.reg, "b", "ubuntu", plugin.Requirements{})
+	ref := func(name string, p testPlugin) string {
+		return entry(name, "ghcr.io/garamsh/plugins/"+name+"@"+p.manifest, true)
+	}
+	f.sandboxes.objects[ws1].Annotations = listOf(ref("a", a))
+	f.settle(t)
+	require.Equal(t, PluginApplied, f.state(t, "a").State)
+	id := f.machine(t, ws1)
+
+	f.rt.set(func() { f.rt.cutApplies["b"] = true })
+	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = listOf(ref("a", a), ref("b", b))[annotationPlugins]
+	f.settle(t)
+	require.Equal(t, PluginFailed, f.state(t, "b").State)
+	_, merged := f.rt.pluginState(id)
+	require.Equal(t, []string{"a", "b"}, merged, "the setup: the guest merged what the call did not wait for")
+
+	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = listOf(ref("a", a))[annotationPlugins]
+	f.plugins.pass(t.Context())
+	layers, merged := f.rt.pluginState(id)
+	assert.Equal(t, []string{"a"}, merged)
+	assert.Equal(t, PluginApplied, f.state(t, "a").State)
+	assert.Len(t, layers, 1, "b's layer is detached")
+
+	f.rt.mu.Lock()
+	applies := f.rt.applies[id]
+	f.rt.mu.Unlock()
+	f.plugins.pass(t.Context())
+	f.rt.mu.Lock()
+	defer f.rt.mu.Unlock()
+	assert.Equal(t, applies, f.rt.applies[id], "once merged it is not sent again")
+}
+
+// A container that only a failed list named has its plugins unmerged too, over
+// however many lists fail.
+func TestPlugins_AFailedMergeIsTakenOffEachContainerItNamed(t *testing.T) {
+	f := newPlugins(t, nil, nil)
+	var entries []string
+	for _, name := range []string{"a", "b", "c"} {
+		p := addPluginOf(t, f.reg, name, "ubuntu", plugin.Requirements{})
+		entries = append(entries, entry(name, "ghcr.io/garamsh/plugins/"+name+"@"+p.manifest, true))
+	}
+	f.sandboxes.objects[ws1].Annotations = listOf(entries...)
+	f.settle(t)
+	list, err := parsePlugins(f.sandboxes.objects[ws1].Annotations[annotationPlugins])
+	require.NoError(t, err)
+	pulled := map[string]readyPlugin{} // by the container each is for
+	for i, container := range []string{"main", "one", "two"} {
+		p, failure, done := f.plugins.puller.outcome(t.Context(), list[i])
+		require.True(t, done)
+		require.Nil(t, failure)
+		pulled[container] = readyPlugin{want: list[i], pulled: p}
+	}
+	id := f.machine(t, ws1)
+	h := f.plugins.shim.heldVMs()[ws1]
+	h.main, h.layout, h.running = "main", nil, map[string]string{"main": "c-main", "one": "c-one", "two": "c-two"}
+	vm := &pluginVM{machineID: id, refused: map[string]string{}, into: map[string]bool{}}
+	apply := func(in ...string) PluginState {
+		var ready []readyPlugin
+		statuses := make([]pluginStatus, len(in))
+		for i, container := range in {
+			r := pulled[container]
+			r.at, r.want.Container = i, container
+			ready = append(ready, r)
+		}
+		f.plugins.applyPlugins(t.Context(), h, vm, ready, statuses, nil)
+		return statuses[0].State
+	}
+	mergedIn := func(container string) []string {
+		f.rt.mu.Lock()
+		defer f.rt.mu.Unlock()
+		return f.rt.mergedIn[id+"/"+container]
+	}
+	require.Equal(t, PluginApplied, apply("main"))
+	f.rt.set(func() { f.rt.cutApplies["b"], f.rt.cutApplies["c"] = true, true })
+	require.Equal(t, PluginFailed, apply("main", "one"))
+	require.Equal(t, PluginFailed, apply("main", "two"))
+	require.Equal(t, []string{"c"}, mergedIn("c-two"), "the setup")
+
+	require.Equal(t, PluginApplied, apply("main"))
+	assert.Equal(t, []string{"a"}, mergedIn("c-main"))
+	assert.Empty(t, mergedIn("c-one"))
+	assert.Empty(t, mergedIn("c-two"))
+}

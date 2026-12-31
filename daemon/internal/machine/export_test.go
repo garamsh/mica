@@ -103,11 +103,11 @@ func ObserveEnds(ctx context.Context, s Service) {
 	svc.restarts.Wait()
 }
 
-// FindRestored has the guests find their shared memory again, as Watch does
-// first, and returns when they are done.
+// FindRestored has the guests find what they had before a restart, and returns
+// when they are done.
 func FindRestored(ctx context.Context, s Service) {
 	svc := s.(*service)
-	svc.findRestored(ctx)
+	svc.FindRestored(ctx)
 	svc.restarts.Wait()
 }
 
