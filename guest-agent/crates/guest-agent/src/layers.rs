@@ -4,16 +4,20 @@
 //! the one the root's overlay writes it to, so what a user wrote there before stays and what they
 //! write now survives every change. A change mounts the new overlay beneath the one there and
 //! detaches the old one lazily, so the tree is never empty and a process keeps its open files.
+//! What is mounted under the tree is bound again on the new overlay.
 
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nix::fcntl::{OFlag, open};
 use nix::mount::{MntFlags, MsFlags, mount, umount2};
+use nix::sys::stat::Mode;
 
 use crate::mounts::{create_parents, find_block_device};
 use crate::system::{Layers, MERGED_TREES};
@@ -109,6 +113,8 @@ pub(crate) fn merge_tree(
         create_parents(&empty)?;
         layers.push(&empty);
     }
+    // Opened before the new overlay covers them.
+    let below = mounts_under(&target)?;
     let work = on_disk.join("work").join(tree).join(generation.to_string());
     create_parents(&work)?;
     let options = tree_options(&layers, &upper, &work);
@@ -123,16 +129,83 @@ pub(crate) fn merge_tree(
         .map_err(io::Error::from)
     };
     if !replace {
-        return overlay(&target);
+        overlay(&target)?;
+        return bind_again(&below, &target);
     }
     let stage = on_disk.join("stage").join(tree);
     create_parents(&stage)?;
     overlay(&stage)?;
-    if let Err(error) = move_beneath(&stage, &target) {
+    if let Err(error) = bind_again(&below, &stage).and_then(|()| move_beneath(&stage, &target)) {
         let _ = umount2(&stage, MntFlags::MNT_DETACH);
         return Err(error);
     }
     umount2(&target, MntFlags::MNT_DETACH).map_err(io::Error::from)
+}
+
+/// The mounts under `tree`, such as a volume or a file a container has bound over its `/etc`, each
+/// by its path in the tree and held open. A new overlay on the tree or beneath it shows none of
+/// them.
+fn mounts_under(tree: &Path) -> io::Result<Vec<(PathBuf, OwnedFd)>> {
+    let mounts = fs::read_to_string("/proc/thread-self/mountinfo")?;
+    let mut below: Vec<PathBuf> = mounts
+        .lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .filter_map(|point| {
+            Path::new(&unescaped(point))
+                .strip_prefix(tree)
+                .map(Path::to_owned)
+                .ok()
+        })
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect();
+    // A mount under another goes with it.
+    below.sort();
+    below.dedup_by(|path, above| path.starts_with(above));
+    below
+        .into_iter()
+        .map(|path| {
+            let held = open(
+                &tree.join(&path),
+                OFlag::O_PATH | OFlag::O_CLOEXEC,
+                Mode::empty(),
+            )?;
+            Ok((path, held))
+        })
+        .collect()
+}
+
+/// A path as `mountinfo` writes it, its spaces, tabs, line ends and backslashes as octal escapes.
+fn unescaped(point: &str) -> OsString {
+    let mut bytes = point.bytes();
+    let mut path = Vec::with_capacity(point.len());
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            path.push(byte);
+            continue;
+        }
+        let code = bytes
+            .by_ref()
+            .take(3)
+            .fold(0, |code, digit| code * 8 + u32::from(digit - b'0'));
+        path.extend(u8::try_from(code));
+    }
+    OsString::from_vec(path)
+}
+
+/// Bind each of the mounts `below` at its path in `tree`, with its own flags and what is mounted
+/// under it.
+fn bind_again(below: &[(PathBuf, OwnedFd)], tree: &Path) -> io::Result<()> {
+    for (path, held) in below {
+        let source = format!("/proc/thread-self/fd/{}", held.as_raw_fd());
+        mount(
+            Some(source.as_str()),
+            &tree.join(path),
+            None::<&str>,
+            MsFlags::MS_BIND | MsFlags::MS_REC,
+            None::<&str>,
+        )?;
+    }
+    Ok(())
 }
 
 /// The options of a tree's overlay over `lowers` (the highest first), with `upper` and `work`.
@@ -460,6 +533,56 @@ mod tests {
             .filter(|line| line.split(' ').nth(4) == Some(target.as_str()))
             .count();
         assert_eq!(on_tree, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_keeps_what_is_mounted_under_its_tree() -> io::Result<()> {
+        if !root_or_rerun("a_change_keeps_what_is_mounted_under_its_tree")? {
+            return Ok(());
+        }
+        let guest = Guest::new()?;
+        merge_at_boot(&guest.paths(), MsFlags::empty())?;
+        // A file bound over one of the tree's, as a container's /etc/resolv.conf is, and a volume
+        // with a file of its own mounted in the tree.
+        fs::write(guest.path("given"), "given")?;
+        mount(
+            Some(&guest.path("given")),
+            &guest.path("root/etc/hostname"),
+            None::<&str>,
+            MsFlags::MS_BIND,
+            None::<&str>,
+        )?;
+        create_parents(&guest.path("root/etc/volume"))?;
+        mount(
+            Some("tmpfs"),
+            &guest.path("root/etc/volume"),
+            Some("tmpfs"),
+            MsFlags::empty(),
+            None::<&str>,
+        )?;
+        fs::write(guest.path("root/etc/volume/file"), "kept")?;
+
+        // As a container's tree changes, over the one there, and as the guest's does, beneath it.
+        for (generation, replace) in [(1, false), (2, false), (3, true), (4, true)] {
+            merge_tree(
+                &guest.paths(),
+                "etc",
+                &[],
+                generation,
+                replace,
+                MsFlags::empty(),
+            )?;
+            assert_eq!(guest.read("etc/hostname")?, "given", "change {generation}");
+            assert_eq!(
+                guest.read("etc/volume/file")?,
+                "kept",
+                "change {generation}"
+            );
+        }
+        // The file is the bound one still, so a write in place reaches the tree.
+        fs::write(guest.path("given"), "rewritten")?;
+        assert_eq!(guest.read("etc/hostname")?, "rewritten");
         Ok(())
     }
 
