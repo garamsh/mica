@@ -24,20 +24,30 @@ ends() {
 trap ends EXIT
 
 own=$run/server.d
-mkdir -p "$own"
-rm -f {"$run","$own"}/{pipewire-0,native}
-export HOME=$run PIPEWIRE_RUNTIME_DIR=$own PULSE_RUNTIME_PATH=$own WIREPLUMBER_CONFIG_DIR=$config
+# Anew at each start, with nothing that a server before left.
+rm -rf "$own" "$run"/{pipewire-0,native}
+mkdir "$own"
+# The server and what asks it run as a user of its own, which owns nothing but this directory, at the nice level that
+# pipewire.conf has it take. The number is of none that Debian or systemd gives out.
+as=()
+if [ "$EUID" -eq 0 ]; then
+  user=61100
+  chown "$user:$user" "$own"
+  as=(setpriv --reuid "$user" --regid "$user" --clear-groups --no-new-privs --)
+  if prlimit --nice=31:31 true 2>/dev/null; then as=(prlimit --nice=31:31 "${as[@]}"); fi
+fi
+export HOME=$own PIPEWIRE_RUNTIME_DIR=$own PULSE_RUNTIME_PATH=$own WIREPLUMBER_CONFIG_DIR=$config
 # Its sockets are for the programs of every user.
-(umask 0; exec pipewire -c "$config/pipewire.conf") 8>&- 9>&- &
+(umask 0; exec "${as[@]}" pipewire -c "$config/pipewire.conf") 8>&- 9>&- &
 until [ -S "$own/pipewire-0" ]; do
   kill -0 $!
   sleep 0.02
 done
-wireplumber 8>&- 9>&- &
+"${as[@]}" wireplumber 8>&- 9>&- &
 flock 9 &
 # WirePlumber refuses a program that comes before it knows the devices, so programs find the sockets only
 # once it does.
-until [ "$(pw-metadata | grep -c "key:'default.audio.s.* value:.*mica-")" -eq 2 ]; do
+until [ "$("${as[@]}" pw-metadata | grep -c "key:'default.audio.s.* value:.*mica-")" -eq 2 ]; do
   [ "$(jobs -pr | wc -l)" -eq 3 ]
   sleep 0.02
 done

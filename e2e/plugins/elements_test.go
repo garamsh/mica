@@ -105,6 +105,9 @@ func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEven
 	time.Sleep(5 * time.Second)
 	after := m.running(ofElements)
 	assert.GreaterOrEqual(t, after.processes, 4, "the driver, and its bus with the script that starts it, D-Bus's daemon and the registry")
+	bus := m.running(`"dbus-daemon "*mica-elements* | "at-spi2-registryd "*`)
+	assert.Equal(t, 2, bus.processes)
+	assert.Zero(t, bus.root, "the bus and its registry are a user's that is not root")
 	t.Logf("with the device on and watched: %d KiB in %d processes, and %v of processor time in 5 s in which the cursor of a field blinked", after.kib, after.processes, after.busy-before.busy)
 }
 

@@ -74,6 +74,20 @@ fn locked(found: &Mutex<Found>) -> MutexGuard<'_, Found> {
     found.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+impl Found {
+    /// Keeps what came of an action, unless that of a later one waits.
+    fn done(&mut self, id: u64, done: Result<(), String>) {
+        if self.acted.as_ref().is_none_or(|(waits, _)| *waits < id) {
+            self.acted = Some((id, done));
+        }
+    }
+}
+
+/// Whether a tree and the elements of its nodes are those of another.
+fn same(last: &(Tree, Vec<Arc<Element>>), tree: &Tree, elements: &[Arc<Element>]) -> bool {
+    last.0.nodes == tree.nodes && last.0.cut == tree.cut && last.1 == elements
+}
+
 /// A tree the host was told, whose nodes it may name.
 struct Told {
     sequence: u64,
@@ -87,7 +101,7 @@ pub struct Elements {
     commands: UnboundedSender<Command>,
     found: Arc<Mutex<Found>>,
     /// The tree that was told last, so the same one is not told again.
-    last: Option<Tree>,
+    last: Option<(Tree, Vec<Arc<Element>>)>,
     told: VecDeque<Told>,
     anew: u64,
     /// The tree is told although it says nothing new.
@@ -266,12 +280,12 @@ impl Device for Elements {
         else {
             return Ok((None, None));
         };
-        let same = |last: &Tree| last.nodes == read.tree.nodes && last.cut == read.tree.cut;
-        if !self.wanted && self.last.as_ref().is_some_and(same) {
+        let last = self.last.as_ref();
+        if !self.wanted && last.is_some_and(|last| same(last, &read.tree, &read.elements)) {
             return Ok((None, None));
         }
         self.wanted = false;
-        self.last = Some(read.tree.clone());
+        self.last = Some((read.tree.clone(), read.elements.clone()));
         read.tree.read_ns = read.begun.elapsed().as_nanos() as u64;
         self.telling = read.elements;
         let observed = Observed {
@@ -442,7 +456,7 @@ impl Reader {
         let (bus, found, inputs) = (self.bus.clone(), self.found.clone(), self.inputs.clone());
         tokio::spawn(async move {
             let done = bus.act(&element, ask).await;
-            locked(&found).acted = Some((id, done));
+            locked(&found).done(id, done);
             inputs.send(Input::Woken).ok();
         });
     }
@@ -509,4 +523,36 @@ fn rect(area: Area) -> Option<Rect> {
         width: area.width.try_into().ok()?,
         height: area.height.try_into().ok()?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_of_other_elements_that_looks_the_same_is_another_tree() {
+        let tree = Tree {
+            nodes: vec![Node {
+                id: 1,
+                role: "button".into(),
+                ..Node::default()
+            }],
+            cut: false,
+            read_ns: 0,
+        };
+        let button = |path| vec![Arc::new(Element::at(":1.1", path))];
+        let last = (tree.clone(), button("/before"));
+        assert!(same(&last, &tree, &button("/before")));
+        assert!(!same(&last, &tree, &button("/after")));
+    }
+
+    #[test]
+    fn an_action_that_ended_late_leaves_the_outcome_of_a_later_one() {
+        let mut found = Found::default();
+        found.done(2, Ok(()));
+        found.done(1, Err("late".into()));
+        assert_eq!(found.acted, Some((2, Ok(()))));
+        found.done(3, Ok(()));
+        assert_eq!(found.acted, Some((3, Ok(()))));
+    }
 }
