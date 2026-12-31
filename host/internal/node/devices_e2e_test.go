@@ -4,6 +4,7 @@ package node
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -55,11 +56,10 @@ func (v *realVMs) add(t *testing.T, machineID string) {
 		Declaration: driverv1alpha1.Declaration{Kind: aMonitor, Contract: driverv1alpha1.ContractVersion, Service: "monitor", Port: 5003, SharedMemory: &driverv1alpha1.SlotLayout{Slots: 3, SlotBytes: 2 << 20}},
 		settings:    "{}",
 	}}, false)
-	v.up(t, machineID)
 	p := &pictures{given: make(chan picture, 64)}
 	pools := map[uint64]*devices.Pool{}
-	var err error
-	p.watch, err = v.computers.held[machineID].WatchMonitor(devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, Readers: 1, Caller: "e2e", Session: machineID}, func(f devices.Frame) {
+	opts := devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, Readers: 1, Caller: "e2e", Session: machineID}
+	given := func(f devices.Frame) {
 		if f.Pool != nil {
 			pools[f.Pool.ID] = f.Pool
 		}
@@ -67,7 +67,17 @@ func (v *realVMs) add(t *testing.T, machineID string) {
 		got := picture{pool: at.GetPool(), slot: at.GetSlot(), whole: f.Message.GetWhole(), pixels: make([]byte, at.GetLength())}
 		_, got.err = pools[got.pool].File.ReadAt(got.pixels, int64(got.slot)*int64(pools[got.pool].SlotBytes))
 		p.given <- got
-	})
+	}
+	// A device is up a moment before it takes a watch: it refuses one until its Listener has been told
+	// that it is up.
+	v.up(t, machineID)
+	var err error
+	for end := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
+		p.watch, err = v.computers.held[machineID].WatchMonitor(opts, given)
+		if !errors.Is(err, devices.ErrDown) || time.Now().After(end) {
+			break
+		}
+	}
 	require.NoError(t, err)
 	v.pictures[machineID] = p
 }
