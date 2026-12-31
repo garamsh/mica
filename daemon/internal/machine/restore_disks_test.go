@@ -85,7 +85,7 @@ func TestRestore_ARunningMachineHoldsOnlyDisksTheVMMAndTheGuestAgreeOn(t *testin
 	t.Run("a death after the Driver attach: a guest that cannot find the disk Faults the Machine, naming it", func(t *testing.T) {
 		e := attachedRunning(t)
 		require.NoError(t, e.guest.ReleaseDisk(ctx, "m", "d"))
-		e.guest.FailAt("find-disk", errBoom)
+		e.guest.Refuse("find-disk", errBoom)
 
 		svc := e.reopened(t)
 		m, err := svc.Inspect(ctx, "m")

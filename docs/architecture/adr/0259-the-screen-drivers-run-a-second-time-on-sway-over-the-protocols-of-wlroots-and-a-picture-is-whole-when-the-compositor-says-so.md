@@ -1,4 +1,4 @@
-# ADR 0258: The screen drivers run a second time on sway, over the protocols of wlroots, and a picture is whole when the compositor says so
+# ADR 0259: The screen drivers run a second time on sway, over the protocols of wlroots, and a picture is whole when the compositor says so
 
 > Status: accepted
 > Date: 2027-01-01

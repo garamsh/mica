@@ -1,6 +1,6 @@
 # Wayland spike: which compositor draws a screen nobody sits at
 
-The measurements behind [ADR 0258](../adr/0258-the-screen-drivers-run-a-second-time-on-sway-over-the-protocols-of-wlroots-and-a-picture-is-whole-when-the-compositor-says-so.md), made on 2027-01-01. The programs are on the branch [`spike/1556-wayland`](https://github.com/garamsh/mica/tree/22f858a6484690cfadd460afc9bd8da0588309de/spike/wayland), whose `run.sh` prints all of the first two tables.
+The measurements behind [ADR 0259](../adr/0259-the-screen-drivers-run-a-second-time-on-sway-over-the-protocols-of-wlroots-and-a-picture-is-whole-when-the-compositor-says-so.md), made on 2027-01-01. The programs are on the branch [`spike/1556-wayland`](https://github.com/garamsh/mica/tree/22f858a6484690cfadd460afc9bd8da0588309de/spike/wayland), whose `run.sh` prints all of the first two tables.
 
 They ran in a container of Ubuntu 24.04 on a shared machine of 4 vCPUs with no GPU and no `/dev/dri`, as a user who is not root, so the numbers compare the programs and are no target. The output is 1280x800. `WLR_BACKENDS=headless` makes it without a monitor, and `WLR_RENDERER=pixman` draws it with the processor. The same two paths of sway were measured in VMs before ([drivers.md](./drivers.md) sections 3 to 5): a whole loop takes 17 ms at 60 Hz and 6 ms at 240 Hz.
 

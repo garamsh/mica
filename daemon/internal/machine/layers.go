@@ -244,7 +244,7 @@ func (s *service) AttachLayer(ctx context.Context, id MachineID, digest string) 
 // find it. A step that fails is undone and the record set back to without.
 func (s *service) plugLayer(ctx context.Context, rec *Record, f LayerFile, without Machine) error {
 	id, dev := rec.ID, layerDevice(f)
-	if err := s.driver.AttachDisk(ctx, id, dev); err != nil {
+	if err := s.plugDrive(ctx, id, dev); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if cerr := s.commit(ctx, rec, without); cerr != nil {

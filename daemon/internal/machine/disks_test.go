@@ -230,6 +230,7 @@ func TestDetachDisk_Needs(t *testing.T) {
 		e.created(t, "m")
 		require.NoError(t, e.svc.AttachDisk(ctx, "m", rw("d")))
 		e.driver = memory.NewDriver(machine.DriverInfo{Name: "inmem", Version: "1", CPUModel: "cpu-a"})
+		e.guest.SeesDrivesOf(e.driver)
 		svc := e.reopened(t)
 		require.NoError(t, svc.Start(ctx, "m"))
 
