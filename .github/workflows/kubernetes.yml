@@ -60,7 +60,7 @@ jobs:
         if: ${{ !inputs.guest-kernel-artifact }}
         with:
           path: build/guest-kernel/kernel-guest-naru
-          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
+          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/builder/**', 'image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
       - uses: ./.github/actions/kvm
       - name: Run Pods with claims on a Kubernetes node
         env:

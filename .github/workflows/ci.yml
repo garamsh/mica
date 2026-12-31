@@ -15,7 +15,7 @@ name: ci
 #
 # Only a run of dev saves a cache (.github/actions/cache): the go-cache job fills the Go
 # caches every job restores, and the guest-kernel job builds the guest kernel once for the jobs that
-# boot it.
+# boot it or package it.
 #
 # A new commit to a pull request cancels its run, and so does closing or merging it, which starts a
 # run whose jobs are all skipped. No other run is cancelled: a push to main and a workflow_dispatch
@@ -489,10 +489,10 @@ jobs:
 
   # The guest kernel the jobs that boot a VM boot, built by make guest-kernel in BuildKit when no
   # entry holds it, and handed to them as an artifact of the run, so it is built once. The entry is
-  # kept under a key over the files the kernel is built from.
+  # kept under a key over the files the kernel is built from, the builder it starts from among them.
   guest-kernel:
     needs: changes
-    if: ${{ needs.changes.outputs.firecracker == 'true' || needs.changes.outputs.cloud-hypervisor == 'true' || needs.changes.outputs.e2e == 'true' || needs.changes.outputs.kubernetes == 'true' }}
+    if: ${{ needs.changes.outputs.firecracker == 'true' || needs.changes.outputs.cloud-hypervisor == 'true' || needs.changes.outputs.e2e == 'true' || needs.changes.outputs.kubernetes == 'true' || needs.changes.outputs.plugins == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -503,7 +503,7 @@ jobs:
         id: kernel
         with:
           path: build/guest-kernel/kernel-guest-naru
-          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
+          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/builder/**', 'image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
       - name: Build the guest kernel
         if: ${{ steps.kernel.outputs.cache-hit != 'true' }}
         run: make guest-kernel
@@ -898,9 +898,11 @@ jobs:
 
   # The default plugins, built on a micad of this tree.
   plugins:
-    needs: changes
+    needs: [changes, guest-kernel]
     if: ${{ needs.changes.outputs.plugins == 'true' }}
     uses: ./.github/workflows/plugins.yml
+    with:
+      guest-kernel-artifact: guest-kernel
 
   # The one check a branch protection requires. It passes when every job that was selected passed
   # and every other job was skipped, and it fails when one failed or was cancelled, and when the

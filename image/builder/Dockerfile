@@ -7,14 +7,20 @@
 # ubuntu:24.04, the index digest of its multi-platform manifest list.
 FROM ubuntu@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
 
+# The archive answers 502 and 503 now and then, for packages as for indexes. APT_RETRY has apt ask
+# up to ten times more, after waits of 1, 2, 4 and so on up to 60 seconds, about five minutes in
+# all, and timeout ends an apt-get that takes 15 minutes. Error-Mode=any makes update fail on an
+# index it cannot read, which it otherwise skips with a warning.
+#
 # Ubuntu's archive snapshot of this instant: it keeps every version below installable. The base
 # image has no CA bundle, so the first install skips the check of the server's certificate; apt
 # still verifies the signed index and every package against the archive keyring.
+ARG APT_RETRY="-o Acquire::Retries=10 -o Acquire::Retries::Delay::Maximum=60"
 ARG SNAPSHOT=20261113T000000Z
 RUN rm -f /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list \
  && printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\nCheck-Valid-Until: no\n' "$SNAPSHOT" >/etc/apt/sources.list.d/snapshot.sources \
- && apt-get -o Acquire::https::Verify-Peer=false update \
- && apt-get -o Acquire::https::Verify-Peer=false install --yes --no-install-recommends ca-certificates=20260816ubuntu0.24.04.2 \
+ && timeout --verbose 900 apt-get $APT_RETRY -o APT::Update::Error-Mode=any -o Acquire::https::Verify-Peer=false update \
+ && timeout --verbose 900 apt-get $APT_RETRY -o Acquire::https::Verify-Peer=false install --yes --no-install-recommends ca-certificates=20260816ubuntu0.24.04.2 \
  && rm -rf /var/log/apt /var/log/dpkg.log /var/log/alternatives.log /var/cache/ldconfig/aux-cache
 
 # The C toolchain and the tools the build scripts call. The list is what the scripts use and no
@@ -22,8 +28,8 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list \
 # the kernel; pkg-config for containerd's cgo; bzip2 for the tarballs that need it; dosfstools,
 # gdisk and qemu-utils for the disk; squashfs-tools for the system extension; e2fsprogs for the
 # data disk (mke2fs -d) and debugfs.
-RUN apt-get update \
- && apt-get install --yes --no-install-recommends \
+RUN timeout --verbose 900 apt-get $APT_RETRY -o APT::Update::Error-Mode=any update \
+ && timeout --verbose 900 apt-get $APT_RETRY install --yes --no-install-recommends \
       bash=5.2.21-2ubuntu4 \
       bc=1.07.1-3ubuntu4 \
       binutils=2.42-4ubuntu2.10 \
