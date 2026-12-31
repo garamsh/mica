@@ -248,28 +248,29 @@ func (p *program) wrote(t *testing.T, text string) {
 }
 
 // load is what some processes of a VM take: how many they are, their memory in KiB, each with its share of
-// what they have in common, and their processor time so far.
+// what they have in common, and their processor time so far. root is how many of them root runs.
 type load struct {
-	processes, kib int
-	busy           time.Duration
+	processes, root, kib int
+	busy                 time.Duration
 }
 
 // running answers the load of the processes whose command line is one of the patterns of a shell's case.
 func (m *machine) running(patterns string) load {
 	m.t.Helper()
-	out, err := m.run(fmt.Sprintf(`processes=0 kib=0 ticks=0
+	out, err := m.run(fmt.Sprintf(`processes=0 root=0 kib=0 ticks=0
 for p in /proc/[0-9]*; do
   [ $p != /proc/$$ ] || continue
   case $(tr '\0' ' ' 2>/dev/null <$p/cmdline) in %s) ;; *) continue ;; esac
   pss=$(sed -n 's/^Pss: *\([0-9]*\) kB/\1/p' $p/smaps_rollup 2>/dev/null)
   read -r _ _ _ _ _ _ _ _ _ _ _ _ _ user system _ 2>/dev/null <$p/stat || continue
+  [ "$(stat -c %%u $p 2>/dev/null)" != 0 ] || root=$((root + 1))
   processes=$((processes + 1)) kib=$((kib + ${pss:-0})) ticks=$((ticks + user + system))
 done
-echo $processes $kib $ticks`, patterns))
+echo $processes $root $kib $ticks`, patterns))
 	require.NoError(m.t, err)
 	var l load
 	var ticks int
-	_, err = fmt.Sscan(out, &l.processes, &l.kib, &ticks)
+	_, err = fmt.Sscan(out, &l.processes, &l.root, &l.kib, &ticks)
 	require.NoError(m.t, err, "%q", out)
 	l.busy = time.Duration(ticks) * 10 * time.Millisecond
 	return l
