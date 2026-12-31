@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spike-driver
+  labels: {pod-security.kubernetes.io/enforce: privileged}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bodies
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: driver, namespace: spike-driver}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: spike-driver}
+rules:
+  - {apiGroups: [resource.k8s.io], resources: [resourceclaims], verbs: [get]}
+  - {apiGroups: [resource.k8s.io], resources: [resourceslices], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [""], resources: [nodes], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: spike-driver}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: spike-driver}
+subjects: [{kind: ServiceAccount, name: driver, namespace: spike-driver}]
+---
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata: {name: gateway-socket.spike.garam.sh}
+spec:
+  selectors: [{cel: {expression: "device.driver == 'gateway-socket.spike.garam.sh'"}}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: driver, namespace: spike-driver}
+spec:
+  selector: {matchLabels: {app: driver}}
+  template:
+    metadata: {labels: {app: driver}}
+    spec:
+      serviceAccountName: driver
+      containers:
+        - name: driver
+          image: spike.garam.sh/spike:1
+          imagePullPolicy: Never
+          args: [driver]
+          env: [{name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}]
+          securityContext: {privileged: false, allowPrivilegeEscalation: false, runAsUser: 0, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: plugins, mountPath: /var/lib/kubelet/plugins/gateway-socket.spike.garam.sh}
+            - {name: registry, mountPath: /var/lib/kubelet/plugins_registry}
+            - {name: cdi, mountPath: /var/run/cdi}
+            - {name: run, mountPath: /run/spike}
+      volumes:
+        - {name: plugins, hostPath: {path: /var/lib/kubelet/plugins/gateway-socket.spike.garam.sh, type: DirectoryOrCreate}}
+        - {name: registry, hostPath: {path: /var/lib/kubelet/plugins_registry, type: DirectoryOrCreate}}
+        - {name: cdi, hostPath: {path: /var/run/cdi, type: DirectoryOrCreate}}
+        - {name: run, hostPath: {path: /run/spike, type: DirectoryOrCreate}}
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata: {name: one, namespace: bodies}
+spec:
+  spec:
+    devices:
+      requests: [{name: door, exactly: {deviceClassName: gateway-socket.spike.garam.sh}}]
+      config: [{opaque: {driver: gateway-socket.spike.garam.sh, parameters: {egressPolicy: policy-one}}}]
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata: {name: two, namespace: bodies}
+spec:
+  spec:
+    devices:
+      requests: [{name: door, exactly: {deviceClassName: gateway-socket.spike.garam.sh}}]
+      config: [{opaque: {driver: gateway-socket.spike.garam.sh, parameters: {egressPolicy: policy-two}}}]

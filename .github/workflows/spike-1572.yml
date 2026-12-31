@@ -1,0 +1,27 @@
+name: spike-1572
+on:
+  push:
+    branches: [spike/1572-container-socket]
+permissions:
+  contents: read
+jobs:
+  door:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          set -eux
+          cd spike/container-socket
+          docker run --rm -v "$PWD:/src" -w /src -e GOWORK=off -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false golang:1.27 go build -o spike .
+          docker build -t spike.garam.sh/spike:1 .
+          docker save spike.garam.sh/spike:1 -o /tmp/spike.tar
+          curl -sfL https://raw.githubusercontent.com/k3s-io/k3s/v1.36.8+k3s1/install.sh | sudo INSTALL_K3S_VERSION=v1.36.8+k3s1 sh -s - --disable=traefik,metrics-server,servicelb,local-storage
+          sudo k3s ctr images import /tmp/spike.tar
+      - run: sudo spike/container-socket/run.sh
+      - if: failure()
+        run: |
+          sudo k3s kubectl get pods -A -o wide; sudo k3s kubectl describe pods -n bodies | tail -80
+          sudo k3s kubectl logs -n spike-driver ds/driver | tail -60; sudo journalctl -u k3s --no-pager | grep -i 'dra\|cdi' | tail -40
