@@ -8,6 +8,12 @@ name: plugins
 # among them, and on a pull request that changes how the plugins are built in CI.
 on:
   workflow_call:
+    inputs:
+      guest-kernel-artifact:
+        description: The artifact of the calling run that holds the guest kernel. Without it the job builds its own.
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
 
 permissions:
@@ -27,8 +33,22 @@ jobs:
       - uses: ./.github/actions/check-host
       - uses: ./.github/actions/kvm
       - uses: ./.github/actions/package-downloads
+      # ci.yml's guest-kernel job hands its kernel on, and the packages take that file as
+      # make test-kubernetes does; a dispatch of this file builds one.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.guest-kernel-artifact }}
+        with:
+          name: ${{ inputs.guest-kernel-artifact }}
+          path: build/guest-kernel/kernel-guest-naru
       - name: Build the packages
-        run: make packages VERSION=v0.0.0
+        env:
+          GUEST_KERNEL_ARTIFACT: ${{ inputs.guest-kernel-artifact }}
+        run: |
+          if [ -n "$GUEST_KERNEL_ARTIFACT" ]; then
+            make packages VERSION=v0.0.0 "PACKAGES_KERNEL=$PWD/build/guest-kernel/kernel-guest-naru/vmlinux"
+          else
+            make packages VERSION=v0.0.0
+          fi
       - uses: ./.github/actions/build-plugins
         with:
           packages: build/packages
