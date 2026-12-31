@@ -22,19 +22,16 @@ func TestAMarkIsFoundWhereverTheSoundIsCut(t *testing.T) {
 		}
 		came := func(first int) time.Duration { return time.Duration(first / piece) }
 		require.Equal(t, []Heard{
-			{1, Samples, came(5)}, {Count, Samples, came(5 + Samples + 3)}, {Count, Samples, came(5 + 2*Samples + 3)},
+			{1, 0, Samples, came(5)}, {Count, 0, Samples, came(5 + Samples + 3)}, {Count, 0, Samples, came(5 + 2*Samples + 3)},
 		}, heard, "in pieces of %d", piece)
 	}
 }
 
-func TestAMarkWithoutItsEndIsHeardCutAndOneWithoutItsStartIsWrong(t *testing.T) {
+func TestAMarkThatSilenceCutsIsHeardInPiecesAndOneThatMissesASampleIsWrong(t *testing.T) {
 	var finder Finder
-	heard, err := finder.Take(append(Sound(7)[:10], 0), 1)
+	heard, err := finder.Take(slices.Concat(Sound(7)[:10], []int16{0}, Sound(7)[10:], []int16{0}), 1)
 	require.NoError(t, err)
-	require.Equal(t, []Heard{{7, 10, 1}}, heard)
-	_, err = finder.Take(Sound(7)[1:], 2)
-	require.ErrorContains(t, err, "sample 1 of mark 7 follows 0 samples of mark 0")
-	finder = Finder{}
-	_, err = finder.Take(slices.Delete(Sound(7), 3, 4), 3)
-	require.ErrorContains(t, err, "sample 4 of mark 7 follows 3 samples of mark 7")
+	require.Equal(t, []Heard{{7, 0, 10, 1}, {7, 10, Samples - 10, 1}}, heard)
+	_, err = finder.Take(slices.Delete(Sound(7), 3, 4), 2)
+	require.ErrorContains(t, err, "sample 4 of mark 7 follows sample 2 of mark 7")
 }

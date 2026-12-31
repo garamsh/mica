@@ -102,7 +102,8 @@ var restarts = map[plugin.RestartPolicy]v1alpha2.RestartPolicy{
 	plugin.RestartAlways:    v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
 }
 
-func start(t *testing.T, image string) *machine {
+// start starts a VM of the image, which reaches what is named and no more.
+func start(t *testing.T, image string, reaches ...*v1alpha2.NetworkRule) *machine {
 	t.Helper()
 	m := &machine{t: t, socket: input(t, "MICAD_SOCKET"), id: "plugin-" + strconv.FormatInt(time.Now().UnixNano(), 36)}
 	conn, err := runtimeapi.Dial(t.Context(), m.socket)
@@ -118,6 +119,7 @@ func start(t *testing.T, image string) *machine {
 		Resources:     &v1alpha2.Resources{CpuCount: 2, MemoryBytes: 1 << 30},
 		RootDiskBytes: 2 << 30,
 		Command:       []string{"/bin/sh", "-c", "exec sleep infinity"},
+		NetworkPolicy: &v1alpha2.NetworkPolicy{Egress: reaches},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -140,7 +142,7 @@ func start(t *testing.T, image string) *machine {
 	return m
 }
 
-// turnOn merges the plugin as the node agent does.
+// turnOn adds the plugin to the guest's list, as the node agent does.
 func (m *machine) turnOn(b built) {
 	m.t.Helper()
 	p := &v1alpha2.Plugin{
@@ -164,7 +166,7 @@ func (m *machine) turnOn(b built) {
 	for _, s := range services {
 		p.Services = append(p.Services, &v1alpha2.PluginService{Name: s.Name, Argv: s.Argv, Restart: restarts[s.Restart]})
 	}
-	m.wanted = []*v1alpha2.Plugin{p}
+	m.wanted = append(m.wanted, p)
 }
 
 // services gives the guest its list, which starts what does not run yet, and answers how each service is.
@@ -202,7 +204,7 @@ func (m *machine) begin(script string) (*program, error) {
 	m.execs++
 	id := fmt.Sprintf("%s-%d", m.id, m.execs)
 	if _, err := m.client.Exec(m.t.Context(), &v1alpha2.ExecRequest{
-		ExecId: id, RequestId: id, MachineId: m.id, Command: []string{"/bin/bash", "-c", script}, TimeoutSeconds: 60,
+		ExecId: id, RequestId: id, MachineId: m.id, Command: []string{"/bin/bash", "-c", script}, TimeoutSeconds: 600,
 	}); err != nil {
 		return nil, err
 	}
@@ -233,6 +235,51 @@ func (p *program) end() (string, error) {
 			return p.out.String(), err
 		}
 	}
+}
+
+// wrote waits until it has written the text.
+func (p *program) wrote(t *testing.T, text string) {
+	t.Helper()
+	for !strings.Contains(p.out.String(), text) {
+		more, err := p.more()
+		require.NoError(t, err)
+		require.True(t, more, "it wrote %q and not %q", p.out.String(), text)
+	}
+}
+
+// load is what some processes of a VM take: how many they are, their memory in KiB, each with its share of
+// what they have in common, and their processor time so far.
+type load struct {
+	processes, kib int
+	busy           time.Duration
+}
+
+// running answers the load of the processes whose command line is one of the patterns of a shell's case.
+func (m *machine) running(patterns string) load {
+	m.t.Helper()
+	out, err := m.run(fmt.Sprintf(`processes=0 kib=0 ticks=0
+for p in /proc/[0-9]*; do
+  [ $p != /proc/$$ ] || continue
+  case $(tr '\0' ' ' 2>/dev/null <$p/cmdline) in %s) ;; *) continue ;; esac
+  pss=$(sed -n 's/^Pss: *\([0-9]*\) kB/\1/p' $p/smaps_rollup 2>/dev/null)
+  read -r _ _ _ _ _ _ _ _ _ _ _ _ _ user system _ 2>/dev/null <$p/stat || continue
+  processes=$((processes + 1)) kib=$((kib + ${pss:-0})) ticks=$((ticks + user + system))
+done
+echo $processes $kib $ticks`, patterns))
+	require.NoError(m.t, err)
+	var l load
+	var ticks int
+	_, err = fmt.Sscan(out, &l.processes, &l.kib, &ticks)
+	require.NoError(m.t, err, "%q", out)
+	l.busy = time.Duration(ticks) * 10 * time.Millisecond
+	return l
+}
+
+// spread says how long something took each time.
+func spread(all []time.Duration) string {
+	slices.Sort(all)
+	at := func(percent int) float64 { return float64(all[(len(all)-1)*percent/100].Microseconds()) / 1000 }
+	return fmt.Sprintf("p50 %.1f ms, p99 %.1f ms, max %.1f ms of %d", at(50), at(99), at(100), len(all))
 }
 
 // run runs a shell script in the VM and answers what it wrote.

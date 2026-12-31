@@ -286,7 +286,8 @@ pub trait Pod: Send + Sync {
         share_process_namespace: bool,
     ) -> io::Result<()>;
 
-    /// Write `/etc/hosts`, which every container has, anew from `network` and the kernel's hostname.
+    /// Give `/etc/hosts`, which every container has, the addresses of `network` and the kernel's
+    /// hostname. What a program or a person wrote there stays.
     fn write_hosts(&self, network: &crate::NetworkConfig) -> io::Result<()>;
 
     /// Make the root of `container` over the image mounted at `image`, its cgroup and its mount

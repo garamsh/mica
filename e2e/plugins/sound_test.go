@@ -35,24 +35,9 @@ const (
 	clockPort = 2000
 )
 
-// running answers how many processes of the sound plugin run, and the memory of them all in KiB, each with
-// its share of what they have in common.
-func (m *machine) running() (processes, kib int) {
-	m.t.Helper()
-	// Each is started with a path of the plugin's, or is one that its server starts by its name.
-	out, err := m.run(`processes=0 kib=0
-for p in /proc/[0-9]*; do
-  [ $p != /proc/$$ ] || continue
-  case $(tr '\0' ' ' 2>/dev/null <$p/cmdline) in */lib/mica-sound/* | "wireplumber "* | "flock "*) ;; *) continue ;; esac
-  pss=$(sed -n 's/^Pss: *\([0-9]*\) kB/\1/p' $p/smaps_rollup 2>/dev/null)
-  processes=$((processes + 1)) kib=$((kib + ${pss:-0}))
-done
-echo $processes $kib`)
-	require.NoError(m.t, err)
-	_, err = fmt.Sscan(out, &processes, &kib)
-	require.NoError(m.t, err, "%q", out)
-	return processes, kib
-}
+// ofSound are the processes of the sound plugin: each is started with a path of the plugin's, or is one that
+// its server starts by its name.
+const ofSound = `*/lib/mica-sound/* | "wireplumber "* | "flock "*`
 
 // sound begins the guest's program e2e/plugins/sound as a user's shell would, with what the plugin put into
 // the environment, and waits for its first line when it has one.
@@ -60,11 +45,7 @@ func (m *machine) sound(args, first string) *program {
 	m.t.Helper()
 	p, err := m.begin(". /etc/profile && exec /tmp/sound " + args)
 	require.NoError(m.t, err)
-	for !strings.HasPrefix(p.out.String(), first) {
-		more, err := p.more()
-		require.NoError(m.t, err)
-		require.True(m.t, more, "sound %s wrote %q", args, p.out.String())
-	}
+	p.wrote(m.t, first)
 	return p
 }
 
@@ -94,10 +75,30 @@ func (m *machine) clock() clock {
 
 // delays says how long marks took from one machine to the other, by the guest's clock before and after.
 func delays(before, after clock, all []time.Duration) string {
-	slices.Sort(all)
-	at := func(percent int) float64 { return float64(all[(len(all)-1)*percent/100].Microseconds()) / 1000 }
-	return fmt.Sprintf("p50 %.1f ms, p99 %.1f ms, max %.1f ms of %d; the clocks are known to %v and moved by %v",
-		at(50), at(99), at(100), len(all), max(before.wrong, after.wrong), (after.ahead - before.ahead).Abs())
+	return fmt.Sprintf("%s; the clocks are known to %v and moved by %v", spread(all), max(before.wrong, after.wrong), (after.ahead - before.ahead).Abs())
+}
+
+// starts answers when the first sample of each mark was heard, once it has seen that every sample of every
+// mark was, once and in its order. A VM on a machine that it shares may stand still for longer than the 2.7 ms
+// that are kept ahead of the sound, and silence then stands between two samples of a mark.
+func starts(t *testing.T, heard []mark.Heard) []time.Duration {
+	t.Helper()
+	var all []time.Duration
+	next := mark.Heard{Number: 1}
+	for _, h := range heard {
+		require.Equal(t, [2]int{next.Number, next.From}, [2]int{h.Number, h.From})
+		if h.From == 0 {
+			all = append(all, h.At)
+		}
+		if next.From += h.Samples; next.From == mark.Samples {
+			next = mark.Heard{Number: next.Number + 1}
+		}
+	}
+	require.Equal(t, mark.Heard{Number: mark.Count + 1}, next)
+	if cut := len(heard) - mark.Count; cut > 0 {
+		t.Logf("silence stood in the marks %d times", cut)
+	}
+	return all
 }
 
 func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declaration) {
@@ -112,7 +113,7 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 	var finder mark.Finder
 	var heard []mark.Heard
 	next := uint64(0)
-	for len(heard) < mark.Count {
+	for len(heard) == 0 || !heard[len(heard)-1].Last() {
 		said := &driverv1alpha1.DriverMessage{}
 		_, err := actions.Receive(said)
 		require.NoError(t, err)
@@ -138,13 +139,14 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 	kept, err := strconv.Atoi(first)
 	require.NoError(t, err)
 	var took []time.Duration
+	came := starts(t, heard)
 	for i, line := range strings.Split(rest, "\n") {
 		var number int
 		var at time.Duration
 		_, err := fmt.Sscan(line, &number, (*int64)(&at))
 		require.NoError(t, err, "%q", line)
-		require.Equal(t, mark.Heard{Number: number, Samples: mark.Samples, At: heard[i].At}, heard[i], "each is heard once, whole and in its order")
-		took = append(took, heard[i].At-(at-(before.ahead+after.ahead)/2))
+		require.Equal(t, i+1, number)
+		took = append(took, came[i]-(at-(before.ahead+after.ahead)/2))
 	}
 	require.Len(t, took, mark.Count)
 	t.Logf("from a program in the guest that plays until the host has it: %s; %.1f ms of it the sound server keeps for the program",
@@ -204,7 +206,7 @@ func recorded(t *testing.T, p *program) []mark.Heard {
 	var all []mark.Heard
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
 		var h mark.Heard
-		_, err := fmt.Sscan(line, &h.Number, &h.Samples, (*int64)(&h.At))
+		_, err := fmt.Sscan(line, &h.Number, &h.From, &h.Samples, (*int64)(&h.At))
 		require.NoError(t, err, "%q", line)
 		all = append(all, h)
 	}
@@ -238,12 +240,9 @@ func (m *machine) aProgramHearsWhatTheHostSays(microphone driverv1alpha1.Declara
 	d.ended(t, id, driverv1alpha1.Outcome_OUTCOME_DONE)
 	require.NoError(t, <-failed)
 	after := m.clock()
-	heard := recorded(t, records)
-	require.Len(t, heard, mark.Count)
 	var took []time.Duration
-	for n, h := range heard {
-		require.Equal(t, mark.Heard{Number: n + 1, Samples: mark.Samples, At: h.At}, h, "each is heard once, whole and in its order")
-		took = append(took, h.At-(before.ahead+after.ahead)/2-sent[n])
+	for n, at := range starts(t, recorded(t, records)) {
+		took = append(took, at-(before.ahead+after.ahead)/2-sent[n])
 	}
 	t.Logf("from the host that speaks until a program in the guest has it: %s", delays(before, after, took))
 }
@@ -276,7 +275,7 @@ func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1alpha1.Declara
 	require.NoError(t, d.say(again, 0, slices.Concat(mark.Sound(first), mark.Sound(first+1)), true))
 	d.ended(t, again, driverv1alpha1.Outcome_OUTCOME_DONE)
 
-	all := recorded(t, records)
+	all := slices.DeleteFunc(recorded(t, records), func(h mark.Heard) bool { return h.From > 0 })
 	var numbers []int
 	for _, h := range all {
 		numbers = append(numbers, h.Number)
@@ -317,20 +316,19 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			require.Len(t, services, 2)
 			m.wanted[0].Services = nil
 			m.services()
-			processes, _ := m.running()
-			assert.Zero(t, processes, "nothing runs while no device is on")
+			assert.Zero(t, m.running(ofSound).processes, "nothing runs while no device is on")
 			m.wanted[0].Services = services
 			assert.Len(t, m.services(), 2)
 			for _, d := range declared {
 				m.listens(d)
 			}
 			// The server that the second driver starts looks for 5 seconds whether the first one ends.
-			kib := 0
+			var both load
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, kib = m.running()
-				assert.Equal(c, 6, processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
+				both = m.running(ofSound)
+				assert.Equal(c, 6, both.processes, "the two drivers, and one server with PipeWire, WirePlumber and its wait for the drivers")
 			}, ready, 200*time.Millisecond)
-			t.Logf("with both devices on: %d KiB in %d processes", kib, processes)
+			t.Logf("with both devices on: %d KiB in %d processes", both.kib, both.processes)
 
 			for _, d := range declared {
 				t.Run(strings.ReplaceAll(d.Kind, "/", "-"), func(t *testing.T) {
@@ -351,8 +349,7 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 			m.wanted[0].Services = nil
 			m.services()
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				processes, _ := m.running()
-				assert.Zero(c, processes)
+				assert.Zero(c, m.running(ofSound).processes)
 			}, ready, 200*time.Millisecond, "nothing is left once both devices are off")
 		})
 	}

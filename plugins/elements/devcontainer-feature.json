@@ -1,0 +1,17 @@
+{
+  "id": "elements",
+  "version": "1.0.0",
+  "name": "Elements",
+  "description": "The buttons and the text that the screen of the display plugin shows, read from its programs over an accessibility bus of its own, and their driver, for a workspace whose screen an agent uses. The bus runs only while the device is on.",
+  "containerEnv": {
+    "AT_SPI_BUS_ADDRESS": "unix:path=/run/mica-elements/bus",
+    "GNOME_ACCESSIBILITY": "1"
+  },
+  "customizations": {
+    "mica": {
+      "drivers": [
+        { "kind": "elements/v1alpha1", "contract": "v1alpha1", "service": "mica-elements", "port": 1106 }
+      ]
+    }
+  }
+}

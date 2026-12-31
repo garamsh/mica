@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # release.sh builds and publishes the default plugins every release publishes (ADR 0122 item 14):
-# node, python, go, rust, docker, display, sound and git-trailer, each from its Feature in plugins/<id>/ with its
+# node, python, go, rust, docker, display, sound, elements and git-trailer, each from its Feature in plugins/<id>/ with its
 # options and services pinned below, on each base below, amd64 only.
 #
 #   release.sh node-start <dir>   starts micad as root on this KVM host from the release's installed
@@ -18,8 +18,8 @@
 #                                 build), the EROFS made with $MKFS_EROFS, the converter's pinned
 #                                 mkfs.erofs that make erofs-utils builds. It builds the resolve
 #                                 check of plugins/resolve-check into <layouts>/resolve-check first,
-#                                 which nothing pushes. The plugins display and sound take the device
-#                                 driver make device-driver built.
+#                                 which nothing pushes. The plugins display, sound and elements take
+#                                 the device driver make device-driver built.
 #   release.sh tags <prefix>      prints the tag every plugin of this release is published under,
 #                                 <prefix>/<id>:<Feature version>-<os ID>-<VERSION_ID>-amd64, which
 #                                 lib/plugin's Tag names (ADR 0182). A tag publishes once: a plugin
@@ -43,7 +43,7 @@ bases=(
   docker.io/library/ubuntu@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 # 24.04
 )
 suffixes=(debian-12-amd64 ubuntu-24.04-amd64)
-all=(node python go rust docker display sound git-trailer)
+all=(node python go rust docker display sound elements git-trailer)
 read -r -a ids <<<"${IDS:-${all[*]}}"
 # Each plugin's options and services, as mica plugin build's flags.
 declare -A flags=(
@@ -54,6 +54,7 @@ declare -A flags=(
   [docker]="--service mica-docker --listen unix:/var/run/docker.sock"
   [display]="--option resolution=1280x800 --option depth=24 --service mica-display-screen --service mica-display-wm --service mica-display-vnc --service mica-display-web --service mica-display-monitor --service mica-display-pointer --service mica-display-keyboard --listen tcp:5900 --listen tcp:6080"
   [sound]="--service mica-sound-speaker --service mica-sound-microphone"
+  [elements]="--service mica-elements"
   [git-trailer]=""
 )
 # The names the Features download from, which build's resolve check resolves first.
