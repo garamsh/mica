@@ -1,5 +1,5 @@
-//! `mica-device-driver-unix monitor|pointer|keyboard|speaker|microphone|elements <socket>`: the same drivers on a Unix socket, for
-//! tests outside a virtual machine. This binary is not shipped.
+//! `mica-device-driver-unix [wayland] <device> <socket>`: the drivers of `mica-device-driver` on a Unix
+//! socket, for tests outside a virtual machine. This binary is not shipped.
 
 use std::process::ExitCode;
 

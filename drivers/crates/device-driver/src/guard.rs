@@ -1,7 +1,7 @@
-//! Keeps keys and buttons from staying down when a driver dies. What a program pressed stays pressed when
-//! it ends, by XTest and by a compositor's virtual pointer, so a device that holds runs as two processes: the driver, and its
-//! guard, which lets everything go once the driver is gone. When the guard is gone the driver lets go
-//! and ends.
+//! Keeps keys and buttons from staying down when a driver dies. What a program pressed by XTest or by a
+//! compositor's virtual pointer stays pressed when it ends, so a device that holds runs as two
+//! processes: the driver, and its guard, which lets everything go once the driver is gone. When the
+//! guard is gone the driver lets go and ends.
 
 use std::io::{copy, sink, stdin};
 use std::os::unix::process::CommandExt;
