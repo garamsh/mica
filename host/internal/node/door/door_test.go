@@ -3,11 +3,13 @@ package door
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mica/host/internal/node"
 )
@@ -81,11 +84,15 @@ func (g *fakeGateway) Sync(context.Context) error {
 			g.end(id)
 		}
 	}
-	g.driver.Unlock()
 	return nil
 }
 
-func (g *fakeGateway) ServeDoor(ctx context.Context, _ string) error { return g.Sync(ctx) }
+func (g *fakeGateway) ServeDoor(ctx context.Context, id string) error {
+	if err := g.Sync(ctx); err != nil {
+		return err
+	}
+	return g.driver.Unlock(id)
+}
 
 func (g *fakeGateway) close() {
 	g.mu.Lock()
@@ -307,9 +314,42 @@ func TestDriver_KeepsItsDoorsOverARestartAndMakesTheirDirectoriesAnew(t *testing
 	f.restart(t)
 	require.NoError(t, f.gateway.Sync(t.Context()))
 	assert.Equal(t, before, f.driver.Doors())
-	info, err := os.Lstat(before[0].Socket)
-	require.NoError(t, err)
-	assert.Equal(t, fs.ModeSocket|0o666, info.Mode())
+	assert.FileExists(t, before[0].Socket)
+}
+
+func TestDriver_HoldsNoMoreDoorsThanANodeMayHave(t *testing.T) {
+	f := newFixture(t)
+	for i := range node.MaxDoors - 1 {
+		f.driver.hold(record{Volume: volume{PodUID: fmt.Sprintf("uid-%d", i), Name: "gateway"}, Container: "app"})
+	}
+	f.publish(t)
+	require.Len(t, f.driver.Doors(), node.MaxDoors)
+	f.publish(t)
+
+	other := publishRequest()
+	other.TargetPath = strings.Replace(other.GetTargetPath(), "/gateway/", "/other/", 1)
+	f.api.pod.Spec.Volumes = append(f.api.pod.Spec.Volumes, doorVolume("other"))
+	f.api.pod.Spec.Containers = append(f.api.pod.Spec.Containers, corev1.Container{Name: "other", VolumeMounts: []corev1.VolumeMount{{Name: "other", MountPath: "/x"}}})
+	_, err := f.server.NodePublishVolume(t.Context(), other)
+	assert.Equal(t, codes.Unavailable, status.Code(err))
+	assert.ErrorContains(t, err, "it may have no more")
+	assert.Len(t, f.driver.Doors(), node.MaxDoors, "the doors it has stay")
+
+	require.NoError(t, f.unpublish(t))
+	_, err = f.server.NodePublishVolume(t.Context(), other)
+	assert.NoError(t, err, "the kubelet asks again")
+}
+
+func TestDriver_SweepTakesAwayADirectoryThatIsNoDoors(t *testing.T) {
+	f := newFixture(t)
+	f.publish(t)
+	door := f.driver.Doors()[0]
+	stray := filepath.Join(f.opts.Dir, "c-of-a-broken-record")
+	require.NoError(t, os.Mkdir(stray, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(stray, "gateway.sock"), nil, 0o600))
+	f.driver.sweep(t.Context())
+	assert.NoDirExists(t, stray)
+	assert.FileExists(t, door.Socket)
 }
 
 func TestDriver_SweepTakesAwayTheDoorsOfPodsThatAreGone(t *testing.T) {

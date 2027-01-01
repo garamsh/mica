@@ -33,6 +33,10 @@ type fakeGateway struct {
 	held   *egressapi.Table
 	opened egressapi.Rules
 	sets   int
+	// took, unless nil, is told each table the gateway took.
+	took func(egressapi.Table)
+	// bounded is whether the last table came with a time to take it in.
+	bounded bool
 	// version is the gateway's release, authorities the certificate of each
 	// workspace's CA, and away why it answers no certificate.
 	version     string
@@ -53,15 +57,19 @@ func (g *fakeGateway) Authority(_ context.Context, id string) (string, error) {
 	return certificate, nil
 }
 
-func (g *fakeGateway) SetTable(_ context.Context, t egressapi.Table) error {
+func (g *fakeGateway) SetTable(ctx context.Context, t egressapi.Table) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	_, g.bounded = ctx.Deadline()
 	g.sets++
 	rules, err := t.Check()
 	if err != nil {
 		return err
 	}
 	g.held = &t
+	if g.took != nil {
+		g.took(t)
+	}
 	g.opened = rules.Open(func(s egressapi.Secret) ([]byte, []byte, error) {
 		if g.key == nil || s.KeyID != sealed.KeyID(g.key.PublicKey().Bytes()) {
 			return nil, nil, errors.New("sealed to no key the gateway holds")

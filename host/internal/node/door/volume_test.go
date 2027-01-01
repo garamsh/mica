@@ -1,6 +1,7 @@
 package door
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -86,19 +87,20 @@ func TestParsePublish_RefusesWhatIsNoDoor(t *testing.T) {
 		change func(*csi.NodePublishVolumeRequest)
 		want   string
 	}{
-		"another path":            {func(r *csi.NodePublishVolumeRequest) { r.TargetPath = "/etc" }, "is no CSI volume"},
-		"no volume id":            {func(r *csi.NodePublishVolumeRequest) { r.VolumeId = "" }, "no volume id"},
-		"no capability":           {func(r *csi.NodePublishVolumeRequest) { r.VolumeCapability = nil }, "no capability"},
-		"a block device":          {func(r *csi.NodePublishVolumeRequest) { r.VolumeCapability.AccessType = &csi.VolumeCapability_Block{} }, "block device"},
-		"a writable volume":       {func(r *csi.NodePublishVolumeRequest) { r.Readonly = false }, "not readOnly"},
-		"a Secret":                {func(r *csi.NodePublishVolumeRequest) { r.Secrets = map[string]string{"k": "v"} }, "names a Secret"},
-		"an unknown attribute":    {set("container", "app"), `the attribute "container"`},
-		"a persistent volume":     {set("csi.storage.k8s.io/ephemeral", "false"), "not an ephemeral one"},
-		"another Pod's uid":       {set("csi.storage.k8s.io/pod.uid", "other"), "and the request the Pod"},
-		"a namespace of a path":   {set("csi.storage.k8s.io/pod.namespace", "../x"), "names no Pod"},
-		"a Pod's name of a path":  {set("csi.storage.k8s.io/pod.name", "a/b"), "names no Pod"},
-		"no policy":               {set("egressPolicy", ""), "names no EgressPolicy"},
-		"a policy of another one": {set("egressPolicy", "team-b/web"), "names no EgressPolicy"},
+		"another path":                     {func(r *csi.NodePublishVolumeRequest) { r.TargetPath = "/etc" }, "is no CSI volume"},
+		"no volume id":                     {func(r *csi.NodePublishVolumeRequest) { r.VolumeId = "" }, "no volume id"},
+		"no capability":                    {func(r *csi.NodePublishVolumeRequest) { r.VolumeCapability = nil }, "no capability"},
+		"a block device":                   {func(r *csi.NodePublishVolumeRequest) { r.VolumeCapability.AccessType = &csi.VolumeCapability_Block{} }, "block device"},
+		"a writable volume":                {func(r *csi.NodePublishVolumeRequest) { r.Readonly = false }, "not readOnly"},
+		"a Secret":                         {func(r *csi.NodePublishVolumeRequest) { r.Secrets = map[string]string{"k": "v"} }, "names a Secret"},
+		"an unknown attribute":             {set("container", "app"), `the attribute "container"`},
+		"an unknown name of the kubelet's": {set("csi.storage.k8s.io/other", "x"), `the attribute "csi.storage.k8s.io/other"`},
+		"a persistent volume":              {set("csi.storage.k8s.io/ephemeral", "false"), "not an ephemeral one"},
+		"another Pod's uid":                {set("csi.storage.k8s.io/pod.uid", "other"), "and the request the Pod"},
+		"a namespace of a path":            {set("csi.storage.k8s.io/pod.namespace", "../x"), "names no Pod"},
+		"a Pod's name of a path":           {set("csi.storage.k8s.io/pod.name", "a/b"), "names no Pod"},
+		"no policy":                        {set("egressPolicy", ""), "names no EgressPolicy"},
+		"a policy of another one":          {set("egressPolicy", "team-b/web"), "names no EgressPolicy"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := publishRequest()
@@ -128,9 +130,20 @@ func doorVolume(name string) corev1.Volume {
 
 func TestContainerOf_TakesOneContainerWithOneDoor(t *testing.T) {
 	a := asked{volume: volume{PodUID: testUID, Name: "gateway"}, namespace: "team-a", pod: "app-1", policy: "web"}
-	got, err := containerOf(a, testPod(), "node-1")
-	require.NoError(t, err)
-	assert.Equal(t, "app", got)
+	withDoors := func(n int) func(*node.Pod) {
+		return func(p *node.Pod) {
+			for i := 1; i < n; i++ {
+				p.Spec.Volumes = append(p.Spec.Volumes, doorVolume(fmt.Sprintf("door-%d", i)))
+			}
+		}
+	}
+	most := testPod()
+	withDoors(maxPodDoors)(&most)
+	for _, pod := range []node.Pod{testPod(), most} {
+		got, err := containerOf(a, pod, "node-1")
+		require.NoError(t, err)
+		assert.Equal(t, "app", got)
+	}
 
 	mount := corev1.VolumeMount{Name: "gateway", MountPath: "/again"}
 	for name, c := range map[string]struct {
@@ -141,6 +154,7 @@ func TestContainerOf_TakesOneContainerWithOneDoor(t *testing.T) {
 		"a Pod of another node":      {func(p *node.Pod) { p.Spec.NodeName = "node-2" }, "not on this one"},
 		"a volume of another driver": {func(p *node.Pod) { p.Spec.Volumes[0].CSI.Driver = "other" }, "has no volume gateway"},
 		"no container":               {func(p *node.Pod) { p.Spec.Containers = p.Spec.Containers[1:] }, "no container mounts"},
+		"more doors than a Pod has":  {withDoors(maxPodDoors + 1), "a Pod may have 16"},
 		"a second container":         {func(p *node.Pod) { p.Spec.Containers[1].VolumeMounts = []corev1.VolumeMount{mount} }, "more than one container"},
 		"an init container too":      {func(p *node.Pod) { p.Spec.InitContainers[0].VolumeMounts = []corev1.VolumeMount{mount} }, "more than one container"},
 		"a subPath":                  {func(p *node.Pod) { p.Spec.Containers[0].VolumeMounts[1].SubPath = "gateway.sock" }, "subPath"},

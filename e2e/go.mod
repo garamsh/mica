@@ -13,7 +13,7 @@ require (
 
 require github.com/jfreymuth/pulse v0.1.3
 
-require github.com/garamsh/sluice/tokenapi v0.1.0-dev.16 // indirect
+require github.com/garamsh/sluice/tokenapi v0.1.0-dev.16
 
 require (
 	github.com/coder/websocket v1.8.17 // indirect

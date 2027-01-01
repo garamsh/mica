@@ -201,17 +201,9 @@ func (d *Driver) makeDir(id string) error {
 	return root.Chmod(id, 0o755)
 }
 
-// Unlock lets everybody who reaches a door use its sockets.
-func (d *Driver) Unlock() {
-	for _, door := range d.Doors() {
-		if err := unlock(d.opts.Dir, door.ID); err != nil {
-			d.log.Error("a door's sockets are not opened to its container", "door", door.ID, "error", err)
-		}
-	}
-}
-
-func unlock(dir, id string) error {
-	root, err := os.OpenRoot(dir)
+// Unlock lets everybody who reaches the door of id use its sockets.
+func (d *Driver) Unlock(id string) error {
+	root, err := os.OpenRoot(d.opts.Dir)
 	if err != nil {
 		return err
 	}
@@ -265,19 +257,28 @@ func (d *Driver) open(ctx context.Context, r record) error {
 	if err != nil {
 		return err
 	}
+	if err := d.room(r.Volume); err != nil {
+		return err
+	}
 	// The record comes first, so that no door is ever there that nobody knows of.
 	if err := atomicfile.Write(filepath.Join(d.opts.StateDir, recordName(r.Volume)), b, 0o600); err != nil {
 		return fmt.Errorf("record the door: %w", err)
 	}
 	d.hold(r)
 	if err := d.gateway.ServeDoor(ctx, r.id()); err != nil {
-		return fmt.Errorf("the gateway does not serve the socket: %w", err)
-	}
-	// The gateway keeps a socket it has open, also where its file is gone.
-	if err := unlock(d.opts.Dir, r.id()); err != nil {
-		return fmt.Errorf("the gateway's sockets: %w", err)
+		return fmt.Errorf("the gateway does not serve the sockets: %w", err)
 	}
 	return d.mounts.mount(r.id(), r.Volume)
+}
+
+// room answers why the node has no place for a door at v beside those it has.
+func (d *Driver) room(v volume) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, held := d.held[v]; !held && len(d.held) >= node.MaxDoors {
+		return fmt.Errorf("the node has %d containers with a gateway's socket, and it may have no more", node.MaxDoors)
+	}
+	return nil
 }
 
 // shut takes the door of v away: first its socket, so that a mount that cannot be taken away leads
@@ -331,7 +332,7 @@ func (d *Driver) hold(r record) {
 }
 
 // Run takes away, at once and every interval until ctx ends, each door whose Pod the API server no
-// longer has.
+// longer has, and each door's directory that no record is of.
 func (d *Driver) Run(ctx context.Context, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
@@ -354,6 +355,39 @@ func (d *Driver) sweep(ctx context.Context) {
 			d.log.Warn("look for a door whose Pod is gone", "namespace", r.Namespace, "pod", r.Pod, "door", r.id(), "error", err)
 		}
 	}
+	if err := d.sweepDirs(); err != nil {
+		d.log.Warn("look for the directories of doors that are gone", "error", err)
+	}
+}
+
+// sweepDirs removes the directories that are no door's, such as that of a door whose record was not
+// read.
+func (d *Driver) sweepDirs() error {
+	d.changing.Lock()
+	defer d.changing.Unlock()
+	left, err := os.ReadDir(d.opts.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	known := map[string]bool{}
+	for _, r := range d.held {
+		known[r.id()] = true
+	}
+	d.mu.Unlock()
+	for _, dir := range left {
+		if known[dir.Name()] {
+			continue
+		}
+		d.log.Info("a directory that is no door's is removed", "door", dir.Name())
+		if err := d.removeDir(dir.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Driver) sweepOne(ctx context.Context, r record) error {

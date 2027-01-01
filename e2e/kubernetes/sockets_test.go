@@ -35,8 +35,7 @@ func TestContainerSockets(t *testing.T) {
 		if name == "elsewhere" {
 			host = "one"
 		}
-		apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "EgressPolicy", "metadata": object{"name": name, "namespace": namespace},
-			"spec": object{"hosts": []string{host + ".outside.svc.cluster.local:8080"}}})
+		givePolicy(t, name, namespace, host)
 	}
 
 	uid := startBody(t, "body", bodySpec("one"))
@@ -84,6 +83,28 @@ func TestContainerSockets(t *testing.T) {
 	})
 
 	t.Run("a Pod whose door is not one container's does not start", requireRefusals)
+
+	t.Run("a door follows its policy while its container runs", func(t *testing.T) {
+		answers := func(want string) {
+			t.Helper()
+			eventually(t, "the door of one", func() error {
+				if got := askDoor(t, "body", "one", oneURL); got != want {
+					return fmt.Errorf("the gateway answers %q", got)
+				}
+				return nil
+			})
+		}
+		givePolicy(t, "one", bodies, "two")
+		answers(refused)
+		givePolicy(t, "one", bodies, "one")
+		answers("200 one")
+		must(t, "kubectl", "-n", bodies, "delete", "egresspolicy", "one")
+		answers(refused)
+		assert.Equal(t, "200 two", askDoor(t, "body", "two", twoURL), "the control: the Pod's other door")
+		givePolicy(t, "one", bodies, "one")
+		works(t)
+		requireRestarts(t, "body", "0 0 0")
+	})
 
 	t.Run("the gateway starts again", func(t *testing.T) {
 		must(t, "kubectl", "-n", "mica-gateway", "delete", "pod", "-l", "app.kubernetes.io/name=sluice", "--timeout=100s")
@@ -178,6 +199,13 @@ func serveOutside(t *testing.T) {
 		}})
 	}
 	must(t, "kubectl", "-n", "outside", "wait", "--for=condition=Ready", "pod/one", "pod/two", "--timeout=100s")
+}
+
+// givePolicy makes the EgressPolicy, or changes it, to name the host of outside alone.
+func givePolicy(t *testing.T, name, namespace, host string) {
+	t.Helper()
+	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "EgressPolicy", "metadata": object{"name": name, "namespace": namespace},
+		"spec": object{"hosts": []string{host + ".outside.svc.cluster.local:8080"}}})
 }
 
 // door is a volume of the Pod's that is a container's gateway socket.
@@ -374,6 +402,11 @@ func requireRefusals(t *testing.T) {
 			one["volumeMounts"] = append(one["volumeMounts"].([]object), object{"name": "two", "mountPath": "/run/sandbox/two"})
 			spec["containers"].([]object)[1]["volumeMounts"] = []object{{"name": "tools", "mountPath": "/tools"}}
 		}, "another door"},
+		"many": {func(spec object) {
+			for i := range 15 {
+				spec["volumes"] = append(spec["volumes"].([]object), door(fmt.Sprintf("more-%d", i), "one"))
+			}
+		}, "a Pod may have 16"},
 		"vm": {func(spec object) {
 			delete(spec, "hostUsers")
 			spec["runtimeClassName"] = "mica-light"
