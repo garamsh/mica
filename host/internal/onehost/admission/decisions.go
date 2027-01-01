@@ -3,7 +3,6 @@ package admission
 import (
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -394,13 +393,24 @@ func ids(v reflect.Value) []Refusal {
 	return refusals
 }
 
-// capabilityName is a capability as a Pod names it, without CAP_.
-var capabilityName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+// Capabilities are the capabilities a computer's guest knows, as a Pod names
+// them: without CAP_.
+var Capabilities = []string{
+	"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SETPCAP",
+	"LINUX_IMMUTABLE", "NET_BIND_SERVICE", "NET_BROADCAST", "NET_ADMIN", "NET_RAW", "IPC_LOCK", "IPC_OWNER",
+	"SYS_MODULE", "SYS_RAWIO", "SYS_CHROOT", "SYS_PTRACE", "SYS_PACCT", "SYS_ADMIN", "SYS_BOOT", "SYS_NICE",
+	"SYS_RESOURCE", "SYS_TIME", "SYS_TTY_CONFIG", "MKNOD", "LEASE", "AUDIT_WRITE", "AUDIT_CONTROL", "SETFCAP",
+	"MAC_OVERRIDE", "MAC_ADMIN", "SYSLOG", "WAKE_ALARM", "BLOCK_SUSPEND", "AUDIT_READ", "PERFMON", "BPF",
+	"CHECKPOINT_RESTORE",
+}
+
+// AllCapabilities names every one of Capabilities.
+const AllCapabilities = "ALL"
 
 func capabilities(v reflect.Value) []Refusal {
 	var refusals []Refusal
 	for i, c := range v.Interface().([]corev1.Capability) {
-		if !capabilityName.MatchString(string(c)) || strings.HasPrefix(string(c), "CAP_") {
+		if c != AllCapabilities && !slices.Contains(Capabilities, string(c)) {
 			refusals = append(refusals, within(i, []Refusal{{Reason: "the value is not a capability's name without CAP_"}})...)
 		}
 	}

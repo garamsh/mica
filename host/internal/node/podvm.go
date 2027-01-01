@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // PodVM is the VM of a Pod to make where no containerd asks for it. ID names
@@ -53,6 +54,28 @@ func (s *Shim) CreateContainer(ctx context.Context, sandboxID, id string, run Co
 	c := &container{ID: id, Kind: kindContainer, SandboxID: sandboxID, Handler: sandbox.Handler, Proc: &process{Status: statusCreated}}
 	_, err = s.createContainer(ctx, s.runtimes[sandbox.Handler], c, run)
 	return err
+}
+
+// DeleteVM deletes the VM of a Pod, whose containers are deleted, and the disk
+// it had. One that was made and never recorded, because the host ended in
+// between, goes too, and one that is gone is left so.
+func (s *Shim) DeleteVM(ctx context.Context, vm PodVM) error {
+	s.mu.Lock()
+	_, held := s.recs.Containers[vm.ID]
+	s.mu.Unlock()
+	if held {
+		_, err := s.Delete(ctx, &v1alpha1.DeleteRequest{ContainerId: vm.ID})
+		return err
+	}
+	runtime, ok := s.runtimes[vm.Handler]
+	if !ok {
+		return status.Errorf(codes.FailedPrecondition, "this host has no micad %q", vm.Handler)
+	}
+	_, err := runtime.DeleteMachine(ctx, &v1alpha2.DeleteMachineRequest{MachineId: vm.ID})
+	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+		return runtimeError("delete machine "+vm.ID, err)
+	}
+	return nil
 }
 
 // Phase is where a VM or a container of a Pod stands.

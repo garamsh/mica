@@ -500,7 +500,7 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 	}
 	// The Pod's probes are the main container's, but their annotation is the
 	// Pod's, so a malformed one is refused before a VM is made or restored.
-	if _, err := probesOf(annotations); err != nil {
+	if _, err := ProbesOf(annotations); err != nil {
 		return nil, invalid(err)
 	}
 	plan, err := planned()

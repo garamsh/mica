@@ -212,3 +212,28 @@ func TestStart_OfAContainerAnEarlierRunStartedFindsItRunning(t *testing.T) {
 	_, err = second.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "c-3"})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 }
+
+func TestDeleteVM_DeletesTheVMWhetherItWasRecordedOrNot(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	require.NoError(t, shim.CreateVM(t.Context(), PodVM{ID: "vm-2", Handler: testHandler, Namespace: "team-a", Name: "ws-1", UID: "uid-1"}), "the control")
+	for _, id := range []string{"c-1", "vm-1"} {
+		_, err := shim.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: id, Signal: 9})
+		require.NoError(t, err)
+		reaches(t, shim, id, PhaseEnded)
+	}
+	_, err := shim.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "c-1"})
+	require.NoError(t, err)
+	require.NoError(t, shim.DeleteVM(t.Context(), oneHostVM))
+	_, held := shim.Standing("vm-1")
+	assert.False(t, held)
+
+	lost := oneHostShim(t, filepath.Join(t.TempDir(), "state.json"), rt.serve(t))
+	second := PodVM{ID: "vm-2", Handler: testHandler}
+	require.NoError(t, lost.DeleteVM(t.Context(), second), "made, and never recorded")
+	rt.mu.Lock()
+	assert.Empty(t, rt.machines)
+	rt.mu.Unlock()
+	require.NoError(t, lost.DeleteVM(t.Context(), second), "gone")
+	second.Handler = "another"
+	assert.Equal(t, codes.FailedPrecondition, status.Code(lost.DeleteVM(t.Context(), second)))
+}

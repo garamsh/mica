@@ -166,6 +166,7 @@ func TestCheck_RefusesWhatOneHostDoesNotDoByItsPath(t *testing.T) {
 		"a directory that is not absolute": {`"workingDir": "/work"`, `"workingDir": "work"`, container + "workingDir", "not absolute"},
 		"a privileged container":           {`"privileged": false`, `"privileged": true`, container + "securityContext.privileged", "not privileged"},
 		"a capability with its prefix":     {`"SYS_PTRACE"`, `"CAP_SYS_PTRACE"`, container + "securityContext.capabilities.add[0]", "without CAP_"},
+		"a capability nobody knows":        {`"SYS_PTRACE"`, `"SYS_EVERYTHING"`, container + "securityContext.capabilities.add[0]", "not a capability's name"},
 		"an unmasked /proc":                {`"procMount": "Default"`, `"procMount": "Unmasked"`, container + "securityContext.procMount", "the usual /proc"},
 		"two containers of a name":         {`"name": "side"`, `"name": "setup"`, spec + "initContainers[1].name", "another has the name"},
 		"root that must not be":            {`"procMount": "Default"`, `"runAsUser": 0`, spec + "securityContext.runAsNonRoot", "is root"},
