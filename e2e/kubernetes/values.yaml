@@ -1,5 +1,5 @@
 # The chart's values of make test-kubernetes: those docs/operations/kubernetes-node.md names for k3s,
-# and no egress gateway, whose image and keys the tests have no use for.
+# and nothing of the egress gateway, which runs with no key prepared.
 node:
   kubelet:
     kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
@@ -18,5 +18,3 @@ node:
     mica-computer:
       config:
         registry: {ca_file: /var/lib/mica/registry-ca.crt}
-gateway:
-  enabled: false

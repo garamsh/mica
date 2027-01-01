@@ -219,6 +219,11 @@ func TestConfig_MachineAddressesIsHowManyMachinesAllocateServes(t *testing.T) {
 		{"a /29 with a gateway and a resolver inside it", func(c *Config) { v4(c, "10.77.0.0/29", "10.77.0.1", "10.77.0.2"); c.IPv6Prefix = netip.Prefix{} }, 4},
 		{"a /29 whose resolver is outside it", func(c *Config) { v4(c, "10.77.0.0/29", "10.77.0.1", "9.9.9.9"); c.IPv6Prefix = netip.Prefix{} }, 5},
 		{"a /29 with the same address as gateway and resolver", func(c *Config) { v4(c, "10.77.0.0/29", "10.77.0.1", "10.77.0.1"); c.IPv6Prefix = netip.Prefix{} }, 5},
+		{"a /29 with the egress gateway's address inside it", func(c *Config) {
+			v4(c, "10.77.0.0/29", "10.77.0.1")
+			c.IPv6Prefix = netip.Prefix{}
+			c.Gateway = Gateway{Address: netip.MustParseAddr("10.77.0.5"), HTTPPort: 3180, TLSPort: 3443, DNSPort: 3053}
+		}, 4},
 		{"an IPv6 prefix alone", func(c *Config) {
 			*c = Config{IPv6Prefix: netip.MustParsePrefix("fd77::/120"), VMMUIDRange: c.VMMUIDRange}
 		}, 255},
@@ -293,7 +298,9 @@ func TestAllocate_GivesTheAddressesAMachineAsksForAndChoosesTheRest(t *testing.T
 }
 
 func TestAllocate_RefusesAnAddressItCannotGiveAndTakesNothing(t *testing.T) {
-	n, err := New(nodeConfig())
+	c := nodeConfig()
+	c.Gateway = Gateway{Address: netip.MustParseAddr("10.77.0.5"), HTTPPort: 3180, TLSPort: 3443, DNSPort: 3053}
+	n, err := New(c)
 	require.NoError(t, err)
 	ctx := context.Background()
 	held, err := n.Allocate(ctx, "holder", machine.Want{Addresses: []netip.Addr{netip.MustParseAddr("10.77.0.4"), netip.MustParseAddr("fd77::4")}})
@@ -312,6 +319,7 @@ func TestAllocate_RefusesAnAddressItCannotGiveAndTakesNothing(t *testing.T) {
 		{"the broadcast address", "10.77.0.7", machine.ErrInvalid, "the broadcast address of 10.77.0.0/29"},
 		{"the gateway", "10.77.0.1", machine.ErrConflict, "the gateway"},
 		{"a resolver", "10.77.0.2", machine.ErrConflict, "a resolver"},
+		{"the egress gateway's", "10.77.0.5", machine.ErrConflict, "the egress gateway's"},
 		{"an IPv4 address another Machine holds", "10.77.0.4", machine.ErrConflict, `held by Machine "holder"`},
 		{"an IPv6 address another Machine holds", "fd77::4", machine.ErrConflict, `held by Machine "holder"`},
 	}

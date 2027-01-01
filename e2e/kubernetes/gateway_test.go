@@ -1,0 +1,64 @@
+//go:build kubernetes_real
+
+package kubernetes_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// An install that names nothing of the gateway's has one that made a key of its own, and that a
+// workspace of either class reaches at an address no interface of the node had, with the model API
+// its EgressPolicy names (ADR 0260). The control is a workspace without the policy, which the same
+// gateway answers and binds nothing for.
+func TestGateway_ServesAWorkspaceWithNothingPrepared(t *testing.T) {
+	const namespace = "mica-gateway"
+	must(t, "kubectl", "-n", namespace, "rollout", "status", "daemonset/sluice", "--timeout=200s")
+	assert.Empty(t, must(t, "kubectl", "-n", namespace, "get", "secrets", "-o", "name"), "the setup: nobody made a Secret")
+	var held struct {
+		Keys []struct{ ID string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(must(t, "curl", "-fsS", "--unix-socket", "/run/sluice/control.sock", "http://gateway/v1/keys")), &held))
+	assert.Len(t, held.Keys, 1, "the key it made")
+
+	apply(t, object{"apiVersion": "v1", "kind": "Secret", "metadata": object{"name": "a-model", "namespace": namespace}, "stringData": object{"api-key": "a-key-of-this-test"}})
+	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "ModelProvider", "metadata": object{"name": "a-model"}, "spec": object{
+		"provider": "anthropic", "host": "model.example.test", "allowedModels": []string{"allowed"},
+		"secretRef": object{"name": "a-model", "key": "api-key"},
+	}})
+	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "EgressPolicy", "metadata": object{"name": "a-model"}, "spec": object{"routes": []string{"a-model"}}})
+	t.Cleanup(func() {
+		must(t, "kubectl", "delete", "egresspolicy/a-model", "modelprovider/a-model")
+		must(t, "kubectl", "-n", namespace, "delete", "secret", "a-model")
+	})
+	must(t, "kubectl", "wait", "--for=condition=Ready=True", "modelprovider/a-model", "--timeout=120s")
+
+	// It names a model the provider does not allow. The gateway says so only once it has the secret's
+	// value, sealed to its own key, and asks no model API.
+	const body = `{"model":"another","max_tokens":1,"messages":[]}`
+	ask := fmt.Sprintf(`printf 'POST /llm/a-model/v1/messages HTTP/1.1\r\nHost: gateway\r\nX-Api-Key: {sandbox-route:a-model}\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%%s' '%s' | nc -w 10 10.77.255.1 3129`, len(body), body)
+	for _, c := range []struct{ name, class, policy, answer string }{
+		{"gateway-light", "mica-light", "a-model", "the request names no model the secret allows"},
+		{"gateway-computer", "mica-computer", "a-model", "the request names no model the secret allows"},
+		{"gateway-without", "mica-light", "", "the workspace binds no llm secret of that name"},
+	} {
+		spec := podSpec(busybox, 1000, "")
+		spec["runtimeClassName"] = c.class
+		describeOnFailure(t, c.name)
+		apply(t, object{"apiVersion": "v1", "kind": "Pod", "metadata": object{"name": c.name, "annotations": object{"sandbox.garam.sh/egress-policy": c.policy}}, "spec": spec})
+		ready(t, c.name)
+		eventually(t, "the gateway answers "+c.name, func() error {
+			out, err := run("", "kubectl", "exec", c.name, "--", "sh", "-c", ask)
+			if err == nil && !strings.Contains(out, c.answer) {
+				err = fmt.Errorf("the gateway answers %q", out)
+			}
+			return err
+		})
+		deletePod(t, c.name)
+	}
+}

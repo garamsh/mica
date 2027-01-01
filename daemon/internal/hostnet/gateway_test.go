@@ -13,6 +13,7 @@ import (
 	"github.com/google/nftables/expr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vishvananda/netlink"
 
 	"github.com/garamsh/mica/daemon/internal/hostnet"
 	"github.com/garamsh/mica/daemon/internal/machine"
@@ -370,4 +371,93 @@ func notrackEverything(t *testing.T) {
 	})
 	c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: []expr.Any{&expr.Notrack{}}})
 	require.NoError(t, c.Flush())
+}
+
+// loopbackHolds is every address of the loopback link but the kernel's own.
+func loopbackHolds(t *testing.T) []string {
+	t.Helper()
+	lo, err := netlink.LinkByName("lo")
+	require.NoError(t, err)
+	addrs, err := netlink.AddrList(lo, netlink.FAMILY_V4)
+	require.NoError(t, err)
+	var held []string
+	for _, a := range addrs {
+		if !a.IP.IsLoopback() {
+			held = append(held, a.IPNet.String())
+		}
+	}
+	return held
+}
+
+// A gateway's address that nothing on the node holds becomes one of the node's when the daemon
+// starts, so a listener bound to it answers a Machine, whichever handler's prefix it is of.
+func TestGateway_IsAnsweredAtAnAddressNothingElseOnTheNodeHolds(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		lo, err := netlink.LinkByName("lo")
+		require.NoError(t, err)
+		require.NoError(t, netlink.LinkSetUp(lo))
+		cfg := withTCPGateway(ipv4Only())
+		cfg.Gateway.Address = netip.MustParseAddr("10.77.255.1")
+		at := func(port int) string { return fmt.Sprintf("%s:%d", cfg.Gateway.Address, port) }
+		_, err = net.Listen("tcp4", at(gatewayTCP))
+		require.Error(t, err, "control: the node does not hold the address yet")
+
+		l := newLab(t, cfg)
+		_, err = l.net.Reconcile(context.Background(), nil)
+		require.NoError(t, err)
+		g := l.start("m", machine.NetworkPolicy{})
+		for _, port := range []int{gatewayTCP, gatewayProxy, gatewayTLS} {
+			ln, err := net.Listen("tcp4", at(port))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = ln.Close() })
+		}
+
+		assert.True(t, g.answered(outside4, 40001, 443), "port 443 is answered by the TLS listener")
+		assert.True(t, g.answered(outside4, 40002, 22), "port 22 is answered by the TCP listener")
+		assert.True(t, g.answered(cfg.Gateway.Address, 40003, gatewayProxy), "the proxy is reached at its own address")
+	})
+}
+
+// The address is micad's to put on the loopback link and to take off it: a start with another
+// address, or none, leaves the earlier one nowhere, and an address the node's own interface holds is
+// not put there at all.
+func TestReconcile_HoldsTheGatewaysAddressOfTheConfigurationAndNoEarlierOne(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, ipv4Only())
+		for _, c := range []struct {
+			name, address string
+			want          []string
+		}{
+			{"an address of nobody", "10.77.255.1", []string{"10.77.255.1/32"}},
+			{"the same again", "10.77.255.1", []string{"10.77.255.1/32"}},
+			{"another", "10.77.255.2", []string{"10.77.255.2/32"}},
+			{"the address of the taps, of which there may be none", "10.77.0.1", []string{"10.77.0.1/32"}},
+			{"the node's own", hostUp4.String(), nil},
+			{"one of nobody once more", "10.77.255.1", []string{"10.77.255.1/32"}},
+			{"none", "", nil},
+		} {
+			l.cfg = ipv4Only()
+			if c.address != "" {
+				l.cfg = withGateway(l.cfg)
+				l.cfg.Gateway.Address = netip.MustParseAddr(c.address)
+			}
+			_, err := restarted(t, l).Reconcile(context.Background(), nil)
+			require.NoError(t, err, c.name)
+			assert.Equal(t, c.want, loopbackHolds(t), c.name)
+		}
+	})
+}
+
+// A Machine's tap goes with the Machine, so the address it shares with the gateway is held beside it.
+func TestReconcile_HoldsTheGatewaysAddressBesideATapThatHoldsItToo(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, ipv4Only())
+		policy := open()
+		g := l.start("m", policy)
+		l.cfg = withGateway(l.cfg)
+		_, err := restarted(t, l).Reconcile(context.Background(), []machine.Machine{record(g, machine.StateRunning, policy)})
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{l.cfg.IPv4Gateway.String() + "/32"}, loopbackHolds(t))
+	})
 }

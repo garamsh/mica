@@ -35,11 +35,11 @@ const (
 	kubeVersion      = "1.36.0"
 )
 
-// allOnValues turns on every optional part of the chart: egress control with the transparent
-// listeners, the CloudEvents sink, a dns:/// token broker with its CA, the node API's configuration
+// allOnValues turns on every optional part of the chart: the operator's own gateway key and
+// address, the CloudEvents sink, a dns:/// token broker with its CA, the node API's configuration
 // file.
 var allOnValues = []string{
-	"--set", "gateway.listenAddress=10.77.0.1",
+	"--set", "gateway.listenAddress=10.77.0.1,gateway.keySecretName=sluice-keys",
 	"--set", "gateway.transparent.httpPort=3180,gateway.transparent.tlsPort=3443,gateway.transparent.dnsPort=3053",
 	"--set", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token",
 	"--set", "tokenBroker.address=dns:///broker.example.test:443,tokenBroker.audience=broker.example.test",
@@ -129,7 +129,11 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 		{"device readers with a count of users below 1", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.count=-5", `node.devices.users.count must be a whole number of 1 to 4294967294, not "-5"`},
 		{"device readers without users", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.count=0", "node.devices.users.count must be a whole number"},
 		{"device readers that run as root", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.first=0", "node.devices.users.first must be a whole number"},
-		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
+		{"a gateway left out", "gateway.enabled=false", "gateway.enabled is no value of the chart any more"},
+		{"a gateway asked for by the value that left it out", "gateway.enabled=true", "Take it out of your values"},
+		{"no gateway address", "gateway.listenAddress=", `gateway.listenAddress must be the IPv4 address on each node the gateway listens on, not ""`},
+		{"a gateway address that is none", "gateway.listenAddress=10.77.0.1/32", "gateway.listenAddress must be the IPv4 address"},
+		{"a gateway without a transparent port", "gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
 		{"an events token from both a Secret and a projected audience", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token,gateway.events.audience=events", "choose one"},
 		{"an events Secret without a sink", "gateway.events.tokenSecretName=events-token", "need gateway.events.sink"},
 		{"an events audience without a sink", "gateway.events.audience=events", "need gateway.events.sink"},
@@ -221,8 +225,8 @@ func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
 }
 
 // TestChart_RuntimeClassesAnnounceWhatTheirNodesServe holds the annotation sandbox.garam.sh/capabilities
-// of each RuntimeClass (ADR 0194 item 6): the node API's and egress's entries only when the node
-// serves them, a value overriding a class's list, an empty one leaving the annotation out, and
+// of each RuntimeClass (ADR 0194 item 6): egress's entry always, the node API's and internet
+// egress's only when the node serves them, a value overriding a class's list, an empty one leaving the annotation out, and
 // grow-disk in none.
 func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 	announced := func(objs []*unstructured.Unstructured, class string) (string, bool) {
@@ -233,7 +237,7 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 	for _, class := range []string{"mica-light", "mica-computer"} {
 		got, ok := announced(render(t), class)
 		require.True(t, ok)
-		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, "no node API and no gateway table: %s", class)
+		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, "no node API and no ranges of the installation's: %s", class)
 		got, _ = announced(render(t, allOnValues...), class)
 		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,internet-egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, class)
 		assert.NotContains(t, got, "grow-disk")
@@ -944,11 +948,12 @@ func TestChart_NodeAgentMountsContainerdsRunDirectory(t *testing.T) {
 // Secret is mounted apart and an init container copies each key file into a memory volume at
 // /etc/sluice/keys, mode 0400, under the securityContext sluice runs with.
 func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
-	ds := find(t, render(t), "DaemonSet", "sluice")
+	ds := find(t, render(t, "--set", "gateway.keySecretName=sluice-keys"), "DaemonSet", "sluice")
 	spec, _, _ := unstructured.NestedMap(ds.Object, "spec", "template", "spec")
 	containers := spec["containers"].([]any)
 	sluice := containers[0].(map[string]any)
 	assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
+	assert.NotContains(t, sluice["args"], "--create-key", "a gateway with the operator's keys makes none beside them")
 
 	volumes := map[string]map[string]any{}
 	for _, v := range spec["volumes"].([]any) {
@@ -978,25 +983,69 @@ func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
 	assert.Contains(t, init["command"].([]any)[2], "install -m 0400", "install follows the links and sets the mode")
 }
 
-// TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway checks that
-// gateway.listenAddress with no other value gives each handler's micad a network.gateway naming the
-// address, the transparent listeners sluice is started with and its proxy and LLM ports, and that
-// without the address no handler has one.
-func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *testing.T) {
+// TestChart_AGatewayWithNoKeySecretMakesItsKeyInMemory holds ADR 0260 item 2: with no Secret named
+// the gateway makes a key of its own in a memory volume it alone mounts, waits for nothing the
+// operator makes, and no object of the release holds a private key.
+func TestChart_AGatewayWithNoKeySecretMakesItsKeyInMemory(t *testing.T) {
+	emptied := filepath.Join(t.TempDir(), "values.yaml")
+	require.NoError(t, os.WriteFile(emptied, []byte("gateway:\n  keySecretName:\n"), 0o600))
+	for name, args := range map[string][]string{
+		"the chart's own values":           nil,
+		"a values file with the name bare": {"-f", emptied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objs := render(t, args...)
+			spec, _, _ := unstructured.NestedMap(find(t, objs, "DaemonSet", "sluice").Object, "spec", "template", "spec")
+			assert.NotContains(t, spec, "initContainers", "there is no Secret to copy a key from")
+			sluice := spec["containers"].([]any)[0].(map[string]any)
+			assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
+			assert.Contains(t, sluice["args"], "--create-key")
+			assert.Contains(t, sluice["volumeMounts"], map[string]any{"name": "keys", "mountPath": "/etc/sluice/keys", "readOnly": false})
+			assert.Contains(t, spec["volumes"], map[string]any{"name": "keys", "emptyDir": map[string]any{"medium": "Memory"}})
+			for _, v := range spec["volumes"].([]any) {
+				assert.NotContains(t, v, "secret", "the Pod starts with no Secret made")
+			}
+			for _, o := range objs {
+				text, err := yaml.Marshal(o.Object)
+				require.NoError(t, err)
+				if o.GetName() != "mica-controller-tls" {
+					assert.NotContains(t, string(text), "PRIVATE KEY", "%s %s", o.GetKind(), o.GetName())
+				}
+			}
+		})
+	}
+}
+
+// TestChart_EveryHandlersWorkspacesAreSentToTheGateway checks that each handler's micad has a
+// network.gateway naming the gateway's address, the transparent listeners sluice is started with and
+// its proxy and LLM ports, with no value set, and that the node agent sets the table at the same
+// address, which gateway.listenAddress moves in both.
+func TestChart_EveryHandlersWorkspacesAreSentToTheGateway(t *testing.T) {
 	configs := func(args ...string) map[string]string {
 		cm := find(t, render(t, args...), "ConfigMap", "micad-config")
 		data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
 		require.Len(t, data, 2)
 		return data
 	}
-	gateway := regexp.MustCompile(`"gateway": \{\s*"address": "10\.77\.255\.1",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tcp_port": 3181,\s*"tls_port": 3443\s*\}`)
-	for name, doc := range configs("--set", "gateway.listenAddress=10.77.255.1") {
-		assert.Regexp(t, gateway, doc, name)
+	gateway := func(address string) *regexp.Regexp {
+		return regexp.MustCompile(`"gateway": \{\s*"address": "` + regexp.QuoteMeta(address) + `",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tcp_port": 3181,\s*"tls_port": 3443\s*\}`)
 	}
-	for name, doc := range configs() {
-		assert.NotContains(t, doc, `"gateway": {`, name)
+	for _, c := range []struct {
+		address string
+		args    []string
+	}{
+		{"10.77.255.1", nil},
+		{"192.168.200.1", []string{"--set", "gateway.listenAddress=192.168.200.1"}},
+	} {
+		for name, doc := range configs(c.args...) {
+			assert.Regexp(t, gateway(c.address), doc, name)
+		}
+		node, _, _ := unstructured.NestedSlice(find(t, render(t, c.args...), "DaemonSet", "mica-node").Object, "spec", "template", "spec", "containers")
+		args := node[0].(map[string]any)["args"]
+		assert.Contains(t, args, "--egress-listen="+c.address)
+		assert.Contains(t, args, "--egress-control=/run/sluice/control.sock")
 	}
-	sluice := find(t, render(t, "--set", "gateway.listenAddress=10.77.255.1"), "DaemonSet", "sluice")
+	sluice := find(t, render(t), "DaemonSet", "sluice")
 	containers, _, _ := unstructured.NestedSlice(sluice.Object, "spec", "template", "spec", "containers")
 	args := containers[0].(map[string]any)["args"]
 	for _, want := range []string{"--transparent-http-port=3180", "--transparent-tls-port=3443", "--transparent-dns-port=3053", "--transparent-tcp-port=3181"} {

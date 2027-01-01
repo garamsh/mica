@@ -28,7 +28,9 @@ Write a key only into its Secret: not into a value of the chart, a `ModelProvide
 
 ## The gateway's key
 
-The node agent seals every key to its gateway's X25519 key, which the Secret `gateway.keySecretName` (`sluice-keys`) in `gateway.namespace` holds, one PKCS#8 PEM per file. The chart makes the namespace and never the Secret. Make the key on a machine you trust with it, and the Secret after the chart has made the namespace:
+The node agent seals every key to its gateway's X25519 key. **You need not make one.** With `gateway.keySecretName` empty, the default, each node's gateway makes a key of its own in memory when it starts, and the node agent seals the providers' keys to it again within seconds of a restart ([ADR 0260](../architecture/adr/0260-the-chart-always-installs-the-egress-gateway-which-makes-a-key-of-its-own-in-memory-where-the-operator-names-none-and-micad-holds-its-address-on-the-node-amending-adr-0120-item-2-and-adr-0173-item-1.md)).
+
+To keep the key yourself, set `gateway.keySecretName` to the name of a Secret in `gateway.namespace` that holds it, one PKCS#8 PEM per file. The gateway then makes none, and its Pods wait until the Secret is there. The chart makes the namespace and never the Secret. Make the key on a machine you trust with it, and the Secret, here `sluice-keys`, after the chart has made the namespace:
 
 ```
 openssl genpkey -algorithm X25519 -out gateway.pem
@@ -36,7 +38,7 @@ kubectl -n mica-gateway create secret generic sluice-keys --from-file=gateway.pe
 shred -u gateway.pem
 ```
 
-The gateway reads its keys once, at start (sluice v0.1.0-dev.3), so to replace the key, replace the file in the Secret and restart the gateway: `kubectl -n mica-gateway rollout restart daemonset/sluice`. The node agent seals each provider's key again when its gateway answers a different key, at its next 5-second pass (ADR 0229 item 3).
+The gateway reads its keys once, at start (sluice v0.1.0-dev.3), so to replace the key you keep, replace the file in the Secret and restart the gateway: `kubectl -n mica-gateway rollout restart daemonset/sluice`. The node agent seals each provider's key again when its gateway answers a different key, at its next 5-second pass (ADR 0229 item 3).
 
 ## Registering a model API
 

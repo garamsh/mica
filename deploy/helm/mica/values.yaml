@@ -218,7 +218,6 @@ controller:
 # The egress gateway, sluice (ADR 0151), a DaemonSet in a namespace of its own, which also holds
 # its key Secret and the ModelProviders' Secrets (ADR 0229).
 gateway:
-  enabled: true
   namespace: mica-gateway
   # The Pod Security Admission labels of the gateway's namespace. sluice runs on the host's network
   # (hostNetwork) with hostPath volumes, which the level baseline refuses, so the lowest level that
@@ -234,17 +233,18 @@ gateway:
     tag: v0.1.0-dev.12@sha256:3390dc7867542a15099af2b381ee1352aa0ca2dba09a1fda4f9da1d04782c3f1
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
-  # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
-  keySecretName: sluice-keys
+  # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it. Empty,
+  # each node's gateway makes a key of its own in memory at each start (ADR 0260).
+  keySecretName: ""
   # The IPv4 address on each node the gateway listens on, which mica-node gives the gateway's table
-  # and each handler's micad sends a workspace's traffic to. Empty starts no egress control: the
-  # node agent sets no table.
-  listenAddress: ""
+  # and each handler's micad sends a workspace's traffic to. micad puts it on the node where no
+  # interface has it. It is outside every handler's ipv4_prefix; where 10.77.255.1 is an address the
+  # nodes have to reach elsewhere, name another.
+  listenAddress: 10.77.255.1
   proxyPort: 3128
   llmPort: 3129
-  # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173),
-  # 0 for none. With listenAddress set all three are needed: they turn on each handler's
-  # network.gateway, without which no workspace reaches the gateway.
+  # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173).
+  # All three are needed.
   transparent:
     httpPort: 3180
     tlsPort: 3443
