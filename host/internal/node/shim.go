@@ -483,6 +483,8 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	if err != nil {
 		return nil, err
 	}
+	// containerd states the input beside the spec, by its path.
+	run.Stdin = c.Proc.Stdio.Stdin != ""
 	return s.createContainer(ctx, runtime, c, run)
 }
 

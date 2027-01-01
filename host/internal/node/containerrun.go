@@ -79,7 +79,7 @@ func (r ContainerRun) request() *v1alpha2.CreateContainerRequest {
 
 // containerRun answers what the spec says of its container: the process, the
 // limits, the capabilities, no new privileges and a read-only root as
-// containerd wrote them from the Pod and the image.
+// containerd wrote them from the Pod and the image. Stdin is not in the spec.
 func (s *ociSpec) containerRun() (ContainerRun, error) {
 	proc := s.Process
 	if proc == nil || len(proc.Args) == 0 {
