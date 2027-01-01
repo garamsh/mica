@@ -138,6 +138,9 @@ type Shim struct {
 	// computers holds the devices turned on in the VMs, nil on a node that
 	// turns on none.
 	computers *Computers
+	// plugins takes the plugins' status of the VM before off a Sandbox whose
+	// VM is made, nil on a node that merges none.
+	plugins *Plugins
 	// sessions serves the sessions of the VMs, nil on a node that serves none.
 	sessions *Sessions
 	// deepen asks the DiskSleeper for a pass, after a wake from the node's
@@ -500,6 +503,9 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has an image volume, which needs release %d of the runtime API; the micad of runtime handler %q serves release %d", imageVolumeRelease, c.Handler, info.GetRelease())
 	}
 	c.Layout, c.Claims, c.Declared = plan.layout, plan.claims, plan.declared
+	if err := s.plugins.begin(ctx, c.Pod); err != nil {
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
 	from, err := s.restoredSnapshot(ctx, c, plan.images())
 	if err != nil {
 		return nil, err

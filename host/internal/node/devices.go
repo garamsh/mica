@@ -129,6 +129,11 @@ func driverServices(c plugin.Config) map[string]bool {
 func (p *Plugins) deviceState(h heldVM, r readyPlugin, n deviceNotes) (PluginState, string, string) {
 	state, reason := PluginApplied, ReasonPluginApplied
 	var all []string
+	starting := func() {
+		if state == PluginApplied {
+			reason = ReasonDeviceStarting
+		}
+	}
 	if len(r.on) > 0 {
 		states := p.computers.states(h.key)
 		for _, d := range r.on {
@@ -139,8 +144,10 @@ func (p *Plugins) deviceState(h heldVM, r readyPlugin, n deviceNotes) (PluginSta
 				state, reason = PluginFailed, ReasonDeviceFailed
 				all = append(all, fmt.Sprintf("%s was given up until the VM wakes: %q", d.Kind, cut(s.Detail)))
 			case s.Detail != "":
+				starting()
 				all = append(all, fmt.Sprintf("%s is down and is started again: %q", d.Kind, cut(s.Detail)))
 			default:
+				starting()
 				all = append(all, d.Kind+" is starting")
 			}
 		}
