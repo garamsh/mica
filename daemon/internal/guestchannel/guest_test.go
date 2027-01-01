@@ -813,7 +813,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1", "shared-memory/v1", "process-group/v1", "drivers/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1", "shared-memory/v1", "process-group/v1", "drivers/v1", "whole-read/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }
@@ -1104,7 +1104,7 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 			return h.guest.SearchFiles(ctx, "m", "/", "*", func([]string) error { return nil })
 		},
 	}
-	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrInputInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid, machine.ErrExecLimit, machine.ErrDirectoryNotEmpty}
+	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrInputInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid, machine.ErrExecLimit, machine.ErrDirectoryNotEmpty, machine.ErrFileChanged}
 	tests := []struct {
 		name   string
 		call   string
@@ -1143,6 +1143,8 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		{name: "a file where a directory is needed", call: "SearchFiles", answer: detailed(codes.InvalidArgument, "x", &guestv1alpha1.WrongFileKind{Path: "/f", Expected: guestv1alpha1.EntryKind_ENTRY_KIND_DIRECTORY}), want: machine.ErrNotDirectory},
 		{name: "the same code with no detail", call: "ReadFile", answer: st(codes.InvalidArgument, "invalid request: /f is not a regular file")},
 		{name: "invalid input is not a missing file", call: "ReadFile", answer: st(codes.InvalidArgument, "invalid request: path f is not absolute")},
+		{name: "a file that changed while it was read", call: "ReadFile", answer: detailed(codes.Aborted, "x", &guestv1alpha1.FileChanged{Path: "/f"}), want: machine.ErrFileChanged},
+		{name: "the same code with no detail is not a change", call: "ReadFile", answer: st(codes.Aborted, "/f changed while it was read")},
 		// Patch: a precondition with no detail is the digests' by its code and
 		// call, whatever its message says; one with NotBooted is not.
 		{name: "a path that names nothing, removed", call: "RemoveFile", answer: st(codes.NotFound, "not found: /f"), want: machine.ErrFileAbsent},
@@ -1435,38 +1437,44 @@ func TestReadExecOutput_TailIsSentUntilAByteIsPassedOn(t *testing.T) {
 	assert.Equal(t, []uint64{0, 800}, a.outAfter, "the resume began where the first read was cut")
 }
 
-// A file read cut by a reset is read again and the bytes already passed on
-// are skipped, whatever size the chunks of the new connection are.
-func TestReadFile_ResumesAfterAReset(t *testing.T) {
-	h := newHarness(t)
-	a := h.agentOf(t, "m")
-	content := distinct(1000)
-	a.file, a.holdAfter = []byte(content), 4
-	a.fileChunk = func(n int) int {
-		if n == 1 {
-			return 100
-		}
-		return 150 // 400 falls inside the third chunk of the new connection
-	}
+// A file read cut by a reset is read again only while nothing of it was passed
+// on: a second read may find another content, which is not the rest of the first.
+func TestReadFile_IsNotRepeatedOnceAChunkWasSent(t *testing.T) {
+	t.Run("a reset before the first chunk is repeated", func(t *testing.T) {
+		h := newHarness(t)
+		a := h.agentOf(t, "m")
+		a.file = []byte("content")
+		a.dropOnConnect = func(n int) bool { return n == 1 }
 
-	var got []byte
-	half := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- h.guest.ReadFile(context.Background(), "m", "/f", func(c []byte) error {
-			got = append(got, c...)
-			if len(got) == 400 {
-				close(half)
-			}
-			return nil
-		})
-	}()
-	within(t, half)
-	a.closeConn(1)
+		var got []byte
+		require.NoError(t, h.guest.ReadFile(context.Background(), "m", "/f", func(c []byte) error { got = append(got, c...); return nil }))
+		assert.Equal(t, "content", string(got))
+		assert.Equal(t, 2, a.connections())
+	})
 
-	require.NoError(t, within(t, done))
-	assert.Equal(t, content, string(got), "every byte once, in order")
-	assert.Equal(t, 2, a.connections())
+	t.Run("a reset after a chunk is reported, not repeated", func(t *testing.T) {
+		h := newHarness(t)
+		a := h.agentOf(t, "m")
+		a.file, a.holdAfter = []byte(distinct(1000)), 4
+
+		var got []byte
+		half := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- h.guest.ReadFile(context.Background(), "m", "/f", func(c []byte) error {
+				got = append(got, c...)
+				if len(got) == 400 {
+					close(half)
+				}
+				return nil
+			})
+		}()
+		within(t, half)
+		a.closeConn(1)
+
+		require.ErrorIs(t, within(t, done), machine.ErrGuestUnreachable)
+		assert.Equal(t, distinct(400), string(got), "nothing of a second read follows the first")
+	})
 }
 
 // A write sends the digest of what it sent, and a reset after its content was
