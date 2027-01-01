@@ -1,0 +1,6 @@
+#!/bin/sh
+# driver <device> --port <vsock port>: a driver of the wayland plugin, for the computer's host.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+own=${MICA_WAYLAND_RUN:-/run/mica-wayland}/screen.d
+XDG_RUNTIME_DIR=$own WAYLAND_DISPLAY=$own/wayland-1 exec "$here/as-user" "$here/mica-device-driver" wayland "$@"

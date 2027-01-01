@@ -255,8 +255,15 @@ func TestTheElementsAreWhereThePictureShowsThem(t *testing.T) {
 			w := d.show(gtk, 120, 60)
 			w.do("secret")
 			h := d.watch()
-			tree, number := h.tree("one with both fields", func(tree *elementsv1alpha1.Tree) bool {
-				return node(tree, "button", "Press") != nil && len(fields(tree)) == 2
+			// A tree that is read while GTK makes room for the second field has the button where it was.
+			tree, number := h.tree("one with both fields and the button where it is painted", func(tree *elementsv1alpha1.Tree) bool {
+				press := node(tree, "button", "Press")
+				if press == nil || len(fields(tree)) != 2 {
+					return false
+				}
+				at := press.GetBounds()
+				// GTK 4 tells the place of what is inside an element's border and padding.
+				return d.colour(at.GetX()+at.GetWidth()/2, at.GetY()+at.GetHeight()/2) == magenta
 			})
 			press := node(tree, "button", "Press")
 			painted, told := d.painted(magenta), press.GetBounds()
@@ -264,8 +271,6 @@ func TestTheElementsAreWhereThePictureShowsThem(t *testing.T) {
 			if gtk == "3" {
 				assert.Equal(t, rect(painted), rect(told))
 			}
-			// GTK 4 tells the place of what is inside an element's border and padding.
-			assert.Equal(t, uint32(magenta), d.colour(told.GetX()+told.GetWidth()/2, told.GetY()+told.GetHeight()/2))
 			assert.NotZero(t, tree.GetReadNs())
 			assert.True(t, node(tree, "button", "Unusable").GetDisabled())
 			assert.False(t, press.GetDisabled())

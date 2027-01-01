@@ -115,8 +115,10 @@ func checkStill(s *suite) {
 	lease := p.acquire(computerapi.CapabilityKeyboard, person, controlling, still(500*time.Millisecond)).GetLease()
 	p.done(p.act(lease, pressing()))
 	c.refused(reasonHeld, acting(c.act(keyboard, typing("no"))))
+	// The generation rises for the screen too, as when a monitor that has just come up tells its size.
+	taken := c.event("the person to be active", 0, state((*computerv1alpha1.State).GetPersonActive)).GetState()
 	c.event("the person to be still", 0, state(func(st *computerv1alpha1.State) bool {
-		return !st.GetPersonActive() && st.GetGeneration() > c.welcome.GetState().GetGeneration()+1
+		return !st.GetPersonActive() && st.GetGeneration() > taken.GetGeneration()
 	}))
 	from := c.mark()
 	c.done(c.act(keyboard, pressingKey(keyB)))

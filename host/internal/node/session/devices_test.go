@@ -22,6 +22,20 @@ var onDevices = []string{
 	computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone, computerapi.CapabilityElements,
 }
 
+// upTold passes on each device that the sessions were told is up, which is after driven says so itself.
+type upTold struct {
+	devices.Listener
+	up chan string
+}
+
+func (l upTold) Up(capability string) {
+	l.Listener.Up(capability)
+	select {
+	case l.up <- capability:
+	default: // one that came up again
+	}
+}
+
 // turnOn has the sessions have the devices of the guest, once each is up.
 func turnOn(t *testing.T, c *session.Computer, guest *devicestest.Guest) *computer.Computer {
 	t.Helper()
@@ -33,10 +47,15 @@ func turnOn(t *testing.T, c *session.Computer, guest *devicestest.Guest) *comput
 	driven := computer.New(cfg)
 	t.Cleanup(guest.Close)
 	t.Cleanup(driven.Close)
-	relay.Tell(c.TurnOn(driven))
-	require.Eventually(t, func() bool {
-		return !slices.ContainsFunc(onDevices, func(name string) bool { return !driven.States()[name].Up })
-	}, 10*time.Second, time.Millisecond)
+	up := make(chan string, 2*len(onDevices))
+	relay.Tell(upTold{Listener: c.TurnOn(driven), up: up})
+	for range onDevices {
+		select {
+		case <-up:
+		case <-time.After(10 * time.Second):
+			require.Fail(t, "a device did not come up")
+		}
+	}
 	return driven
 }
 

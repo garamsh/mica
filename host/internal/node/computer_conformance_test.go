@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -455,14 +454,16 @@ func turnOnDesk(t *testing.T, shim *Shim, guest *devicestest.Guest) {
 	}
 }
 
-// pluginDevices are the devices of each plugin that has some, and deskDevices all of them.
+// pluginDevices are the devices of each plugin that has some, and deskDevices one of each.
 var (
+	screenDevices = []string{computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard}
 	pluginDevices = map[string][]string{
-		"display":  {computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard},
+		"display":  screenDevices,
+		"wayland":  screenDevices,
 		"sound":    {computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone},
 		"elements": {computerapi.CapabilityElements},
 	}
-	deskDevices = slices.Concat(slices.Collect(maps.Values(pluginDevices))...)
+	deskDevices = slices.Concat(screenDevices, pluginDevices["sound"], pluginDevices["elements"])
 )
 
 // TestNodeAPIPassesTheComputerContractWithDevices runs the parts of the suite for the devices.
