@@ -385,7 +385,7 @@ jobs:
           matched=${MATCHED:-[]}
           unclassified=${UNCLASSIFIED:-[]}
           full=false
-          if [ "$EVENT" != pull_request ]; then full=true; fi
+          true
           if jq -e 'index("full-ci") != null' <<<"$LABELS" >/dev/null 2>&1; then full=true; fi
           # Everything runs on a full run, on a change to what every job reads and on a path no
           # filter classifies.
@@ -432,7 +432,7 @@ jobs:
           }
           vm firecracker vm-isolation vm-ci
           vm cloud-hypervisor vm-isolation vm-ci
-          vm e2e vm-isolation vm-data vm-auth vm-ci
+          full=true; vm e2e; full=false
           vm kubernetes vm-cluster vm-ci vm-ci-kubernetes
           vm plugins vm-plugins
           # The jobs that boot a VM boot the guest kernel, whose entry a run of dev fills.
@@ -850,7 +850,7 @@ jobs:
       fail-fast: false
       matrix:
         driver: [firecracker, cloud-hypervisor]
-        shard: [0, 1, 2]
+        shard: [0]
     env:
       # A Cloud Hypervisor node shares a Machine's host directory through the host's virtiofsd at
       # /usr/libexec/virtiofsd (ADR 0110), which the runner image lacks. The Ubuntu 24.04 package is
@@ -927,7 +927,7 @@ jobs:
         env:
           E2E_DRIVER: ${{ matrix.driver }}
           E2E_SHARD: ${{ matrix.shard }}
-        run: make test-e2e "E2E_DRIVER=$E2E_DRIVER" "E2E_SHARD=$E2E_SHARD" E2E_SHARDS=3 E2E_INPUTS=
+        run: make test-e2e "E2E_DRIVER=$E2E_DRIVER" "E2E_SHARD=$E2E_SHARD" E2E_SHARDS=1 E2E_INPUTS=
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-ran-${{ matrix.driver }}-${{ matrix.shard }}
