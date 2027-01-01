@@ -398,8 +398,9 @@ sluice: $(SLUICE)
 	@echo "$(CURDIR)/$(SLUICE)"
 $(SLUICE):
 	@set -e; mkdir -p $(@D); rm -rf e2e/target/sluice-source; \
-	git clone -q --depth 1 --branch "$(SLUICE_VERSION)" https://github.com/garamsh/sluice e2e/target/sluice-source; \
-	cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o "$(CURDIR)/$(SLUICE)" ./cmd/sluice
+	git -c advice.detachedHead=false clone -q --depth 1 --branch "$(SLUICE_VERSION)" https://github.com/garamsh/sluice e2e/target/sluice-source; \
+	(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o "$(CURDIR)/$(SLUICE)" ./cmd/sluice); \
+	rm -rf e2e/target/sluice-source
 .PHONY: converter-initrd test-e2e
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")

@@ -13,10 +13,12 @@ Both take `version` (the vendor's channel or a release) and `prefix` (`/usr/loca
 ## Building
 
 ```sh
-api="--machine-api <url> --cert caller.pem --key caller-key.pem --ca ca.pem"
-mica plugin build ./plugins/engines/claude-code --base <image>@sha256:<digest> --output ./out $api
-mica plugin build ./plugins/engines/codex --option version=0.46.0 --base <image>@sha256:<digest> --output ./out $api
+node="--runtime /run/mica/micad.sock --egress-control /run/mica-build/sluice.sock --egress-listen 10.77.255.1"
+mica plugin build ./plugins/engines/claude-code --base <image>@sha256:<digest> --output ./out/claude-code $node
+mica plugin build ./plugins/engines/codex --option version=0.46.0 --base <image>@sha256:<digest> --output ./out/codex $node
 ```
+
+Both download the vendor's program, which the builder VM does through the egress gateway that the two `--egress` flags name ([install.md](../../docs/operations/install.md) §Give its Machines a way out).
 
 ## Run settings
 

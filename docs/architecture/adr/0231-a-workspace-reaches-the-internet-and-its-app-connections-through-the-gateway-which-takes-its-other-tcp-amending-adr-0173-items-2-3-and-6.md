@@ -1,6 +1,6 @@
 # ADR 0231: A workspace reaches the internet and its app connections through the gateway, which takes its other TCP, amending ADR 0173 items 2, 3 and 6
 
-> Status: accepted
+> Status: accepted; item 4 amended by [ADR 0262](./0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md)
 > Date: 2026-12-26
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

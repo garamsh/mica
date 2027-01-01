@@ -46,8 +46,7 @@ type slot struct {
 
 // slotName is the name of the free slot's tap of the index.
 // A free slot's tap starts with names.slot and a Machine's with names.tap, so
-// the masquerade, which skips what leaves by a Machine's tap, and
-// reconciliation tell the two apart.
+// the rules and the reconciliation tell the two apart.
 func (nm names) slotName(i int) string {
 	return fmt.Sprintf("%s%0*x", nm.slot, tapHexLen, i)
 }

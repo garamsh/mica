@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 26, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 27, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -15,7 +15,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-7 | Scope and version: Requirement numbers | none | A rule of the specification itself, which no answer of a node shows |
 | RA-8 | Scope and version: The conformance test and the implementations | none | A rule of the specification itself, which no answer of a node shows |
 | RA-9 | Scope and version: Releases | `Info` (a release of 1 or more) | That a node of a release holds every addition up to it: each addition's own scenario checks the addition, not the number |
-| RA-10 | Scope and version: Deprecation | none | All of it; no release so far deprecates anything |
+| RA-10 | Scope and version: Deprecation | none | All of it; the one element deprecated so far, `NetworkPolicy.egress`, is refused (RA-213) |
 | RA-11 | Calling rules: Identity | `CreateRepeat`, `Disks`, `Snapshots`, `DiskSnapshots`, `Exec` (the record names its exec) | None found |
 | RA-12 | Calling rules: The form of a Machine identifier | `MachineIdentifier` | Restore's refusal of the same forms |
 | RA-13 | Calling rules: Snapshot and exec identifiers have no form beyond non-empty | `Exec` (an empty exec identifier rejected) | The snapshot identifier, which `Snapshots` names itself |
@@ -89,7 +89,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-81 | Network policy: A Machine can be created with the addresses it asks for | `CreateFields` (a bad form on any node; an address given, and the network address refused, inside a node's Machine prefix for IPv4) | IPv6; the broadcast address; conflicts; a node that serves no family |
 | RA-82 | Network policy: A Machine owns up to four routed prefixes besides its addresses | `CreateFields` (host bits set refused on any node; a prefix kept inside a node's Machine prefix for IPv4) | The length bounds, overlaps and conflicts; IPv6; the routing itself |
 | RA-83 | Network policy: Neighbour discovery is not policy | none | All of it: a call cannot see what a Machine's tap passes, so the daemon's own tests (`daemon/internal/hostnet`) and `e2e/` check it |
-| RA-84 | Network policy: DNS | none | All of it: a call cannot see what a Machine's tap passes, so `e2e/` (`TestE2E_APolicyReachesTheNodesResolverAsAnAddressOnPort53`) checks it |
+| RA-84 | Network policy: DNS | none | All of it: a call cannot see what a Machine's tap passes, so `e2e/` (`TestE2E_WithNoGatewayAMachineReachesNothingAndNoPolicyOpensAWayOut` and the gateway's tests) checks it |
 | RA-85 | Network policy: A snapshot carries no policy | `RestorePolicy`; without the snapshot capability `Snapshots` checks the refusal | The new address, on a node that gives Machines none (the fake) |
 | RA-86 | Network policy: Adding to it | `NetworkPolicy` (an operation that replaces a policy) | Name-based rules and a client-chosen address, which do not exist yet |
 | RA-87 | Observation: Runtime info | `Info`, `EventRetention` (the event retention) | The CPU model, the limits, the boot sets, the Machine prefixes, the orphaned supervisors, the capacity's four totals and each Driver's Guest Agent digest |
@@ -211,6 +211,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-202 | Observation: A Driver lists the other VMM versions whose snapshots it restores | None | Nothing: a suite cannot save a VM under another VMM version. `TestE2E_AVMSavedUnderAnEarlierVMMIsRestoredAfterTheUpgrade` of `e2e/` checks it on both Drivers |
 | RA-204 | Guest access: A command may run in a process group of its own | `Exec` (a command with a group ended by a signal, or refused without the feature) | What the group holds after the command ended, the 192 at once, that they take none of the 16 places, and the reading of a start's answer |
 | RA-212 | Guest access: A restored Machine answers for the commands of its snapshot | `RestoredCommands` (output, input and a signal, with the source Machine gone) | A terminal's resize, a command in a container, two Machines of one snapshot, and the refusals while the Machine is Paused or has ended |
+| RA-213 | Network policy: No policy opens a way out of a Machine | `NetworkPolicy` (Create Machine and Set network policy refuse an egress rule, and the policy in effect stays) | Restore's refusal; what a Machine's tap passes, which a call cannot see: the daemon's own tests (`daemon/internal/hostnet`) and `e2e/` check it; the rules of a record of an earlier release (`daemon/internal/boltstore`) |
 | RA-205 | Images: Get image pull | `PullDockerImage` (nothing for a digest no pull runs for, and an empty digest refused) | How far a running pull is: a suite cannot hold a pull running |
 | RA-206 | Shared memory: Attach and Detach shared memory | `SharedMemory`, or unsupported without the capability | An older Guest Agent or VMM, the node's limit and the host's memory, a program that maps the memory at a detach |
 | RA-207 | Shared memory: Open shared memory | `SharedMemory` (a ticket and an offset; the run and the memory, before and after a detach and an attach; refused for a Created Machine and one with none) | The descriptor, which the tests of the daemon check, and a micad that lost the directory |

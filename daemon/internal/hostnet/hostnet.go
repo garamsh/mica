@@ -192,7 +192,7 @@ func (c Config) Validate() error {
 }
 
 // usablePrefix refuses a prefix Machines cannot be addressed from: all
-// addresses (nothing is outside it, so nothing is masqueraded), or loopback,
+// addresses (the host's own are among them), or loopback,
 // link-local or multicast space. An invalid prefix is a family not served.
 func usablePrefix(p netip.Prefix) error {
 	if !p.IsValid() {

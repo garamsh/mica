@@ -78,6 +78,11 @@ helm upgrade mica oci://registry.garam.sh/mica/charts/mica --version <version> \
 - A workspace that used no gateway, with `gateway.enabled: false` or no `gateway.listenAddress`, reaches what its `EgressPolicy` allows from the upgrade on, and nothing without one. To have one reach nothing, name no policy for it.
 - If you made the Secret `sluice-keys` and want the gateway to go on using it, set `gateway.keySecretName: sluice-keys`, which was the default. Without it each gateway makes a key of its own, and the providers' keys are sealed to it with nothing for you to do.
 - If your nodes have to reach a `10.77.255.1` that is not theirs, or a handler's `network.ipv4_prefix` holds it, set `gateway.listenAddress` to an address that is neither. An address you set before stays as it is.
+- No setting opens a way past the gateway any more ([ADR 0262](../architecture/adr/0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md)), and the chart refuses each that did, naming it:
+  - `gateway.transparent.tcpPort: 0`: take it out, or name a port.
+  - a `gateway.image.tag` before `v0.1.0-dev.8`, or one it cannot read as a release: take it out for the release the chart pins.
+  - `network.no_masquerade` and `network.allow_prefixes` in `node.handlers.<name>.config`: take them out. Name a destination of yours that workspaces reached so in `node.egressInternal`, as `name:port`, and in the `hosts` of each `EgressPolicy` that needs it. Only TCP is carried.
+- A program of your own that calls a micad of the cluster with an egress rule in a network policy is refused, with where to allow the destination instead. MICA's own programs send none.
 
 Run in CI from the release before, with the Secret named.
 

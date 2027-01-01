@@ -12,7 +12,7 @@ import (
 	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
-// widened is the base spec's policy with one more egress rule, so it differs
+// widened is the base spec's policy with one more rule, so it differs
 // from what a Machine is created with.
 func widened() machine.NetworkPolicy {
 	p := baseSpec().Policy
