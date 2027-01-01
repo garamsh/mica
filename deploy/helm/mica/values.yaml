@@ -274,7 +274,7 @@ gateway:
   # listenAddress, and a gateway that runs as user 0.
   containerSockets:
     enabled: false
-    # The program that names the driver to the kubelet, beside mica-node.
+    # The program that names the driver to the kubelet, beside mica-node. Its pin is moved by the PM.
     registrar:
       image:
         repository: registry.k8s.io/sig-storage/csi-node-driver-registrar
