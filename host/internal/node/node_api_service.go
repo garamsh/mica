@@ -5,7 +5,8 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"slices"
+
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // NodeAPIService answers the address and port of this node's node API that the
@@ -52,40 +53,8 @@ func NodeAPIService(endpoint, listen, nodeIP string, gateway netip.Addr) (netip.
 	if bound, err := netip.ParseAddr(host); host != "" && (err != nil || !bound.IsUnspecified() && bound.Unmap() != addr) {
 		return none, fmt.Errorf("the node API listens at %q, not at %s", listen, addr)
 	}
-	if addr == gateway || addr.Zone() != "" || !mayBeHostService(addr) {
-		return none, fmt.Errorf("%s is no address the gateway takes as a host service", addr)
+	if _, err := egressapi.CheckHostService(at.String(), gateway); err != nil {
+		return none, fmt.Errorf("%s is no address the gateway takes as a host service: %w", at, err)
 	}
 	return at, nil
-}
-
-// refusedHostServices are the ranges the gateway takes no host service in:
-// loopback, link-local, multicast, the other ranges that are not globally
-// reachable nor private, and the clouds' metadata services. They are a copy of
-// sluice's internal/core/address.go (ADR 0019, 0037), which exports no check of
-// them.
-var refusedHostServices = func() (out []netip.Prefix) {
-	for _, p := range []string{
-		"0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
-		"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
-		"2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20",
-		"168.63.129.16/32", "100.100.100.200/32", "fd00:ec2::/32", "fd20:ce::254/128", "fd00:c1::a9fe:a9fe/128",
-		"fd00:42::42/128", "fd00:a9fe:a9fe::1/128",
-	} {
-		out = append(out, netip.MustParsePrefix(p))
-	}
-	return out
-}()
-
-// mayBeHostService reports whether the gateway takes a, which is not mapped
-// into IPv6, as a host service.
-func mayBeHostService(a netip.Addr) bool {
-	// IPv6 is global unicast, NAT64's well-known prefix or unique local.
-	if a.Is6() && !netip.MustParsePrefix("2000::/3").Contains(a) && !netip.MustParsePrefix("fc00::/7").Contains(a) {
-		if !netip.MustParsePrefix("64:ff9b::/96").Contains(a) {
-			return false
-		}
-		b := a.As16()
-		return mayBeHostService(netip.AddrFrom4([4]byte(b[12:])))
-	}
-	return !slices.ContainsFunc(refusedHostServices, func(p netip.Prefix) bool { return p.Contains(a) })
 }

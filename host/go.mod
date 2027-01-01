@@ -134,7 +134,7 @@ replace github.com/garamsh/mica/lib/metrics => ../lib/metrics
 
 require (
 	github.com/container-storage-interface/spec v1.14.0
-	github.com/garamsh/sluice/sealed v0.1.0-dev.17
+	github.com/garamsh/sluice/sealed v0.1.0-dev.18
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
@@ -157,7 +157,7 @@ require (
 	github.com/garamsh/mica/lib/podpolicy v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/trust v0.0.0-00010101000000-000000000000
-	github.com/garamsh/sluice/egressapi v0.1.0-dev.17.0.20270101132117-431c4426aafa
+	github.com/garamsh/sluice/egressapi v0.1.0-dev.18
 	golang.org/x/sync v0.25.0 // indirect
 )
 

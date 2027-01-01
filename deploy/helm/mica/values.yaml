@@ -233,7 +233,7 @@ gateway:
     # chart test holds the release and go.mod's version equal. Another tag must be a version of
     # v0.1.0-dev.8 or later, with or without a digest, since an earlier one has no listener for a
     # workspace's other TCP.
-    tag: v0.1.0-dev.16@sha256:0fddd79d1be92e1534857e25cf03f32802f7eaca01c3f522d7348f6581ea3397
+    tag: v0.1.0-dev.18@sha256:d09bfcb01e4407972c05d1802d6f7362a9527e2ce4cbf56d624940068abe03ea
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it. Empty,
