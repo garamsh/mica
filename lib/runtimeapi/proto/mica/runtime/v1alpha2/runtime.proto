@@ -175,11 +175,13 @@ message ImageRef {
   string digest = 2;
 }
 
-// NetworkPolicy is the Machine's network policy for its life: an order-free
+// NetworkPolicy is who may open a connection to the Machine: an order-free
 // allow-list of prefix, protocol, and port-range rules (runtime-api.md).
-// An empty policy is the default, which blocks all external traffic.
+// An empty policy is the default, which admits none. What the Machine itself
+// opens goes to the node's egress gateway or nowhere, whatever the policy.
 message NetworkPolicy {
-  repeated NetworkRule egress = 1;
+  // Refused with any rule since release 27 (RA-213), and never reported.
+  repeated NetworkRule egress = 1 [deprecated = true];
   repeated NetworkRule ingress = 2;
 }
 
@@ -199,16 +201,16 @@ enum Protocol {
   PROTOCOL_ANY = 5;
 }
 
-// NetworkRule is one entry in a NetworkPolicy's egress or ingress list.
-// A packet passes if any rule of its direction matches (runtime-api.md).
+// NetworkRule is one entry in a NetworkPolicy's ingress list. A packet passes
+// if any rule matches (runtime-api.md).
 message NetworkRule {
   // An IPv4 prefix (a.b.c.d/n) or an IPv6 prefix (x:x::/n).
   // The prefix's family determines the rule's family.
   string prefix = 1;
   // TCP, UDP, ICMP (IPv4 only), ICMPv6 (IPv6 only), or any protocol.
   Protocol protocol = 2;
-  // Destination ports for egress, the Machine's own ports for ingress.
-  // Empty means every port; only TCP and UDP rules may set it.
+  // The Machine's own ports. Empty means every port; only TCP and UDP rules
+  // may set it.
   repeated PortRange ports = 3;
 }
 

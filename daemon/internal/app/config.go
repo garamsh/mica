@@ -612,19 +612,17 @@ type NetworkConfig struct {
 	IPv6Prefix string `json:"ipv6_prefix"`
 	// Resolvers are the addresses the guest is told to resolve names with.
 	Resolvers []string `json:"resolvers"`
-	// NoMasquerade are CIDRs, in the families the node serves, that traffic
-	// from a Machine reaches with the Machine's own source address (ADR 0049).
-	NoMasquerade []string `json:"no_masquerade"`
-	// AllowPrefixes are CIDRs inside the private, shared and link-local
-	// ranges that a Machine's new connections may still reach (ADR 0114).
-	// Empty by default, which keeps those ranges closed.
+	// NoMasquerade and AllowPrefixes said how what a Machine opened by its
+	// own policy left the node. Nothing does now (ADR 0262), so a value is
+	// refused, naming the field.
+	NoMasquerade  []string `json:"no_masquerade"`
 	AllowPrefixes []string `json:"allow_prefixes"`
 	// SlotPool is how many network slots the node keeps prepared, each a tap
 	// with its addresses, so a Machine that asks for no address starts
 	// without making them (ADR 0118 item 2). Zero, the default, keeps none.
 	SlotPool int `json:"slot_pool"`
-	// Gateway is the egress gateway every Machine of the node leaves
-	// through (ADR 0118 item 7); absent, the node sends none there.
+	// Gateway is the egress gateway, the only way out of the node's Machines
+	// (ADR 0262); absent, they reach nothing.
 	Gateway *GatewayConfig `json:"gateway"`
 }
 
@@ -642,7 +640,7 @@ type GatewayConfig struct {
 	// its proxy and its LLM listener.
 	Ports []uint16 `json:"ports"`
 	// TCPPort is the gateway's listener the rest of a Machine's TCP but port
-	// 25 is sent to; 0 sends none there.
+	// 25 is sent to. It is required.
 	TCPPort uint16 `json:"tcp_port"`
 }
 
@@ -672,19 +670,13 @@ func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error)
 		}
 		out.Resolvers = append(out.Resolvers, a)
 	}
-	for _, s := range c.NoMasquerade {
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			return out, fmt.Errorf("network.no_masquerade: %w", err)
+	for _, gone := range []struct {
+		field  string
+		values []string
+	}{{"no_masquerade", c.NoMasquerade}, {"allow_prefixes", c.AllowPrefixes}} {
+		if len(gone.values) > 0 {
+			return out, fmt.Errorf("network.%s is no setting any more: a Machine reaches nothing but the egress gateway of network.gateway; take it out and allow the destination in the gateway's table", gone.field)
 		}
-		out.NoMasquerade = append(out.NoMasquerade, p)
-	}
-	for _, s := range c.AllowPrefixes {
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			return out, fmt.Errorf("network.allow_prefixes: %w", err)
-		}
-		out.AllowPrefixes = append(out.AllowPrefixes, p)
 	}
 	if g := c.Gateway; g != nil {
 		if out.Gateway.Address, err = netip.ParseAddr(g.Address); err != nil {

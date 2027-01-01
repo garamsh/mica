@@ -178,32 +178,28 @@ func TestNetworkPolicy_Validate(t *testing.T) {
 	// Valid: empty policy.
 	assert.NoError(t, (&v1alpha2.NetworkPolicy{}).Validate())
 
-	// Valid: one good rule per direction.
-	assert.NoError(t, (&v1alpha2.NetworkPolicy{
-		Egress:  []*v1alpha2.NetworkRule{ipv4Rule},
-		Ingress: []*v1alpha2.NetworkRule{ipv4Rule},
-	}).Validate())
+	// Valid: one good rule, and several.
+	assert.NoError(t, (&v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{ipv4Rule}}).Validate())
+	assert.NoError(t, (&v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{ipv4Rule, ipv4Rule}}).Validate())
 
-	// Valid: multiple good rules.
-	assert.NoError(t, (&v1alpha2.NetworkPolicy{
-		Egress: []*v1alpha2.NetworkRule{ipv4Rule, ipv4Rule},
-	}).Validate())
+	// Invalid: one bad rule, alone and beside a good one.
+	assert.Error(t, (&v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{badRule}}).Validate())
+	assert.Error(t, (&v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{ipv4Rule, badRule}}).Validate())
+}
 
-	// Invalid: one bad rule in egress.
-	assert.Error(t, (&v1alpha2.NetworkPolicy{
-		Egress: []*v1alpha2.NetworkRule{badRule},
-	}).Validate())
-
-	// Invalid: one bad rule in ingress.
-	assert.Error(t, (&v1alpha2.NetworkPolicy{
-		Ingress: []*v1alpha2.NetworkRule{badRule},
-	}).Validate())
-
-	// Invalid: mix of good and bad.
-	assert.Error(t, (&v1alpha2.NetworkPolicy{
-		Egress:  []*v1alpha2.NetworkRule{ipv4Rule, badRule},
-		Ingress: []*v1alpha2.NetworkRule{ipv4Rule},
-	}).Validate())
+// No policy opens a way out of a Machine (RA-213): an egress rule is refused by the field's name,
+// with what to do instead, however good the rule and whatever stands beside it.
+func TestNetworkPolicy_Validate_RefusesAnEgressRuleSayingWhatToDo(t *testing.T) {
+	good := &v1alpha2.NetworkRule{Prefix: "10.0.0.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}
+	for name, policy := range map[string]*v1alpha2.NetworkPolicy{
+		"alone":                    {Egress: []*v1alpha2.NetworkRule{good}},
+		"beside an ingress rule":   {Egress: []*v1alpha2.NetworkRule{good}, Ingress: []*v1alpha2.NetworkRule{good}},
+		"an empty rule is one too": {Egress: []*v1alpha2.NetworkRule{{}}},
+	} {
+		err := policy.Validate()
+		require.ErrorContains(t, err, "egress: no policy opens a way out of a Machine", name)
+		assert.ErrorContains(t, err, "egress gateway", name)
+	}
 }
 
 func TestCreateMachineRequest_Validate_RefusesInvalidPolicy(t *testing.T) {
@@ -212,7 +208,7 @@ func TestCreateMachineRequest_Validate_RefusesInvalidPolicy(t *testing.T) {
 		RequestId:   "r",
 		ImageDigest: digest,
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
-			Egress: []*v1alpha2.NetworkRule{{Prefix: "10.0.0.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP, Ports: []*v1alpha2.PortRange{{First: 80, Last: 80}}}},
+			Ingress: []*v1alpha2.NetworkRule{{Prefix: "10.0.0.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP, Ports: []*v1alpha2.PortRange{{First: 80, Last: 80}}}},
 		},
 	}
 	assert.NoError(t, ok.Validate())
@@ -222,7 +218,7 @@ func TestCreateMachineRequest_Validate_RefusesInvalidPolicy(t *testing.T) {
 		RequestId:   "r",
 		ImageDigest: digest,
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
-			Egress: []*v1alpha2.NetworkRule{{Prefix: "fd00::/64", Protocol: v1alpha2.Protocol_PROTOCOL_ICMP}},
+			Ingress: []*v1alpha2.NetworkRule{{Prefix: "fd00::/64", Protocol: v1alpha2.Protocol_PROTOCOL_ICMP}},
 		},
 	}
 	assert.Error(t, invalid.Validate())

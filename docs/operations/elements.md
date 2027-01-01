@@ -25,8 +25,11 @@ The base must be Debian or Ubuntu: the Feature installs their `dbus-daemon`, `db
 ```sh
 make device-driver
 mica plugin build ./plugins/elements --base <image>@sha256:<digest> --output ./out \
-  --runtime /run/mica/light/micad.sock --service /usr/local/bin/mica-elements
+  --runtime /run/mica/micad.sock --egress-control /run/mica-build/sluice.sock --egress-listen 10.77.255.1 \
+  --service /usr/local/bin/mica-elements
 mica plugin push ./out <repository>/elements --sign-key cosign.key
 ```
+
+The Feature downloads packages, so the builder VM needs an egress gateway, which the two `--egress` flags name ([install.md](./install.md) §Give its Machines a way out).
 
 `IDS=elements make test-plugins` installs the Feature in containers of both bases and starts its bus; it needs docker and the network. `make test-elements-plugin` starts the built plugin beside a built `display` in a VM of a micad, where its driver has to pass the Driver contract's suite on a window of GTK and press its button; its log has the time of a reading and the memory, and `.github/workflows/plugins.yml` runs it. `make test-desk-plugins` turns the display, the sound and the elements plugin on in one VM and uses them through a session.

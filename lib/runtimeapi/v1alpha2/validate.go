@@ -499,12 +499,11 @@ func (r *NetworkRule) Validate() error {
 	return nil
 }
 
-// Validate refuses a NetworkPolicy whose rules are invalid (runtime-api.md).
+// Validate refuses a NetworkPolicy with an egress rule, which opens nothing
+// since release 27, and one whose ingress rules are invalid (runtime-api.md).
 func (p *NetworkPolicy) Validate() error {
-	for i, rule := range p.GetEgress() {
-		if err := rule.Validate(); err != nil {
-			return fmt.Errorf("egress rule %d: %w", i, err)
-		}
+	if len(p.GetEgress()) > 0 {
+		return errors.New("egress: no policy opens a way out of a Machine since release 27; leave egress empty and allow the destination in the table of the node's egress gateway, which for a workspace is its EgressPolicy")
 	}
 	for i, rule := range p.GetIngress() {
 		if err := rule.Validate(); err != nil {
@@ -513,6 +512,10 @@ func (p *NetworkPolicy) Validate() error {
 	}
 	return nil
 }
+
+// Validate refuses a Set Network Policy call whose policy is not valid
+// (runtime-api.md).
+func (r *SetNetworkPolicyRequest) Validate() error { return r.GetPolicy().Validate() }
 
 // The bounds Create Machine holds its probes to (runtime-api.md, RA-42).
 const (

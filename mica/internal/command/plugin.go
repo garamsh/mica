@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
 	"github.com/spf13/pflag"
 
 	libplugin "github.com/garamsh/mica/lib/plugin"
@@ -39,9 +42,13 @@ devcontainer-feature.json, each naming one of --service by its program's base na
 Feature it dependsOn are not taken. Beside them, customizations.mica.restart gives a service, by the
 same name, what is done when it ends: no, on-failure or always. Without it a driver's is always and
 any other's no. A Feature that is an agent engine says so by customizations.mica.engine, and a plugin
-that installs one is an engine: no copy is made of a workspace that has it. The builder VM reaches
-the internet and is deleted at the end. The base needs GNU find, tar and coreutils; the EROFS is made
-here with --mkfs-erofs, the converter's pinned mkfs.erofs where make built it.`
+that installs one is an engine: no copy is made of a workspace that has it. The builder VM is deleted
+at the end. It reaches the internet through an egress gateway of the build's own, which a Feature that
+downloads needs: --egress-control names the control socket of a sluice that serves nothing else, never
+a cluster node's, and --egress-listen the address the node's micad sends its VMs to
+(network.gateway.address). Without them it reaches nothing. The base needs GNU find, tar and
+coreutils; the EROFS is made here with --mkfs-erofs, the converter's pinned mkfs.erofs where make
+built it.`
 
 // pluginBuild is mica plugin build.
 func pluginBuild(fs *pflag.FlagSet) runner {
@@ -52,6 +59,8 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 	fs.Var(&listens, "listen", "tcp:<port> or unix:<path>, an address the plugin's services listen on, which a template snapshot waits for, repeatable")
 	output := fs.String("output", "", "the OCI image layout directory the plugins are added to")
 	socket := fs.String("runtime", "", "the runtime API socket of the micad the builder VM runs on, such as /run/mica/light/micad.sock")
+	egressControl := fs.String("egress-control", "", "the control socket of an egress gateway of the build's own, which the builder VM reaches the internet through; empty, it reaches nothing")
+	egressListen := fs.String("egress-listen", "", "the IPv4 address that gateway listens on, which the micad's network.gateway.address names")
 	mkfs := fs.String("mkfs-erofs", "mkfs.erofs", "the mkfs.erofs program")
 	cpu := fs.Uint32("cpu", 2, "the builder VM's vCPUs")
 	memory := fs.Uint64("memory-bytes", 4<<30, "the builder VM's memory")
@@ -75,6 +84,10 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 			if !libplugin.ValidListen(l) {
 				return fmt.Errorf("--listen %q is not tcp:<port> or unix:<absolute path>", l)
 			}
+		}
+		gateway, err := buildGateway(*egressControl, *egressListen)
+		if err != nil {
+			return err
 		}
 		given := map[string]string{}
 		for _, o := range options {
@@ -101,7 +114,7 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
-		b := plugin.Builder{API: &plugin.Runtime{Client: v1alpha2.NewRuntimeServiceClient(conn)}, CPU: *cpu, MemoryBytes: *memory, RootDiskBytes: *disk, Progress: stderr}
+		b := plugin.Builder{API: &plugin.Runtime{Client: v1alpha2.NewRuntimeServiceClient(conn), Gateway: gateway}, CPU: *cpu, MemoryBytes: *memory, RootDiskBytes: *disk, Progress: stderr}
 		descs, err := plugin.Build(ctx, b, steps, plugin.Options{
 			Bases: bases, Layout: *output, Mkfs: *mkfs, Services: services, Listens: listens,
 			Requires: libplugin.Requirements{NestedVirtualization: *nested, GPU: *gpu, MemoryBytes: *minMemory},
@@ -111,6 +124,21 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 		}
 		return err
 	}
+}
+
+// buildGateway is the gateway the flags name, nil where they name none.
+func buildGateway(control, listen string) (*plugin.Gateway, error) {
+	if control == "" && listen == "" {
+		return nil, nil
+	}
+	if !filepath.IsAbs(control) {
+		return nil, fmt.Errorf("--egress-control %q is not an absolute path, and --egress-listen needs it", control)
+	}
+	at, err := netip.ParseAddr(listen)
+	if err != nil || !at.Is4() {
+		return nil, fmt.Errorf("--egress-listen %q is not an IPv4 address, and --egress-control needs it", listen)
+	}
+	return &plugin.Gateway{API: egressapi.NewClient(control), Listen: at}, nil
 }
 
 // readFeature reads a Feature from a directory, or else from the OCI reference arg.

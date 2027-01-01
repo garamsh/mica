@@ -1072,13 +1072,17 @@ func (x *ImageRef) GetDigest() string {
 	return ""
 }
 
-// NetworkPolicy is the Machine's network policy for its life: an order-free
+// NetworkPolicy is who may open a connection to the Machine: an order-free
 // allow-list of prefix, protocol, and port-range rules (runtime-api.md).
-// An empty policy is the default, which blocks all external traffic.
+// An empty policy is the default, which admits none. What the Machine itself
+// opens goes to the node's egress gateway or nowhere, whatever the policy.
 type NetworkPolicy struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Egress        []*NetworkRule         `protobuf:"bytes,1,rep,name=egress,proto3" json:"egress,omitempty"`
-	Ingress       []*NetworkRule         `protobuf:"bytes,2,rep,name=ingress,proto3" json:"ingress,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Refused with any rule since release 27 (RA-213), and never reported.
+	//
+	// Deprecated: Marked as deprecated in mica/runtime/v1alpha2/runtime.proto.
+	Egress        []*NetworkRule `protobuf:"bytes,1,rep,name=egress,proto3" json:"egress,omitempty"`
+	Ingress       []*NetworkRule `protobuf:"bytes,2,rep,name=ingress,proto3" json:"ingress,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1113,6 +1117,7 @@ func (*NetworkPolicy) Descriptor() ([]byte, []int) {
 	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{3}
 }
 
+// Deprecated: Marked as deprecated in mica/runtime/v1alpha2/runtime.proto.
 func (x *NetworkPolicy) GetEgress() []*NetworkRule {
 	if x != nil {
 		return x.Egress
@@ -1180,8 +1185,8 @@ func (x *PortRange) GetLast() uint32 {
 	return 0
 }
 
-// NetworkRule is one entry in a NetworkPolicy's egress or ingress list.
-// A packet passes if any rule of its direction matches (runtime-api.md).
+// NetworkRule is one entry in a NetworkPolicy's ingress list. A packet passes
+// if any rule matches (runtime-api.md).
 type NetworkRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// An IPv4 prefix (a.b.c.d/n) or an IPv6 prefix (x:x::/n).
@@ -1189,8 +1194,8 @@ type NetworkRule struct {
 	Prefix string `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
 	// TCP, UDP, ICMP (IPv4 only), ICMPv6 (IPv6 only), or any protocol.
 	Protocol Protocol `protobuf:"varint,2,opt,name=protocol,proto3,enum=mica.runtime.v1alpha2.Protocol" json:"protocol,omitempty"`
-	// Destination ports for egress, the Machine's own ports for ingress.
-	// Empty means every port; only TCP and UDP rules may set it.
+	// The Machine's own ports. Empty means every port; only TCP and UDP rules
+	// may set it.
 	Ports         []*PortRange `protobuf:"bytes,3,rep,name=ports,proto3" json:"ports,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -12618,9 +12623,9 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\n" +
 	"repository\x18\x01 \x01(\tR\n" +
 	"repository\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"\x89\x01\n" +
-	"\rNetworkPolicy\x12:\n" +
-	"\x06egress\x18\x01 \x03(\v2\".mica.runtime.v1alpha2.NetworkRuleR\x06egress\x12<\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\x8d\x01\n" +
+	"\rNetworkPolicy\x12>\n" +
+	"\x06egress\x18\x01 \x03(\v2\".mica.runtime.v1alpha2.NetworkRuleB\x02\x18\x01R\x06egress\x12<\n" +
 	"\aingress\x18\x02 \x03(\v2\".mica.runtime.v1alpha2.NetworkRuleR\aingress\"5\n" +
 	"\tPortRange\x12\x14\n" +
 	"\x05first\x18\x01 \x01(\rR\x05first\x12\x12\n" +

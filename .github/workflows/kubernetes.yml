@@ -15,11 +15,11 @@ on:
         type: string
         required: false
         default: ""
-      upgrade:
-        description: Whether the jobs that upgrade the release before to the tree run too.
-        type: boolean
+      tests:
+        description: The tests to run, as a JSON list of make test- names. Without it all three run.
+        type: string
         required: false
-        default: false
+        default: ""
   workflow_dispatch:
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: ${{ fromJSON((github.event_name == 'workflow_dispatch' || inputs.upgrade) && '["kubernetes", "kubernetes-upgrade", "host-upgrade"]' || '["kubernetes"]') }}
+        test: ${{ fromJSON(inputs.tests || '["kubernetes", "kubernetes-upgrade", "host-upgrade"]') }}
     # A hosted runner label cannot be pinned. It names the version, and the setup action records what
     # it resolved to. Moved by: the PM, when GitHub announces the label's retirement.
     runs-on: ubuntu-24.04

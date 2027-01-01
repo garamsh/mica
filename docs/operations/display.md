@@ -23,13 +23,16 @@ The base must be Debian or Ubuntu: the Feature installs their `xvfb`, `openbox`,
 ```sh
 make device-driver
 mica plugin build ./plugins/display --base <image>@sha256:<digest> --output ./out \
-  --runtime /run/mica/light/micad.sock --option resolution=1920x1080 \
+  --runtime /run/mica/micad.sock --egress-control /run/mica-build/sluice.sock --egress-listen 10.77.255.1 \
+  --option resolution=1920x1080 \
   --service /usr/local/bin/mica-display-screen --service /usr/local/bin/mica-display-wm \
   --service /usr/local/bin/mica-display-vnc --service /usr/local/bin/mica-display-web \
   --service /usr/local/bin/mica-display-monitor --service /usr/local/bin/mica-display-pointer --service /usr/local/bin/mica-display-keyboard \
   --listen tcp:5900 --listen tcp:6080
 mica plugin push ./out <repository>/display --sign-key cosign.key
 ```
+
+The Feature downloads packages, so the builder VM needs an egress gateway, which the two `--egress` flags name ([install.md](./install.md) §Give its Machines a way out).
 
 `make test-display` installs the Feature in a Debian container and reads the VNC server's version over websockify; it needs docker and the network. `make test-display-plugin` starts the built plugin in a VM of a micad and has its drivers answer; `.github/workflows/plugins.yml` runs it.
 

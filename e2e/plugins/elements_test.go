@@ -19,7 +19,6 @@ import (
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/drivertest"
 	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // ofElements are the processes of the elements plugin: each is started with a path of the plugin's, or is
@@ -28,12 +27,6 @@ const ofElements = `*/lib/mica-elements/* | "at-spi2-registryd "*`
 
 // ofWindow is the process of the program of e2e/testdata/elements.
 const ofWindow = `"python3 /tmp/window.py "*`
-
-// everywhere lets a VM install the base's packages.
-var everywhere = []*v1alpha2.NetworkRule{
-	{Prefix: "0.0.0.0/0", Protocol: v1alpha2.Protocol_PROTOCOL_ANY},
-	{Prefix: "::/0", Protocol: v1alpha2.Protocol_PROTOCOL_ANY},
-}
 
 // does performs an action on a node of a tree and waits until it is done.
 func (d device) does(t *testing.T, id, tree uint64, action *elementsv1alpha1.Action) {
@@ -190,7 +183,8 @@ func TestTheElementsPluginReadsAndPressesWhatTheScreenShows(t *testing.T) {
 			gtk := map[string]string{"debian": "3", "ubuntu": "4"}[b.config.Base.OSID]
 			require.NotEmpty(t, gtk)
 
-			m := start(t, b.config.Base.Image, everywhere...)
+			m := start(t, b.config.Base.Image)
+			m.reachInternet()
 			_, err = m.run(`exec 2>&1; export DEBIAN_FRONTEND=noninteractive
 apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-` + gtk + `.0`)
 			require.NoError(t, err)

@@ -69,7 +69,7 @@ func (n *Network) apply(_ context.Context, m machineNet) error {
 	if err != nil {
 		return err
 	}
-	switch committed := slices.Contains(have.netdev, m.tap) && slices.Contains(have.inet, egressChain(m.tap)); {
+	switch committed := slices.Contains(have.netdev, m.tap) && slices.Contains(have.inet, ingressChain(m.tap)); {
 	case link != nil && committed:
 		return nil
 	case link != nil || committed:
@@ -89,16 +89,14 @@ func (n *Network) apply(_ context.Context, m machineNet) error {
 	return nil
 }
 
-// replacePolicy makes the rules of the tap's egress and ingress chains those
-// of the policy, in one transaction. Chains that are absent are an error: the
-// Machine's network was never applied or was withdrawn, and there is nothing
-// to replace.
+// replacePolicy makes the rules of the tap's ingress chain those of the policy,
+// in one transaction. A chain that is absent is an error: the Machine's network
+// was never applied or was withdrawn, and there is nothing to replace.
 func (n *Network) replacePolicy(_ context.Context, tap string, policy machine.NetworkPolicy) error {
 	t := n.names.tables()
-	eg := &nftables.Chain{Table: t.inet, Name: egressChain(tap)}
 	in := &nftables.Chain{Table: t.inet, Name: ingressChain(tap)}
 	plan := &machinePlan{}
-	if err := plan.policyRules(t, eg, in, policy); err != nil {
+	if err := plan.policyRules(t, in, policy); err != nil {
 		return err
 	}
 	c, err := nftables.New()
@@ -109,10 +107,9 @@ func (n *Network) replacePolicy(_ context.Context, tap string, policy machine.Ne
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(have.inet, eg.Name) || !slices.Contains(have.inet, in.Name) {
-		return fmt.Errorf("the tap %s has no policy chains to replace", tap)
+	if !slices.Contains(have.inet, in.Name) {
+		return fmt.Errorf("the tap %s has no policy chain to replace", tap)
 	}
-	c.FlushChain(eg)
 	c.FlushChain(in)
 	for _, r := range plan.rules {
 		c.AddRule(r)
@@ -225,7 +222,7 @@ func (n *Network) removeRules(tap string) error {
 		return err
 	}
 	t := n.names.tables()
-	for _, name := range []string{chainForward, chainInput, chainOutput, chainPostrouting} {
+	for _, name := range []string{chainForward, chainInput, chainOutput} {
 		if !slices.Contains(have.inet, name) {
 			continue
 		}
@@ -251,7 +248,6 @@ func (n *Network) removeRules(tap string) error {
 			c.DelChain(ch)
 		}
 	}
-	drop(t.inet, have.inet, egressChain(tap))
 	drop(t.inet, have.inet, ingressChain(tap))
 	drop(t.netdev, have.netdev, tap)
 	if err := c.Flush(); err != nil {
@@ -292,6 +288,9 @@ func (n *Network) reconcile(machines []machine.Machine, lost *[]machine.MachineI
 	adopted := n.adoptLegacy(machines)
 	taps, err := n.names.ours()
 	if err != nil {
+		return errors.Join(adopted, err)
+	}
+	if err := n.holdGatewayAddress(); err != nil {
 		return errors.Join(adopted, err)
 	}
 

@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -32,17 +34,47 @@ type fakeGateway struct {
 	held   *egressapi.Table
 	opened egressapi.Rules
 	sets   int
+	// took, unless nil, is told each table the gateway took.
+	took func(egressapi.Table)
+	// bounded is whether the last table came with a time to take it in.
+	bounded bool
+	// version is the gateway's release, authorities the certificate of each
+	// workspace's CA, and away why it answers no certificate.
+	version     string
+	authorities map[string]string
+	away        error
 }
 
-func (g *fakeGateway) SetTable(_ context.Context, t egressapi.Table) error {
+func (g *fakeGateway) Authority(_ context.Context, id string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.away != nil {
+		return "", g.away
+	}
+	if certificate, ok := g.authorities[id]; ok {
+		return certificate, nil
+	}
+	for _, w := range g.held.Workspaces {
+		if w.ID == id && slices.ContainsFunc(w.Bindings, func(b egressapi.Binding) bool { return b.Secret.Caller == ConnectionCaller }) {
+			return "the CA of " + id, nil
+		}
+	}
+	return "", &egressapi.Error{Status: http.StatusNotFound, Message: "no CA"}
+}
+
+func (g *fakeGateway) SetTable(ctx context.Context, t egressapi.Table) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, g.bounded = ctx.Deadline()
 	g.sets++
 	rules, err := t.Check()
 	if err != nil {
 		return err
 	}
 	g.held = &t
+	if g.took != nil {
+		g.took(t)
+	}
 	g.opened = rules.Open(func(s egressapi.Secret) ([]byte, []byte, error) {
 		if g.key == nil || s.KeyID != sealed.KeyID(g.key.PublicKey().Bytes()) {
 			return nil, nil, errors.New("sealed to no key the gateway holds")
@@ -78,7 +110,7 @@ func (g *fakeGateway) workspace(t *testing.T, source netip.Addr) egressapi.Allow
 func (g *fakeGateway) Health(context.Context) (egressapi.Health, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return egressapi.Health{Table: g.held != nil}, nil
+	return egressapi.Health{Version: g.version, Table: g.held != nil}, nil
 }
 
 func (g *fakeGateway) lost() {

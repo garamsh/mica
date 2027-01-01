@@ -14,6 +14,7 @@ Checked as `README.md` states. A step marked "read" rests on reading the code at
 - Install the unit
 - Offer boot sets
 - Start it and check it
+- Give its Machines a way out
 
 ## The host's needs
 
@@ -181,7 +182,7 @@ What each section decides:
 | `firecracker` or `cloud_hypervisor` | The pinned binary, kernels by name, the default kernel, the guest initrd, and boot sets by name. At least one kernel; the default is one of them. |
 | `conversion` | The converter's kernel and initrd, its size and its time limit. There is no default: a converter too small for an image fails the pull. |
 | `supervision` | `binary` is the supervisor. `cgroup` must exist when it is set, and puts each supervisor outside micad's cgroup, which the unit below relies on. `vmm_cgroup` is made by micad. |
-| `network` | The prefixes the node serves (IPv4, IPv6 or both), the gateway, and the resolvers. A real Driver requires it. |
+| `network` | The prefixes the node serves (IPv4, IPv6 or both), the Machines' gateway, the resolvers, and in `gateway` the egress gateway, without which a Machine reaches nothing (§Give its Machines a way out). A real Driver requires it. |
 | `host_directory` | Optional, and only with the `cloud-hypervisor` driver: `root`, an absolute clean path other than `/`, below which a Machine may be given one directory of the host, and `virtiofsd`, the absolute path of the host's `virtiofsd` (the distribution's package; `/usr/lib/virtiofsd` or `/usr/libexec/virtiofsd`). Without it a create that names a host directory is refused. The guest kernel needs `CONFIG_FUSE_FS` and `CONFIG_VIRTIO_FS`, which the packaged one has ([ADR 0110](../architecture/adr/0110-a-machine-on-a-single-host-has-one-host-directory-attached-through-a-virtiofsd-of-its-own-that-sees-only-that-directory.md)). |
 | `layers` | Optional: `directory`, an absolute clean path on the state directory's file system, where the plugin layer of the digest `sha256:<hex>` is the file `<hex>`, readable by all and writable by its owner alone ([ADR 0180](../architecture/adr/0180-a-plugin-layer-is-a-read-only-file-named-by-its-digest-that-many-machines-attach-and-the-runtime-api-applies-plugins-and-starts-with-hardware-amending-adr-0009.md)). The node agent's plugin cache is such a directory. Without it the layer calls and Apply plugins are refused. |
 | `shared_memory` | Optional: `directory`, an absolute clean path other than `/`, which micad makes and mounts a tmpfs in for each Machine, and `max_bytes`, the most memory all Machines share with the host together, at least 1. The memory the node reports is less by `max_bytes`. A micad in a container needs the directory on a mount that propagates to the host (`Bidirectional`), or the Machines that run lose it when the container starts again. The directory is empty or absent at first and one micad's alone: micad marks it with its `state_dir`, and refuses to start on one another micad marked or runs with, and on one that holds anything else. To change `state_dir`, remove the directory's `.owner` while no micad runs with it. What a reader still holds of an earlier run counts against `max_bytes`. Without the section the calls on shared memory are refused. To take it out, first detach the shared memory of each Machine that has some, or delete the Machine, and then remove the section and start micad again: micad refuses to start without the section while a Machine has shared memory, and names the Machines ([ADR 0243](../architecture/adr/0243-a-machines-shared-memory-is-made-anew-at-each-start-and-restore-its-record-and-snapshots-keep-only-the-size-and-a-node-has-it-only-by-its-configuration.md)). |
@@ -244,3 +245,31 @@ systemctl enable --now micad
 To confirm what the node offers, ask it for runtime info with the Go client of `lib/runtimeapi/`: it lists the Drivers, the kernels, the boot sets with their origins, the capacity and the prefixes. There is no command line client yet ([README.md](./README.md) §What an operator cannot do today).
 
 A second micad started on the same state directory while the first runs fails after one second with `open .../micad.db: timeout` (run): one process holds the database.
+
+## Give its Machines a way out
+
+A Machine reaches nothing but the egress gateway of its host, and what the gateway's table allows it ([ADR 0262](../architecture/adr/0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md)). No network policy opens another way. A host needs a gateway for `mica plugin build` of a Feature that downloads, which most do. On a cluster the chart installs one and the node agent writes its table; this section is for a host that runs micad alone.
+
+1. **Build the gateway.** In a checkout of this repository `make sluice` builds the release MICA is pinned to and prints where it is.
+2. **Name it in micad's configuration**, at an address outside `ipv4_prefix`, and restart micad, which puts the address on the loopback interface:
+
+   ```json
+   "gateway": {"address": "10.77.255.1", "http_port": 3180, "tls_port": 3443, "dns_port": 3053, "tcp_port": 3181, "ports": [3128, 3129]}
+   ```
+
+   in `network`. `ports` are its proxy and its listener for model APIs.
+3. **Start it** as root with the same ports, in directories that only root reads:
+
+   ```sh
+   install -d -m 0700 /run/mica-build /run/mica-build/keys /run/mica-build/state
+   sluice --control=/run/mica-build/sluice.sock --keys=/run/mica-build/keys --create-key --state=/run/mica-build/state \
+     --proxy-port=3128 --llm-port=3129 --transparent-http-port=3180 --transparent-tls-port=3443 \
+     --transparent-dns-port=3053 --transparent-tcp-port=3181
+   ```
+
+   It lets nobody out until it is given a table.
+4. **Have the build use it**: `mica plugin build ... --egress-control /run/mica-build/sluice.sock --egress-listen 10.77.255.1`. The build gives the gateway its builder VM for as long as the VM lives, and refuses a gateway that serves something else. A build whose `mica` was killed leaves its VM in the table: start the gateway again, which begins with none.
+
+Run in CI: `plugins/release.sh node-start` does steps 2 and 3, and the release's plugins are built through it. A program of your own writes the table with the Go client `github.com/garamsh/sluice/egressapi`.
+
+Do not build on a cluster's node with its micad: the address that micad sends its VMs to is the node's own gateway's, whose table the node agent writes.

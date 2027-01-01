@@ -24,12 +24,10 @@ func spec() machine.Spec {
 		RootDiskBytes: 1 << 30,
 		Disks:         []machine.DiskAttachment{{Disk: "d", ReadOnly: true, MountPath: "/data"}},
 		Policy: machine.NetworkPolicy{
-			Egress: []machine.NetworkRule{{
-				Prefix:   netip.MustParsePrefix("10.0.0.0/8"),
-				Protocol: machine.ProtocolTCP,
-				Ports:    []machine.PortRange{{First: 80, Last: 443}},
-			}},
-			Ingress: []machine.NetworkRule{{Prefix: netip.MustParsePrefix("fd00::/8"), Protocol: machine.ProtocolICMPv6}},
+			Ingress: []machine.NetworkRule{
+				{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: machine.ProtocolTCP, Ports: []machine.PortRange{{First: 80, Last: 443}}},
+				{Prefix: netip.MustParsePrefix("fd00::/8"), Protocol: machine.ProtocolICMPv6},
+			},
 		},
 	}
 }

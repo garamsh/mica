@@ -20,9 +20,11 @@ The base must be Debian 12 or Ubuntu 24.04: the Feature installs their `pipewire
 ```sh
 make device-driver
 mica plugin build ./plugins/sound --base <image>@sha256:<digest> --output ./out \
-  --runtime /run/mica/light/micad.sock \
+  --runtime /run/mica/micad.sock --egress-control /run/mica-build/sluice.sock --egress-listen 10.77.255.1 \
   --service /usr/local/bin/mica-sound-speaker --service /usr/local/bin/mica-sound-microphone
 mica plugin push ./out <repository>/sound --sign-key cosign.key
 ```
+
+The Feature downloads packages, so the builder VM needs an egress gateway, which the two `--egress` flags name ([install.md](./install.md) §Give its Machines a way out).
 
 `IDS=sound make test-plugins` installs the Feature in containers of both bases and starts its sound server; it needs docker and the network. `make test-sound-plugin` starts the built plugin in a VM of a micad, where its drivers have to pass the Driver contract's suite and a program plays and records with them; its log has the delay each way and the memory, and `.github/workflows/plugins.yml` runs it.

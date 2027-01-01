@@ -1,0 +1,17 @@
+{{- /*
+What the kubelet and the API server know of the CSI driver of the containers' gateway sockets (ADR
+0261), which mica-node is: a volume of it is a Pod's own, and its request names the Pod.
+*/ -}}
+{{- if .Values.gateway.containerSockets.enabled -}}
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: {{ include "mica.socketDriver" . }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+spec:
+  attachRequired: false
+  podInfoOnMount: true
+  fsGroupPolicy: None
+  volumeLifecycleModes: [Ephemeral]
+{{- end }}

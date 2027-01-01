@@ -1,9 +1,12 @@
 package boltstore_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,10 +35,8 @@ func legacySpec() machine.Spec {
 		Resources:     machine.Resources{VCPUs: 2, MemoryBytes: 1 << 30},
 		RootDiskBytes: 2 << 30,
 		Disks:         []machine.DiskAttachment{{Disk: "data", ReadOnly: true}},
-		Policy: machine.NetworkPolicy{
-			Egress:  []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: machine.ProtocolTCP, Ports: []machine.PortRange{{First: 80, Last: 443}}}},
-			Ingress: []machine.NetworkRule{{Prefix: netip.MustParsePrefix("fd00::/8"), Protocol: machine.ProtocolICMPv6}},
-		},
+		// The egress rules of the bytes above open nothing any more (ADR 0262).
+		Policy: machine.NetworkPolicy{Ingress: []machine.NetworkRule{{Prefix: netip.MustParsePrefix("fd00::/8"), Protocol: machine.ProtocolICMPv6}}},
 	}
 }
 
@@ -124,6 +125,27 @@ func TestStore_ARecordWrittenByTheEarlierFormatStillReads(t *testing.T) {
 			Record: machine.ExecRecord{ID: "c", Status: machine.ExecCutShort, Reason: "ended"},
 		},
 	}, got[1].Execs)
+}
+
+// A Machine recorded with egress rules loses them, and the start says so, naming the Machine: what
+// it reached by them it reaches through the egress gateway or not at all (ADR 0262). One recorded
+// with none is not mentioned.
+func TestStore_AMachineRecordedWithEgressRulesIsNamedInTheLog(t *testing.T) {
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	without := strings.ReplaceAll(strings.ReplaceAll(legacyMachine, `"Egress":[{"Prefix":"10.0.0.0/8","Protocol":1,"Ports":[{"First":80,"Last":443}]}]`, `"Egress":null`), `"ID":"m"`, `"ID":"quiet"`)
+	require.NotContains(t, without, "10.0.0.0/8", "the setup: the second record has no egress rule")
+	db := open(t, writeLegacy(t, map[string]string{"m": legacyMachine, "quiet": without}, nil))
+	defer db.Close()
+
+	_, err := db.Machines().Load(context.Background())
+	require.NoError(t, err)
+
+	assert.Contains(t, log.String(), "machine=m rules=1")
+	assert.Contains(t, log.String(), "egress rules, which open nothing any more")
+	assert.NotContains(t, log.String(), "quiet")
 }
 
 // A record written before the kernel digest existed loads with none, and the
