@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/host/internal/devices/driver"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -26,7 +26,7 @@ func paint(w, h int) *painted { return &painted{w, h, make([]byte, w*h*pixel)} }
 
 func (p *painted) dot(x, y int) { p.raw[(y*p.w+x)*pixel]++ }
 
-func (p *painted) take(t *testing.T, s *screen) ([]*monitorv1alpha1.Rect, bool) {
+func (p *painted) take(t *testing.T, s *screen) ([]*monitorv1beta1.Rect, bool) {
 	t.Helper()
 	m := &driver.Memory{Slots: 1, SlotBytes: uint64(len(p.raw)), At: bytes.NewReader(p.raw)}
 	changed, same, err := s.take(m, p.frame())
@@ -35,15 +35,15 @@ func (p *painted) take(t *testing.T, s *screen) ([]*monitorv1alpha1.Rect, bool) 
 	return changed, same
 }
 
-func (p *painted) frame() *monitorv1alpha1.Frame {
-	return &monitorv1alpha1.Frame{
-		Size: &monitorv1alpha1.Size{Width: uint32(p.w), Height: uint32(p.h)}, Stride: uint32(p.w * pixel),
-		Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{}},
+func (p *painted) frame() *monitorv1beta1.Frame {
+	return &monitorv1beta1.Frame{
+		Size: &monitorv1beta1.Size{Width: uint32(p.w), Height: uint32(p.h)}, Stride: uint32(p.w * pixel),
+		Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{}},
 	}
 }
 
-func rect(x, y, w, h uint32) *monitorv1alpha1.Rect {
-	return &monitorv1alpha1.Rect{X: x, Y: y, Width: w, Height: h}
+func rect(x, y, w, h uint32) *monitorv1beta1.Rect {
+	return &monitorv1beta1.Rect{X: x, Y: y, Width: w, Height: h}
 }
 
 func TestScreen_TellsWhatChangedByThePixels(t *testing.T) {
@@ -60,7 +60,7 @@ func TestScreen_TellsWhatChangedByThePixels(t *testing.T) {
 	p.dot(199, 0)  // Apart, in the last square, which is narrower.
 	p.dot(63, 129) // In the last rows, which are fewer.
 	changed, same = p.take(t, &s)
-	assert.Equal(t, []*monitorv1alpha1.Rect{rect(0, 0, 128, 64), rect(192, 0, 8, 64), rect(0, 128, 64, 2)}, changed)
+	assert.Equal(t, []*monitorv1beta1.Rect{rect(0, 0, 128, 64), rect(192, 0, 8, 64), rect(0, 128, 64, 2)}, changed)
 	assert.False(t, same)
 
 	changed, same = paint(130, 200).take(t, &s)
@@ -123,7 +123,7 @@ func TestListener_KeepsNoPictureThatComesAfterTheWatch(t *testing.T) {
 	close(up)
 	r := &reader{node: wire.NewConn(node, wire.MaxMedia), pools: map[uint64]*pool{}}
 	l := &listener{r: r, link: link, up: up, memory: &driver.Memory{Slots: 1, SlotBytes: uint64(len(p.raw)), At: bytes.NewReader(p.raw)}}
-	picture := &driverv1alpha1.DriverEvent{Event: &driverv1alpha1.DriverEvent_Frame{Frame: p.frame()}}
+	picture := &driverv1beta1.DriverEvent{Event: &driverv1beta1.DriverEvent_Frame{Frame: p.frame()}}
 
 	l.Observed(picture, 0)
 	assert.Nil(t, r.shown, "a picture of a watch that is off")

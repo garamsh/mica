@@ -15,21 +15,21 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 const (
-	reasonInvalid     = computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID
-	reasonForbidden   = computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN
-	reasonUnavailable = computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE
-	reasonUnsupported = computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED
-	reasonGone        = computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE
-	reasonHalted      = computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED
-	reasonLimit       = computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT
-	reasonExpired     = computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED
+	reasonInvalid     = computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID
+	reasonForbidden   = computerv1beta1.RefusalReason_REFUSAL_REASON_FORBIDDEN
+	reasonUnavailable = computerv1beta1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE
+	reasonUnsupported = computerv1beta1.RefusalReason_REFUSAL_REASON_UNSUPPORTED
+	reasonGone        = computerv1beta1.RefusalReason_REFUSAL_REASON_GONE
+	reasonHalted      = computerv1beta1.RefusalReason_REFUSAL_REASON_HALTED
+	reasonLimit       = computerv1beta1.RefusalReason_REFUSAL_REASON_LIMIT
+	reasonExpired     = computerv1beta1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED
 
-	sessionScope  = computerv1alpha1.Scope_SCOPE_SESSION
-	computerScope = computerv1alpha1.Scope_SCOPE_COMPUTER
+	sessionScope  = computerv1beta1.Scope_SCOPE_SESSION
+	computerScope = computerv1beta1.Scope_SCOPE_COMPUTER
 )
 
 var (
@@ -85,9 +85,9 @@ type client struct {
 	t *testing.T
 	s *Session
 	// events are the events received on the way to an answer.
-	events []*computerv1alpha1.ControlEvent
+	events []*computerv1beta1.ControlEvent
 	id     uint64
-	role   computerv1alpha1.Role
+	role   computerv1beta1.Role
 }
 
 // run is a test of one computer in a bubble, whose time passes only when every goroutine waits.
@@ -118,7 +118,7 @@ func open(t *testing.T, c *Computer, who Principal) *client {
 	return cl
 }
 
-func (c *client) receive() *computerv1alpha1.ControlMessage {
+func (c *client) receive() *computerv1beta1.ControlMessage {
 	c.t.Helper()
 	ctx, cancel := context.WithTimeout(c.t.Context(), 30*time.Second)
 	defer cancel()
@@ -127,7 +127,7 @@ func (c *client) receive() *computerv1alpha1.ControlMessage {
 	return m
 }
 
-func (c *client) send(r *computerv1alpha1.ControlRequest) uint64 {
+func (c *client) send(r *computerv1beta1.ControlRequest) uint64 {
 	c.t.Helper()
 	c.id++
 	r.Id = c.id
@@ -135,7 +135,7 @@ func (c *client) send(r *computerv1alpha1.ControlRequest) uint64 {
 	return c.id
 }
 
-func (c *client) answer(id uint64) *computerv1alpha1.Answer {
+func (c *client) answer(id uint64) *computerv1beta1.Answer {
 	c.t.Helper()
 	for {
 		m := c.receive()
@@ -149,7 +149,7 @@ func (c *client) answer(id uint64) *computerv1alpha1.Answer {
 }
 
 // next is the next event that is kind.
-func (c *client) next(kind func(*computerv1alpha1.ControlEvent) bool) *computerv1alpha1.ControlEvent {
+func (c *client) next(kind func(*computerv1beta1.ControlEvent) bool) *computerv1beta1.ControlEvent {
 	c.t.Helper()
 	for {
 		for i, e := range c.events {
@@ -165,19 +165,19 @@ func (c *client) next(kind func(*computerv1alpha1.ControlEvent) bool) *computerv
 	}
 }
 
-func (c *client) ask(r *computerv1alpha1.ControlRequest) *computerv1alpha1.Answer {
+func (c *client) ask(r *computerv1beta1.ControlRequest) *computerv1beta1.Answer {
 	c.t.Helper()
 	return c.answer(c.send(r))
 }
 
-func (c *client) must(r *computerv1alpha1.ControlRequest) *computerv1alpha1.Answer {
+func (c *client) must(r *computerv1beta1.ControlRequest) *computerv1beta1.Answer {
 	c.t.Helper()
 	a := c.ask(r)
 	require.Nil(c.t, a.GetRefusal())
 	return a
 }
 
-func (c *client) refused(reason computerv1alpha1.RefusalReason, r *computerv1alpha1.ControlRequest) {
+func (c *client) refused(reason computerv1beta1.RefusalReason, r *computerv1beta1.ControlRequest) {
 	c.t.Helper()
 	assert.Equal(c.t, reason.String(), c.ask(r).GetRefusal().GetReason().String())
 }
@@ -197,33 +197,33 @@ func (c *client) ended() bool {
 	return c.s.ended
 }
 
-func acquire(role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{
-		Acquire: &computerv1alpha1.Acquire{Capability: computerapi.CapabilityProcess, Role: role},
+func acquire(role computerv1beta1.Role) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{
+		Acquire: &computerv1beta1.Acquire{Capability: computerapi.CapabilityProcess, Role: role},
 	}}
 }
 
-func renew(token string) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Renew{Renew: &computerv1alpha1.Renew{Token: token}}}
+func renew(token string) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Renew{Renew: &computerv1beta1.Renew{Token: token}}}
 }
 
-func release(lease string) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ReleaseLease{
-		ReleaseLease: &computerv1alpha1.ReleaseLease{Lease: lease},
+func release(lease string) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_ReleaseLease{
+		ReleaseLease: &computerv1beta1.ReleaseLease{Lease: lease},
 	}}
 }
 
-func halt(scope computerv1alpha1.Scope, role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Halt{Halt: &computerv1alpha1.Halt{Scope: scope, Role: role}}}
+func halt(scope computerv1beta1.Scope, role computerv1beta1.Role) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Halt{Halt: &computerv1beta1.Halt{Scope: scope, Role: role}}}
 }
 
-func resume(scope computerv1alpha1.Scope, role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Resume{Resume: &computerv1alpha1.Resume{Scope: scope, Role: role}}}
+func resume(scope computerv1beta1.Scope, role computerv1beta1.Role) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Resume{Resume: &computerv1beta1.Resume{Scope: scope, Role: role}}}
 }
 
-func lost(e *computerv1alpha1.ControlEvent) bool   { return e.GetLeaseLost() != nil }
-func stated(e *computerv1alpha1.ControlEvent) bool { return e.GetState() != nil }
-func raised(e *computerv1alpha1.ControlEvent) bool { return e.GetEpochRaised() != nil }
+func lost(e *computerv1beta1.ControlEvent) bool   { return e.GetLeaseLost() != nil }
+func stated(e *computerv1beta1.ControlEvent) bool { return e.GetState() != nil }
+func raised(e *computerv1beta1.ControlEvent) bool { return e.GetEpochRaised() != nil }
 
 // hang answers no question of who until the test ends the asking.
 func hang(who Principal) func(context.Context, Principal, Ask) (Decision, bool) {
@@ -290,7 +290,7 @@ func TestSessionsAreCountedByCaller(t *testing.T) {
 	})
 }
 
-func openAs(t *testing.T, c *Computer, who Principal, role computerv1alpha1.Role) *client {
+func openAs(t *testing.T, c *Computer, who Principal, role computerv1beta1.Role) *client {
 	t.Helper()
 	s, err := c.Open(t.Context(), who, role)
 	require.NoError(t, err)
@@ -299,9 +299,9 @@ func openAs(t *testing.T, c *Computer, who Principal, role computerv1alpha1.Role
 	return cl
 }
 
-func endedFor(c *client) computerv1alpha1.SessionEndReason {
+func endedFor(c *client) computerv1beta1.SessionEndReason {
 	c.t.Helper()
-	return c.next(func(e *computerv1alpha1.ControlEvent) bool { return e.GetSessionEnded() != nil }).GetSessionEnded().GetReason()
+	return c.next(func(e *computerv1beta1.ControlEvent) bool { return e.GetSessionEnded() != nil }).GetSessionEnded().GetReason()
 }
 
 // A program under the person's own credential that takes every session the person may have does
@@ -320,7 +320,7 @@ func TestARoomIsKeptForAPersonWhoNamesTheRole(t *testing.T) {
 		kept.must(halt(computerScope, rolePerson))
 		// The newest gets the place.
 		again := openAs(t, c, aPerson, rolePerson)
-		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_REPLACED, endedFor(kept))
+		assert.Equal(t, computerv1beta1.SessionEndReason_SESSION_END_REASON_REPLACED, endedFor(kept))
 		again.must(resume(computerScope, rolePerson))
 	})
 }
@@ -367,7 +367,7 @@ func TestTheRoleOfTheUpgradeIsTheSessions(t *testing.T) {
 		})
 		s.send(renew(""))
 		synctest.Wait()
-		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN, endedFor(s))
+		assert.Equal(t, computerv1beta1.SessionEndReason_SESSION_END_REASON_FORBIDDEN, endedFor(s))
 		_, err = s.s.Receive(t.Context())
 		require.ErrorIs(t, err, ErrEnded)
 	})
@@ -377,10 +377,10 @@ func TestASessionIsToldWhyItEnded(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		s := open(t, c, anAgent)
 		time.Sleep(sessionTTL)
-		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED, endedFor(s))
+		assert.Equal(t, computerv1beta1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED, endedFor(s))
 		other := open(t, c, anAgent)
 		c.Close()
-		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE, endedFor(other))
+		assert.Equal(t, computerv1beta1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE, endedFor(other))
 	})
 }
 
@@ -549,7 +549,7 @@ func TestAnIDThatStillWaitsIsRefused(t *testing.T) {
 		s := open(t, c, anAgent)
 		p.set(hang(anAgent))
 		id := s.send(acquire(roleAgent))
-		require.True(t, s.s.Handle(&computerv1alpha1.ControlRequest{Id: id}))
+		require.True(t, s.s.Handle(&computerv1beta1.ControlRequest{Id: id}))
 		assert.Equal(t, reasonInvalid, s.answer(id).GetRefusal().GetReason())
 	})
 }
@@ -586,7 +586,7 @@ func TestLeases(t *testing.T) {
 		started := time.Now()
 		e := s.next(lost)
 		assert.Equal(t, 2*time.Second, time.Since(started))
-		assert.Equal(t, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_EXPIRED, e.GetLeaseLost().GetReason())
+		assert.Equal(t, computerv1beta1.LeaseLostReason_LEASE_LOST_REASON_EXPIRED, e.GetLeaseLost().GetReason())
 		s.refused(reasonGone, release(short))
 	})
 }
@@ -599,7 +599,7 @@ func TestAcquireRefusals(t *testing.T) {
 		s.refused(reasonUnsupported, device)
 		s.refused(reasonInvalid, acquire(0))
 		moded := acquire(rolePerson)
-		moded.GetAcquire().Mode = computerv1alpha1.Mode_MODE_CONTROL
+		moded.GetAcquire().Mode = computerv1beta1.Mode_MODE_CONTROL
 		s.refused(reasonInvalid, moded)
 		p.set(func(context.Context, Principal, Ask) (Decision, bool) { return Unavailable, true })
 		s.refused(reasonUnavailable, acquire(rolePerson))
@@ -630,7 +630,7 @@ func TestRenewal(t *testing.T) {
 		assert.Empty(t, s.must(renew("")).GetRenewed().GetLeases())
 		e := s.next(lost)
 		assert.Equal(t, lease, e.GetLeaseLost().GetLease())
-		assert.Equal(t, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN, e.GetLeaseLost().GetReason())
+		assert.Equal(t, computerv1beta1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN, e.GetLeaseLost().GetReason())
 
 		p.set(func(_ context.Context, _ Principal, a Ask) (Decision, bool) {
 			return Refuse, a.Action == computerapi.ActionDescribe
@@ -654,7 +654,7 @@ func TestASessionThatIsNotRenewedEnds(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		synctest.Wait()
 		require.True(t, s.ended())
-		assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED, endedFor(s))
+		assert.Equal(t, computerv1beta1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED, endedFor(s))
 		_, err := s.s.Receive(t.Context())
 		require.ErrorIs(t, err, ErrEnded)
 		assert.False(t, s.s.Handle(renew("")))
@@ -741,7 +741,7 @@ func TestComputerHalt(t *testing.T) {
 		assert.Equal(t, uint64(1), idle.s.epoch, "a session with no role is no agent's")
 		assert.Equal(t, uint64(1), person.s.epoch, "a person's sessions go on")
 		person.must(resume(computerScope, rolePerson))
-		assert.Zero(t, agent.next(func(e *computerv1alpha1.ControlEvent) bool { return stated(e) && e.GetState().GetHaltedBy() == 0 }).GetState().GetHaltedBy())
+		assert.Zero(t, agent.next(func(e *computerv1beta1.ControlEvent) bool { return stated(e) && e.GetState().GetHaltedBy() == 0 }).GetState().GetHaltedBy())
 
 		agent.must(halt(computerScope, roleAgent))
 		other.must(resume(computerScope, roleAgent))
@@ -764,7 +764,7 @@ func TestAPersonsHaltIsAPersonsToResume(t *testing.T) {
 func TestAClientThatDoesNotReadLosesItsSession(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		s := open(t, c, anAgent)
-		for id := uint64(1); s.s.Handle(&computerv1alpha1.ControlRequest{Id: id}); id++ {
+		for id := uint64(1); s.s.Handle(&computerv1beta1.ControlRequest{Id: id}); id++ {
 			synctest.Wait()
 			require.Less(t, id, uint64(unreadBytes), "what waits to be sent is bounded")
 		}

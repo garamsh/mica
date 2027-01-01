@@ -23,8 +23,8 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -49,18 +49,18 @@ type hostCommand struct {
 	base    uint64
 	next    uint64
 	taken   uint64
-	end     *computerv1alpha1.ProcessEnd
+	end     *computerv1beta1.ProcessEnd
 }
 
 type hostPiece struct {
 	offset uint64
-	output computerv1alpha1.Output
+	output computerv1beta1.Output
 	data   []byte
 }
 
 type hostOutput struct {
 	c      *hostCommand
-	output computerv1alpha1.Output
+	output computerv1beta1.Output
 }
 
 func (o hostOutput) Write(data []byte) (int, error) {
@@ -78,12 +78,12 @@ func (o hostOutput) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (h *hostCommands) Start(_ context.Context, ref session.ProcessRef, spec *computerv1alpha1.StartProcess) error {
+func (h *hostCommands) Start(_ context.Context, ref session.ProcessRef, spec *computerv1beta1.StartProcess) error {
 	cmd := exec.Command(spec.GetCommand()[0], spec.GetCommand()[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c := &hostCommand{changed: make(chan struct{}), writing: make(chan struct{}, 1)}
-	cmd.Stdout = hostOutput{c, computerv1alpha1.Output_OUTPUT_STDOUT}
-	cmd.Stderr = hostOutput{c, computerv1alpha1.Output_OUTPUT_STDERR}
+	cmd.Stdout = hostOutput{c, computerv1beta1.Output_OUTPUT_STDOUT}
+	cmd.Stderr = hostOutput{c, computerv1beta1.Output_OUTPUT_STDERR}
 	if spec.GetTakesInput() {
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -102,7 +102,7 @@ func (h *hostCommands) Start(_ context.Context, ref session.ProcessRef, spec *co
 		// Wait answers an error for a command that did not exit with 0, which the state tells.
 		_ = cmd.Wait()
 		status := cmd.ProcessState.Sys().(syscall.WaitStatus)
-		end := &computerv1alpha1.ProcessEnd{Code: int32(status.ExitStatus())}
+		end := &computerv1beta1.ProcessEnd{Code: int32(status.ExitStatus())}
 		if status.Signaled() {
 			end.Signal = int32(status.Signal())
 			end.Code = 128 + end.Signal
@@ -181,7 +181,7 @@ func (c *hostCommand) takenNow() uint64 {
 	return c.taken
 }
 
-func (h *hostCommands) Output(ctx context.Context, ref session.ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
+func (h *hostCommands) Output(ctx context.Context, ref session.ProcessRef, from uint64, fn func(uint64, computerv1beta1.Output, []byte) error) (*computerv1beta1.ProcessEnd, error) {
 	c := h.command(ref)
 	if c == nil {
 		return nil, session.ErrNoProcess
@@ -270,7 +270,7 @@ func (p *policy) Decide(_ context.Context, who session.Principal, a session.Ask)
 		return session.Unavailable
 	case who.Name == "outsider":
 		return session.Refuse
-	case a.Action == computerapi.ActionRoleAssume && a.Role == computerv1alpha1.Role_ROLE_PERSON && who.Actor != "":
+	case a.Action == computerapi.ActionRoleAssume && a.Role == computerv1beta1.Role_ROLE_PERSON && who.Actor != "":
 		return session.Refuse
 	case who.Actor != "" && who.Actor != "bot":
 		return session.Allow
@@ -501,10 +501,10 @@ func dial(t *testing.T, cfg computertest.Config, token, path string, limit int) 
 	return conn
 }
 
-func welcomed(t *testing.T, cfg computertest.Config, token string) (*wire.Conn, *computerv1alpha1.Welcome) {
+func welcomed(t *testing.T, cfg computertest.Config, token string) (*wire.Conn, *computerv1beta1.Welcome) {
 	t.Helper()
 	conn := dial(t, cfg, token, computerapi.PathControl, wire.MaxControl)
-	first := &computerv1alpha1.ControlMessage{}
+	first := &computerv1beta1.ControlMessage{}
 	_, err := conn.Receive(first)
 	require.NoError(t, err)
 	require.NotNil(t, first.GetWelcome())
@@ -517,17 +517,17 @@ func TestAMediaConnectionIsItsSessionsCallersOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := serve(t, onSocket)
 			_, welcome := welcomed(t, cfg, "agent")
-			opening := func(token, secret string) *computerv1alpha1.MediaMessage {
+			opening := func(token, secret string) *computerv1beta1.MediaMessage {
 				conn := dial(t, cfg, token, computerapi.PathMedia, wire.MaxMedia)
-				require.NoError(t, conn.Send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
-					OpenMedia: &computerv1alpha1.OpenMedia{Session: welcome.GetSession(), MediaToken: secret},
+				require.NoError(t, conn.Send(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_OpenMedia{
+					OpenMedia: &computerv1beta1.OpenMedia{Session: welcome.GetSession(), MediaToken: secret},
 				}}))
-				answer := &computerv1alpha1.MediaMessage{}
+				answer := &computerv1beta1.MediaMessage{}
 				_, err := conn.Receive(answer)
 				require.NoError(t, err)
 				return answer
 			}
-			const gone = computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE
+			const gone = computerv1beta1.RefusalReason_REFUSAL_REASON_GONE
 			require.Equal(t, gone, opening("agent", "not the token").GetMediaRefused().GetRefusal().GetReason())
 			require.Equal(t, gone, opening("other", welcome.GetMediaToken()).GetMediaRefused().GetRefusal().GetReason())
 			require.NotNil(t, opening("agent", welcome.GetMediaToken()).GetMediaOpened())
@@ -541,12 +541,12 @@ var unknownField = protoreflect.RawFields{0x80, 0x7d, 0x01}
 func TestARequestWithAFieldTheComputerDoesNotKnowIsRefused(t *testing.T) {
 	cfg := serve(t, false)
 	conn, welcome := welcomed(t, cfg, "agent")
-	halt := func(id uint64, unknown protoreflect.RawFields) computerv1alpha1.RefusalReason {
-		asked := &computerv1alpha1.Halt{Scope: computerv1alpha1.Scope_SCOPE_SESSION}
+	halt := func(id uint64, unknown protoreflect.RawFields) computerv1beta1.RefusalReason {
+		asked := &computerv1beta1.Halt{Scope: computerv1beta1.Scope_SCOPE_SESSION}
 		asked.ProtoReflect().SetUnknown(unknown)
-		require.NoError(t, conn.Send(&computerv1alpha1.ControlRequest{Id: id, Request: &computerv1alpha1.ControlRequest_Halt{Halt: asked}}))
+		require.NoError(t, conn.Send(&computerv1beta1.ControlRequest{Id: id, Request: &computerv1beta1.ControlRequest_Halt{Halt: asked}}))
 		for {
-			m := &computerv1alpha1.ControlMessage{}
+			m := &computerv1beta1.ControlMessage{}
 			_, err := conn.Receive(m)
 			require.NoError(t, err)
 			if a := m.GetAnswer(); a.GetId() == id {
@@ -554,21 +554,21 @@ func TestARequestWithAFieldTheComputerDoesNotKnowIsRefused(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSPECIFIED, halt(1, nil))
-	require.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, halt(2, unknownField))
+	require.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_UNSPECIFIED, halt(1, nil))
+	require.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, halt(2, unknownField))
 
 	media := dial(t, cfg, "agent", computerapi.PathMedia, wire.MaxMedia)
-	send := func(req *computerv1alpha1.MediaRequest) *computerv1alpha1.MediaMessage {
+	send := func(req *computerv1beta1.MediaRequest) *computerv1beta1.MediaMessage {
 		require.NoError(t, media.Send(req))
-		m := &computerv1alpha1.MediaMessage{}
+		m := &computerv1beta1.MediaMessage{}
 		_, err := media.Receive(m)
 		require.NoError(t, err)
 		return m
 	}
-	require.NotNil(t, send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
-		OpenMedia: &computerv1alpha1.OpenMedia{Session: welcome.GetSession(), MediaToken: welcome.GetMediaToken()},
+	require.NotNil(t, send(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_OpenMedia{
+		OpenMedia: &computerv1beta1.OpenMedia{Session: welcome.GetSession(), MediaToken: welcome.GetMediaToken()},
 	}}).GetMediaOpened())
-	odd := &computerv1alpha1.MediaRequest{Id: 2, Request: &computerv1alpha1.MediaRequest_ReadProcess{ReadProcess: &computerv1alpha1.ReadProcess{}}}
+	odd := &computerv1beta1.MediaRequest{Id: 2, Request: &computerv1beta1.MediaRequest_ReadProcess{ReadProcess: &computerv1beta1.ReadProcess{}}}
 	odd.ProtoReflect().SetUnknown(unknownField)
-	require.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, send(odd).GetMediaRefused().GetRefusal().GetReason())
+	require.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, send(odd).GetMediaRefused().GetRefusal().GetReason())
 }

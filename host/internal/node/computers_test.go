@@ -24,7 +24,7 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/reader"
 	"github.com/garamsh/mica/lib/computerapi"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/driverfake"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/driverfake"
 	"github.com/garamsh/mica/lib/plugin"
 	"github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
@@ -275,10 +275,10 @@ func withDrivers(t *testing.T, f *devicesFixture, name, drivers string, services
 }
 
 const (
-	pointerd  = `{"kind":"pointer/v1alpha1","contract":"v1alpha1","service":"pointerd","port":5001,"settings":{"type":"object","properties":{"speed":{"type":"integer"}}}}`
-	keyboardd = `{"kind":"keyboard/v1alpha1","contract":"v1alpha1","service":"keyboardd","port":5002}`
-	monitord  = `{"kind":"monitor/v1alpha1","contract":"v1alpha1","service":"monitord","port":5003,"sharedMemory":{"slots":3,"slotBytes":262144}}`
-	camerad   = `{"kind":"camera/v1alpha1","contract":"v1alpha1","service":"camerad","port":"another form"}`
+	pointerd  = `{"kind":"pointer/v1beta1","contract":"v1beta1","service":"pointerd","port":5001,"settings":{"type":"object","properties":{"speed":{"type":"integer"}}}}`
+	keyboardd = `{"kind":"keyboard/v1beta1","contract":"v1beta1","service":"keyboardd","port":5002}`
+	monitord  = `{"kind":"monitor/v1beta1","contract":"v1beta1","service":"monitord","port":5003,"sharedMemory":{"slots":3,"slotBytes":262144}}`
+	camerad   = `{"kind":"camera/v1alpha1","contract":"v1beta1","service":"camerad","port":"another form"}`
 )
 
 // services are those that run in the VM, and whether each is always started again.
@@ -337,7 +337,7 @@ func TestDevices_SaysWhyADriverIsNotUp(t *testing.T) {
 }
 
 func TestDevices_RefusesADeviceAndMergesItsPlugin(t *testing.T) {
-	const wide = `{"kind":"monitor/v1alpha1","contract":"v1alpha1","service":"monitord","port":5003,"sharedMemory":{"slots":5,"slotBytes":262144}}`
+	const wide = `{"kind":"monitor/v1beta1","contract":"v1beta1","service":"monitord","port":5003,"sharedMemory":{"slots":5,"slotBytes":262144}}`
 	for name, c := range map[string]struct {
 		first, second string
 		on            string
@@ -840,7 +840,7 @@ func TestDevices_WhatIsSaidOfAPluginIsBounded(t *testing.T) {
 	f := newDevices(t)
 	var many []string
 	for n := range 3000 {
-		many = append(many, fmt.Sprintf(`{"kind":"d%d/v1","contract":"v1alpha1","service":"a","port":5001}`, n))
+		many = append(many, fmt.Sprintf(`{"kind":"d%d/v1","contract":"v1beta1","service":"a","port":5001}`, n))
 	}
 	p := withDrivers(t, f, "input", "["+strings.Join(many, ",")+"]", "/bin/a")
 	f.want(t, listed("input", p, nil))

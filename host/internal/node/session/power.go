@@ -5,12 +5,12 @@ import (
 	"errors"
 	"time"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 const (
-	asleep = computerv1alpha1.Power_POWER_ASLEEP
-	awake  = computerv1alpha1.Power_POWER_RUNNING
+	asleep = computerv1beta1.Power_POWER_ASLEEP
+	awake  = computerv1beta1.Power_POWER_RUNNING
 	// wakeTimeout bounds what an Acquire waits for a computer that sleeps to run.
 	wakeTimeout = 30 * time.Second
 )
@@ -191,7 +191,7 @@ func (w whileAwake) asleep() error {
 }
 
 // Start implements Processes.
-func (w whileAwake) Start(ctx context.Context, ref ProcessRef, spec *computerv1alpha1.StartProcess) error {
+func (w whileAwake) Start(ctx context.Context, ref ProcessRef, spec *computerv1beta1.StartProcess) error {
 	if err := w.asleep(); err != nil {
 		return err
 	}
@@ -228,11 +228,11 @@ func (w whileAwake) InputTaken(ctx context.Context, ref ProcessRef) (uint64, boo
 }
 
 // Output implements Processes.
-func (w whileAwake) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
+func (w whileAwake) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1beta1.Output, []byte) error) (*computerv1beta1.ProcessEnd, error) {
 	if err := w.asleep(); err != nil {
 		return nil, err
 	}
-	end, err := w.Processes.Output(ctx, ref, from, func(offset uint64, output computerv1alpha1.Output, data []byte) error {
+	end, err := w.Processes.Output(ctx, ref, from, func(offset uint64, output computerv1beta1.Output, data []byte) error {
 		if err := w.asleep(); err != nil {
 			return err
 		}

@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -46,7 +46,7 @@ func (c *Computer) ServeControl(w http.ResponseWriter, r *http.Request, p Princi
 	if !wire.OriginAllowed(r, origins) {
 		return ErrOrigin
 	}
-	var role computerv1alpha1.Role
+	var role computerv1beta1.Role
 	switch r.URL.Query().Get(computerapi.QueryRole) {
 	case "":
 	case computerapi.RolePerson:
@@ -84,7 +84,7 @@ func (c *Computer) ServeControl(w http.ResponseWriter, r *http.Request, p Princi
 			return m, nil, err
 		},
 		func() bool {
-			req := &computerv1alpha1.ControlRequest{}
+			req := &computerv1beta1.ControlRequest{}
 			if _, err := conn.Receive(req); err != nil {
 				return false
 			}
@@ -122,7 +122,7 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 		return fmt.Errorf("%w: %w", ErrUpgrade, err)
 	}
 	defer conn.Close()
-	first := &computerv1alpha1.MediaRequest{}
+	first := &computerv1beta1.MediaRequest{}
 	slow := time.AfterFunc(c.openTimeout, func() { _ = conn.Close() })
 	_, err = conn.Receive(first)
 	if !slow.Stop() || err != nil {
@@ -131,8 +131,8 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 	m, refused := c.openMedia(p, first, func() { _ = conn.Close() })
 	if refused != nil {
 		// The connection is closed next, whether or not the client takes this.
-		_ = conn.Send(&computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaRefused{
-			MediaRefused: &computerv1alpha1.MediaRefused{Id: first.GetId(), Refusal: refused},
+		_ = conn.Send(&computerv1beta1.MediaMessage{Message: &computerv1beta1.MediaMessage_MediaRefused{
+			MediaRefused: &computerv1beta1.MediaRefused{Id: first.GetId(), Refusal: refused},
 		}})
 		return nil
 	}
@@ -141,7 +141,7 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 	pump(conn, m.ctx, c.flushTimeout,
 		func() (proto.Message, *os.File, error) { return m.Receive(context.Background()) },
 		func() bool {
-			req := &computerv1alpha1.MediaRequest{}
+			req := &computerv1beta1.MediaRequest{}
 			if _, err := conn.Receive(req); err != nil {
 				return false
 			}
@@ -175,9 +175,9 @@ func (c *Computer) opening(who caller) (func(), bool) {
 }
 
 // openMedia makes the media connection that first asks for, for the caller the session is of (CC-6).
-func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest, drop func()) (*Media, *computerv1alpha1.Refusal) {
+func (c *Computer) openMedia(p Principal, first *computerv1beta1.MediaRequest, drop func()) (*Media, *computerv1beta1.Refusal) {
 	if wire.UnknownField(first) {
-		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
+		return nil, refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 	}
 	open := first.GetOpenMedia()
 	var found *Session
@@ -194,7 +194,7 @@ func (c *Computer) openMedia(p Principal, first *computerv1alpha1.MediaRequest, 
 			return m, nil
 		}
 	}
-	return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such session")
+	return nil, refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "no such session")
 }
 
 // attach gives s the control connection of a binding, which drop closes. onHost says that its client is
@@ -221,7 +221,7 @@ func (s *Session) detach() {
 // above those the oldest is closed. A Close that ends more sessions than that at once can so cut off
 // a client that does read before it was told. c.mu is held.
 func (c *Computer) linger(s *Session) {
-	if s.reason == computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED {
+	if s.reason == computerv1beta1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED {
 		go s.drop()
 		return
 	}

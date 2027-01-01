@@ -13,31 +13,31 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
 // press performs the first action of a connection, a press, and waits until it is done.
-func (m *machine) press(actions *wire.Conn, p *driverv1alpha1.Perform) {
+func (m *machine) press(actions *wire.Conn, p *driverv1beta1.Perform) {
 	m.t.Helper()
 	p.Id, p.Epoch, p.ValidFor = 1, 1, durationpb.New(10*time.Second)
-	require.NoError(m.t, actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Perform{Perform: p}}))
+	require.NoError(m.t, actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Perform{Perform: p}}))
 	for {
-		said := &driverv1alpha1.DriverMessage{}
+		said := &driverv1beta1.DriverMessage{}
 		_, err := actions.Receive(said)
 		require.NoError(m.t, err)
 		if e := said.GetActionEnd(); e != nil {
-			require.Equal(m.t, driverv1alpha1.Outcome_OUTCOME_DONE.String(), e.GetOutcome().String(), "%s", e.GetDetail())
+			require.Equal(m.t, driverv1beta1.Outcome_OUTCOME_DONE.String(), e.GetOutcome().String(), "%s", e.GetDetail())
 			return
 		}
 	}
 }
 
 // openAll opens every driver, sees a picture of the screen, and with hold presses a key and a button.
-func (m *machine) openAll(declared []driverv1alpha1.Declaration, hold bool) {
+func (m *machine) openAll(declared []driverv1beta1.Declaration, hold bool) {
 	t := m.t
 	t.Helper()
 	for _, d := range declared {
@@ -47,8 +47,8 @@ func (m *machine) openAll(declared []driverv1alpha1.Declaration, hold bool) {
 		case computerapi.CapabilityMonitor:
 			size := is.GetMonitor().GetSize()
 			assert.Equal(t, [2]uint32{1280, 800}, [2]uint32{size.GetWidth(), size.GetHeight()})
-			require.NoError(t, actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{Monitor: &monitorv1alpha1.Watch{}}}}}))
-			said := &driverv1alpha1.DriverMessage{}
+			require.NoError(t, actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Watch{Watch: &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{Monitor: &monitorv1beta1.Watch{}}}}}))
+			said := &driverv1beta1.DriverMessage{}
 			_, err := actions.Receive(said)
 			require.NoError(t, err)
 			assert.True(t, said.GetEvent().GetFrame().GetWhole(), "%v", said)
@@ -56,13 +56,13 @@ func (m *machine) openAll(declared []driverv1alpha1.Declaration, hold bool) {
 			assert.NotEmpty(t, is.GetPointer().GetButtons())
 			if hold {
 				const left = 272
-				m.press(actions, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Pointer{Pointer: &pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Press{Press: &pointerv1alpha1.Press{Button: left}}}}})
+				m.press(actions, &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Pointer{Pointer: &pointerv1beta1.Action{Action: &pointerv1beta1.Action_Press{Press: &pointerv1beta1.Press{Button: left}}}}})
 			}
 		case computerapi.CapabilityKeyboard:
 			assert.NotZero(t, is.GetKeyboard().GetMaxTextBytes())
 			if hold {
 				const keyA = 30
-				m.press(actions, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Keyboard{Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: keyA}}}}}})
+				m.press(actions, &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Keyboard{Keyboard: &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Press{Press: &keyboardv1beta1.Press{Key: &keyboardv1beta1.Key{Code: keyA}}}}}})
 			}
 		}
 	}
@@ -150,7 +150,7 @@ type seen struct {
 
 // comesBack kills a program while a key and a button are held, waits until each of its services was
 // started again and serves, and finds nothing held.
-func (m *machine) comesBack(declared []driverv1alpha1.Declaration, screen seen, program string, services ...string) {
+func (m *machine) comesBack(declared []driverv1beta1.Declaration, screen seen, program string, services ...string) {
 	t := m.t
 	t.Helper()
 	m.openAll(declared, true)
@@ -213,7 +213,7 @@ func (m *machine) atRest(most time.Duration, screen string, rest ...string) load
 func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 	for _, b := range plugins(t, input(t, "DISPLAY_LAYOUT")) {
 		t.Run(b.config.Base.OSID+"-"+b.config.Base.OSVersionID, func(t *testing.T) {
-			declared, others, err := driverv1alpha1.ParseDeclarations(b.config.Drivers)
+			declared, others, err := driverv1beta1.ParseDeclarations(b.config.Drivers)
 			require.NoError(t, err)
 			require.Empty(t, others)
 			require.Len(t, declared, 3)

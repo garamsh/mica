@@ -17,9 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/drivertest"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/drivertest"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 const (
@@ -98,11 +98,11 @@ func TestTheSpeakerPassesTheSuite(t *testing.T) {
 
 func (h *host) watchSpeaker(on bool) {
 	h.t.Helper()
-	w := &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{Speaker: &speakerv1alpha1.Watch{Format: &speakerv1alpha1.Format{Rate: rate, Channels: 2}}}}
+	w := &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Speaker{Speaker: &speakerv1beta1.Watch{Format: &speakerv1beta1.Format{Rate: rate, Channels: 2}}}}
 	if !on {
-		w.Watch = &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}
+		w.Watch = &driverv1beta1.Watch_Off{Off: &driverv1beta1.Off{}}
 	}
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: w}})
+	h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Watch{Watch: w}})
 }
 
 // piece is a piece of sound as its host gets it.
@@ -235,7 +235,7 @@ func TestTheSpeakerEndsWithItsSoundServer(t *testing.T) {
 	h.piece()
 	require.NoError(t, s.process.Process.Signal(syscall.SIGTERM))
 	for {
-		if _, err := h.actions.Receive(&driverv1alpha1.DriverMessage{}); err != nil {
+		if _, err := h.actions.Receive(&driverv1beta1.DriverMessage{}); err != nil {
 			break
 		}
 	}

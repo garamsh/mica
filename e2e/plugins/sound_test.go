@@ -21,10 +21,10 @@ import (
 
 	"github.com/garamsh/mica/e2e/plugins/mark"
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/drivertest"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/drivertest"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 const (
@@ -100,12 +100,12 @@ func came(t *testing.T, heard []mark.Heard) (at [mark.Count]time.Duration) {
 	return at
 }
 
-func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declaration) {
+func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1beta1.Declaration) {
 	t := m.t
 	t.Helper()
 	actions := m.open(speaker).actions
-	require.NoError(t, actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{
-		Watch: &driverv1alpha1.Watch_Speaker{Speaker: &speakerv1alpha1.Watch{Format: &speakerv1alpha1.Format{Rate: rate, Channels: 2}}},
+	require.NoError(t, actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Watch{Watch: &driverv1beta1.Watch{
+		Watch: &driverv1beta1.Watch_Speaker{Speaker: &speakerv1beta1.Watch{Format: &speakerv1beta1.Format{Rate: rate, Channels: 2}}},
 	}}}))
 	before := m.clock()
 	plays := m.sound("play", "")
@@ -114,7 +114,7 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 	// Half a second of silence is the end: the marks come more than ten times as often.
 	next, last := uint64(0), uint64(0)
 	for len(heard) == 0 || next < last+rate/2 {
-		said := &driverv1alpha1.DriverMessage{}
+		said := &driverv1beta1.DriverMessage{}
 		_, err := actions.Receive(said)
 		require.NoError(t, err)
 		at := mark.Now()
@@ -157,10 +157,10 @@ func (m *machine) theHostHearsWhatAProgramPlays(speaker driverv1alpha1.Declarati
 // speak begins a Speak.
 func (d device) speak(t *testing.T, id, epoch uint64) {
 	t.Helper()
-	require.NoError(t, d.actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Perform{Perform: &driverv1alpha1.Perform{
+	require.NoError(t, d.actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Perform{Perform: &driverv1beta1.Perform{
 		Id: id, Epoch: epoch, ValidFor: durationpb.New(10 * time.Second),
-		Action: &driverv1alpha1.Perform_Microphone{Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{
-			Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: rate, Channels: 1}},
+		Action: &driverv1beta1.Perform_Microphone{Microphone: &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{
+			Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: rate, Channels: 1}},
 		}}},
 	}}}))
 }
@@ -171,25 +171,25 @@ func (d device) say(id uint64, position int, samples []int16, last bool) error {
 	for _, s := range samples {
 		raw = binary.LittleEndian.AppendUint16(raw, uint16(s))
 	}
-	return d.actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_MicrophoneSound{MicrophoneSound: &driverv1alpha1.MicrophoneSound{
-		Id: id, Sound: &microphonev1alpha1.Sound{Position: uint64(position), Samples: raw, Last: last},
+	return d.actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_MicrophoneSound{MicrophoneSound: &driverv1beta1.MicrophoneSound{
+		Id: id, Sound: &microphonev1beta1.Sound{Position: uint64(position), Samples: raw, Last: last},
 	}}})
 }
 
 // until receives what the driver says until it is what is waited for.
-func (d device) until(t *testing.T, is func(*driverv1alpha1.DriverMessage) bool) {
+func (d device) until(t *testing.T, is func(*driverv1beta1.DriverMessage) bool) {
 	t.Helper()
-	for said := (&driverv1alpha1.DriverMessage{}); !is(said); {
-		said = &driverv1alpha1.DriverMessage{}
+	for said := (&driverv1beta1.DriverMessage{}); !is(said); {
+		said = &driverv1beta1.DriverMessage{}
 		_, err := d.actions.Receive(said)
 		require.NoError(t, err)
 	}
 }
 
 // ended waits for the end of a Speak.
-func (d device) ended(t *testing.T, id uint64, outcome driverv1alpha1.Outcome) {
+func (d device) ended(t *testing.T, id uint64, outcome driverv1beta1.Outcome) {
 	t.Helper()
-	d.until(t, func(said *driverv1alpha1.DriverMessage) bool {
+	d.until(t, func(said *driverv1beta1.DriverMessage) bool {
 		e := said.GetActionEnd()
 		if e.GetId() != id {
 			return false
@@ -214,7 +214,7 @@ func recorded(t *testing.T, p *program) []mark.Heard {
 	return all
 }
 
-func (m *machine) aProgramHearsWhatTheHostSays(microphone driverv1alpha1.Declaration) {
+func (m *machine) aProgramHearsWhatTheHostSays(microphone driverv1beta1.Declaration) {
 	t := m.t
 	t.Helper()
 	d := m.open(microphone)
@@ -238,7 +238,7 @@ func (m *machine) aProgramHearsWhatTheHostSays(microphone driverv1alpha1.Declara
 		}
 		failed <- nil
 	}()
-	d.ended(t, id, driverv1alpha1.Outcome_OUTCOME_DONE)
+	d.ended(t, id, driverv1beta1.Outcome_OUTCOME_DONE)
 	require.NoError(t, <-failed)
 	after := m.clock()
 	var took []time.Duration
@@ -250,7 +250,7 @@ func (m *machine) aProgramHearsWhatTheHostSays(microphone driverv1alpha1.Declara
 	t.Logf("from the host that speaks until a program in the guest has it: %s", delays(before, after, took))
 }
 
-func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1alpha1.Declaration) {
+func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1beta1.Declaration) {
 	t := m.t
 	t.Helper()
 	d := m.open(microphone)
@@ -264,19 +264,19 @@ func (m *machine) aStopLeavesNothingOfTheSound(microphone driverv1alpha1.Declara
 	}
 	d.speak(t, old, 1)
 	require.NoError(t, d.say(old, 0, samples, false))
-	d.until(t, func(said *driverv1alpha1.DriverMessage) bool {
+	d.until(t, func(said *driverv1beta1.DriverMessage) bool {
 		return said.GetActionProgress().GetApplied().GetMicrophone().GetHeard() > 0
 	})
-	require.NoError(t, d.stop.Send(&driverv1alpha1.StopRequest{Epoch: 2}))
-	_, err := d.stop.Receive(&driverv1alpha1.StopAnswer{})
+	require.NoError(t, d.stop.Send(&driverv1beta1.StopRequest{Epoch: 2}))
+	_, err := d.stop.Receive(&driverv1beta1.StopAnswer{})
 	require.NoError(t, err)
 	stopped := mark.Now()
-	d.ended(t, old, driverv1alpha1.Outcome_OUTCOME_CANCELLED)
+	d.ended(t, old, driverv1beta1.Outcome_OUTCOME_CANCELLED)
 	time.Sleep(time.Second)
 	const again, first = 2, said + 1
 	d.speak(t, again, 2)
 	require.NoError(t, d.say(again, 0, slices.Concat(mark.Sound(first), mark.Sound(first+1)), true))
-	d.ended(t, again, driverv1alpha1.Outcome_OUTCOME_DONE)
+	d.ended(t, again, driverv1beta1.Outcome_OUTCOME_DONE)
 
 	all := slices.DeleteFunc(recorded(t, records), func(h mark.Heard) bool { return h.From > 0 })
 	var numbers []int
@@ -297,11 +297,11 @@ func TestTheSoundPluginServesItsSpeakerAndItsMicrophone(t *testing.T) {
 	require.NoError(t, err)
 	for _, b := range plugins(t, input(t, "SOUND_LAYOUT")) {
 		t.Run(b.config.Base.OSID+"-"+b.config.Base.OSVersionID, func(t *testing.T) {
-			declared, others, err := driverv1alpha1.ParseDeclarations(b.config.Drivers)
+			declared, others, err := driverv1beta1.ParseDeclarations(b.config.Drivers)
 			require.NoError(t, err)
 			require.Empty(t, others)
 			require.Len(t, declared, 2)
-			kinds := map[string]driverv1alpha1.Declaration{}
+			kinds := map[string]driverv1beta1.Declaration{}
 			for _, d := range declared {
 				kinds[d.Kind] = d
 			}

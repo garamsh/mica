@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
@@ -25,15 +25,15 @@ const countsLines = "echo began; while read -r l; do echo got $l; done; echo ove
 // asPerson is the lease on processes and the media connection of a person.
 func asPerson(c *sessionClient) *sessionClient {
 	c.t.Helper()
-	a := c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{Capability: "process/v1alpha1", Role: rolePerson}}})
+	a := c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{Capability: "process/v1beta1", Role: rolePerson}}})
 	c.lease = a.GetAcquired().GetLease()
 	return c
 }
 
 // endOf answers how the caller's process under key ended, or nil while it runs.
-func (c *sessionClient) endOf(key string) *computerv1alpha1.ProcessEnd {
+func (c *sessionClient) endOf(key string) *computerv1beta1.ProcessEnd {
 	c.t.Helper()
-	for _, p := range c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ListProcesses{ListProcesses: &computerv1alpha1.ListProcesses{Lease: c.lease}}}).GetProcesses().GetProcesses() {
+	for _, p := range c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_ListProcesses{ListProcesses: &computerv1beta1.ListProcesses{Lease: c.lease}}}).GetProcesses().GetProcesses() {
 		if p.GetKey() == key {
 			return p.GetEnd()
 		}
@@ -67,12 +67,12 @@ func TestProcessesGoOnOverASleepOnTheNodesDisk(t *testing.T) {
 	_, err := s.shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.NoError(t, err)
 	person.halt(ofComputer, rolePerson)
-	assert.Equal(t, computerv1alpha1.Power_POWER_ASLEEP.String(), describeComputer(t, at).GetState().GetPower().String())
+	assert.Equal(t, computerv1beta1.Power_POWER_ASLEEP.String(), describeComputer(t, at).GetState().GetPower().String())
 
 	generation := person.welcome.GetState().GetGeneration()
 	asPerson(person)
 	state := describeComputer(t, at).GetState()
-	assert.Equal(t, computerv1alpha1.Power_POWER_RUNNING.String(), state.GetPower().String(), "an Acquire wakes it")
+	assert.Equal(t, computerv1beta1.Power_POWER_RUNNING.String(), state.GetPower().String(), "an Acquire wakes it")
 	assert.Greater(t, state.GetGeneration(), generation)
 	assert.Equal(t, rolePerson.String(), state.GetHaltedBy().String())
 	assert.Equal(t, []uint32{sigTerm}, s.signalled(halted), "before the wake is over")
@@ -116,7 +116,7 @@ func TestAVMThatRunsWithoutAWakeWakesItsSessions(t *testing.T) {
 				assert.Empty(t, s.signalled(halted))
 			})
 			assert.Equal(t, []uint32{sigTerm}, s.signalled(halted))
-			assert.Equal(t, computerv1alpha1.Power_POWER_RUNNING.String(), describeComputer(t, at).GetState().GetPower().String())
+			assert.Equal(t, computerv1beta1.Power_POWER_RUNNING.String(), describeComputer(t, at).GetState().GetPower().String())
 		})
 	}
 }
@@ -220,7 +220,7 @@ func checkSuspend(t *testing.T, s *suspendable, between func()) {
 	require.Eventually(t, func() bool { return person.endOf("ended") != nil }, sessionWait, 10*time.Millisecond)
 
 	s.suspend(t)
-	assert.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP.String(), agent.acquire().GetRefusal().GetReason().String(),
+	assert.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP.String(), agent.acquire().GetRefusal().GetReason().String(),
 		"nothing is begun in a VM whose snapshot is taken")
 	person.halt(ofComputer, rolePerson)
 	require.Eventually(t, func() bool { return len(s.signalled(halted)) > 0 }, sessionWait, 10*time.Millisecond, "the VM runs until its Pod ended")
@@ -240,7 +240,7 @@ func checkSuspend(t *testing.T, s *suspendable, between func()) {
 	assert.Equal(t, http.StatusConflict, callComputer(t, at, suiteAgent, http.MethodPost, "exec", `{"command":["echo","ran"]}`).StatusCode)
 	agent = openSession(t, at, suiteAgent)
 	agent.acquire()
-	assert.Equal(t, halted, agent.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_AttachProcess{AttachProcess: &computerv1alpha1.AttachProcess{Lease: agent.lease, Process: &computerv1alpha1.AttachProcess_Key{Key: "halted"}}}}).GetProcess().GetProcess())
+	assert.Equal(t, halted, agent.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_AttachProcess{AttachProcess: &computerv1beta1.AttachProcess{Lease: agent.lease, Process: &computerv1beta1.AttachProcess_Key{Key: "halted"}}}}).GetProcess().GetProcess())
 	require.Eventually(t, func() bool { return agent.endOf("halted").GetSignal() == int32(sigKill) }, sessionWait, 50*time.Millisecond, "SIGKILL follows")
 	person = asPerson(openSession(t, at, suitePerson))
 	assert.EqualValues(t, 3, person.endOf("ended").GetCode())
@@ -320,7 +320,7 @@ func TestASuspendThatFailsWakesTheSessionsAgain(t *testing.T) {
 	_, err := s.suspends.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
 	require.Error(t, err)
 	require.Eventually(t, func() bool {
-		return describeComputer(t, at).GetState().GetPower() == computerv1alpha1.Power_POWER_RUNNING
+		return describeComputer(t, at).GetState().GetPower() == computerv1beta1.Power_POWER_RUNNING
 	}, sessionWait, 10*time.Millisecond)
 	agent.start("after", "exec cat", byItself)
 	assert.Nil(t, agent.endOf("goes-on"))
@@ -340,7 +340,7 @@ func TestASuspendThatFailsWakesTheSessionsThoughItsSnapshotIsNotTakenOffYet(t *t
 	require.Error(t, err)
 	require.NotNil(t, s.shim.suspendRecord(ws1), "the setup: the record stays while the Sandbox is not read")
 	require.Eventually(t, func() bool {
-		return describeComputer(t, at).GetState().GetPower() == computerv1alpha1.Power_POWER_RUNNING
+		return describeComputer(t, at).GetState().GetPower() == computerv1beta1.Power_POWER_RUNNING
 	}, sessionWait, 10*time.Millisecond)
 	agent.start("after", "exec cat", byItself)
 }
@@ -404,7 +404,7 @@ func TestWhetherAVMRunsIsAskedOnceForAllWhoWait(t *testing.T) {
 		s.rt.inspectErr = nil
 	})
 	awake := func() bool {
-		return describeComputer(t, at).GetState().GetPower() == computerv1alpha1.Power_POWER_RUNNING
+		return describeComputer(t, at).GetState().GetPower() == computerv1beta1.Power_POWER_RUNNING
 	}
 	require.Eventually(t, awake, sessionWait, 10*time.Millisecond)
 	s.shim.sessions.sleep("pod-1")

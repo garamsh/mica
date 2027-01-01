@@ -4,7 +4,7 @@ import (
 	"math"
 	"slices"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 )
 
 // lost is what the events said that a stop left out, for those that come after it to say. A picture or a
@@ -13,7 +13,7 @@ import (
 type lost struct {
 	after  []uint64
 	before uint64
-	state  *driverv1alpha1.DriverEvent
+	state  *driverv1beta1.DriverEvent
 	// whole says that a whole picture or tree has to be asked for.
 	whole bool
 	// frames is how many pictures were left out, with those the driver did before them.
@@ -21,7 +21,7 @@ type lost struct {
 }
 
 // add takes in an event that is left out.
-func (l *lost) add(e *driverv1alpha1.DriverEvent, before uint64) {
+func (l *lost) add(e *driverv1beta1.DriverEvent, before uint64) {
 	l.after, l.before = l.names(e, before)
 	switch {
 	case e.GetFrame() != nil:
@@ -34,7 +34,7 @@ func (l *lost) add(e *driverv1alpha1.DriverEvent, before uint64) {
 }
 
 // into has an event that is told say what those before it did, and answers its before.
-func (l *lost) into(e *driverv1alpha1.DriverEvent, before uint64) uint64 {
+func (l *lost) into(e *driverv1beta1.DriverEvent, before uint64) uint64 {
 	e.After, before = l.names(e, before)
 	l.after, l.before = nil, 0
 	switch f := e.GetFrame(); {
@@ -49,7 +49,7 @@ func (l *lost) into(e *driverv1alpha1.DriverEvent, before uint64) uint64 {
 }
 
 // names answers the actions the events left out named and those of e, as one event names them.
-func (l *lost) names(e *driverv1alpha1.DriverEvent, before uint64) ([]uint64, uint64) {
+func (l *lost) names(e *driverv1beta1.DriverEvent, before uint64) ([]uint64, uint64) {
 	before = max(before, l.before)
 	if len(l.after) == 0 {
 		return e.GetAfter(), before

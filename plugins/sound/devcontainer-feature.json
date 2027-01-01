@@ -10,8 +10,8 @@
   "customizations": {
     "mica": {
       "drivers": [
-        { "kind": "speaker/v1alpha1", "contract": "v1alpha1", "service": "mica-sound-speaker", "port": 1104 },
-        { "kind": "microphone/v1alpha1", "contract": "v1alpha1", "service": "mica-sound-microphone", "port": 1105 }
+        { "kind": "speaker/v1beta1", "contract": "v1beta1", "service": "mica-sound-speaker", "port": 1104 },
+        { "kind": "microphone/v1beta1", "contract": "v1beta1", "service": "mica-sound-microphone", "port": 1105 }
       ]
     }
   }

@@ -125,7 +125,7 @@ metadata:
   annotations:
     sandbox.garam.sh/plugins: >-
       [{"name": "display", "ref": "$plugin",
-        "devices": {"monitor/v1alpha1": {}, "pointer/v1alpha1": {}, "keyboard/v1alpha1": {}}}]
+        "devices": {"monitor/v1beta1": {}, "pointer/v1beta1": {}, "keyboard/v1beta1": {}}}]
 spec:
   operatingMode: Running
   podTemplate:

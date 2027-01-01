@@ -17,7 +17,7 @@ import (
 
 	"github.com/spf13/pflag"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/mica/internal/screen"
 )
@@ -56,9 +56,9 @@ func computerScreen(fs *pflag.FlagSet) runner {
 		opts := screen.Options{Endpoint: wire.Endpoint{URL: *url, Socket: *socket}, Still: *still, Token: tokenFile(*token)}
 		switch *role {
 		case "person":
-			opts.Role = computerv1alpha1.Role_ROLE_PERSON
+			opts.Role = computerv1beta1.Role_ROLE_PERSON
 		case "agent":
-			opts.Role = computerv1alpha1.Role_ROLE_AGENT
+			opts.Role = computerv1beta1.Role_ROLE_AGENT
 		default:
 			return fmt.Errorf("--role %q is not person or agent", *role)
 		}

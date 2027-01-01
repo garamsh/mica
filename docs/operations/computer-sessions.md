@@ -25,8 +25,8 @@ Each Sandbox then answers below `/v1/namespaces/<namespace>/sandboxes/<name>/`:
 
 | Path | What it is |
 |---|---|
-| `describe/v1alpha1` | what the computer is and can do |
-| `session/v1alpha1/control`, `session/v1alpha1/media` | a session's two connections, WebSockets |
+| `describe/v1beta1` | what the computer is and can do |
+| `session/v1beta1/control`, `session/v1beta1/media` | a session's two connections, WebSockets |
 
 Without sessions these paths answer as any path the node API does not have, with status 400.
 
@@ -73,7 +73,7 @@ The server of `node.nodeAPI.authorization.authzen` is asked with these actions:
 | `sandbox.describe` | `sandbox`, `<namespace>/<name>` | `describe`, opening a session, each renewal |
 | `sandbox.role.assume` | `sandbox-role`, `<namespace>/<name>/<role>`, with the property `role` | each right taken in a role, a connection that names one, and an `exec` or `terminal` while the computer is halted, for `person` |
 | `sandbox.process` | `sandbox` | starting a process or attaching to one |
-| `sandbox.device.watch` | `sandbox`, and the action has the property `device`, such as `monitor/v1alpha1` | watching a device |
+| `sandbox.device.watch` | `sandbox`, and the action has the property `device`, such as `monitor/v1beta1` | watching a device |
 | `sandbox.device.control` | the same | controlling a device |
 | `sandbox.halt`, `sandbox.resume` | `sandbox` | halting all the computer does for agents, and taking that back |
 

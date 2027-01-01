@@ -104,7 +104,7 @@ func TestConfig_GuestServices(t *testing.T) {
 	var c plugin.Config
 	require.NoError(t, json.Unmarshal([]byte(`{
 		"services": ["/usr/bin/plain", "/usr/bin/named -x", "/usr/bin/pointerd", "/usr/bin/keyd", "/usr/bin/newer"],
-		"drivers": [{"kind": "pointer/v1alpha1", "service": "pointerd"}, {"kind": "keyboard/v1alpha1", "service": "keyd"}],
+		"drivers": [{"kind": "pointer/v1beta1", "service": "pointerd"}, {"kind": "keyboard/v1beta1", "service": "keyd"}],
 		"restart": {"named": "always", "keyd": "on-failure", "newer": "unless-stopped"}
 	}`), &c))
 	services, unknown := c.GuestServices()

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 // Relay is the Listener of a computer whose devices are on before anyone uses them. It passes on what
@@ -41,7 +41,7 @@ func (r *Relay) tell(what func(Listener)) {
 }
 
 // Progressed implements Listener.
-func (r *Relay) Progressed(id uint64, applied *driverv1alpha1.Applied) {
+func (r *Relay) Progressed(id uint64, applied *driverv1beta1.Applied) {
 	r.tell(func(to Listener) { to.Progressed(id, applied) })
 }
 
@@ -49,7 +49,7 @@ func (r *Relay) Progressed(id uint64, applied *driverv1alpha1.Applied) {
 func (r *Relay) Ended(e End) { r.tell(func(to Listener) { to.Ended(e) }) }
 
 // State implements Listener.
-func (r *Relay) State(capability string, e *driverv1alpha1.DriverEvent) {
+func (r *Relay) State(capability string, e *driverv1beta1.DriverEvent) {
 	r.tell(func(to Listener) { to.State(capability, e) })
 }
 
@@ -82,6 +82,6 @@ func (r *Relay) Up(capability string) {
 }
 
 // Resized implements Listener.
-func (r *Relay) Resized(size *monitorv1alpha1.Size) {
+func (r *Relay) Resized(size *monitorv1beta1.Size) {
 	r.tell(func(to Listener) { to.Resized(size) })
 }

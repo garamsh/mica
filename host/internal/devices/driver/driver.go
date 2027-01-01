@@ -19,8 +19,8 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/host/internal/devices/outbox"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -62,21 +62,21 @@ var (
 // Listener is told what the driver sent, once it was checked, one call at a time and in order. It must
 // not call Close or Stop of the Link.
 type Listener interface {
-	Progressed(id uint64, applied *driverv1alpha1.Applied)
+	Progressed(id uint64, applied *driverv1beta1.Applied)
 	// Ended is the one end of an action Perform took. The outcome is OUTCOME_UNSPECIFIED when what was
 	// done of the action is uncertain: the link ended before the driver said it, or it is one the host
 	// does not know.
-	Ended(*driverv1alpha1.ActionEnd)
+	Ended(*driverv1beta1.ActionEnd)
 	WentNeutral()
 	// Observed is an event of a watch. The slot of a frame is the host's until Release. When before is
 	// not 0 the event shows the effect of every action with a lower ID that has ended, besides those it
 	// names: there were more than it can name.
-	Observed(e *driverv1alpha1.DriverEvent, before uint64)
+	Observed(e *driverv1beta1.DriverEvent, before uint64)
 }
 
 // Config is what a device is opened with.
 type Config struct {
-	// Kind is the device and its version, such as "monitor/v1alpha1".
+	// Kind is the device and its version, such as "monitor/v1beta1".
 	Kind string
 	// Settings is a JSON object.
 	Settings string
@@ -90,7 +90,7 @@ type Link struct {
 	cfg           Config
 	actions, stop *wire.Conn
 	out           *outbox.Outbox
-	ready         *driverv1alpha1.Ready
+	ready         *driverv1beta1.Ready
 	silence       time.Duration
 
 	stops sync.Mutex
@@ -107,7 +107,7 @@ type Link struct {
 	// alive says that a KeepAlive waits.
 	alive bool
 	// whole is the SendWhole that waits, if one does and no Watch waits behind it.
-	whole *driverv1alpha1.SendWhole
+	whole *driverv1beta1.SendWhole
 	pace  pace
 	lost  lost
 	// hurry tells the wait for the pace that a stop came.
@@ -149,20 +149,20 @@ func Open(ctx context.Context, actions, stop net.Conn, cfg Config) (_ *Link, err
 	var number [8]byte
 	rand.Read(number[:])
 	pair := binary.BigEndian.Uint64(number[:]) | 1
-	open := &driverv1alpha1.Open{Settings: cfg.Settings, Epoch: l.check.epoch, Memory: cfg.Memory.message()}
+	open := &driverv1beta1.Open{Settings: cfg.Settings, Epoch: l.check.epoch, Memory: cfg.Memory.message()}
 	for _, m := range []struct {
 		to *wire.Conn
 		m  proto.Message
 	}{
-		{l.actions, &driverv1alpha1.Preamble{Kind: cfg.Kind, Channel: driverv1alpha1.Channel_CHANNEL_ACTIONS, Pair: pair}},
-		{l.stop, &driverv1alpha1.Preamble{Kind: cfg.Kind, Channel: driverv1alpha1.Channel_CHANNEL_STOP, Pair: pair}},
-		{l.actions, &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: open}}},
+		{l.actions, &driverv1beta1.Preamble{Kind: cfg.Kind, Channel: driverv1beta1.Channel_CHANNEL_ACTIONS, Pair: pair}},
+		{l.stop, &driverv1beta1.Preamble{Kind: cfg.Kind, Channel: driverv1beta1.Channel_CHANNEL_STOP, Pair: pair}},
+		{l.actions, &driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Open{Open: open}}},
 	} {
 		if err := m.to.Send(m.m); err != nil {
 			return nil, fmt.Errorf("open the device: %w", err)
 		}
 	}
-	first := &driverv1alpha1.DriverMessage{}
+	first := &driverv1beta1.DriverMessage{}
 	if _, err := receive(l.actions, first); err != nil {
 		return nil, fmt.Errorf("open the device: %w", err)
 	}
@@ -203,7 +203,7 @@ func receive(c *wire.Conn, m proto.Message) (size int, err error) {
 }
 
 // Ready is what the device offers.
-func (l *Link) Ready() *driverv1alpha1.Ready { return l.ready }
+func (l *Link) Ready() *driverv1beta1.Ready { return l.ready }
 
 // Done is closed once the link ended and the Listener was told everything.
 func (l *Link) Done() <-chan struct{} { return l.done }
@@ -243,7 +243,7 @@ func (l *Link) hangUp() {
 
 // Perform gives the driver an action and does not wait for it. The id is higher than every one before
 // it. The link gives the action its epoch.
-func (l *Link) Perform(p *driverv1alpha1.Perform, validFor time.Duration) error {
+func (l *Link) Perform(p *driverv1beta1.Perform, validFor time.Duration) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
@@ -255,7 +255,7 @@ func (l *Link) Perform(p *driverv1alpha1.Perform, validFor time.Duration) error 
 		return ErrBusy
 	}
 	p.Epoch, p.ValidFor = l.check.epoch, durationpb.New(validFor)
-	m := &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Perform{Perform: p}}
+	m := &driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Perform{Perform: p}}
 	if err := l.room(m, maxQueuedActions); err != nil {
 		return err
 	}
@@ -268,7 +268,7 @@ func (l *Link) Perform(p *driverv1alpha1.Perform, validFor time.Duration) error 
 
 // room says whether a message a client asks for can be sent, and may wait with what waits already. An
 // error leaves the link as it was. l.mu is held.
-func (l *Link) room(m *driverv1alpha1.HostMessage, most int) error {
+func (l *Link) room(m *driverv1beta1.HostMessage, most int) error {
 	if n := proto.Size(m); n > wire.MaxDriver {
 		return fmt.Errorf("%w: %d bytes", wire.ErrTooLong, n)
 	}
@@ -284,12 +284,12 @@ func (l *Link) Cancel(id uint64) {
 	defer l.mu.Unlock()
 	if a := l.check.running[id]; a != nil && !a.cancelled && l.err == nil {
 		a.cancelled = true
-		l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Cancel{Cancel: &driverv1alpha1.Cancel{Id: id}}})
+		l.enqueue(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Cancel{Cancel: &driverv1beta1.Cancel{Id: id}}})
 	}
 }
 
 // Sound gives samples to a Speak. Those of one that ended are left out.
-func (l *Link) Sound(id uint64, sound *microphonev1alpha1.Sound) error {
+func (l *Link) Sound(id uint64, sound *microphonev1beta1.Sound) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.err != nil {
@@ -298,7 +298,7 @@ func (l *Link) Sound(id uint64, sound *microphonev1alpha1.Sound) error {
 	if _, running := l.check.running[id]; !running {
 		return nil
 	}
-	m := &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_MicrophoneSound{MicrophoneSound: &driverv1alpha1.MicrophoneSound{Id: id, Sound: sound}}}
+	m := &driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_MicrophoneSound{MicrophoneSound: &driverv1beta1.MicrophoneSound{Id: id, Sound: sound}}}
 	if err := l.room(m, maxQueuedSound); err != nil {
 		return err
 	}
@@ -308,13 +308,13 @@ func (l *Link) Sound(id uint64, sound *microphonev1alpha1.Sound) error {
 }
 
 // Watch turns what the device observes on, or with Off off.
-func (l *Link) Watch(w *driverv1alpha1.Watch) error {
+func (l *Link) Watch(w *driverv1beta1.Watch) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.err != nil {
 		return ErrEnded
 	}
-	m := &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: w}}
+	m := &driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Watch{Watch: w}}
 	if err := l.room(m, maxQueuedWatches); err != nil {
 		return err
 	}
@@ -350,8 +350,8 @@ func (l *Link) ask(number uint64) {
 		l.whole.Id = number
 		return
 	}
-	l.whole = &driverv1alpha1.SendWhole{Id: number}
-	l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: l.whole}})
+	l.whole = &driverv1beta1.SendWhole{Id: number}
+	l.enqueue(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_SendWhole{SendWhole: l.whole}})
 }
 
 // Release gives a slot of a frame back to the driver. One the driver has already does nothing.
@@ -388,7 +388,7 @@ func (l *Link) keepAlive() {
 		l.mu.Lock()
 		if l.held && !l.alive && l.err == nil {
 			l.alive = true
-			l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}})
+			l.enqueue(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_KeepAlive{KeepAlive: &driverv1beta1.KeepAlive{}}})
 		}
 		l.mu.Unlock()
 	}
@@ -421,7 +421,7 @@ func (l *Link) Stop() error {
 	}
 
 	sent := make(chan error, 1)
-	go func() { sent <- l.stop.Send(&driverv1alpha1.StopRequest{Epoch: epoch}) }()
+	go func() { sent <- l.stop.Send(&driverv1beta1.StopRequest{Epoch: epoch}) }()
 	// The ends come on the other connection, with no order between the two.
 	for sent != nil || answered != nil || idle != nil {
 		select {
@@ -474,7 +474,7 @@ func (l *Link) settle() {
 
 func (l *Link) receiveStops() {
 	for {
-		a := &driverv1alpha1.StopAnswer{}
+		a := &driverv1beta1.StopAnswer{}
 		if _, err := receive(l.stop, a); err != nil {
 			l.fail(fmt.Errorf("the stop connection: %w", err))
 			return
@@ -504,7 +504,7 @@ func (l *Link) stopped(epoch uint64) error {
 func (l *Link) receive() {
 	defer close(l.done)
 	for {
-		m := &driverv1alpha1.DriverMessage{}
+		m := &driverv1beta1.DriverMessage{}
 		size, err := receive(l.actions, m)
 		if err != nil {
 			l.fail(fmt.Errorf("the actions connection: %w", err))
@@ -524,12 +524,12 @@ func (l *Link) receive() {
 	left := l.check.left()
 	l.mu.Unlock()
 	for _, id := range left {
-		l.cfg.Listener.Ended(&driverv1alpha1.ActionEnd{Id: id, Detail: "the driver ended"})
+		l.cfg.Listener.Ended(&driverv1beta1.ActionEnd{Id: id, Detail: "the driver ended"})
 	}
 }
 
 // take checks a message of size bytes and tells the Listener.
-func (l *Link) take(m *driverv1alpha1.DriverMessage, size int) error {
+func (l *Link) take(m *driverv1beta1.DriverMessage, size int) error {
 	l.telling.Lock()
 	defer l.telling.Unlock()
 	l.mu.Lock()
@@ -566,25 +566,25 @@ func (l *Link) take(m *driverv1alpha1.DriverMessage, size int) error {
 		return err
 	}
 	switch m := m.GetMessage().(type) {
-	case *driverv1alpha1.DriverMessage_Event:
+	case *driverv1beta1.DriverMessage_Event:
 		l.cfg.Listener.Observed(m.Event, before)
-	case *driverv1alpha1.DriverMessage_ActionProgress:
+	case *driverv1beta1.DriverMessage_ActionProgress:
 		l.cfg.Listener.Progressed(m.ActionProgress.GetId(), m.ActionProgress.GetApplied())
-	case *driverv1alpha1.DriverMessage_ActionEnd:
+	case *driverv1beta1.DriverMessage_ActionEnd:
 		l.cfg.Listener.Ended(m.ActionEnd)
 		// Only now, so a stop returns after the Listener knows of every end.
 		l.mu.Lock()
 		delete(l.check.running, m.ActionEnd.GetId())
 		l.settle()
 		l.mu.Unlock()
-	case *driverv1alpha1.DriverMessage_WentNeutral:
+	case *driverv1beta1.DriverMessage_WentNeutral:
 		l.cfg.Listener.WentNeutral()
 	}
 	return nil
 }
 
 // enqueue leaves a message to be sent. l.mu is held.
-func (l *Link) enqueue(m *driverv1alpha1.HostMessage) {
+func (l *Link) enqueue(m *driverv1beta1.HostMessage) {
 	if err := l.out.Put(m); err != nil {
 		l.end(fmt.Errorf("send to the driver: %w", err))
 	}
@@ -592,7 +592,7 @@ func (l *Link) enqueue(m *driverv1alpha1.HostMessage) {
 
 // goesOut notes that a message that waited is sent now, or was.
 func (l *Link) goesOut(m proto.Message, sent bool) {
-	h := m.(*driverv1alpha1.HostMessage)
+	h := m.(*driverv1beta1.HostMessage)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if r := h.GetReleaseSlot(); r != nil && !sent {

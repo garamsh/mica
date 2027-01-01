@@ -20,14 +20,14 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices/driver"
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/driverfake"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/driverfake"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -49,12 +49,12 @@ type told struct {
 
 func newTold() *told { return &told{ch: make(chan proto.Message, 4096), before: make(chan uint64, 16)} }
 
-func (l *told) Progressed(id uint64, a *driverv1alpha1.Applied) {
-	l.ch <- &driverv1alpha1.ActionProgress{Id: id, Applied: a}
+func (l *told) Progressed(id uint64, a *driverv1beta1.Applied) {
+	l.ch <- &driverv1beta1.ActionProgress{Id: id, Applied: a}
 }
-func (l *told) Ended(e *driverv1alpha1.ActionEnd) { l.ch <- e }
-func (l *told) WentNeutral()                      { l.ch <- &driverv1alpha1.WentNeutral{} }
-func (l *told) Observed(e *driverv1alpha1.DriverEvent, before uint64) {
+func (l *told) Ended(e *driverv1beta1.ActionEnd) { l.ch <- e }
+func (l *told) WentNeutral()                      { l.ch <- &driverv1beta1.WentNeutral{} }
+func (l *told) Observed(e *driverv1beta1.DriverEvent, before uint64) {
 	if before != 0 {
 		l.before <- before
 	}
@@ -104,23 +104,23 @@ func memory(t *testing.T) *driver.Memory {
 	return m
 }
 
-func action(kind string) *driverv1alpha1.Perform {
+func action(kind string) *driverv1beta1.Perform {
 	switch kind {
 	case monitor:
-		return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Monitor{Monitor: &monitorv1alpha1.Action{Action: &monitorv1alpha1.Action_Resize{Resize: &monitorv1alpha1.Resize{Size: &monitorv1alpha1.Size{Width: 200, Height: 100}}}}}}
+		return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Monitor{Monitor: &monitorv1beta1.Action{Action: &monitorv1beta1.Action_Resize{Resize: &monitorv1beta1.Resize{Size: &monitorv1beta1.Size{Width: 200, Height: 100}}}}}}
 	case computerapi.CapabilityPointer:
-		return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Pointer{Pointer: &pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Press{Press: &pointerv1alpha1.Press{Button: 0x110}}}}}
+		return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Pointer{Pointer: &pointerv1beta1.Action{Action: &pointerv1beta1.Action_Press{Press: &pointerv1beta1.Press{Button: 0x110}}}}}
 	case keyboard:
-		return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Keyboard{Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: 30}}}}}}
+		return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Keyboard{Keyboard: &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Press{Press: &keyboardv1beta1.Press{Key: &keyboardv1beta1.Key{Code: 30}}}}}}
 	case computerapi.CapabilityMicrophone:
-		return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Microphone{Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: 48000, Channels: 1}}}}}}
+		return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Microphone{Microphone: &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: 48000, Channels: 1}}}}}}
 	case computerapi.CapabilityElements:
-		return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: 1, Action: &elementsv1alpha1.Action{}}}}
+		return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Elements{Elements: &driverv1beta1.ElementsAction{Tree: 1, Action: &elementsv1beta1.Action{}}}}
 	}
 	return nil
 }
 
-func numbered(id uint64, p *driverv1alpha1.Perform) *driverv1alpha1.Perform {
+func numbered(id uint64, p *driverv1beta1.Perform) *driverv1beta1.Perform {
 	p.Id = id
 	return p
 }
@@ -148,9 +148,9 @@ func TestLink_WithADriverOfEachDevice(t *testing.T) {
 				link.Hold(true)
 				require.NoError(t, link.Perform(numbered(5, p), time.Minute))
 				if kind == computerapi.CapabilityMicrophone {
-					require.NoError(t, link.Sound(5, &microphonev1alpha1.Sound{Samples: make([]byte, 9600), Last: true}))
+					require.NoError(t, link.Sound(5, &microphonev1beta1.Sound{Samples: make([]byte, 9600), Last: true}))
 				}
-				assert.Equal(t, uint64(5), next[*driverv1alpha1.ActionEnd](t, l).GetId())
+				assert.Equal(t, uint64(5), next[*driverv1beta1.ActionEnd](t, l).GetId())
 			}
 			for range 2 {
 				require.NoError(t, link.Stop())
@@ -160,26 +160,26 @@ func TestLink_WithADriverOfEachDevice(t *testing.T) {
 				if kind == computerapi.CapabilityMicrophone {
 					link.Cancel(6)
 				}
-				e := next[*driverv1alpha1.ActionEnd](t, l)
+				e := next[*driverv1beta1.ActionEnd](t, l)
 				assert.Equal(t, uint64(6), e.GetId())
-				assert.NotEqual(t, driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH, e.GetOutcome(), "it has the epoch of the stop")
+				assert.NotEqual(t, driverv1beta1.Outcome_OUTCOME_OLD_EPOCH, e.GetOutcome(), "it has the epoch of the stop")
 			}
 
-			var w *driverv1alpha1.Watch
+			var w *driverv1beta1.Watch
 			switch kind {
 			case monitor:
-				w = &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{Monitor: &monitorv1alpha1.Watch{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}}}}
+				w = &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{Monitor: &monitorv1beta1.Watch{Formats: []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_XRGB8888}}}}
 			case computerapi.CapabilitySpeaker:
-				w = &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{Speaker: &speakerv1alpha1.Watch{Format: link.Ready().GetSpeaker().GetFormats()[0]}}}
+				w = &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Speaker{Speaker: &speakerv1beta1.Watch{Format: link.Ready().GetSpeaker().GetFormats()[0]}}}
 			case computerapi.CapabilityElements:
-				w = &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}}}
+				w = &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{Elements: &elementsv1beta1.Watch{}}}
 			}
 			if w != nil {
 				require.NoError(t, link.Watch(w))
-				require.NotNil(t, next[*driverv1alpha1.DriverEvent](t, l).GetEvent())
+				require.NotNil(t, next[*driverv1beta1.DriverEvent](t, l).GetEvent())
 				if kind != computerapi.CapabilitySpeaker {
 					require.NoError(t, link.SendWhole())
-					for e := next[*driverv1alpha1.DriverEvent](t, l); e.GetAnswers() != 1; e = next[*driverv1alpha1.DriverEvent](t, l) {
+					for e := next[*driverv1beta1.DriverEvent](t, l); e.GetAnswers() != 1; e = next[*driverv1beta1.DriverEvent](t, l) {
 						link.Release(e.GetFrame().GetSlot().GetSlot())
 					}
 				}
@@ -196,45 +196,45 @@ type guest struct {
 	t             *testing.T
 	actions, stop *wire.Conn
 	raw           net.Conn
-	heard         chan *driverv1alpha1.HostMessage
+	heard         chan *driverv1beta1.HostMessage
 	events        uint64
 }
 
-func ready(kind string) *driverv1alpha1.Ready {
-	r := &driverv1alpha1.Ready{MaxSilence: durationpb.New(time.Second)}
+func ready(kind string) *driverv1beta1.Ready {
+	r := &driverv1beta1.Ready{MaxSilence: durationpb.New(time.Second)}
 	switch kind {
 	case keyboard:
-		r.Description = &driverv1alpha1.Ready_Keyboard{Keyboard: &keyboardv1alpha1.Description{}}
+		r.Description = &driverv1beta1.Ready_Keyboard{Keyboard: &keyboardv1beta1.Description{}}
 	case monitor:
-		r.Description = &driverv1alpha1.Ready_Monitor{Monitor: &monitorv1alpha1.Description{Size: &monitorv1alpha1.Size{Width: 64, Height: 32}}}
+		r.Description = &driverv1beta1.Ready_Monitor{Monitor: &monitorv1beta1.Description{Size: &monitorv1beta1.Size{Width: 64, Height: 32}}}
 	case pointer:
-		r.Description = &driverv1alpha1.Ready_Pointer{Pointer: &pointerv1alpha1.Description{}}
+		r.Description = &driverv1beta1.Ready_Pointer{Pointer: &pointerv1beta1.Description{}}
 	case computerapi.CapabilitySpeaker:
-		r.Description = &driverv1alpha1.Ready_Speaker{Speaker: &speakerv1alpha1.Description{}}
+		r.Description = &driverv1beta1.Ready_Speaker{Speaker: &speakerv1beta1.Description{}}
 	case computerapi.CapabilityMicrophone:
-		r.Description = &driverv1alpha1.Ready_Microphone{Microphone: &microphonev1alpha1.Description{}}
+		r.Description = &driverv1beta1.Ready_Microphone{Microphone: &microphonev1beta1.Description{}}
 	case computerapi.CapabilityElements:
-		r.Description = &driverv1alpha1.Ready_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 2}}
+		r.Description = &driverv1beta1.Ready_Elements{Elements: &elementsv1beta1.Description{MaxNodes: 2}}
 	}
 	return r
 }
 
-func says(m any) *driverv1alpha1.DriverMessage {
+func says(m any) *driverv1beta1.DriverMessage {
 	switch m := m.(type) {
-	case *driverv1alpha1.Ready:
-		return &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Ready{Ready: m}}
-	case *driverv1alpha1.Fault:
-		return &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Fault{Fault: m}}
-	case *driverv1alpha1.DriverEvent:
-		return &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: m}}
-	case *driverv1alpha1.ActionEnd:
-		return &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_ActionEnd{ActionEnd: m}}
-	case *driverv1alpha1.ActionProgress:
-		return &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_ActionProgress{ActionProgress: m}}
-	case *driverv1alpha1.WentNeutral:
-		return &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_WentNeutral{WentNeutral: m}}
+	case *driverv1beta1.Ready:
+		return &driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Ready{Ready: m}}
+	case *driverv1beta1.Fault:
+		return &driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Fault{Fault: m}}
+	case *driverv1beta1.DriverEvent:
+		return &driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Event{Event: m}}
+	case *driverv1beta1.ActionEnd:
+		return &driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_ActionEnd{ActionEnd: m}}
+	case *driverv1beta1.ActionProgress:
+		return &driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_ActionProgress{ActionProgress: m}}
+	case *driverv1beta1.WentNeutral:
+		return &driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_WentNeutral{WentNeutral: m}}
 	}
-	return &driverv1alpha1.DriverMessage{}
+	return &driverv1beta1.DriverMessage{}
 }
 
 // opened answers a link whose driver is the test.
@@ -251,24 +251,24 @@ func opened(t *testing.T, kind string) (*driver.Link, *told, *guest) {
 	return link, l, g
 }
 
-func open(t *testing.T, cfg driver.Config, first *driverv1alpha1.DriverMessage) (*driver.Link, *guest, error) {
+func open(t *testing.T, cfg driver.Config, first *driverv1beta1.DriverMessage) (*driver.Link, *guest, error) {
 	t.Helper()
 	ours, theirs := connections(t, 2)
-	g := &guest{t: t, actions: wire.NewConn(theirs[0], wire.MaxDriver), stop: wire.NewConn(theirs[1], wire.MaxDriver), raw: theirs[0], heard: make(chan *driverv1alpha1.HostMessage, 4096)}
+	g := &guest{t: t, actions: wire.NewConn(theirs[0], wire.MaxDriver), stop: wire.NewConn(theirs[1], wire.MaxDriver), raw: theirs[0], heard: make(chan *driverv1beta1.HostMessage, 4096)}
 	if first != nil {
 		g.say(first)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), slow)
 	defer cancel()
 	link, err := driver.Open(ctx, ours[0], ours[1], cfg)
-	var pre [2]driverv1alpha1.Preamble
+	var pre [2]driverv1beta1.Preamble
 	for i, c := range []*wire.Conn{g.actions, g.stop} {
 		_, rerr := c.Receive(&pre[i])
 		require.NoError(t, rerr)
 		assert.Equal(t, cfg.Kind, pre[i].GetKind())
 	}
-	assert.Equal(t, driverv1alpha1.Channel_CHANNEL_ACTIONS, pre[0].GetChannel())
-	assert.Equal(t, driverv1alpha1.Channel_CHANNEL_STOP, pre[1].GetChannel())
+	assert.Equal(t, driverv1beta1.Channel_CHANNEL_ACTIONS, pre[0].GetChannel())
+	assert.Equal(t, driverv1beta1.Channel_CHANNEL_STOP, pre[1].GetChannel())
 	assert.Equal(t, pre[0].GetPair(), pre[1].GetPair())
 	assert.NotZero(t, pre[0].GetPair())
 	return link, g, err
@@ -278,7 +278,7 @@ func (g *guest) listen() {
 	go func() {
 		defer close(g.heard)
 		for {
-			m := &driverv1alpha1.HostMessage{}
+			m := &driverv1beta1.HostMessage{}
 			if _, err := g.actions.Receive(m); err != nil {
 				return
 			}
@@ -289,7 +289,7 @@ func (g *guest) listen() {
 
 // asked waits for the host's next stop, and answers its epoch.
 func (g *guest) asked() uint64 {
-	m := &driverv1alpha1.StopRequest{}
+	m := &driverv1beta1.StopRequest{}
 	_, err := g.stop.Receive(m)
 	assert.NoError(g.t, err)
 	return m.GetEpoch()
@@ -297,10 +297,10 @@ func (g *guest) asked() uint64 {
 
 // stops has the driver answer the next stop as it should.
 func (g *guest) stops() {
-	go func() { _ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: g.asked()}) }()
+	go func() { _ = g.stop.Send(&driverv1beta1.StopAnswer{Epoch: g.asked()}) }()
 }
 
-func (g *guest) say(m *driverv1alpha1.DriverMessage) {
+func (g *guest) say(m *driverv1beta1.DriverMessage) {
 	g.t.Helper()
 	require.NoError(g.t, g.actions.Send(m))
 }
@@ -316,79 +316,79 @@ func ended(t *testing.T, link *driver.Link) error {
 	}
 }
 
-func frame(change func(*monitorv1alpha1.Frame)) *driverv1alpha1.DriverEvent {
-	f := &monitorv1alpha1.Frame{
-		Size: &monitorv1alpha1.Size{Width: 64, Height: 32}, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: 300, Whole: true,
-		Damage: []*monitorv1alpha1.Rect{{X: 60, Y: 30, Width: 4, Height: 2}},
-		Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: 7, Slot: 2, Length: 300 * 32}},
+func frame(change func(*monitorv1beta1.Frame)) *driverv1beta1.DriverEvent {
+	f := &monitorv1beta1.Frame{
+		Size: &monitorv1beta1.Size{Width: 64, Height: 32}, Format: monitorv1beta1.Format_FORMAT_XRGB8888, Stride: 300, Whole: true,
+		Damage: []*monitorv1beta1.Rect{{X: 60, Y: 30, Width: 4, Height: 2}},
+		Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{Pool: 7, Slot: 2, Length: 300 * 32}},
 	}
 	if change != nil {
 		change(f)
 	}
-	return &driverv1alpha1.DriverEvent{Sequence: 1, HappenedNs: 1, Event: &driverv1alpha1.DriverEvent_Frame{Frame: f}}
+	return &driverv1beta1.DriverEvent{Sequence: 1, HappenedNs: 1, Event: &driverv1beta1.DriverEvent_Frame{Frame: f}}
 }
 
 // Each of these is one message a guest that took its driver over sends in place of a good one, which
 // the first case of each device is.
 func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 	const good = ""
-	end := func(e *driverv1alpha1.ActionEnd) *driverv1alpha1.DriverMessage { return says(e) }
-	of := func(change func(*monitorv1alpha1.Frame)) *driverv1alpha1.DriverMessage { return says(frame(change)) }
-	slot := func(change func(*monitorv1alpha1.Slot)) *driverv1alpha1.DriverMessage {
-		return of(func(f *monitorv1alpha1.Frame) { change(f.GetSlot()) })
+	end := func(e *driverv1beta1.ActionEnd) *driverv1beta1.DriverMessage { return says(e) }
+	of := func(change func(*monitorv1beta1.Frame)) *driverv1beta1.DriverMessage { return says(frame(change)) }
+	slot := func(change func(*monitorv1beta1.Slot)) *driverv1beta1.DriverMessage {
+		return of(func(f *monitorv1beta1.Frame) { change(f.GetSlot()) })
 	}
-	resized := func(w, h uint32) *driverv1alpha1.Applied {
-		return &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Monitor{Monitor: &monitorv1alpha1.Applied{Size: &monitorv1alpha1.Size{Width: w, Height: h}}}}
+	resized := func(w, h uint32) *driverv1beta1.Applied {
+		return &driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Monitor{Monitor: &monitorv1beta1.Applied{Size: &monitorv1beta1.Size{Width: w, Height: h}}}}
 	}
-	moved := func(x, y uint32) *driverv1alpha1.Applied {
-		return &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Pointer{Pointer: &pointerv1alpha1.Applied{Position: &pointerv1alpha1.Position{X: x, Y: y}}}}
+	moved := func(x, y uint32) *driverv1beta1.Applied {
+		return &driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Pointer{Pointer: &pointerv1beta1.Applied{Position: &pointerv1beta1.Position{X: x, Y: y}}}}
 	}
-	sound := func(position uint64, bytes int) *driverv1alpha1.DriverMessage {
-		return says(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Sound{Sound: &speakerv1alpha1.Sound{Position: position, Samples: make([]byte, bytes)}}})
+	sound := func(position uint64, bytes int) *driverv1beta1.DriverMessage {
+		return says(&driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Sound{Sound: &speakerv1beta1.Sound{Position: position, Samples: make([]byte, bytes)}}})
 	}
-	size := func(w, h, stride uint32, length uint64) *driverv1alpha1.DriverMessage {
-		return of(func(f *monitorv1alpha1.Frame) {
-			f.Size, f.Stride, f.GetSlot().Length, f.Damage = &monitorv1alpha1.Size{Width: w, Height: h}, stride, length, nil
+	size := func(w, h, stride uint32, length uint64) *driverv1beta1.DriverMessage {
+		return of(func(f *monitorv1beta1.Frame) {
+			f.Size, f.Stride, f.GetSlot().Length, f.Damage = &monitorv1beta1.Size{Width: w, Height: h}, stride, length, nil
 		})
 	}
 	for _, c := range []struct {
 		name, kind, why string
-		m               *driverv1alpha1.DriverMessage
+		m               *driverv1beta1.DriverMessage
 	}{
-		{"an end", keyboard, good, end(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})},
-		{"an end of no action", keyboard, "action 4", end(&driverv1alpha1.ActionEnd{Id: 4, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})},
-		{"an end without an outcome", keyboard, "no outcome", end(&driverv1alpha1.ActionEnd{Id: 3})},
-		{"what another device does", keyboard, "did what one of", end(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE, Applied: &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Monitor{Monitor: &monitorv1alpha1.Applied{}}}})},
-		{"a size", monitor, good, end(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE, Applied: resized(64, 32)})},
-		{"a size above the largest", monitor, "a size of 65x32", end(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE, Applied: resized(65, 32)})},
-		{"a size of nothing", monitor, "a size of 64x0", says(&driverv1alpha1.ActionProgress{Id: 3, Applied: resized(64, 0)})},
-		{"a pointer's action", pointer, good, end(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE, Applied: moved(16383, 16383)})},
-		{"a pointer that is nowhere", pointer, "at 16384, 0", end(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE, Applied: moved(16384, 0)})},
-		{"a pointer's state", pointer, good, says(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Pointer{Pointer: &pointerv1alpha1.State{Position: &pointerv1alpha1.Position{X: 1}, Held: []uint32{0x110, 0x2ff}}}})},
-		{"a state nowhere", pointer, "at 0, 16384", says(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Pointer{Pointer: &pointerv1alpha1.State{Position: &pointerv1alpha1.Position{Y: 16384}}}})},
-		{"a button that is none", pointer, "the code 768", says(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Pointer{Pointer: &pointerv1alpha1.State{Held: []uint32{0x300}}}})},
-		{"a key held twice", keyboard, "the code 30", says(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Keyboard{Keyboard: &keyboardv1alpha1.State{Held: []uint32{30, 31, 30}}}})},
+		{"an end", keyboard, good, end(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_DONE})},
+		{"an end of no action", keyboard, "action 4", end(&driverv1beta1.ActionEnd{Id: 4, Outcome: driverv1beta1.Outcome_OUTCOME_DONE})},
+		{"an end without an outcome", keyboard, "no outcome", end(&driverv1beta1.ActionEnd{Id: 3})},
+		{"what another device does", keyboard, "did what one of", end(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_DONE, Applied: &driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Monitor{Monitor: &monitorv1beta1.Applied{}}}})},
+		{"a size", monitor, good, end(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_DONE, Applied: resized(64, 32)})},
+		{"a size above the largest", monitor, "a size of 65x32", end(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_DONE, Applied: resized(65, 32)})},
+		{"a size of nothing", monitor, "a size of 64x0", says(&driverv1beta1.ActionProgress{Id: 3, Applied: resized(64, 0)})},
+		{"a pointer's action", pointer, good, end(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_DONE, Applied: moved(16383, 16383)})},
+		{"a pointer that is nowhere", pointer, "at 16384, 0", end(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_DONE, Applied: moved(16384, 0)})},
+		{"a pointer's state", pointer, good, says(&driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Pointer{Pointer: &pointerv1beta1.State{Position: &pointerv1beta1.Position{X: 1}, Held: []uint32{0x110, 0x2ff}}}})},
+		{"a state nowhere", pointer, "at 0, 16384", says(&driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Pointer{Pointer: &pointerv1beta1.State{Position: &pointerv1beta1.Position{Y: 16384}}}})},
+		{"a button that is none", pointer, "the code 768", says(&driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Pointer{Pointer: &pointerv1beta1.State{Held: []uint32{0x300}}}})},
+		{"a key held twice", keyboard, "the code 30", says(&driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Keyboard{Keyboard: &keyboardv1beta1.State{Held: []uint32{30, 31, 30}}}})},
 		{"a sound", speaker, good, sound(1<<62, 4)},
 		{"a sound past every other", speaker, "a sound of 4 bytes", sound(1<<62+1, 4)},
 		{"half a sample", speaker, "a sound of 3 bytes", sound(0, 3)},
-		{"progress of no action", keyboard, "action 9", says(&driverv1alpha1.ActionProgress{Id: 9})},
+		{"progress of no action", keyboard, "action 9", says(&driverv1beta1.ActionProgress{Id: 9})},
 		{"a second Ready", keyboard, "a second Ready", says(ready(keyboard))},
-		{"a Fault later", keyboard, "a second Ready or Fault", says(&driverv1alpha1.Fault{})},
+		{"a Fault later", keyboard, "a second Ready or Fault", says(&driverv1beta1.Fault{})},
 		{"a frame of a keyboard", keyboard, "observed what", of(nil)},
 		{"a frame", monitor, good, of(nil)},
-		{"a missing event", monitor, "event 2 came after 0", says(&driverv1alpha1.DriverEvent{Sequence: 2})},
-		{"4096 actions done before", monitor, good, says(&driverv1alpha1.DriverEvent{Sequence: 1, After: make([]uint64, 4096), Event: frame(nil).GetEvent()})},
-		{"more actions done before", monitor, "names 4097 actions", says(&driverv1alpha1.DriverEvent{Sequence: 1, After: make([]uint64, 4097), Event: frame(nil).GetEvent()})},
-		{"neutral in a later epoch", keyboard, "neutral in epoch 2", says(&driverv1alpha1.WentNeutral{Epoch: 2})},
-		{"an answer to nothing", monitor, "nobody asked", says(&driverv1alpha1.DriverEvent{Sequence: 1, Answers: 1, Event: frame(nil).GetEvent()})},
-		{"another pool", monitor, "in pool 8", slot(func(s *monitorv1alpha1.Slot) { s.Pool = 8 })},
-		{"a slot past the last", monitor, "in slot 3 of 3", slot(func(s *monitorv1alpha1.Slot) { s.Slot = 3 })},
-		{"a slot far past it", monitor, "in slot 4294967295", slot(func(s *monitorv1alpha1.Slot) { s.Slot = 1<<32 - 1 })},
-		{"bytes past the slot", monitor, "has 1048577 bytes", slot(func(s *monitorv1alpha1.Slot) { s.Length = 1<<20 + 1 })},
-		{"fewer bytes than its rows", monitor, "needs 9556", slot(func(s *monitorv1alpha1.Slot) { s.Length = 9555 })},
-		{"pixels in the message", monitor, "not XRGB8888", of(func(f *monitorv1alpha1.Frame) { f.Pixels = &monitorv1alpha1.Frame_Data{Data: []byte("x")} })},
-		{"video", monitor, "not XRGB8888", of(func(f *monitorv1alpha1.Frame) { f.Format = monitorv1alpha1.Format_FORMAT_H264 })},
-		{"no size", monitor, "0x0", of(func(f *monitorv1alpha1.Frame) { f.Size = nil })},
+		{"a missing event", monitor, "event 2 came after 0", says(&driverv1beta1.DriverEvent{Sequence: 2})},
+		{"4096 actions done before", monitor, good, says(&driverv1beta1.DriverEvent{Sequence: 1, After: make([]uint64, 4096), Event: frame(nil).GetEvent()})},
+		{"more actions done before", monitor, "names 4097 actions", says(&driverv1beta1.DriverEvent{Sequence: 1, After: make([]uint64, 4097), Event: frame(nil).GetEvent()})},
+		{"neutral in a later epoch", keyboard, "neutral in epoch 2", says(&driverv1beta1.WentNeutral{Epoch: 2})},
+		{"an answer to nothing", monitor, "nobody asked", says(&driverv1beta1.DriverEvent{Sequence: 1, Answers: 1, Event: frame(nil).GetEvent()})},
+		{"another pool", monitor, "in pool 8", slot(func(s *monitorv1beta1.Slot) { s.Pool = 8 })},
+		{"a slot past the last", monitor, "in slot 3 of 3", slot(func(s *monitorv1beta1.Slot) { s.Slot = 3 })},
+		{"a slot far past it", monitor, "in slot 4294967295", slot(func(s *monitorv1beta1.Slot) { s.Slot = 1<<32 - 1 })},
+		{"bytes past the slot", monitor, "has 1048577 bytes", slot(func(s *monitorv1beta1.Slot) { s.Length = 1<<20 + 1 })},
+		{"fewer bytes than its rows", monitor, "needs 9556", slot(func(s *monitorv1beta1.Slot) { s.Length = 9555 })},
+		{"pixels in the message", monitor, "not XRGB8888", of(func(f *monitorv1beta1.Frame) { f.Pixels = &monitorv1beta1.Frame_Data{Data: []byte("x")} })},
+		{"video", monitor, "not XRGB8888", of(func(f *monitorv1beta1.Frame) { f.Format = monitorv1beta1.Format_FORMAT_H264 })},
+		{"no size", monitor, "0x0", of(func(f *monitorv1beta1.Frame) { f.Size = nil })},
 		{"no width", monitor, "0x1", size(0, 1, 0, 1<<20)},
 		{"no height", monitor, "64x0", size(64, 0, 256, 1<<20)},
 		{"rows shorter than the picture", monitor, "does not fit", size(64, 32, 255, 1<<20)},
@@ -397,8 +397,8 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		{"rows whose bytes overflow", monitor, "does not fit", size(1, 1<<31, 1<<31, 1<<20)},
 		{"a picture wider than the largest", monitor, "above the monitor's largest", size(65, 32, 260, 1<<20)},
 		{"a picture higher than the largest", monitor, "above the monitor's largest", size(64, 33, 256, 1<<20)},
-		{"a change outside the picture", monitor, "outside itself", of(func(f *monitorv1alpha1.Frame) { f.Damage[0].Width = 5 })},
-		{"a change that overflows into it", monitor, "outside itself", of(func(f *monitorv1alpha1.Frame) { f.Damage[0].X, f.Damage[0].Width = 1<<32-1, 2 })},
+		{"a change outside the picture", monitor, "outside itself", of(func(f *monitorv1beta1.Frame) { f.Damage[0].Width = 5 })},
+		{"a change that overflows into it", monitor, "outside itself", of(func(f *monitorv1beta1.Frame) { f.Damage[0].X, f.Damage[0].Width = 1<<32-1, 2 })},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			link, l, g := opened(t, c.kind)
@@ -407,9 +407,9 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 			}
 			switch c.kind {
 			case monitor:
-				require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+				require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
 			case speaker:
-				require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{}}))
+				require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Speaker{}}))
 			}
 			g.say(c.m)
 			if c.why == good {
@@ -420,7 +420,7 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 			require.ErrorIs(t, err, driver.ErrProtocol)
 			require.ErrorContains(t, err, c.why)
 			if c.kind != speaker {
-				e := next[*driverv1alpha1.ActionEnd](t, l)
+				e := next[*driverv1beta1.ActionEnd](t, l)
 				assert.Equal(t, uint64(3), e.GetId())
 				assert.Zero(t, e.GetOutcome(), "what was done of it is uncertain")
 			}
@@ -444,13 +444,13 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		link, _, g := opened(t, keyboard)
 		require.NoError(t, link.Perform(numbered(3, action(keyboard)), time.Minute))
 		for range 2 {
-			g.say(end(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
+			g.say(end(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
 		}
 		require.ErrorContains(t, ended(t, link), "does not run")
 	})
 	t.Run("a slot the host has", func(t *testing.T) {
 		link, _, g := opened(t, monitor)
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
 		g.say(of(nil))
 		second := frame(nil)
 		second.Sequence = 2
@@ -459,65 +459,65 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 	})
 	t.Run("a speaker that went neutral", func(t *testing.T) {
 		link, _, g := opened(t, computerapi.CapabilitySpeaker)
-		g.say(says(&driverv1alpha1.WentNeutral{}))
+		g.say(says(&driverv1beta1.WentNeutral{}))
 		require.ErrorContains(t, ended(t, link), "takes no action")
 	})
 	t.Run("a part of a frame for a whole one", func(t *testing.T) {
 		link, _, g := opened(t, monitor)
 		require.NoError(t, link.SendWhole())
-		part := frame(func(f *monitorv1alpha1.Frame) { f.Whole = false })
+		part := frame(func(f *monitorv1beta1.Frame) { f.Whole = false })
 		part.Answers = 1 << 32
 		g.say(says(part))
 		require.ErrorContains(t, ended(t, link), "not whole")
 	})
 	t.Run("the answer to another stop", func(t *testing.T) {
 		link, _, g := opened(t, keyboard)
-		go func() { _ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: g.asked() - 1}) }()
+		go func() { _ = g.stop.Send(&driverv1beta1.StopAnswer{Epoch: g.asked() - 1}) }()
 		require.ErrorIs(t, link.Stop(), driver.ErrEnded)
 		require.ErrorContains(t, ended(t, link), "with 1")
 	})
 	t.Run("a stop nobody asked for", func(t *testing.T) {
 		link, _, g := opened(t, keyboard)
-		require.NoError(t, g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 2}))
+		require.NoError(t, g.stop.Send(&driverv1beta1.StopAnswer{Epoch: 2}))
 		require.ErrorContains(t, ended(t, link), "a stop nobody asked for")
 	})
 	t.Run("a second answer to a stop", func(t *testing.T) {
 		link, _, g := opened(t, keyboard)
 		g.stops()
 		require.NoError(t, link.Stop())
-		require.NoError(t, g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 2}))
+		require.NoError(t, g.stop.Send(&driverv1beta1.StopAnswer{Epoch: 2}))
 		require.ErrorContains(t, ended(t, link), "a stop nobody asked for")
 	})
 	t.Run("a tree of more nodes than it said", func(t *testing.T) {
 		link, l, g := opened(t, computerapi.CapabilityElements)
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
-		tree := func(sequence uint64, nodes int) *driverv1alpha1.DriverMessage {
-			tr := &elementsv1alpha1.Tree{}
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
+		tree := func(sequence uint64, nodes int) *driverv1beta1.DriverMessage {
+			tr := &elementsv1beta1.Tree{}
 			for id := range nodes {
-				tr.Nodes = append(tr.Nodes, &elementsv1alpha1.Node{Id: uint32(id + 1)})
+				tr.Nodes = append(tr.Nodes, &elementsv1beta1.Node{Id: uint32(id + 1)})
 			}
-			return says(&driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tr}})
+			return says(&driverv1beta1.DriverEvent{Sequence: sequence, Event: &driverv1beta1.DriverEvent_Tree{Tree: tr}})
 		}
 		g.say(tree(1, 2))
-		require.Len(t, next[*driverv1alpha1.DriverEvent](t, l).GetTree().GetNodes(), 2)
+		require.Len(t, next[*driverv1beta1.DriverEvent](t, l).GetTree().GetNodes(), 2)
 		g.say(tree(2, 3))
 		require.ErrorContains(t, ended(t, link), "has 3 nodes")
 	})
 	for name, c := range map[string]struct {
-		tree *elementsv1alpha1.Tree
+		tree *elementsv1beta1.Tree
 		why  string
 	}{
-		"a node named 0":           {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{}}}, "the id 0"},
-		"two nodes of one id":      {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1}, {Id: 1}}}, "the id 1"},
-		"a node in itself":         {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Parent: 1}}}, "the parent of node 1"},
-		"a parent that is late":    {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Parent: 2}, {Id: 2}}}, "the parent of node 1"},
-		"a node beyond any screen": {&elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Bounds: &monitorv1alpha1.Rect{X: 1 << 31}}}}, "node 1 is at"},
-		"a reading of long ago":    {&elementsv1alpha1.Tree{ReadNs: uint64(time.Hour)}, "the reading of a tree"},
+		"a node named 0":           {&elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{}}}, "the id 0"},
+		"two nodes of one id":      {&elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1}, {Id: 1}}}, "the id 1"},
+		"a node in itself":         {&elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1, Parent: 1}}}, "the parent of node 1"},
+		"a parent that is late":    {&elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1, Parent: 2}, {Id: 2}}}, "the parent of node 1"},
+		"a node beyond any screen": {&elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1, Bounds: &monitorv1beta1.Rect{X: 1 << 31}}}}, "node 1 is at"},
+		"a reading of long ago":    {&elementsv1beta1.Tree{ReadNs: uint64(time.Hour)}, "the reading of a tree"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			link, _, g := opened(t, computerapi.CapabilityElements)
-			require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
-			g.say(says(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: c.tree}}))
+			require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
+			g.say(says(&driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Tree{Tree: c.tree}}))
 			require.ErrorContains(t, ended(t, link), c.why)
 		})
 	}
@@ -527,28 +527,28 @@ func TestLink_CutsWhatIsOnlyLong(t *testing.T) {
 	link, l, g := opened(t, keyboard)
 	require.NoError(t, link.Perform(numbered(1, action(keyboard)), time.Minute))
 	g.say(says(nil)) // A message the host does not know yet.
-	g.say(says(&driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_FAILED, Detail: "x" + strings.Repeat("é", 1000)}))
-	assert.Equal(t, "x"+strings.Repeat("é", 511), next[*driverv1alpha1.ActionEnd](t, l).GetDetail())
+	g.say(says(&driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_FAILED, Detail: "x" + strings.Repeat("é", 1000)}))
+	assert.Equal(t, "x"+strings.Repeat("é", 511), next[*driverv1beta1.ActionEnd](t, l).GetDetail())
 
 	screen, shown, m := opened(t, monitor)
-	require.NoError(t, screen.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
-	m.say(says(frame(func(f *monitorv1alpha1.Frame) {
+	require.NoError(t, screen.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
+	m.say(says(frame(func(f *monitorv1beta1.Frame) {
 		for range 256 {
 			f.Damage = append(f.Damage, f.Damage[0])
 		}
 	})))
-	assert.Empty(t, next[*driverv1alpha1.DriverEvent](t, shown).GetFrame().GetDamage(), "all of it may have changed")
+	assert.Empty(t, next[*driverv1beta1.DriverEvent](t, shown).GetFrame().GetDamage(), "all of it may have changed")
 }
 
 func TestLink_AnOutcomeTheHostDoesNotKnowIsUncertain(t *testing.T) {
 	link, l, g := opened(t, keyboard)
-	for i, o := range []driverv1alpha1.Outcome{6, -1, driverv1alpha1.Outcome_OUTCOME_DONE} {
+	for i, o := range []driverv1beta1.Outcome{6, -1, driverv1beta1.Outcome_OUTCOME_DONE} {
 		id := uint64(i + 1)
 		require.NoError(t, link.Perform(numbered(id, action(keyboard)), time.Minute))
-		g.say(says(&driverv1alpha1.ActionEnd{Id: id, Outcome: o}))
-		e := next[*driverv1alpha1.ActionEnd](t, l)
+		g.say(says(&driverv1beta1.ActionEnd{Id: id, Outcome: o}))
+		e := next[*driverv1beta1.ActionEnd](t, l)
 		require.Equal(t, id, e.GetId())
-		if o == driverv1alpha1.Outcome_OUTCOME_DONE {
+		if o == driverv1beta1.Outcome_OUTCOME_DONE {
 			require.Equal(t, o, e.GetOutcome(), "the connection goes on")
 		} else {
 			require.Zero(t, e.GetOutcome())
@@ -563,8 +563,8 @@ func TestLink_RefusesWhatTheHostMayNotAsk(t *testing.T) {
 	require.NoError(t, link.Perform(numbered(5, action(keyboard)), time.Minute))
 	require.ErrorContains(t, link.Perform(numbered(5, action(keyboard)), time.Minute), "comes after")
 	require.ErrorContains(t, link.Perform(numbered(6, action(monitor)), time.Minute), "is given to")
-	require.ErrorContains(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}), "is given to")
-	require.NoError(t, link.Sound(9, &microphonev1alpha1.Sound{}), "of no action")
+	require.ErrorContains(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}), "is given to")
+	require.NoError(t, link.Sound(9, &microphonev1beta1.Sound{}), "of no action")
 	link.Release(1)
 	link.Cancel(9)
 	link.Cancel(5)
@@ -574,45 +574,45 @@ func TestLink_RefusesWhatTheHostMayNotAsk(t *testing.T) {
 }
 
 func TestOpen_RefusesADriverThatIsNotReady(t *testing.T) {
-	with := func(kind string, change func(*driverv1alpha1.Ready)) *driverv1alpha1.DriverMessage {
+	with := func(kind string, change func(*driverv1beta1.Ready)) *driverv1beta1.DriverMessage {
 		r := ready(kind)
 		change(r)
 		return says(r)
 	}
 	for _, c := range []struct {
 		name, kind string
-		first      *driverv1alpha1.DriverMessage
+		first      *driverv1beta1.DriverMessage
 		is         error
 		why        string
 	}{
-		{"a fault", keyboard, says(&driverv1alpha1.Fault{Detail: "no \x1b[2J keys"}), driver.ErrFault, `no \x1b[2J keys`},
-		{"an event first", keyboard, says(&driverv1alpha1.DriverEvent{Sequence: 1}), driver.ErrProtocol, "first message"},
+		{"a fault", keyboard, says(&driverv1beta1.Fault{Detail: "no \x1b[2J keys"}), driver.ErrFault, `no \x1b[2J keys`},
+		{"an event first", keyboard, says(&driverv1beta1.DriverEvent{Sequence: 1}), driver.ErrProtocol, "first message"},
 		{"another device", keyboard, says(ready(monitor)), driver.ErrProtocol, "another device"},
-		{"no silence", keyboard, with(keyboard, func(r *driverv1alpha1.Ready) { r.MaxSilence = nil }), driver.ErrProtocol, "max_silence"},
-		{"a silence of 1 ns", keyboard, with(keyboard, func(r *driverv1alpha1.Ready) { r.MaxSilence = durationpb.New(1) }), driver.ErrProtocol, "max_silence"},
-		{"a silence of 5 ns", keyboard, with(keyboard, func(r *driverv1alpha1.Ready) { r.MaxSilence = durationpb.New(5) }), driver.ErrProtocol, "max_silence"},
-		{"a silence just too short", keyboard, with(keyboard, func(r *driverv1alpha1.Ready) { r.MaxSilence = durationpb.New(500*time.Millisecond - 1) }), driver.ErrProtocol, "max_silence"},
-		{"a long silence", keyboard, with(keyboard, func(r *driverv1alpha1.Ready) { r.MaxSilence = durationpb.New(5*time.Second + 1) }), driver.ErrProtocol, "max_silence"},
-		{"no size", monitor, with(monitor, func(r *driverv1alpha1.Ready) { r.GetMonitor().Size = nil }), driver.ErrProtocol, "no size"},
-		{"a size past the slot", monitor, with(monitor, func(r *driverv1alpha1.Ready) {
-			r.GetMonitor().MaxSize = &monitorv1alpha1.Size{Width: 1024, Height: 257}
+		{"no silence", keyboard, with(keyboard, func(r *driverv1beta1.Ready) { r.MaxSilence = nil }), driver.ErrProtocol, "max_silence"},
+		{"a silence of 1 ns", keyboard, with(keyboard, func(r *driverv1beta1.Ready) { r.MaxSilence = durationpb.New(1) }), driver.ErrProtocol, "max_silence"},
+		{"a silence of 5 ns", keyboard, with(keyboard, func(r *driverv1beta1.Ready) { r.MaxSilence = durationpb.New(5) }), driver.ErrProtocol, "max_silence"},
+		{"a silence just too short", keyboard, with(keyboard, func(r *driverv1beta1.Ready) { r.MaxSilence = durationpb.New(500*time.Millisecond - 1) }), driver.ErrProtocol, "max_silence"},
+		{"a long silence", keyboard, with(keyboard, func(r *driverv1beta1.Ready) { r.MaxSilence = durationpb.New(5*time.Second + 1) }), driver.ErrProtocol, "max_silence"},
+		{"no size", monitor, with(monitor, func(r *driverv1beta1.Ready) { r.GetMonitor().Size = nil }), driver.ErrProtocol, "no size"},
+		{"a size past the slot", monitor, with(monitor, func(r *driverv1beta1.Ready) {
+			r.GetMonitor().MaxSize = &monitorv1beta1.Size{Width: 1024, Height: 257}
 		}), driver.ErrProtocol, "does not fit"},
-		{"a size too wide", monitor, with(monitor, func(r *driverv1alpha1.Ready) {
-			r.GetMonitor().MaxSize = &monitorv1alpha1.Size{Width: 16385, Height: 1}
+		{"a size too wide", monitor, with(monitor, func(r *driverv1beta1.Ready) {
+			r.GetMonitor().MaxSize = &monitorv1beta1.Size{Width: 16385, Height: 1}
 		}), driver.ErrProtocol, "16385x1"},
-		{"many formats of a speaker", computerapi.CapabilitySpeaker, with(computerapi.CapabilitySpeaker, func(r *driverv1alpha1.Ready) {
-			r.GetSpeaker().Formats = slices.Repeat([]*speakerv1alpha1.Format{{}}, 65)
+		{"many formats of a speaker", computerapi.CapabilitySpeaker, with(computerapi.CapabilitySpeaker, func(r *driverv1beta1.Ready) {
+			r.GetSpeaker().Formats = slices.Repeat([]*speakerv1beta1.Format{{}}, 65)
 		}), driver.ErrProtocol, "65 formats, above 64"},
-		{"many formats of a microphone", computerapi.CapabilityMicrophone, with(computerapi.CapabilityMicrophone, func(r *driverv1alpha1.Ready) {
-			r.GetMicrophone().Formats = slices.Repeat([]*microphonev1alpha1.Format{{}}, 65)
+		{"many formats of a microphone", computerapi.CapabilityMicrophone, with(computerapi.CapabilityMicrophone, func(r *driverv1beta1.Ready) {
+			r.GetMicrophone().Formats = slices.Repeat([]*microphonev1beta1.Format{{}}, 65)
 		}), driver.ErrProtocol, "65 formats, above 64"},
-		{"many formats of a monitor", monitor, with(monitor, func(r *driverv1alpha1.Ready) {
-			r.GetMonitor().Formats = make([]monitorv1alpha1.Format, 65)
+		{"many formats of a monitor", monitor, with(monitor, func(r *driverv1beta1.Ready) {
+			r.GetMonitor().Formats = make([]monitorv1beta1.Format, 65)
 		}), driver.ErrProtocol, "65 formats, above 64"},
-		{"many buttons", pointer, with(pointer, func(r *driverv1alpha1.Ready) { r.GetPointer().Buttons = make([]uint32, 65) }), driver.ErrProtocol, "65 buttons, above 64"},
-		{"trees of many nodes", computerapi.CapabilityElements, with(computerapi.CapabilityElements, func(r *driverv1alpha1.Ready) { r.GetElements().MaxNodes = 16385 }), driver.ErrProtocol, "16385, above 16384"},
-		{"a size too high", monitor, with(monitor, func(r *driverv1alpha1.Ready) {
-			r.GetMonitor().MaxSize = &monitorv1alpha1.Size{Width: 1, Height: 16385}
+		{"many buttons", pointer, with(pointer, func(r *driverv1beta1.Ready) { r.GetPointer().Buttons = make([]uint32, 65) }), driver.ErrProtocol, "65 buttons, above 64"},
+		{"trees of many nodes", computerapi.CapabilityElements, with(computerapi.CapabilityElements, func(r *driverv1beta1.Ready) { r.GetElements().MaxNodes = 16385 }), driver.ErrProtocol, "16385, above 16384"},
+		{"a size too high", monitor, with(monitor, func(r *driverv1beta1.Ready) {
+			r.GetMonitor().MaxSize = &monitorv1beta1.Size{Width: 1, Height: 16385}
 		}), driver.ErrProtocol, "1x16385"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -639,7 +639,7 @@ func TestOpen_EndsWithItsContext(t *testing.T) {
 }
 
 func TestOpen_TakesTheLongestSides(t *testing.T) {
-	for _, size := range []*monitorv1alpha1.Size{{Width: 16384, Height: 16}, {Width: 16, Height: 16384}} {
+	for _, size := range []*monitorv1beta1.Size{{Width: 16384, Height: 16}, {Width: 16, Height: 16384}} {
 		r := ready(monitor)
 		r.GetMonitor().MaxSize = size
 		link, _, err := open(t, driver.Config{Kind: monitor, Listener: newTold(), Memory: memory(t)}, says(r))
@@ -661,10 +661,10 @@ func pipedTo(t *testing.T, kind string, l driver.Listener) (*driver.Link, *guest
 	t.Helper()
 	actions, theirActions := net.Pipe()
 	stop, theirStop := net.Pipe()
-	g := &guest{t: t, actions: wire.NewConn(theirActions, wire.MaxDriver), stop: wire.NewConn(theirStop, wire.MaxDriver), raw: theirActions, heard: make(chan *driverv1alpha1.HostMessage, 4096)}
+	g := &guest{t: t, actions: wire.NewConn(theirActions, wire.MaxDriver), stop: wire.NewConn(theirStop, wire.MaxDriver), raw: theirActions, heard: make(chan *driverv1beta1.HostMessage, 4096)}
 	go func() {
 		for _, c := range []*wire.Conn{g.actions, g.stop} {
-			_, err := c.Receive(&driverv1alpha1.Preamble{})
+			_, err := c.Receive(&driverv1beta1.Preamble{})
 			assert.NoError(t, err)
 		}
 		assert.NotNil(t, g.hears().GetOpen())
@@ -684,8 +684,8 @@ func pipedTo(t *testing.T, kind string, l driver.Listener) (*driver.Link, *guest
 }
 
 // hears reads the host's next message, or nil when the connection ended.
-func (g *guest) hears() *driverv1alpha1.HostMessage {
-	m := &driverv1alpha1.HostMessage{}
+func (g *guest) hears() *driverv1beta1.HostMessage {
+	m := &driverv1beta1.HostMessage{}
 	if _, err := g.actions.Receive(m); err != nil {
 		return nil
 	}
@@ -726,7 +726,7 @@ func TestLink_EndsWhenWhatItSentWasNotReadInTime(t *testing.T) {
 		require.NoError(t, link.Perform(numbered(1, action(computerapi.CapabilityMicrophone)), time.Minute))
 		require.NotNil(t, g.hears().GetPerform())
 		for range 60 {
-			require.NoError(t, link.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 60<<10)}))
+			require.NoError(t, link.Sound(1, &microphonev1beta1.Sound{Samples: make([]byte, 60<<10)}))
 		}
 		began, read := time.Now(), make(chan struct{})
 		go func() {
@@ -748,7 +748,7 @@ func TestStop_ReturnsOnlyAfterItsRequestWasSent(t *testing.T) {
 		stopped := make(chan error, 1)
 		go func() { stopped <- link.Stop() }()
 		synctest.Wait()
-		require.NoError(t, g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 2}), "it knows what the next epoch is")
+		require.NoError(t, g.stop.Send(&driverv1beta1.StopAnswer{Epoch: 2}), "it knows what the next epoch is")
 		synctest.Wait()
 		require.Empty(t, stopped)
 		require.Equal(t, uint64(2), g.asked())
@@ -761,25 +761,25 @@ func TestLink_AnEventWithTheMostActionsStandsForThoseBefore(t *testing.T) {
 	g.listen()
 	for id := uint64(1); id <= 4200; id++ {
 		require.NoError(t, link.Perform(numbered(id, action(keyboard)), time.Minute))
-		g.say(says(&driverv1alpha1.ActionEnd{Id: id, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
-		next[*driverv1alpha1.ActionEnd](t, l)
+		g.say(says(&driverv1beta1.ActionEnd{Id: id, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
+		next[*driverv1beta1.ActionEnd](t, l)
 	}
-	e := &driverv1alpha1.DriverEvent{Event: &driverv1alpha1.DriverEvent_Keyboard{Keyboard: &keyboardv1alpha1.State{}}}
+	e := &driverv1beta1.DriverEvent{Event: &driverv1beta1.DriverEvent_Keyboard{Keyboard: &keyboardv1beta1.State{}}}
 	names := func(from, to uint64) []uint64 {
 		e.Sequence, e.After = e.Sequence+1, nil
 		for id := from; id <= to; id++ {
 			e.After = append(e.After, id)
 		}
 		g.say(says(e))
-		return next[*driverv1alpha1.DriverEvent](t, l).GetAfter()
+		return next[*driverv1beta1.DriverEvent](t, l).GetAfter()
 	}
 	require.Len(t, names(105, 4200), 4096)
 	require.Len(t, l.before, 1)
 	require.Equal(t, uint64(105), <-l.before)
 	for id := uint64(4201); id <= 4201+4095; id++ {
 		require.NoError(t, link.Perform(numbered(id, action(keyboard)), time.Minute))
-		g.say(says(&driverv1alpha1.ActionEnd{Id: id, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
-		next[*driverv1alpha1.ActionEnd](t, l)
+		g.say(says(&driverv1beta1.ActionEnd{Id: id, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
+		next[*driverv1beta1.ActionEnd](t, l)
 	}
 	require.Len(t, names(4202, 4201+4095), 4095)
 	require.Empty(t, l.before, "it left none out")
@@ -790,10 +790,10 @@ func TestStop_IsNotLateForAnEventThatNamesAMillionActions(t *testing.T) {
 	g.listen()
 	for id := uint64(1); id <= 4096; id++ {
 		require.NoError(t, link.Perform(numbered(id, action(keyboard)), time.Minute))
-		g.say(says(&driverv1alpha1.ActionEnd{Id: id, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
-		next[*driverv1alpha1.ActionEnd](t, l)
+		g.say(says(&driverv1beta1.ActionEnd{Id: id, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
+		next[*driverv1beta1.ActionEnd](t, l)
 	}
-	e := &driverv1alpha1.DriverEvent{Sequence: 1, After: make([]uint64, 1_000_000)}
+	e := &driverv1beta1.DriverEvent{Sequence: 1, After: make([]uint64, 1_000_000)}
 	go func() {
 		for range 6 {
 			if g.actions.Send(says(e)) != nil {
@@ -816,13 +816,13 @@ func TestStop_WaitsForTheAnswerAndForEveryEnd(t *testing.T) {
 	go func() { stopped <- link.Stop() }()
 	require.Equal(t, uint64(2), g.asked())
 	require.ErrorIs(t, link.Perform(numbered(4, action(keyboard)), time.Minute), driver.ErrNeutral)
-	require.NoError(t, g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 2}))
+	require.NoError(t, g.stop.Send(&driverv1beta1.StopAnswer{Epoch: 2}))
 	select {
 	case err := <-stopped:
 		require.Fail(t, "an action has not ended", "%v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	g.say(says(&driverv1alpha1.ActionEnd{Id: 3, Outcome: driverv1alpha1.Outcome_OUTCOME_CANCELLED}))
+	g.say(says(&driverv1beta1.ActionEnd{Id: 3, Outcome: driverv1beta1.Outcome_OUTCOME_CANCELLED}))
 	require.NoError(t, <-stopped)
 	assert.Len(t, l.ch, 1, "the Listener knows of the end before")
 
@@ -840,9 +840,9 @@ func TestStop_WaitsForTheAnswerAndForEveryEnd(t *testing.T) {
 func TestStop_ADriverThatDoesNotBecomeNeutralIsEnded(t *testing.T) {
 	for name, does := range map[string]func(*guest){
 		"says nothing":            func(*guest) {},
-		"leaves an action":        func(g *guest) { _ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 2}) },
-		"answers another epoch":   func(g *guest) { _ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: 1}) },
-		"ends an action alone":    func(g *guest) { _ = g.actions.Send(says(&driverv1alpha1.ActionEnd{Id: 3, Outcome: 1})) },
+		"leaves an action":        func(g *guest) { _ = g.stop.Send(&driverv1beta1.StopAnswer{Epoch: 2}) },
+		"answers another epoch":   func(g *guest) { _ = g.stop.Send(&driverv1beta1.StopAnswer{Epoch: 1}) },
+		"ends an action alone":    func(g *guest) { _ = g.actions.Send(says(&driverv1beta1.ActionEnd{Id: 3, Outcome: 1})) },
 		"ends the stop channel":   func(g *guest) { _ = g.stop.Close() },
 		"ends the action channel": func(g *guest) { _ = g.actions.Close() },
 	} {
@@ -857,7 +857,7 @@ func TestStop_ADriverThatDoesNotBecomeNeutralIsEnded(t *testing.T) {
 			require.ErrorIs(t, link.Stop(), driver.ErrEnded)
 			assert.Less(t, time.Since(began), 5*time.Second)
 			require.Error(t, ended(t, link))
-			assert.Equal(t, uint64(3), next[*driverv1alpha1.ActionEnd](t, l).GetId())
+			assert.Equal(t, uint64(3), next[*driverv1beta1.ActionEnd](t, l).GetId())
 			assert.Empty(t, l.ch, "an action has one end")
 		})
 	}
@@ -865,8 +865,8 @@ func TestStop_ADriverThatDoesNotBecomeNeutralIsEnded(t *testing.T) {
 
 func TestLink_ADeviceThatWentNeutralTakesNothingUntilAStop(t *testing.T) {
 	link, l, g := opened(t, keyboard)
-	g.say(says(&driverv1alpha1.WentNeutral{Epoch: 1}))
-	next[*driverv1alpha1.WentNeutral](t, l)
+	g.say(says(&driverv1beta1.WentNeutral{Epoch: 1}))
+	next[*driverv1beta1.WentNeutral](t, l)
 	require.ErrorIs(t, link.Perform(numbered(1, action(keyboard)), time.Minute), driver.ErrNeutral)
 	g.stops()
 	require.NoError(t, link.Stop())
@@ -878,17 +878,17 @@ func TestLink_WentNeutralIsOfItsEpoch(t *testing.T) {
 	g.stops()
 	require.NoError(t, link.Stop())
 	// It was sent before the stop, on the other connection.
-	g.say(says(&driverv1alpha1.WentNeutral{Epoch: 1}))
+	g.say(says(&driverv1beta1.WentNeutral{Epoch: 1}))
 	require.NoError(t, link.Perform(numbered(1, action(keyboard)), time.Minute))
-	g.say(says(&driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
-	require.IsType(t, &driverv1alpha1.ActionEnd{}, next[proto.Message](t, l), "nobody is told of the old one")
+	g.say(says(&driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
+	require.IsType(t, &driverv1beta1.ActionEnd{}, next[proto.Message](t, l), "nobody is told of the old one")
 	require.NoError(t, link.Perform(numbered(2, action(keyboard)), time.Minute))
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- link.Stop() }()
-	require.NoError(t, g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: g.asked()}))
-	g.say(says(&driverv1alpha1.WentNeutral{Epoch: 3}))
-	g.say(says(&driverv1alpha1.ActionEnd{Id: 2, Outcome: driverv1alpha1.Outcome_OUTCOME_CANCELLED}))
+	require.NoError(t, g.stop.Send(&driverv1beta1.StopAnswer{Epoch: g.asked()}))
+	g.say(says(&driverv1beta1.WentNeutral{Epoch: 3}))
+	g.say(says(&driverv1beta1.ActionEnd{Id: 2, Outcome: driverv1beta1.Outcome_OUTCOME_CANCELLED}))
 	require.NoError(t, <-stopped)
 	require.ErrorIs(t, link.Perform(numbered(3, action(keyboard)), time.Minute), driver.ErrNeutral, "it went neutral after that stop")
 }
@@ -926,7 +926,7 @@ func TestLink_ADriverThatReadsNothingTakesABoundedAmount(t *testing.T) {
 	var err error
 	sent := 0
 	for ; err == nil && sent < 64; sent++ {
-		err = link.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 512<<10)})
+		err = link.Sound(1, &microphonev1beta1.Sound{Samples: make([]byte, 512<<10)})
 	}
 	require.ErrorIs(t, err, driver.ErrBusy)
 	assert.LessOrEqual(t, sent, 20)
@@ -937,21 +937,21 @@ func TestLink_ADriverThatReadsNothingTakesABoundedAmount(t *testing.T) {
 
 	require.ErrorIs(t, ended(t, link), os.ErrDeadlineExceeded, "it is not waited for without end")
 	for id := uint64(1); id <= 1024; id++ {
-		require.Equal(t, id, next[*driverv1alpha1.ActionEnd](t, l).GetId())
+		require.Equal(t, id, next[*driverv1beta1.ActionEnd](t, l).GetId())
 	}
 }
 
 func TestLink_AskingAgainPilesNothingUp(t *testing.T) {
 	link, _, g := opened(t, computerapi.CapabilityElements)
 	// More than the connection takes before the driver reads, so all that follows waits.
-	long := &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: strings.Repeat("a", 1<<20-100)}}}
-	require.NoError(t, link.Perform(numbered(1, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: 1, Action: long}}}), time.Minute))
+	long := &elementsv1beta1.Action{Action: &elementsv1beta1.Action_SetValue{SetValue: &elementsv1beta1.SetValue{Value: strings.Repeat("a", 1<<20-100)}}}
+	require.NoError(t, link.Perform(numbered(1, &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Elements{Elements: &driverv1beta1.ElementsAction{Tree: 1, Action: long}}}), time.Minute))
 	const asked = 100_000
 	for i := range asked {
 		require.NoError(t, link.SendWhole())
 		link.Cancel(1)
 		if i == asked/2 {
-			require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+			require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
 		}
 	}
 	require.NoError(t, link.Err())
@@ -983,8 +983,8 @@ func TestLink_AskingAgainPilesNothingUp(t *testing.T) {
 }
 
 func TestLink_RefusesWhatAClientAsksTooMuchOf(t *testing.T) {
-	typing := func(id uint64, n int) *driverv1alpha1.Perform {
-		return &driverv1alpha1.Perform{Id: id, Action: &driverv1alpha1.Perform_Keyboard{Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: strings.Repeat("a", n)}}}}}
+	typing := func(id uint64, n int) *driverv1beta1.Perform {
+		return &driverv1beta1.Perform{Id: id, Action: &driverv1beta1.Perform_Keyboard{Keyboard: &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Type{Type: &keyboardv1beta1.Type{Text: strings.Repeat("a", n)}}}}}
 	}
 	link, _, _ := opened(t, keyboard)
 	require.ErrorIs(t, link.Perform(typing(1, 1<<20), time.Minute), wire.ErrTooLong)
@@ -1001,8 +1001,8 @@ func TestLink_RefusesWhatAClientAsksTooMuchOf(t *testing.T) {
 	speak, _, m := opened(t, computerapi.CapabilityMicrophone)
 	m.listen()
 	require.NoError(t, speak.Perform(numbered(1, action(computerapi.CapabilityMicrophone)), time.Minute))
-	require.ErrorIs(t, speak.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 2<<20)}), wire.ErrTooLong)
-	require.NoError(t, speak.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 100)}))
+	require.ErrorIs(t, speak.Sound(1, &microphonev1beta1.Sound{Samples: make([]byte, 2<<20)}), wire.ErrTooLong)
+	require.NoError(t, speak.Sound(1, &microphonev1beta1.Sound{Samples: make([]byte, 100)}))
 	for h := range m.heard {
 		if s := h.GetMicrophoneSound(); s != nil {
 			assert.Len(t, s.GetSound().GetSamples(), 100)
@@ -1014,8 +1014,8 @@ func TestLink_RefusesWhatAClientAsksTooMuchOf(t *testing.T) {
 
 func TestLink_AGuestThatReadsNothingPilesNothingUp(t *testing.T) {
 	link, l, g := opened(t, monitor)
-	require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
-	require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{}}))
+	require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
+	require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Off{}}))
 	e := frame(nil)
 	for ; e.Sequence <= 200_000; e.Sequence++ {
 		e.GetFrame().GetSlot().Slot = uint32(e.Sequence % 3)
@@ -1041,12 +1041,12 @@ func TestLink_AFrameNobodyWatchesGoesBack(t *testing.T) {
 	assert.Empty(t, l.ch)
 	link.Release(2) // It has it already.
 
-	require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+	require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
 	require.NoError(t, link.Perform(numbered(8, action(monitor)), time.Minute))
 	e := frame(nil)
 	e.Sequence, e.After = 2, []uint64{8, 8, 5, 1 << 60}
 	g.say(says(e))
-	assert.Equal(t, []uint64{8}, next[*driverv1alpha1.DriverEvent](t, l).GetAfter(), "an action is named once, and only one that was asked")
+	assert.Equal(t, []uint64{8}, next[*driverv1beta1.DriverEvent](t, l).GetAfter(), "an action is named once, and only one that was asked")
 }
 
 func TestRelayed_AnswersNothingThatNobodyWatches(t *testing.T) {
@@ -1058,13 +1058,13 @@ func TestRelayed_AnswersNothingThatNobodyWatches(t *testing.T) {
 	}
 	_, err := r.Ready(bytes(ready(computerapi.CapabilitySpeaker)))
 	require.NoError(t, err)
-	event := func(n uint64) *driverv1alpha1.DriverEvent {
-		e, err := r.Event(bytes(&driverv1alpha1.DriverEvent{Sequence: n, Event: &driverv1alpha1.DriverEvent_Sound{Sound: &speakerv1alpha1.Sound{}}}))
+	event := func(n uint64) *driverv1beta1.DriverEvent {
+		e, err := r.Event(bytes(&driverv1beta1.DriverEvent{Sequence: n, Event: &driverv1beta1.DriverEvent_Sound{Sound: &speakerv1beta1.Sound{}}}))
 		require.NoError(t, err)
 		return e
 	}
 	assert.Nil(t, event(1))
-	require.NoError(t, r.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{Speaker: &speakerv1alpha1.Watch{}}}))
+	require.NoError(t, r.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Speaker{Speaker: &speakerv1beta1.Watch{}}}))
 	assert.NotNil(t, event(2))
 }
 
@@ -1110,11 +1110,11 @@ func TestRelayed_DecodesNoMoreMessagesThanTheDeviceHas(t *testing.T) {
 		return b
 	}
 	nodes := func(n int) []byte {
-		tree := &elementsv1alpha1.Tree{}
+		tree := &elementsv1beta1.Tree{}
 		for id := range n {
-			tree.Nodes = append(tree.Nodes, &elementsv1alpha1.Node{Id: uint32(id + 1), Bounds: &monitorv1alpha1.Rect{}})
+			tree.Nodes = append(tree.Nodes, &elementsv1beta1.Node{Id: uint32(id + 1), Bounds: &monitorv1beta1.Rect{}})
 		}
-		return encoded(&driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}})
+		return encoded(&driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Tree{Tree: tree}})
 	}
 	r := driver.NewRelayed(computerapi.CapabilityElements, nil)
 	offer := ready(computerapi.CapabilityElements)
@@ -1129,11 +1129,11 @@ func TestRelayed_DecodesNoMoreMessagesThanTheDeviceHas(t *testing.T) {
 
 	r = driver.NewRelayed(computerapi.CapabilitySpeaker, nil)
 	offer = ready(computerapi.CapabilitySpeaker)
-	offer.GetSpeaker().Formats = slices.Repeat([]*speakerv1alpha1.Format{{}}, 1000)
+	offer.GetSpeaker().Formats = slices.Repeat([]*speakerv1beta1.Format{{}}, 1000)
 	_, err = r.Ready(encoded(offer))
 	require.ErrorContains(t, err, "messages inside")
-	_, err = r.End(slices.Repeat(encoded(&driverv1alpha1.ActionEnd{Applied: &driverv1alpha1.Applied{}}), 1000))
+	_, err = r.End(slices.Repeat(encoded(&driverv1beta1.ActionEnd{Applied: &driverv1beta1.Applied{}}), 1000))
 	require.ErrorContains(t, err, "messages inside")
-	_, err = r.Progress(slices.Repeat(encoded(&driverv1alpha1.ActionProgress{Applied: &driverv1alpha1.Applied{}}), 1000))
+	_, err = r.Progress(slices.Repeat(encoded(&driverv1beta1.ActionProgress{Applied: &driverv1beta1.Applied{}}), 1000))
 	require.ErrorContains(t, err, "messages inside")
 }

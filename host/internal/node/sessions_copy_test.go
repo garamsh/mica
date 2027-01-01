@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
@@ -50,17 +50,17 @@ func TestNothingOfTheFirstComputersSessionsOpensACopy(t *testing.T) {
 	media, err := copied.Dial(ctx, computerapi.PathMedia, bearer(suiteAgent), wire.MaxMedia)
 	require.NoError(t, err)
 	defer media.Close()
-	require.NoError(t, media.Send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
-		OpenMedia: &computerv1alpha1.OpenMedia{Session: agent.welcome.GetSession(), MediaToken: agent.welcome.GetMediaToken()},
+	require.NoError(t, media.Send(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_OpenMedia{
+		OpenMedia: &computerv1beta1.OpenMedia{Session: agent.welcome.GetSession(), MediaToken: agent.welcome.GetMediaToken()},
 	}}))
-	answered := &computerv1alpha1.MediaMessage{}
+	answered := &computerv1beta1.MediaMessage{}
 	_, err = media.Receive(answered)
 	require.NoError(t, err)
 	assert.NotNil(t, answered.GetMediaRefused(), "the first computer's session is not the copy's: %v", answered)
 
 	other := openSession(t, copied, suiteAgent)
-	list := func(lease string) *computerv1alpha1.Answer {
-		return other.ask(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ListProcesses{ListProcesses: &computerv1alpha1.ListProcesses{Lease: lease}}})
+	list := func(lease string) *computerv1beta1.Answer {
+		return other.ask(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_ListProcesses{ListProcesses: &computerv1beta1.ListProcesses{Lease: lease}}})
 	}
 	assert.NotNil(t, list(leased).GetRefusal(), "nor is its lease")
 	require.Nil(t, other.acquire().GetRefusal())

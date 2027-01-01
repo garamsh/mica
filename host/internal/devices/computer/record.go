@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 // maxDamage bounds the parts of a frame that changed.
@@ -16,7 +16,7 @@ const maxPictures = 1024
 // picture is what is remembered of one picture of the screen.
 type picture struct {
 	// damage is what changed since the one before it; empty means all of it may have.
-	damage []*monitorv1alpha1.Rect
+	damage []*monitorv1beta1.Rect
 	// same says that no pixel did.
 	same bool
 	// skipped is how many the driver left out before it.
@@ -24,7 +24,7 @@ type picture struct {
 	// sequence is that of its event, size its own, at when it was made, on the guest's clock, and came
 	// when it came.
 	sequence uint64
-	size     *monitorv1alpha1.Size
+	size     *monitorv1beta1.Size
 	at       uint64
 	came     time.Time
 }
@@ -35,7 +35,7 @@ type record struct {
 	pictures []picture
 	// last is the number of the last of them, and size its size.
 	last uint64
-	size *monitorv1alpha1.Size
+	size *monitorv1beta1.Size
 	// first is the number of the first picture of the screen there is now, which may be to come.
 	first uint64
 }
@@ -44,7 +44,7 @@ type record struct {
 func (r *record) forget() { r.pictures, r.size = nil, nil }
 
 // add notes a picture, with what the process found to differ from the one before it.
-func (r *record) add(f *monitorv1alpha1.Frame, same bool, sequence, at uint64) {
+func (r *record) add(f *monitorv1beta1.Frame, same bool, sequence, at uint64) {
 	damage := f.GetDamage()
 	if r.size.GetWidth() != f.GetSize().GetWidth() || r.size.GetHeight() != f.GetSize().GetHeight() {
 		damage, same = nil, false
@@ -88,7 +88,7 @@ func (r *record) asOf(then time.Time) uint64 {
 
 // between answers what changed between the picture of that number and a later one, empty for all of it,
 // and how many pictures were left out between the two.
-func (r *record) between(number, later uint64) (damage []*monitorv1alpha1.Rect, skipped uint64) {
+func (r *record) between(number, later uint64) (damage []*monitorv1beta1.Rect, skipped uint64) {
 	after, known := r.since(number)
 	if !known || later <= number {
 		return nil, 0
@@ -107,20 +107,20 @@ func (r *record) between(number, later uint64) (damage []*monitorv1alpha1.Rect, 
 }
 
 // unchanged answers whether area is now as the picture of that number showed it.
-func (r *record) unchanged(number uint64, area *monitorv1alpha1.Rect) (same, known bool) {
+func (r *record) unchanged(number uint64, area *monitorv1beta1.Rect) (same, known bool) {
 	after, known := r.since(number)
 	if !known {
 		return false, false
 	}
 	for _, p := range after {
-		if !p.same && len(p.damage) == 0 || slices.ContainsFunc(p.damage, func(d *monitorv1alpha1.Rect) bool { return meet(d, area) }) {
+		if !p.same && len(p.damage) == 0 || slices.ContainsFunc(p.damage, func(d *monitorv1beta1.Rect) bool { return meet(d, area) }) {
 			return false, true
 		}
 	}
 	return true, true
 }
 
-func meet(a, b *monitorv1alpha1.Rect) bool {
+func meet(a, b *monitorv1beta1.Rect) bool {
 	within := func(at, length, other, others uint32) bool {
 		return uint64(at) < uint64(other)+uint64(others) && uint64(other) < uint64(at)+uint64(length)
 	}

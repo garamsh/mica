@@ -10,11 +10,11 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
 )
 
 const (
@@ -40,7 +40,7 @@ type action struct {
 	expires time.Time
 	// act is what the device has to do, until it was handed over. id is its ID there and generation
 	// the one it was handed over in; both are 0 while it waits.
-	act        *computerv1alpha1.Act
+	act        *computerv1beta1.Act
 	id         uint64
 	generation uint64
 	// tree is what the device calls the tree that names the action's node, and speak how far a Speak got,
@@ -49,16 +49,16 @@ type action struct {
 	speak *speaking
 	// guest says that the end is the guest's word.
 	guest bool
-	end   *computerv1alpha1.ActionEnd
+	end   *computerv1beta1.ActionEnd
 	ended time.Time
 }
 
-func causeOf(a *action) *computerv1alpha1.Cause {
-	return &computerv1alpha1.Cause{Cause: &computerv1alpha1.Cause_Action{Action: a.key}}
+func causeOf(a *action) *computerv1beta1.Cause {
+	return &computerv1beta1.Cause{Cause: &computerv1beta1.Cause_Action{Action: a.key}}
 }
 
 // actionDigest is the same for two actions that ask for the same thing (CC-16).
-func actionDigest(r *computerv1alpha1.Act) ([sha256.Size]byte, error) {
+func actionDigest(r *computerv1beta1.Act) ([sha256.Size]byte, error) {
 	r = proto.CloneOf(r)
 	r.Epoch, r.ExpiresNs = 0, 0
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(r)
@@ -66,7 +66,7 @@ func actionDigest(r *computerv1alpha1.Act) ([sha256.Size]byte, error) {
 }
 
 // act checks an action and hands it to its device.
-func (s *Session) act(id uint64, r *computerv1alpha1.Act) {
+func (s *Session) act(id uint64, r *computerv1beta1.Act) {
 	sum, err := actionDigest(r)
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
@@ -74,7 +74,7 @@ func (s *Session) act(id uint64, r *computerv1alpha1.Act) {
 		return
 	}
 	s.forgetKeys()
-	const invalid = computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID
+	const invalid = computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID
 	switch have := s.acts[r.GetKey()]; {
 	case err != nil:
 		s.refuse(id, invalid, "the request cannot be encoded")
@@ -83,7 +83,7 @@ func (s *Session) act(id uint64, r *computerv1alpha1.Act) {
 		s.refuse(id, invalid, "key is required, at most 128 bytes")
 		return
 	case have != nil && have.digest != sum:
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_KEY_REUSED, "")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_KEY_REUSED, "")
 		return
 	case have != nil:
 		s.accepted(id, true)
@@ -108,7 +108,7 @@ func (s *Session) act(id uint64, r *computerv1alpha1.Act) {
 	if d.settling == nil && len(d.queue) == 0 {
 		switch err := s.c.perform(d, a); {
 		case errors.Is(err, devices.ErrBusy):
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY, "")
 			return
 		case err != nil && !errors.Is(err, devices.ErrDown):
 			s.refuse(id, invalid, err.Error())
@@ -128,7 +128,7 @@ func (s *Session) act(id uint64, r *computerv1alpha1.Act) {
 }
 
 func (s *Session) accepted(id uint64, repeated bool) {
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Accepted{Accepted: &computerv1alpha1.Accepted{Repeated: repeated}}})
+	s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_Accepted{Accepted: &computerv1beta1.Accepted{Repeated: repeated}}})
 }
 
 // forgetKeys forgets the actions that ended long enough ago.
@@ -148,104 +148,104 @@ func (c *Computer) forgetAction(a *action) {
 }
 
 // refusedAct answers why r is not done under l, or nil.
-func (s *Session) refusedAct(l *lease, r *computerv1alpha1.Act) *computerv1alpha1.Refusal {
+func (s *Session) refusedAct(l *lease, r *computerv1beta1.Act) *computerv1beta1.Refusal {
 	c := s.c
 	if l == nil {
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
 	}
 	if !l.control || capabilityOf(r) != l.capability {
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the lease does not control the action's device")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "the lease does not control the action's device")
 	}
 	now, expires := c.nowNS(), r.GetExpiresNs()
 	switch {
 	case s.stops(l, r.GetEpoch()):
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_HALTED, "")
 	case c.power == asleep:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 	case !c.device(l.capability).up:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN, "")
 	case l.role != c.has() && l.role == roleAgent:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD, "a person has the devices")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_HELD, "a person has the devices")
 	case expires == 0 || expires > now+uint64(maxValidity):
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "expires_ns is required, at most a minute ahead")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "expires_ns is required, at most a minute ahead")
 	case expires <= now:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_EXPIRED, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_EXPIRED, "")
 	}
-	var refused *computerv1alpha1.Refusal
+	var refused *computerv1beta1.Refusal
 	switch a := r.GetAction().(type) {
-	case *computerv1alpha1.Act_Monitor:
+	case *computerv1beta1.Act_Monitor:
 		refused = c.checkMonitor(a.Monitor)
-	case *computerv1alpha1.Act_Pointer:
+	case *computerv1beta1.Act_Pointer:
 		refused = s.checkPointer(l, r.GetObservation(), a.Pointer)
-	case *computerv1alpha1.Act_Keyboard:
+	case *computerv1beta1.Act_Keyboard:
 		refused = c.checkKeyboard(a.Keyboard)
-	case *computerv1alpha1.Act_Microphone:
+	case *computerv1beta1.Act_Microphone:
 		refused = c.checkMicrophone(a.Microphone)
-	case *computerv1alpha1.Act_Elements:
+	case *computerv1beta1.Act_Elements:
 		refused = s.checkElements(l, r.GetObservation(), a.Elements)
 	}
 	switch {
 	case refused != nil:
 		return refused
 	case l.pending >= maxPending:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY, "")
 	case len(s.acts) >= maxKeys:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "too many keys of the last minute are remembered")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY, "too many keys of the last minute are remembered")
 	}
 	return nil
 }
 
-func capabilityOf(r *computerv1alpha1.Act) string {
+func capabilityOf(r *computerv1beta1.Act) string {
 	switch r.GetAction().(type) {
-	case *computerv1alpha1.Act_Monitor:
+	case *computerv1beta1.Act_Monitor:
 		return computerapi.CapabilityMonitor
-	case *computerv1alpha1.Act_Pointer:
+	case *computerv1beta1.Act_Pointer:
 		return computerapi.CapabilityPointer
-	case *computerv1alpha1.Act_Keyboard:
+	case *computerv1beta1.Act_Keyboard:
 		return computerapi.CapabilityKeyboard
-	case *computerv1alpha1.Act_Microphone:
+	case *computerv1beta1.Act_Microphone:
 		return computerapi.CapabilityMicrophone
-	case *computerv1alpha1.Act_Elements:
+	case *computerv1beta1.Act_Elements:
 		return computerapi.CapabilityElements
 	}
 	return ""
 }
 
-func invalidAct(why string) *computerv1alpha1.Refusal {
-	return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, why)
+func invalidAct(why string) *computerv1beta1.Refusal {
+	return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, why)
 }
 
-func (c *Computer) checkMonitor(a *monitorv1alpha1.Action) *computerv1alpha1.Refusal {
+func (c *Computer) checkMonitor(a *monitorv1beta1.Action) *computerv1beta1.Refusal {
 	largest := c.device(computerapi.CapabilityMonitor).detail.GetMonitor().GetMaxSize()
 	size := a.GetResize().GetSize()
 	switch {
 	case a.GetResize() == nil:
 		return invalidAct("the action is empty")
 	case largest == nil:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the monitor's size is fixed")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the monitor's size is fixed")
 	case size.GetWidth() == 0 || size.GetHeight() == 0 || size.GetWidth() > largest.GetWidth() || size.GetHeight() > largest.GetHeight():
 		return invalidAct("the size is out of range")
 	}
 	return nil
 }
 
-func (c *Computer) checkKeyboard(a *keyboardv1alpha1.Action) *computerv1alpha1.Refusal {
+func (c *Computer) checkKeyboard(a *keyboardv1beta1.Action) *computerv1beta1.Refusal {
 	most := int(c.device(computerapi.CapabilityKeyboard).detail.GetKeyboard().GetMaxTextBytes())
-	key := func(code uint32) *computerv1alpha1.Refusal {
+	key := func(code uint32) *computerv1beta1.Refusal {
 		if code == 0 || code > maxCode {
 			return invalidAct("no such key")
 		}
 		return nil
 	}
 	switch k := a.GetAction().(type) {
-	case *keyboardv1alpha1.Action_Press:
+	case *keyboardv1beta1.Action_Press:
 		if len(k.Press.GetKey().GetText()) > most {
 			return invalidAct("the key's text is too long")
 		}
 		return key(k.Press.GetKey().GetCode())
-	case *keyboardv1alpha1.Action_Release:
+	case *keyboardv1beta1.Action_Release:
 		return key(k.Release.GetCode())
-	case *keyboardv1alpha1.Action_Type:
+	case *keyboardv1beta1.Action_Type:
 		if n := len(k.Type.GetText()); n == 0 || n > most {
 			return invalidAct("the text is empty or too long")
 		}
@@ -254,24 +254,24 @@ func (c *Computer) checkKeyboard(a *keyboardv1alpha1.Action) *computerv1alpha1.R
 	return invalidAct("the action is empty")
 }
 
-func (s *Session) checkPointer(l *lease, observation uint64, a *pointerv1alpha1.Action) *computerv1alpha1.Refusal {
+func (s *Session) checkPointer(l *lease, observation uint64, a *pointerv1beta1.Action) *computerv1beta1.Refusal {
 	c := s.c
 	buttons := c.device(computerapi.CapabilityPointer).detail.GetPointer().GetButtons()
-	var at *pointerv1alpha1.Position
+	var at *pointerv1beta1.Position
 	needs, known := true, true
 	switch p := a.GetAction().(type) {
-	case *pointerv1alpha1.Action_Move:
+	case *pointerv1beta1.Action_Move:
 		at = p.Move.GetTo()
-	case *pointerv1alpha1.Action_Click:
+	case *pointerv1beta1.Action_Click:
 		at, known = p.Click.GetAt(), slices.Contains(buttons, p.Click.GetButton())
 		if p.Click.GetCount() > 3 {
 			return invalidAct("a click is at most three")
 		}
-	case *pointerv1alpha1.Action_Scroll:
+	case *pointerv1beta1.Action_Scroll:
 		at = p.Scroll.GetAt()
-	case *pointerv1alpha1.Action_Press:
+	case *pointerv1beta1.Action_Press:
 		needs, known = false, slices.Contains(buttons, p.Press.GetButton())
-	case *pointerv1alpha1.Action_Release:
+	case *pointerv1beta1.Action_Release:
 		needs, known = false, slices.Contains(buttons, p.Release.GetButton())
 	default:
 		return invalidAct("the action is empty")
@@ -283,7 +283,7 @@ func (s *Session) checkPointer(l *lease, observation uint64, a *pointerv1alpha1.
 	case needs && at == nil:
 		return invalidAct("the position is required")
 	case area != nil && !c.checksUnchanged():
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the computer has no monitor to compare")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the computer has no monitor to compare")
 	case !needs && area == nil:
 		return nil
 	}
@@ -315,7 +315,7 @@ func (s *Session) checkPointer(l *lease, observation uint64, a *pointerv1alpha1.
 		kept = same && known
 	}
 	if !kept {
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "the area changed, or may have")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "the area changed, or may have")
 	}
 	return nil
 }
@@ -344,7 +344,7 @@ func (c *Computer) pump(d *device) {
 		if errors.Is(err, devices.ErrDown) || errors.Is(err, devices.ErrBusy) {
 			if !time.Now().Before(a.expires) {
 				d.queue = d.queue[1:]
-				c.endAction(a, &computerv1alpha1.ActionEnd{Outcome: computerv1alpha1.Outcome_OUTCOME_EXPIRED})
+				c.endAction(a, &computerv1beta1.ActionEnd{Outcome: computerv1beta1.Outcome_OUTCOME_EXPIRED})
 				continue
 			}
 			c.pumpLater(d)
@@ -352,7 +352,7 @@ func (c *Computer) pump(d *device) {
 		}
 		d.queue = d.queue[1:]
 		if err != nil {
-			c.endAction(a, &computerv1alpha1.ActionEnd{Outcome: computerv1alpha1.Outcome_OUTCOME_FAILED, Detail: err.Error()})
+			c.endAction(a, &computerv1beta1.ActionEnd{Outcome: computerv1beta1.Outcome_OUTCOME_FAILED, Detail: err.Error()})
 		}
 	}
 }
@@ -371,7 +371,7 @@ func (c *Computer) pumpLater(d *device) {
 }
 
 // endQueued ends what waits for d and in answers for. Nothing of it was done.
-func (c *Computer) endQueued(d *device, outcome computerv1alpha1.Outcome, in func(*action) bool) {
+func (c *Computer) endQueued(d *device, outcome computerv1beta1.Outcome, in func(*action) bool) {
 	var ended []*action
 	d.queue = slices.DeleteFunc(d.queue, func(a *action) bool {
 		if in(a) {
@@ -381,12 +381,12 @@ func (c *Computer) endQueued(d *device, outcome computerv1alpha1.Outcome, in fun
 		return false
 	})
 	for _, a := range ended {
-		c.endAction(a, &computerv1alpha1.ActionEnd{Outcome: outcome})
+		c.endAction(a, &computerv1beta1.ActionEnd{Outcome: outcome})
 	}
 }
 
 // endAction gives an accepted action its one end (CC-15).
-func (c *Computer) endAction(a *action, end *computerv1alpha1.ActionEnd) {
+func (c *Computer) endAction(a *action, end *computerv1beta1.ActionEnd) {
 	if a.end != nil {
 		return
 	}
@@ -405,7 +405,7 @@ func (c *Computer) endAction(a *action, end *computerv1alpha1.ActionEnd) {
 }
 
 func (s *Session) tellEnd(a *action) {
-	s.leaseEvent(a.lease, says{guest: a.guest}, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_ActionEnd{ActionEnd: a.end}}, "", causeOf(a))
+	s.leaseEvent(a.lease, says{guest: a.guest}, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_ActionEnd{ActionEnd: a.end}}, "", causeOf(a))
 }
 
 func (s *Session) cancelAct(id uint64, key string) {
@@ -413,10 +413,10 @@ func (s *Session) cancelAct(id uint64, key string) {
 	defer s.c.mu.Unlock()
 	a := s.acts[key]
 	if a == nil {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such action")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "no such action")
 		return
 	}
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_CancelTaken{CancelTaken: &computerv1alpha1.CancelTaken{}}})
+	s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_CancelTaken{CancelTaken: &computerv1beta1.CancelTaken{}}})
 	switch {
 	case a.end != nil:
 	case a.id != 0:
@@ -428,22 +428,22 @@ func (s *Session) cancelAct(id uint64, key string) {
 
 // cancelQueued ends one that waits for its device.
 func (s *Session) cancelQueued(a *action) {
-	s.c.endQueued(s.c.device(a.lease.capability), computerv1alpha1.Outcome_OUTCOME_CANCELLED, func(other *action) bool { return other == a })
+	s.c.endQueued(s.c.device(a.lease.capability), computerv1beta1.Outcome_OUTCOME_CANCELLED, func(other *action) bool { return other == a })
 }
 
 // appliedOf is what a driver says an action did, as a client is told it.
-func appliedOf(a *driverv1alpha1.Applied) *computerv1alpha1.Applied {
+func appliedOf(a *driverv1beta1.Applied) *computerv1beta1.Applied {
 	switch a := a.GetApplied().(type) {
-	case *driverv1alpha1.Applied_Monitor:
-		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Monitor{Monitor: a.Monitor}}
-	case *driverv1alpha1.Applied_Pointer:
-		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Pointer{Pointer: a.Pointer}}
-	case *driverv1alpha1.Applied_Keyboard:
-		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Keyboard{Keyboard: a.Keyboard}}
-	case *driverv1alpha1.Applied_Microphone:
-		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Microphone{Microphone: a.Microphone}}
-	case *driverv1alpha1.Applied_Elements:
-		return &computerv1alpha1.Applied{Applied: &computerv1alpha1.Applied_Elements{Elements: a.Elements}}
+	case *driverv1beta1.Applied_Monitor:
+		return &computerv1beta1.Applied{Applied: &computerv1beta1.Applied_Monitor{Monitor: a.Monitor}}
+	case *driverv1beta1.Applied_Pointer:
+		return &computerv1beta1.Applied{Applied: &computerv1beta1.Applied_Pointer{Pointer: a.Pointer}}
+	case *driverv1beta1.Applied_Keyboard:
+		return &computerv1beta1.Applied{Applied: &computerv1beta1.Applied_Keyboard{Keyboard: a.Keyboard}}
+	case *driverv1beta1.Applied_Microphone:
+		return &computerv1beta1.Applied{Applied: &computerv1beta1.Applied_Microphone{Microphone: a.Microphone}}
+	case *driverv1beta1.Applied_Elements:
+		return &computerv1beta1.Applied{Applied: &computerv1beta1.Applied_Elements{Elements: a.Elements}}
 	}
 	return nil
 }

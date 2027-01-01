@@ -9,9 +9,9 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/host/internal/devices"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 // drivenTrees is the one watch of the elements.
@@ -34,21 +34,21 @@ func (w *drivenTrees) Close() { w.closed = true }
 // the actions done since the one before. It answers what the devices call it.
 func (w *drivenTrees) tree(picture uint64, after ...uint64) uint64 {
 	w.latest++
-	w.tell(devices.Tree{ID: w.latest, Picture: picture, After: after, GuestNs: 5, Message: &elementsv1alpha1.Tree{
-		ReadNs: uint64(time.Second), Nodes: []*elementsv1alpha1.Node{{Id: 7}, {Id: 1}, {Id: 2, Parent: 1}},
+	w.tell(devices.Tree{ID: w.latest, Picture: picture, After: after, GuestNs: 5, Message: &elementsv1beta1.Tree{
+		ReadNs: uint64(time.Second), Nodes: []*elementsv1beta1.Node{{Id: 7}, {Id: 1}, {Id: 2, Parent: 1}},
 	}})
 	return w.latest
 }
 
-func watchesElements(role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
-		Capability: elements, Role: role, Mode: computerv1alpha1.Mode_MODE_WATCH, Ttl: durationpb.New(time.Minute),
-		Watch: &computerv1alpha1.Acquire_Elements{Elements: &elementsv1alpha1.Watch{}},
+func watchesElements(role computerv1beta1.Role) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{
+		Capability: elements, Role: role, Mode: computerv1beta1.Mode_MODE_WATCH, Ttl: durationpb.New(time.Minute),
+		Watch: &computerv1beta1.Acquire_Elements{Elements: &elementsv1beta1.Watch{}},
 	}}}
 }
 
 // tree waits for the next tree.
-func (m media) tree() *computerv1alpha1.MediaEvent {
+func (m media) tree() *computerv1beta1.MediaEvent {
 	m.t.Helper()
 	for {
 		if msg := m.receive(); msg.GetEvent().GetTree() != nil {
@@ -57,8 +57,8 @@ func (m media) tree() *computerv1alpha1.MediaEvent {
 	}
 }
 
-func invoking(node uint32) *elementsv1alpha1.Action {
-	return &elementsv1alpha1.Action{Node: node, Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}}
+func invoking(node uint32) *elementsv1beta1.Action {
+	return &elementsv1beta1.Action{Node: node, Action: &elementsv1beta1.Action_Invoke{Invoke: &elementsv1beta1.Invoke{}}}
 }
 
 func TestAWatchOfTheElements(t *testing.T) {
@@ -120,7 +120,7 @@ func TestATreeIsAnObservation(t *testing.T) {
 		for _, node := range []uint32{0, 3, 6, 8} {
 			agent.refused(reasonInvalid, agent.act(acts, "no such node", invoking(node), from(tree)))
 		}
-		agent.refused(reasonInvalid, agent.act(acts, "nothing", &elementsv1alpha1.Action{Node: 1}, from(tree)))
+		agent.refused(reasonInvalid, agent.act(acts, "nothing", &elementsv1beta1.Action{Node: 1}, from(tree)))
 		agent.refused(reasonRequired, agent.act(acts, "none", invoking(1)))
 		agent.refused(reasonRequired, agent.act(acts, "a frame", invoking(1), from(frame)))
 
@@ -128,7 +128,7 @@ func TestATreeIsAnObservation(t *testing.T) {
 		agent.must(agent.act(points, "at", moving(99, 49), from(tree)))
 		agent.refused(reasonInvalid, agent.act(points, "outside", moving(100, 1), from(tree)))
 		sure := moving(1, 1)
-		sure.Unchanged = &monitorv1alpha1.Rect{Width: 2, Height: 2}
+		sure.Unchanged = &monitorv1beta1.Rect{Width: 2, Height: 2}
 		agent.must(agent.act(points, "sure", sure, from(tree)))
 		d.trees.tree(0)
 		unknown := m.tree().GetObservation()
@@ -177,13 +177,13 @@ func TestAnActionOnAnElementThatWaits(t *testing.T) {
 
 func TestObservations(t *testing.T) {
 	tree := func(ids ...uint32) *devices.Tree {
-		m := &elementsv1alpha1.Tree{}
+		m := &elementsv1beta1.Tree{}
 		for _, id := range ids {
-			m.Nodes = append(m.Nodes, &elementsv1alpha1.Node{Id: id})
+			m.Nodes = append(m.Nodes, &elementsv1beta1.Node{Id: id})
 		}
 		return &devices.Tree{Message: m}
 	}
-	frame := &devices.Frame{Message: &monitorv1alpha1.Frame{Size: size(1, 1)}}
+	frame := &devices.Frame{Message: &monitorv1beta1.Frame{Size: size(1, 1)}}
 	o := observations{present: 1, solid: 1}
 	last := uint64(0)
 	for _, isTree := range []bool{true, true, false, false, true, false} {
@@ -208,7 +208,7 @@ func TestObservations(t *testing.T) {
 		o.tree(tree(1))
 	}
 	assert.Len(t, o.trees, keptTrees)
-	assert.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, o.refused(roleAgent, first).GetReason())
+	assert.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, o.refused(roleAgent, first).GetReason())
 	apart := make([]uint32, keptSpans/2)
 	for i := range apart {
 		apart[i] = uint32(2*i + 1)

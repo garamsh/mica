@@ -15,7 +15,7 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/confine"
 	"github.com/garamsh/mica/host/internal/node"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 )
 
 // deviceFlags are the flags of the devices that plugins have drivers of.
@@ -63,7 +63,7 @@ func (f deviceFlags) config() (deviceConfig, bool, error) {
 		return deviceConfig{}, false, fmt.Errorf("--device-readers-memory-limit %q is not a quantity above 0", *f.readers)
 	}
 	// So that one VM's process meets its own limit before that of all.
-	if one := computer.MemoryLimit(uint64(m.Value()) / driverv1alpha1.MinSlots); uint64(all.Value()) < one {
+	if one := computer.MemoryLimit(uint64(m.Value()) / driverv1beta1.MinSlots); uint64(all.Value()) < one {
 		return deviceConfig{}, false, fmt.Errorf("--device-readers-memory-limit %s is below %d bytes, what the process of one VM may take with --device-memory-limit %s", *f.readers, one, *f.memory)
 	}
 	return deviceConfig{

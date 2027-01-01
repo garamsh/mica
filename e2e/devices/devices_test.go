@@ -22,11 +22,11 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/drivertest"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/drivertest"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 
 	"github.com/garamsh/mica/e2e/waylandwindow"
@@ -80,12 +80,12 @@ func (d *driver) dial(ctx context.Context) (net.Conn, error) {
 }
 
 // memory is a file both sides map, as they map the shared memory of a virtual machine.
-func memory(t *testing.T, pool uint64) (*driverv1alpha1.SharedMemory, *os.File) {
+func memory(t *testing.T, pool uint64) (*driverv1beta1.SharedMemory, *os.File) {
 	t.Helper()
 	file, err := os.CreateTemp(t.TempDir(), "frames")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = file.Close() })
-	m := &driverv1alpha1.SharedMemory{Pool: pool, Path: file.Name(), Slots: 3, SlotBytes: 2 << 20}
+	m := &driverv1beta1.SharedMemory{Pool: pool, Path: file.Name(), Slots: 3, SlotBytes: 2 << 20}
 	require.NoError(t, file.Truncate(int64(m.GetSlots())*int64(m.GetSlotBytes())))
 	return m, file
 }
@@ -101,7 +101,7 @@ func TestTheDriversPassTheSuite(t *testing.T) {
 				pools := uint64(0)
 				drivertest.Run(t, drivertest.Config{
 					Kind: kind, Dial: s.drive(kind).dial, Change: func() { change(s) }, Held: held,
-					Memory: func() (*driverv1alpha1.SharedMemory, io.ReaderAt) {
+					Memory: func() (*driverv1beta1.SharedMemory, io.ReaderAt) {
 						pools++
 						return memory(t, pools)
 					},
@@ -120,7 +120,7 @@ type host struct {
 	id      uint64
 	file    *os.File
 	// events are what came while an end was waited for.
-	events []*driverv1alpha1.DriverEvent
+	events []*driverv1beta1.DriverEvent
 }
 
 // connect opens the two connections of a host.
@@ -128,60 +128,60 @@ func (d *driver) connect(t *testing.T, kind string) *host {
 	t.Helper()
 	h := &host{t: t, kind: kind}
 	pair := uint64(time.Now().UnixNano())
-	connect := func(channel driverv1alpha1.Channel) *wire.Conn {
+	connect := func(channel driverv1beta1.Channel) *wire.Conn {
 		raw, err := d.dial(t.Context())
 		require.NoError(t, err)
 		conn := wire.NewConn(raw, wire.MaxDriver)
 		t.Cleanup(func() { _ = conn.Close() })
 		require.NoError(t, raw.SetReadDeadline(time.Now().Add(time.Minute)))
-		require.NoError(t, conn.Send(&driverv1alpha1.Preamble{Kind: kind, Channel: channel, Pair: pair}))
+		require.NoError(t, conn.Send(&driverv1beta1.Preamble{Kind: kind, Channel: channel, Pair: pair}))
 		return conn
 	}
-	h.actions, h.stop = connect(driverv1alpha1.Channel_CHANNEL_ACTIONS), connect(driverv1alpha1.Channel_CHANNEL_STOP)
+	h.actions, h.stop = connect(driverv1beta1.Channel_CHANNEL_ACTIONS), connect(driverv1beta1.Channel_CHANNEL_STOP)
 	return h
 }
 
 func (d *driver) open(t *testing.T, kind string) *host {
 	t.Helper()
 	h := d.connect(t, kind)
-	open := &driverv1alpha1.Open{Settings: "{}", Epoch: 1}
+	open := &driverv1beta1.Open{Settings: "{}", Epoch: 1}
 	if kind == monitor {
 		open.Memory, h.file = memory(t, 1)
 	}
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: open}})
+	h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Open{Open: open}})
 	require.NotNil(t, h.receive().GetReady())
 	return h
 }
 
-func (h *host) send(m *driverv1alpha1.HostMessage) {
+func (h *host) send(m *driverv1beta1.HostMessage) {
 	h.t.Helper()
 	require.NoError(h.t, h.actions.Send(m))
 }
 
-func (h *host) receive() *driverv1alpha1.DriverMessage {
+func (h *host) receive() *driverv1beta1.DriverMessage {
 	h.t.Helper()
-	m := &driverv1alpha1.DriverMessage{}
+	m := &driverv1beta1.DriverMessage{}
 	_, err := h.actions.Receive(m)
 	require.NoError(h.t, err)
 	return m
 }
 
-func (h *host) perform(p *driverv1alpha1.Perform) uint64 {
+func (h *host) perform(p *driverv1beta1.Perform) uint64 {
 	h.t.Helper()
 	h.id++
 	p.Id, p.Epoch, p.ValidFor = h.id, 1, durationpb.New(10*time.Second)
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Perform{Perform: p}})
+	h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Perform{Perform: p}})
 	return h.id
 }
 
 // end waits for the end of an action, and lets the driver hear from its host meanwhile.
-func (h *host) end(id uint64) *driverv1alpha1.ActionEnd {
+func (h *host) end(id uint64) *driverv1beta1.ActionEnd {
 	h.t.Helper()
 	alive, over := context.WithCancel(h.t.Context())
 	defer over()
 	go func() {
 		for alive.Err() == nil {
-			_ = h.actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}})
+			_ = h.actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_KeepAlive{KeepAlive: &driverv1beta1.KeepAlive{}}})
 			time.Sleep(300 * time.Millisecond)
 		}
 	}()
@@ -196,42 +196,42 @@ func (h *host) end(id uint64) *driverv1alpha1.ActionEnd {
 	}
 }
 
-func (h *host) done(p *driverv1alpha1.Perform) *driverv1alpha1.Applied {
+func (h *host) done(p *driverv1beta1.Perform) *driverv1beta1.Applied {
 	h.t.Helper()
 	e := h.end(h.perform(p))
-	require.Equal(h.t, driverv1alpha1.Outcome_OUTCOME_DONE.String(), e.GetOutcome().String(), "%s", e.GetDetail())
+	require.Equal(h.t, driverv1beta1.Outcome_OUTCOME_DONE.String(), e.GetOutcome().String(), "%s", e.GetDetail())
 	return e.GetApplied()
 }
 
-func (h *host) failed(p *driverv1alpha1.Perform) {
+func (h *host) failed(p *driverv1beta1.Perform) {
 	h.t.Helper()
 	e := h.end(h.perform(p))
-	require.Equal(h.t, driverv1alpha1.Outcome_OUTCOME_FAILED.String(), e.GetOutcome().String())
+	require.Equal(h.t, driverv1beta1.Outcome_OUTCOME_FAILED.String(), e.GetOutcome().String())
 	require.NotEmpty(h.t, e.GetDetail())
 }
 
-func onKeyboard(a *keyboardv1alpha1.Action) *driverv1alpha1.Perform {
-	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Keyboard{Keyboard: a}}
+func onKeyboard(a *keyboardv1beta1.Action) *driverv1beta1.Perform {
+	return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Keyboard{Keyboard: a}}
 }
 
-func typing(text string) *driverv1alpha1.Perform {
-	return onKeyboard(&keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: text}}})
+func typing(text string) *driverv1beta1.Perform {
+	return onKeyboard(&keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Type{Type: &keyboardv1beta1.Type{Text: text}}})
 }
 
-func pressing(code uint32, text string) *driverv1alpha1.Perform {
-	return onKeyboard(&keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: code, Text: text}}}})
+func pressing(code uint32, text string) *driverv1beta1.Perform {
+	return onKeyboard(&keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Press{Press: &keyboardv1beta1.Press{Key: &keyboardv1beta1.Key{Code: code, Text: text}}}})
 }
 
-func releasing(code uint32) *driverv1alpha1.Perform {
-	return onKeyboard(&keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Release{Release: &keyboardv1alpha1.Release{Code: code}}})
+func releasing(code uint32) *driverv1beta1.Perform {
+	return onKeyboard(&keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Release{Release: &keyboardv1beta1.Release{Code: code}}})
 }
 
-func onPointer(a *pointerv1alpha1.Action) *driverv1alpha1.Perform {
-	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Pointer{Pointer: a}}
+func onPointer(a *pointerv1beta1.Action) *driverv1beta1.Perform {
+	return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Pointer{Pointer: a}}
 }
 
-func pressingButton(code uint32) *driverv1alpha1.Perform {
-	return onPointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Press{Press: &pointerv1alpha1.Press{Button: code}}})
+func pressingButton(code uint32) *driverv1beta1.Perform {
+	return onPointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Press{Press: &pointerv1beta1.Press{Button: code}}})
 }
 
 const (
@@ -306,8 +306,8 @@ func TestAMonitorThatCannotMapItsMemorySaysWhyToItsHostAndInItsLog(t *testing.T)
 		d := s.drive(monitor)
 		h := d.connect(t, monitor)
 		// It opens and does not map.
-		refused := &driverv1alpha1.SharedMemory{Pool: 1, Path: "/dev/null", Slots: 2, SlotBytes: 4 * screenWidth * screenHeight}
-		h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: &driverv1alpha1.Open{Settings: "{}", Epoch: 1, Memory: refused}}})
+		refused := &driverv1beta1.SharedMemory{Pool: 1, Path: "/dev/null", Slots: 2, SlotBytes: 4 * screenWidth * screenHeight}
+		h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Open{Open: &driverv1beta1.Open{Settings: "{}", Epoch: 1, Memory: refused}}})
 		why := h.receive().GetFault().GetDetail()
 		require.Contains(t, why, "map /dev/null: ")
 		said, err := os.ReadFile(d.log)
@@ -439,13 +439,13 @@ func TestAStopCutsALongText(t *testing.T) {
 		id := h.perform(typing(long.String()))
 		require.Eventually(t, func() bool { return s.text() != "" }, 5*time.Second, time.Millisecond)
 		sent := time.Now()
-		require.NoError(t, h.stop.Send(&driverv1alpha1.StopRequest{Epoch: 2}))
-		_, err := h.stop.Receive(&driverv1alpha1.StopAnswer{})
+		require.NoError(t, h.stop.Send(&driverv1beta1.StopRequest{Epoch: 2}))
+		_, err := h.stop.Receive(&driverv1beta1.StopAnswer{})
 		require.NoError(t, err)
 		assert.Less(t, time.Since(sent), time.Second)
 		assert.Empty(t, s.keys())
 		e := h.end(id)
-		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_CANCELLED.String(), e.GetOutcome().String())
+		assert.Equal(t, driverv1beta1.Outcome_OUTCOME_CANCELLED.String(), e.GetOutcome().String())
 		bytes := e.GetApplied().GetKeyboard().GetTextBytes()
 		time.Sleep(10 * lag)
 		assert.Equal(t, long.String()[:bytes], s.text(), "the end says how much was entered")
@@ -455,8 +455,8 @@ func TestAStopCutsALongText(t *testing.T) {
 func TestAProgramSeesClicksAndTheWheel(t *testing.T) {
 	onEveryServer(t, func(t *testing.T, s screen) {
 		h := s.drive(pointer).open(t, pointer)
-		at := &pointerv1alpha1.Position{X: 30, Y: 40}
-		sees := func(p *driverv1alpha1.Perform, want ...any) {
+		at := &pointerv1beta1.Position{X: 30, Y: 40}
+		sees := func(p *driverv1beta1.Perform, want ...any) {
 			t.Helper()
 			s.forget()
 			got := h.done(p).GetPointer().GetPosition()
@@ -476,11 +476,11 @@ func TestAProgramSeesClicksAndTheWheel(t *testing.T) {
 			}
 			return all
 		}
-		click := func(code, count uint32) *driverv1alpha1.Perform {
-			return onPointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Click{Click: &pointerv1alpha1.Click{At: at, Button: code, Count: count}}})
+		click := func(code, count uint32) *driverv1beta1.Perform {
+			return onPointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Click{Click: &pointerv1beta1.Click{At: at, Button: code, Count: count}}})
 		}
-		scroll := func(horizontal, vertical int32) *driverv1alpha1.Perform {
-			return onPointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Scroll{Scroll: &pointerv1alpha1.Scroll{At: at, Horizontal: horizontal, Vertical: vertical}}})
+		scroll := func(horizontal, vertical int32) *driverv1beta1.Perform {
+			return onPointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Scroll{Scroll: &pointerv1beta1.Scroll{At: at, Horizontal: horizontal, Vertical: vertical}}})
 		}
 		sees(click(left, 0), pressed(left, 1)...)
 		sees(click(right, 2), pressed(right, 2)...)
@@ -490,13 +490,13 @@ func TestAProgramSeesClicksAndTheWheel(t *testing.T) {
 		sees(scroll(120, -60), turned(waylandwindow.Right, waylandwindow.Down)...)
 		h.failed(click(left, 4))
 		h.failed(click(300, 1))
-		h.failed(onPointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Move{Move: &pointerv1alpha1.Move{To: &pointerv1alpha1.Position{X: screenWidth, Y: 0}}}}))
+		h.failed(onPointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Move{Move: &pointerv1beta1.Move{To: &pointerv1beta1.Position{X: screenWidth, Y: 0}}}}))
 		h.done(pressingButton(left))
 		h.failed(click(left, 1))
 	})
 }
 
-func (h *host) frame() *monitorv1alpha1.Frame {
+func (h *host) frame() *monitorv1beta1.Frame {
 	h.t.Helper()
 	for {
 		if len(h.events) > 0 {
@@ -510,23 +510,23 @@ func (h *host) frame() *monitorv1alpha1.Frame {
 	}
 }
 
-func resizing(width, height uint32) *driverv1alpha1.Perform {
-	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Monitor{Monitor: &monitorv1alpha1.Action{Action: &monitorv1alpha1.Action_Resize{
-		Resize: &monitorv1alpha1.Resize{Size: &monitorv1alpha1.Size{Width: width, Height: height}},
+func resizing(width, height uint32) *driverv1beta1.Perform {
+	return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Monitor{Monitor: &monitorv1beta1.Action{Action: &monitorv1beta1.Action_Resize{
+		Resize: &monitorv1beta1.Resize{Size: &monitorv1beta1.Size{Width: width, Height: height}},
 	}}}}
 }
 
 func (h *host) watch() {
 	h.t.Helper()
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{Monitor: &monitorv1alpha1.Watch{}}}}})
+	h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Watch{Watch: &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{Monitor: &monitorv1beta1.Watch{}}}}})
 }
 
-func (h *host) release(f *monitorv1alpha1.Frame) {
+func (h *host) release(f *monitorv1beta1.Frame) {
 	h.t.Helper()
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_ReleaseSlot{ReleaseSlot: &driverv1alpha1.ReleaseSlot{Slot: f.GetSlot().GetSlot()}}})
+	h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_ReleaseSlot{ReleaseSlot: &driverv1beta1.ReleaseSlot{Slot: f.GetSlot().GetSlot()}}})
 }
 
-func (h *host) pixel(f *monitorv1alpha1.Frame, x, y uint32) string {
+func (h *host) pixel(f *monitorv1beta1.Frame, x, y uint32) string {
 	h.t.Helper()
 	var at [4]byte
 	_, err := h.file.ReadAt(at[:], int64(f.GetSlot().GetSlot())*(2<<20)+int64(y*f.GetStride()+x*4))
@@ -541,7 +541,7 @@ func TestAFrameShowsTheScreen(t *testing.T) {
 		first := h.frame()
 		assert.Equal(t, [2]uint32{screenWidth, screenHeight}, [2]uint32{first.GetSize().GetWidth(), first.GetSize().GetHeight()})
 		// Every slot is written again, each with what it missed.
-		shows := func(f *monitorv1alpha1.Frame) {
+		shows := func(f *monitorv1beta1.Frame) {
 			t.Helper()
 			colour := fmt.Sprintf("%06x", s.colour())
 			assert.Equal(t, []string{colour, colour, "000000"}, []string{h.pixel(f, 10, 20), h.pixel(f, 89, 49), h.pixel(f, 50, 30)})
@@ -560,7 +560,7 @@ func TestAFrameShowsTheScreen(t *testing.T) {
 		for _, size := range [][2]uint32{{400, 300}, {screenWidth, screenHeight}, {640, 480}, {400, 300}} {
 			applied := h.done(resizing(size[0], size[1])).GetMonitor().GetSize()
 			assert.Equal(t, size, [2]uint32{applied.GetWidth(), applied.GetHeight()})
-			var f *monitorv1alpha1.Frame
+			var f *monitorv1beta1.Frame
 			for f == nil || f.GetSize().GetWidth() != size[0] {
 				if f != nil {
 					h.release(f)
@@ -594,7 +594,7 @@ func TestTheMonitorGoesOnWhenAnotherResizesTheScreen(t *testing.T) {
 					s.redraw(colour, bar)
 				}
 			}
-			require.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE.String(), other.end(id).GetOutcome().String())
+			require.Equal(t, driverv1beta1.Outcome_OUTCOME_DONE.String(), other.end(id).GetOutcome().String())
 			for {
 				f := h.frame()
 				h.release(f)

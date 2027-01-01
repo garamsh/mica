@@ -23,10 +23,10 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/outbox"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -155,7 +155,7 @@ type begun struct {
 // device is one device. Its fields are the Computer's mu's.
 type device struct {
 	Device
-	desc *computerv1alpha1.Capability
+	desc *computerv1beta1.Capability
 	// check and gone are of the attachment there is now; gone is closed once it is over.
 	check *driver.Relayed
 	gone  chan struct{}
@@ -163,7 +163,7 @@ type device struct {
 	since time.Time
 	held  bool
 	// largest is the monitor's largest picture.
-	largest *monitorv1alpha1.Size
+	largest *monitorv1beta1.Size
 	// trees is what the sequence of an event of this attachment is added to for the ID of its tree.
 	trees, lastTree uint64
 	neutrals        map[uint64]chan bool
@@ -180,7 +180,7 @@ func New(cfg Config) *Computer {
 	c.ctx, c.stop = context.WithCancel(context.Background())
 	c.changed = sync.NewCond(&c.mu)
 	for _, d := range cfg.Devices {
-		c.devs[d.Capability] = &device{Device: d, desc: &computerv1alpha1.Capability{Name: d.Capability}, neutrals: map[uint64]chan bool{}}
+		c.devs[d.Capability] = &device{Device: d, desc: &computerv1beta1.Capability{Name: d.Capability}, neutrals: map[uint64]chan bool{}}
 	}
 	c.all.Go(c.deliver)
 	c.all.Go(c.run)
@@ -285,10 +285,10 @@ func (c *Computer) deliver() {
 }
 
 // Capabilities implements devices.Computer.
-func (c *Computer) Capabilities() []*computerv1alpha1.Capability {
+func (c *Computer) Capabilities() []*computerv1beta1.Capability {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var all []*computerv1alpha1.Capability
+	var all []*computerv1beta1.Capability
 	for _, name := range slices.Sorted(maps.Keys(c.devs)) {
 		all = append(all, proto.CloneOf(c.devs[name].desc))
 	}
@@ -339,27 +339,27 @@ func (c *Computer) Perform(a devices.Action) error {
 	if a.ID <= c.last {
 		return fmt.Errorf("action %d comes after %d", a.ID, c.last)
 	}
-	p := &driverv1alpha1.Perform{Id: a.ID}
+	p := &driverv1beta1.Perform{Id: a.ID}
 	switch r := a.Request.GetAction().(type) {
-	case *computerv1alpha1.Act_Monitor:
-		p.Action = &driverv1alpha1.Perform_Monitor{Monitor: r.Monitor}
-	case *computerv1alpha1.Act_Pointer:
-		p.Action = &driverv1alpha1.Perform_Pointer{Pointer: r.Pointer}
-	case *computerv1alpha1.Act_Keyboard:
-		p.Action = &driverv1alpha1.Perform_Keyboard{Keyboard: r.Keyboard}
-	case *computerv1alpha1.Act_Microphone:
-		p.Action = &driverv1alpha1.Perform_Microphone{Microphone: r.Microphone}
-	case *computerv1alpha1.Act_Elements:
+	case *computerv1beta1.Act_Monitor:
+		p.Action = &driverv1beta1.Perform_Monitor{Monitor: r.Monitor}
+	case *computerv1beta1.Act_Pointer:
+		p.Action = &driverv1beta1.Perform_Pointer{Pointer: r.Pointer}
+	case *computerv1beta1.Act_Keyboard:
+		p.Action = &driverv1beta1.Perform_Keyboard{Keyboard: r.Keyboard}
+	case *computerv1beta1.Act_Microphone:
+		p.Action = &driverv1beta1.Perform_Microphone{Microphone: r.Microphone}
+	case *computerv1beta1.Act_Elements:
 		if a.Tree <= d.trees || a.Tree > d.lastTree {
 			return devices.ErrDown // The driver that knew the tree has ended.
 		}
-		p.Action = &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: a.Tree - d.trees, Action: r.Elements}}
+		p.Action = &driverv1beta1.Perform_Elements{Elements: &driverv1beta1.ElementsAction{Tree: a.Tree - d.trees, Action: r.Elements}}
 	}
 	validFor := time.Until(a.Expires)
 	if validFor <= 0 {
 		c.last = a.ID
 		c.notify(func() {
-			c.cfg.Listener.Ended(devices.End{ID: a.ID, Outcome: computerv1alpha1.Outcome_OUTCOME_EXPIRED})
+			c.cfg.Listener.Ended(devices.End{ID: a.ID, Outcome: computerv1beta1.Outcome_OUTCOME_EXPIRED})
 		})
 		return nil
 	}
@@ -390,7 +390,7 @@ func (c *Computer) Cancel(id uint64) {
 }
 
 // Sound implements devices.Computer. Samples for a Speak that ended are left out.
-func (c *Computer) Sound(id uint64, sound *microphonev1alpha1.Sound) error {
+func (c *Computer) Sound(id uint64, sound *microphonev1beta1.Sound) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d := c.acts[id].device
@@ -459,7 +459,7 @@ func (c *Computer) Hold(capability string, held bool) {
 }
 
 // Unchanged implements devices.Computer.
-func (c *Computer) Unchanged(number uint64, area *monitorv1alpha1.Rect) (same, known bool) {
+func (c *Computer) Unchanged(number uint64, area *monitorv1beta1.Rect) (same, known bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.record.unchanged(number, area)
@@ -473,28 +473,28 @@ func (c *Computer) SessionEnded(session string) {
 }
 
 // wentUp notes that a device is ready. c.mu is held.
-func (c *Computer) wentUp(d *device, ready *driverv1alpha1.Ready) {
+func (c *Computer) wentUp(d *device, ready *driverv1beta1.Ready) {
 	d.up, d.since = true, time.Now()
 	d.trees = d.lastTree
-	d.desc = &computerv1alpha1.Capability{Name: d.Capability}
+	d.desc = &computerv1beta1.Capability{Name: d.Capability}
 	switch r := ready.GetDescription().(type) {
-	case *driverv1alpha1.Ready_Monitor:
+	case *driverv1beta1.Ready_Monitor:
 		// The formats and the readers are this side's to offer.
-		m := &monitorv1alpha1.Description{Size: r.Monitor.GetSize(), MaxSize: r.Monitor.GetMaxSize(), Formats: formats, MaxReaders: maxReaders}
+		m := &monitorv1beta1.Description{Size: r.Monitor.GetSize(), MaxSize: r.Monitor.GetMaxSize(), Formats: formats, MaxReaders: maxReaders}
 		if d.largest = m.GetMaxSize(); d.largest == nil {
 			d.largest = m.GetSize()
 		}
-		d.desc.Detail = &computerv1alpha1.Capability_Monitor{Monitor: m}
-	case *driverv1alpha1.Ready_Pointer:
-		d.desc.Detail = &computerv1alpha1.Capability_Pointer{Pointer: r.Pointer}
-	case *driverv1alpha1.Ready_Keyboard:
-		d.desc.Detail = &computerv1alpha1.Capability_Keyboard{Keyboard: r.Keyboard}
-	case *driverv1alpha1.Ready_Speaker:
-		d.desc.Detail = &computerv1alpha1.Capability_Speaker{Speaker: r.Speaker}
-	case *driverv1alpha1.Ready_Microphone:
-		d.desc.Detail = &computerv1alpha1.Capability_Microphone{Microphone: r.Microphone}
-	case *driverv1alpha1.Ready_Elements:
-		d.desc.Detail = &computerv1alpha1.Capability_Elements{Elements: r.Elements}
+		d.desc.Detail = &computerv1beta1.Capability_Monitor{Monitor: m}
+	case *driverv1beta1.Ready_Pointer:
+		d.desc.Detail = &computerv1beta1.Capability_Pointer{Pointer: r.Pointer}
+	case *driverv1beta1.Ready_Keyboard:
+		d.desc.Detail = &computerv1beta1.Capability_Keyboard{Keyboard: r.Keyboard}
+	case *driverv1beta1.Ready_Speaker:
+		d.desc.Detail = &computerv1beta1.Capability_Speaker{Speaker: r.Speaker}
+	case *driverv1beta1.Ready_Microphone:
+		d.desc.Detail = &computerv1beta1.Capability_Microphone{Microphone: r.Microphone}
+	case *driverv1beta1.Ready_Elements:
+		d.desc.Detail = &computerv1beta1.Capability_Elements{Elements: r.Elements}
 	}
 	c.change(func() { c.cfg.Listener.Up(d.Capability) })
 	if d.held {
@@ -529,7 +529,7 @@ func (c *Computer) wentDown(d *device) {
 	for _, id := range d.check.Left() {
 		delete(c.acts, id)
 		c.notify(func() {
-			c.cfg.Listener.Ended(devices.End{ID: id, Outcome: computerv1alpha1.Outcome_OUTCOME_UNCERTAIN, Detail: "the device's driver ended"})
+			c.cfg.Listener.Ended(devices.End{ID: id, Outcome: computerv1beta1.Outcome_OUTCOME_UNCERTAIN, Detail: "the device's driver ended"})
 		})
 	}
 	c.change(func() { c.cfg.Listener.Down(d.Capability) })

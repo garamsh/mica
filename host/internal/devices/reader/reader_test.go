@@ -25,13 +25,13 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/reader"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/driverfake"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/driverfake"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -249,7 +249,7 @@ func (n *node) up(device string) *driverfake.Driver {
 			require.Empty(n.t, g.m.GetDown().GetDetail(), "the device did not come up")
 			if up := g.m.GetUp(); up != nil {
 				require.Equal(n.t, device, up.GetDevice())
-				require.NotNil(n.t, decoded(n.t, up.GetReady(), &driverv1alpha1.Ready{}).GetDescription())
+				require.NotNil(n.t, decoded(n.t, up.GetReady(), &driverv1beta1.Ready{}).GetDescription())
 				return fake
 			}
 		case <-late:
@@ -260,7 +260,7 @@ func (n *node) up(device string) *driverfake.Driver {
 
 func (n *node) watchMonitor() {
 	n.t.Helper()
-	n.say(&readerapi.Observe{Device: monitor, Watch: bytesOf(n.t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{Monitor: &monitorv1alpha1.Watch{}}})})
+	n.say(&readerapi.Observe{Device: monitor, Watch: bytesOf(n.t, &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{Monitor: &monitorv1beta1.Watch{}}})})
 }
 
 // openPool answers the map a client makes of a new pool.
@@ -278,14 +278,14 @@ func (n *node) openPool(id uint64, count uint32) (file *os.File, mem []byte) {
 }
 
 // picture waits for a picture in the pool and answers its slot, its frame, and its pixels.
-func (n *node) picture(pool uint64, mem []byte) (slot uint32, e *driverv1alpha1.DriverEvent, pixels []byte) {
+func (n *node) picture(pool uint64, mem []byte) (slot uint32, e *driverv1beta1.DriverEvent, pixels []byte) {
 	n.t.Helper()
 	for late := time.After(slow); ; {
 		select {
 		case g, ok := <-n.got:
 			require.True(n.t, ok, "the reader ended")
 			if ev := g.m.GetEvent(); ev != nil {
-				e = decoded(n.t, ev.GetEvent(), &driverv1alpha1.DriverEvent{})
+				e = decoded(n.t, ev.GetEvent(), &driverv1beta1.DriverEvent{})
 			}
 			if f := g.m.GetPoolFrame(); f != nil && f.GetPool() == pool {
 				at := int(f.GetSlot()) * slotBytes
@@ -301,23 +301,23 @@ func (n *node) picture(pool uint64, mem []byte) (slot uint32, e *driverv1alpha1.
 	}
 }
 
-func perform(t *testing.T, id uint64, p *driverv1alpha1.Perform) []byte {
+func perform(t *testing.T, id uint64, p *driverv1beta1.Perform) []byte {
 	p.Id, p.ValidFor = id, durationpb.New(time.Minute)
 	return bytesOf(t, p)
 }
 
-func press() *driverv1alpha1.Perform {
-	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Keyboard{Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: 30}}}}}}
+func press() *driverv1beta1.Perform {
+	return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Keyboard{Keyboard: &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Press{Press: &keyboardv1beta1.Press{Key: &keyboardv1beta1.Key{Code: 30}}}}}}
 }
 
-func speak() *driverv1alpha1.Perform {
-	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Microphone{Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: 48000, Channels: 1}}}}}}
+func speak() *driverv1beta1.Perform {
+	return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Microphone{Microphone: &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: 48000, Channels: 1}}}}}}
 }
 
-func (n *node) end() *driverv1alpha1.ActionEnd {
+func (n *node) end() *driverv1beta1.ActionEnd {
 	n.t.Helper()
 	m, _ := next[*readerapi.FromReader_End](n)
-	return decoded(n.t, m.End.GetEnd(), &driverv1alpha1.ActionEnd{})
+	return decoded(n.t, m.End.GetEnd(), &driverv1beta1.ActionEnd{})
 }
 
 func TestReader_PicturesOfTheGuestComeInAPoolNobodyElseWrites(t *testing.T) {
@@ -366,7 +366,7 @@ func TestReader_AHeldSlotIsNotWrittenAndTheNewestPictureWaitsForOne(t *testing.T
 		_, other := n.openPool(2, 8)
 		_, _, _ = n.picture(2, other)
 
-		var last *driverv1alpha1.DriverEvent
+		var last *driverv1beta1.DriverEvent
 		for range 5 {
 			fake.Change()
 			var s uint32
@@ -401,28 +401,28 @@ func TestReader_EachDeviceDoesWhatItIsAsked(t *testing.T) {
 		n.say(&readerapi.Hold{Device: keyboard, Held: true})
 		n.say(&readerapi.Perform{Device: keyboard, Perform: perform(t, 1, press())})
 		e := n.end()
-		assert.Equal(t, []any{uint64(1), driverv1alpha1.Outcome_OUTCOME_DONE}, []any{e.GetId(), e.GetOutcome()})
+		assert.Equal(t, []any{uint64(1), driverv1beta1.Outcome_OUTCOME_DONE}, []any{e.GetId(), e.GetOutcome()})
 
 		n.say(&readerapi.Neutral{Device: keyboard, Number: 9})
 		is, _ := next[*readerapi.FromReader_IsNeutral](n)
 		assert.Equal(t, []any{keyboard, uint64(9), true}, []any{is.IsNeutral.GetDevice(), is.IsNeutral.GetNumber(), is.IsNeutral.GetConfirmed()})
 		n.say(&readerapi.Perform{Device: keyboard, Perform: perform(t, 2, press())})
-		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE, n.end().GetOutcome(), "after a stop it takes actions")
+		assert.Equal(t, driverv1beta1.Outcome_OUTCOME_DONE, n.end().GetOutcome(), "after a stop it takes actions")
 
 		n.say(&readerapi.Perform{Device: microphone, Perform: perform(t, 3, speak())})
-		n.say(&readerapi.MicrophoneSound{Device: microphone, Id: 3, Sound: bytesOf(t, &microphonev1alpha1.Sound{Samples: make([]byte, 960), Last: true})})
-		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE, n.end().GetOutcome())
+		n.say(&readerapi.MicrophoneSound{Device: microphone, Id: 3, Sound: bytesOf(t, &microphonev1beta1.Sound{Samples: make([]byte, 960), Last: true})})
+		assert.Equal(t, driverv1beta1.Outcome_OUTCOME_DONE, n.end().GetOutcome())
 
-		n.say(&readerapi.Observe{Device: speaker, Watch: bytesOf(t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{Speaker: &speakerv1alpha1.Watch{}}})})
+		n.say(&readerapi.Observe{Device: speaker, Watch: bytesOf(t, &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Speaker{Speaker: &speakerv1beta1.Watch{}}})})
 		ev, _ := next[*readerapi.FromReader_Event](n)
-		assert.NotNil(t, decoded(t, ev.Event.GetEvent(), &driverv1alpha1.DriverEvent{}).GetSound())
-		n.say(&readerapi.Observe{Device: speaker, Watch: bytesOf(t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}})})
+		assert.NotNil(t, decoded(t, ev.Event.GetEvent(), &driverv1beta1.DriverEvent{}).GetSound())
+		n.say(&readerapi.Observe{Device: speaker, Watch: bytesOf(t, &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Off{Off: &driverv1beta1.Off{}}})})
 
-		n.say(&readerapi.Observe{Device: elements, Watch: bytesOf(t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}}})})
+		n.say(&readerapi.Observe{Device: elements, Watch: bytesOf(t, &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{Elements: &elementsv1beta1.Watch{}}})})
 		n.say(&readerapi.SendWhole{Device: elements})
 		for {
 			ev, _ := next[*readerapi.FromReader_Event](n)
-			if e := decoded(t, ev.Event.GetEvent(), &driverv1alpha1.DriverEvent{}); e.GetTree() != nil && e.GetAnswers() == 1 {
+			if e := decoded(t, ev.Event.GetEvent(), &driverv1beta1.DriverEvent{}); e.GetTree() != nil && e.GetAnswers() == 1 {
 				break
 			}
 		}
@@ -446,16 +446,16 @@ func TestReader_SaysWhyAnActionIsNotDone(t *testing.T) {
 		// Held, or the driver would cancel the Speak by itself.
 		n.say(&readerapi.Hold{Device: microphone, Held: true})
 		n.say(&readerapi.Perform{Device: microphone, Perform: perform(t, 1, speak())})
-		n.say(&readerapi.MicrophoneSound{Device: microphone, Id: 1, Sound: bytesOf(t, &microphonev1alpha1.Sound{Samples: make([]byte, wire.MaxDriver)})})
-		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_CANCELLED, n.end().GetOutcome(), "a Speak ends whose sound the driver cannot be given")
+		n.say(&readerapi.MicrophoneSound{Device: microphone, Id: 1, Sound: bytesOf(t, &microphonev1beta1.Sound{Samples: make([]byte, wire.MaxDriver)})})
+		assert.Equal(t, driverv1beta1.Outcome_OUTCOME_CANCELLED, n.end().GetOutcome(), "a Speak ends whose sound the driver cannot be given")
 
 		n.up(keyboard)
 		n.say(&readerapi.Perform{Device: keyboard, Perform: perform(t, 2, press())})
-		require.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE, n.end().GetOutcome())
+		require.Equal(t, driverv1beta1.Outcome_OUTCOME_DONE, n.end().GetOutcome())
 		// Nobody holds the device, so the driver is told nothing and lets the key go.
 		next[*readerapi.FromReader_WentNeutral](n)
 		n.say(&readerapi.Perform{Device: keyboard, Perform: perform(t, 3, press())})
-		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH, n.end().GetOutcome())
+		assert.Equal(t, driverv1beta1.Outcome_OUTCOME_OLD_EPOCH, n.end().GetOutcome())
 	})
 }
 
@@ -607,47 +607,47 @@ func TestReader_OpensADeviceWithSettingsItsDeclarationTakes(t *testing.T) {
 type raw struct{ actions, stop *wire.Conn }
 
 // raw attaches a device whose driver said that it is ready and nothing since.
-func (n *node) raw(ready *driverv1alpha1.Ready, device string) raw {
+func (n *node) raw(ready *driverv1beta1.Ready, device string) raw {
 	n.t.Helper()
 	guest := n.attach(device, 0)
 	d := raw{wire.NewConn(guest[0], wire.MaxDriver), wire.NewConn(guest[1], wire.MaxDriver)}
 	for _, c := range []*wire.Conn{d.actions, d.stop} {
-		_, err := c.Receive(&driverv1alpha1.Preamble{})
+		_, err := c.Receive(&driverv1beta1.Preamble{})
 		require.NoError(n.t, err)
 	}
-	_, err := d.actions.Receive(&driverv1alpha1.HostMessage{})
+	_, err := d.actions.Receive(&driverv1beta1.HostMessage{})
 	require.NoError(n.t, err)
 	ready.MaxSilence = durationpb.New(time.Second)
-	require.NoError(n.t, d.actions.Send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Ready{Ready: ready}}))
+	require.NoError(n.t, d.actions.Send(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Ready{Ready: ready}}))
 	up, _ := next[*readerapi.FromReader_Up](n)
 	require.Equal(n.t, device, up.Up.GetDevice())
 	return d
 }
 
-func readyElements() *driverv1alpha1.Ready {
-	return &driverv1alpha1.Ready{Description: &driverv1alpha1.Ready_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 2}}}
+func readyElements() *driverv1beta1.Ready {
+	return &driverv1beta1.Ready{Description: &driverv1beta1.Ready_Elements{Elements: &elementsv1beta1.Description{MaxNodes: 2}}}
 }
 
 func (n *node) watchElements() {
 	n.t.Helper()
-	n.say(&readerapi.Observe{Device: elements, Watch: bytesOf(n.t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}}})})
+	n.say(&readerapi.Observe{Device: elements, Watch: bytesOf(n.t, &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{Elements: &elementsv1beta1.Watch{}}})})
 }
 
 func (d raw) tree(sequence uint64, bytes int) error {
-	t := &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Name: string(make([]byte, bytes))}}}
-	return d.actions.Send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Tree{Tree: t}}}})
+	t := &elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1, Name: string(make([]byte, bytes))}}}
+	return d.actions.Send(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Event{Event: &driverv1beta1.DriverEvent{Sequence: sequence, Event: &driverv1beta1.DriverEvent_Tree{Tree: t}}}})
 }
 
 func TestReader_ADriverThatReadsNothingEndsAlone(t *testing.T) {
 	each(t, func(t *testing.T, n *node) {
 		n.up(keyboard)
 		n.raw(readyElements(), elements)
-		long := &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: string(make([]byte, 1<<20-200))}}}
+		long := &elementsv1beta1.Action{Action: &elementsv1beta1.Action_SetValue{SetValue: &elementsv1beta1.SetValue{Value: string(make([]byte, 1<<20-200))}}}
 		// Each fills the most that waits by a sixth.
 		for id := uint64(1); id <= 8; id++ {
-			n.say(&readerapi.Perform{Device: elements, Perform: perform(t, id, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: 1, Action: long}}})})
+			n.say(&readerapi.Perform{Device: elements, Perform: perform(t, id, &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Elements{Elements: &driverv1beta1.ElementsAction{Tree: 1, Action: long}}})})
 		}
-		require.Equal(t, driverv1alpha1.Outcome_OUTCOME_FAILED, n.end().GetOutcome(), "there is no room for the last")
+		require.Equal(t, driverv1beta1.Outcome_OUTCOME_FAILED, n.end().GetOutcome(), "there is no room for the last")
 		// What is small still fits, until it does not either.
 		start := time.Now()
 		for range 10_000 {
@@ -661,7 +661,7 @@ func TestReader_ADriverThatReadsNothingEndsAlone(t *testing.T) {
 		for e.GetId() != 9 {
 			e = n.end()
 		}
-		assert.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE, e.GetOutcome(), "the keyboard was not hit")
+		assert.Equal(t, driverv1beta1.Outcome_OUTCOME_DONE, e.GetOutcome(), "the keyboard was not hit")
 	})
 }
 
@@ -744,7 +744,7 @@ func TestReader_NoPictureIsLeftOfAWatchThatIsOff(t *testing.T) {
 			left.Store(20_000)
 			n.watchMonitor()
 			next[*readerapi.FromReader_Event](n)
-			n.say(&readerapi.Observe{Device: monitor, Watch: bytesOf(t, &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}})})
+			n.say(&readerapi.Observe{Device: monitor, Watch: bytesOf(t, &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Off{Off: &driverv1beta1.Off{}}})})
 			n.say(&readerapi.OpenPool{Pool: id + 1, Slots: 1, SlotBytes: slotBytes})
 			n.say(&readerapi.Neutral{Device: monitor, Number: id})
 			for told := false; !told; {
@@ -767,16 +767,16 @@ func TestReader_ReadsTheSlotWhereItIs(t *testing.T) {
 		const offset, stride = 2 << 20, 256
 		guest := n.attach(monitor, offset)
 		says := wire.NewConn(guest[0], wire.MaxDriver)
-		size := &monitorv1alpha1.Size{Width: 16, Height: 16}
-		require.NoError(t, says.Send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Ready{Ready: &driverv1alpha1.Ready{
-			MaxSilence: durationpb.New(time.Second), Description: &driverv1alpha1.Ready_Monitor{Monitor: &monitorv1alpha1.Description{Size: size}},
+		size := &monitorv1beta1.Size{Width: 16, Height: 16}
+		require.NoError(t, says.Send(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Ready{Ready: &driverv1beta1.Ready{
+			MaxSilence: durationpb.New(time.Second), Description: &driverv1beta1.Ready_Monitor{Monitor: &monitorv1beta1.Description{Size: size}},
 		}}}))
 		next[*readerapi.FromReader_Up](n)
 		n.watchMonitor()
 		_, mem := n.openPool(1, 2)
-		_, err := says.Receive(&driverv1alpha1.Preamble{})
+		_, err := says.Receive(&driverv1beta1.Preamble{})
 		require.NoError(t, err)
-		for m := (&driverv1alpha1.HostMessage{}); m.GetWatch() == nil; {
+		for m := (&driverv1beta1.HostMessage{}); m.GetWatch() == nil; {
 			_, err := says.Receive(m)
 			require.NoError(t, err)
 		}
@@ -791,21 +791,21 @@ func TestReader_ReadsTheSlotWhereItIs(t *testing.T) {
 			_, err = host.WriteAt(row, offset+slotBytes+y*stride)
 			require.NoError(t, err)
 		}
-		require.NoError(t, says.Send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: &driverv1alpha1.DriverEvent{Sequence: 1, Event: &driverv1alpha1.DriverEvent_Frame{Frame: &monitorv1alpha1.Frame{
-			Size: size, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: stride, Whole: true,
-			Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: 7, Slot: 1, Length: 15*stride + 64}},
+		require.NoError(t, says.Send(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Event{Event: &driverv1beta1.DriverEvent{Sequence: 1, Event: &driverv1beta1.DriverEvent_Frame{Frame: &monitorv1beta1.Frame{
+			Size: size, Format: monitorv1beta1.Format_FORMAT_XRGB8888, Stride: stride, Whole: true,
+			Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{Pool: 7, Slot: 1, Length: 15*stride + 64}},
 		}}}}}))
 		_, _, pixels := n.picture(1, mem)
 		assert.Equal(t, want, pixels)
 
 		// The same pixels again, which the driver says have changed.
 		again := func(sequence uint64) {
-			require.NoError(t, says.Send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Frame{Frame: &monitorv1alpha1.Frame{
-				Size: size, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: stride, Whole: true, Damage: []*monitorv1alpha1.Rect{{Width: 1, Height: 1}},
-				Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: 7, Slot: 1, Length: 15*stride + 64}},
+			require.NoError(t, says.Send(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Event{Event: &driverv1beta1.DriverEvent{Sequence: sequence, Event: &driverv1beta1.DriverEvent_Frame{Frame: &monitorv1beta1.Frame{
+				Size: size, Format: monitorv1beta1.Format_FORMAT_XRGB8888, Stride: stride, Whole: true, Damage: []*monitorv1beta1.Rect{{Width: 1, Height: 1}},
+				Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{Pool: 7, Slot: 1, Length: 15*stride + 64}},
 			}}}}}))
 		}
-		for m := (&driverv1alpha1.HostMessage{}); m.GetReleaseSlot() == nil; {
+		for m := (&driverv1beta1.HostMessage{}); m.GetReleaseSlot() == nil; {
 			_, err := says.Receive(m)
 			require.NoError(t, err)
 		}
@@ -815,7 +815,7 @@ func TestReader_ReadsTheSlotWhereItIs(t *testing.T) {
 
 		// A file that is cut short ends the device and not the program.
 		require.NoError(t, host.Truncate(offset))
-		for m := (&driverv1alpha1.HostMessage{}); m.GetReleaseSlot() == nil; {
+		for m := (&driverv1beta1.HostMessage{}); m.GetReleaseSlot() == nil; {
 			_, err := says.Receive(m)
 			require.NoError(t, err)
 		}
@@ -854,7 +854,7 @@ func TestReader_ADeviceThatIsUpTakesAnAction(t *testing.T) {
 		for id := range uint64(200) {
 			fake := n.up(keyboard)
 			n.say(&readerapi.Perform{Device: keyboard, Perform: perform(t, id+1, press())})
-			require.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE, n.end().GetOutcome())
+			require.Equal(t, driverv1beta1.Outcome_OUTCOME_DONE, n.end().GetOutcome())
 			fake.Close()
 			next[*readerapi.FromReader_Down](n)
 		}

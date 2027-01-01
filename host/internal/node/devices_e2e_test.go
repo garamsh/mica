@@ -16,8 +16,8 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/host/internal/devices/confine"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 	"github.com/garamsh/mica/lib/runtimeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -53,12 +53,12 @@ func (v *realVMs) add(t *testing.T, machineID string) {
 	}
 	v.shim.mu.Unlock()
 	v.computers.set(t.Context(), v.held(t, machineID), []deviceOn{{
-		Declaration: driverv1alpha1.Declaration{Kind: aMonitor, Contract: driverv1alpha1.ContractVersion, Service: "monitor", Port: 5003, SharedMemory: &driverv1alpha1.SlotLayout{Slots: 3, SlotBytes: 2 << 20}},
+		Declaration: driverv1beta1.Declaration{Kind: aMonitor, Contract: driverv1beta1.ContractVersion, Service: "monitor", Port: 5003, SharedMemory: &driverv1beta1.SlotLayout{Slots: 3, SlotBytes: 2 << 20}},
 		settings:    "{}",
 	}}, false)
 	p := &pictures{given: make(chan picture, 64)}
 	pools := map[uint64]*devices.Pool{}
-	opts := devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, Readers: 1, Caller: "e2e", Session: machineID}
+	opts := devices.MonitorOptions{Formats: []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_XRGB8888}, Readers: 1, Caller: "e2e", Session: machineID}
 	given := func(f devices.Frame) {
 		if f.Pool != nil {
 			pools[f.Pool.ID] = f.Pool

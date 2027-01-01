@@ -70,12 +70,12 @@ impl Kind {
     /// The device and its version, as the contract names it.
     pub fn capability(self) -> &'static str {
         match self {
-            Self::Monitor => "monitor/v1alpha1",
-            Self::Pointer => "pointer/v1alpha1",
-            Self::Keyboard => "keyboard/v1alpha1",
-            Self::Speaker => "speaker/v1alpha1",
-            Self::Microphone => "microphone/v1alpha1",
-            Self::Elements => "elements/v1alpha1",
+            Self::Monitor => "monitor/v1beta1",
+            Self::Pointer => "pointer/v1beta1",
+            Self::Keyboard => "keyboard/v1beta1",
+            Self::Speaker => "speaker/v1beta1",
+            Self::Microphone => "microphone/v1beta1",
+            Self::Elements => "elements/v1beta1",
         }
     }
 

@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -27,7 +27,7 @@ type Session struct {
 	// kept says the session has the place that is kept for its caller as a person.
 	kept bool
 	// named is the role the upgrade named, if it named one.
-	named computerv1alpha1.Role
+	named computerv1beta1.Role
 	// halting holds a place for each halt of the computer that asks the policy.
 	halting chan struct{}
 	// ctx ends with the session, and bounds what is asked for it.
@@ -39,14 +39,14 @@ type Session struct {
 	// What follows is guarded by c.mu.
 	ended bool
 	// reason is why it ended, and drop closes the control connection of its binding.
-	reason    computerv1alpha1.SessionEndReason
+	reason    computerv1beta1.SessionEndReason
 	drop      func()
 	principal Principal
 	nonce     string
 	until     time.Time
 	timer     *time.Timer
 	// role is the one role of the session, once a request named it (CC-46).
-	role   computerv1alpha1.Role
+	role   computerv1beta1.Role
 	epoch  uint64
 	halted bool
 	// halts counts the halts of the session it asked, so that a Resume of the session sent before one
@@ -79,7 +79,7 @@ type Session struct {
 
 // queued is a request that waits for its turn.
 type queued struct {
-	req   *computerv1alpha1.ControlRequest
+	req   *computerv1beta1.ControlRequest
 	halts uint64
 	// arrivals and after are of a Resume: the computer's halts that had arrived by then, and the
 	// end of the session's own among them.
@@ -89,7 +89,7 @@ type queued struct {
 
 // outgoing is a message that waits to be received. A later one with the same latest takes its place.
 type outgoing struct {
-	msg    *computerv1alpha1.ControlMessage
+	msg    *computerv1beta1.ControlMessage
 	latest string
 }
 
@@ -99,7 +99,7 @@ type lease struct {
 	// capability is what it is on, and control says that it controls that device.
 	capability string
 	control    bool
-	role       computerv1alpha1.Role
+	role       computerv1beta1.Role
 	// still is how long a person who controls has to do nothing for an agent to act again; 0 is never.
 	still time.Duration
 	ttl   time.Duration
@@ -120,11 +120,11 @@ func (s *Session) MediaToken() string { return s.mediaToken }
 func (s *Session) Close() {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	s.c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
+	s.c.end(s, computerv1beta1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
 }
 
 // end ends s. With a reason the client is told it, as the last message.
-func (c *Computer) end(s *Session, reason computerv1alpha1.SessionEndReason) {
+func (c *Computer) end(s *Session, reason computerv1beta1.SessionEndReason) {
 	if s.ended {
 		return
 	}
@@ -142,9 +142,9 @@ func (c *Computer) end(s *Session, reason computerv1alpha1.SessionEndReason) {
 		delete(p.reached, s)
 	}
 	s.outbox, s.unread = nil, 0
-	if reason != computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED {
-		s.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_SessionEnded{
-			SessionEnded: &computerv1alpha1.SessionEnded{Reason: reason},
+	if reason != computerv1beta1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED {
+		s.event(ofComputer, false, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_SessionEnded{
+			SessionEnded: &computerv1beta1.SessionEnded{Reason: reason},
 		}}, "")
 	}
 	s.ended = true
@@ -169,12 +169,12 @@ func (s *Session) expire() {
 	case left > 0:
 		s.timer.Reset(left)
 	default:
-		s.c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED)
+		s.c.end(s, computerv1beta1.SessionEndReason_SESSION_END_REASON_NOT_RENEWED)
 	}
 }
 
 // Receive waits for the next message of the control connection.
-func (s *Session) Receive(ctx context.Context) (*computerv1alpha1.ControlMessage, error) {
+func (s *Session) Receive(ctx context.Context) (*computerv1beta1.ControlMessage, error) {
 	for {
 		s.c.mu.Lock()
 		if s.ended && len(s.outbox) == 0 {
@@ -199,7 +199,7 @@ func (s *Session) Receive(ctx context.Context) (*computerv1alpha1.ControlMessage
 }
 
 // push queues m. A client that does not read ends its session (CC-42).
-func (s *Session) push(m *computerv1alpha1.ControlMessage, latest string) {
+func (s *Session) push(m *computerv1beta1.ControlMessage, latest string) {
 	if s.ended {
 		return
 	}
@@ -215,7 +215,7 @@ func (s *Session) push(m *computerv1alpha1.ControlMessage, latest string) {
 	s.outbox = append(s.outbox, outgoing{msg: m, latest: latest})
 	s.unread += proto.Size(m)
 	if s.unread > unreadBytes {
-		s.c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
+		s.c.end(s, computerv1beta1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
 		return
 	}
 	select {
@@ -224,8 +224,8 @@ func (s *Session) push(m *computerv1alpha1.ControlMessage, latest string) {
 	}
 }
 
-func (s *Session) welcome() *computerv1alpha1.Welcome {
-	return &computerv1alpha1.Welcome{
+func (s *Session) welcome() *computerv1beta1.Welcome {
+	return &computerv1beta1.Welcome{
 		Session: s.id, MediaToken: s.mediaToken, Epoch: s.epoch, State: s.c.state(), NowNs: s.c.nowNS(), Nonce: s.nonce,
 		SessionTtl: durationpb.New(sessionTTL),
 	}
@@ -236,10 +236,10 @@ const ofComputer = "computer"
 
 // event sends an event on stream; guest says the guest's word about a process is all there is for it
 // (CC-14).
-func (s *Session) event(stream string, guest bool, e *computerv1alpha1.ControlEvent, latest string) {
+func (s *Session) event(stream string, guest bool, e *computerv1beta1.ControlEvent, latest string) {
 	s.sequences[stream]++
 	e.Header = s.c.header(stream, s.sequences[stream], guest)
-	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Event{Event: e}}, latest)
+	s.push(&computerv1beta1.ControlMessage{Message: &computerv1beta1.ControlMessage_Event{Event: e}}, latest)
 }
 
 // says is who tells an event of a device: the guest, at a time of its own clock where at is one, or
@@ -250,72 +250,72 @@ type says struct {
 }
 
 // leaseEvent sends an event of the device l is on.
-func (s *Session) leaseEvent(l *lease, by says, e *computerv1alpha1.ControlEvent, latest string, causes ...*computerv1alpha1.Cause) {
+func (s *Session) leaseEvent(l *lease, by says, e *computerv1beta1.ControlEvent, latest string, causes ...*computerv1beta1.Cause) {
 	s.sequences[l.id]++
 	e.Header = s.c.deviceHeader(l, s.sequences[l.id], by, causes)
-	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Event{Event: e}}, latest)
+	s.push(&computerv1beta1.ControlMessage{Message: &computerv1beta1.ControlMessage_Event{Event: e}}, latest)
 }
 
-func (c *Computer) deviceHeader(l *lease, sequence uint64, by says, causes []*computerv1alpha1.Cause) *computerv1alpha1.EventHeader {
+func (c *Computer) deviceHeader(l *lease, sequence uint64, by says, causes []*computerv1beta1.Cause) *computerv1beta1.EventHeader {
 	h := c.header(l.id, sequence, false)
 	h.Source, h.Causes = l.capability, causes
 	if by.guest {
-		h.Trust = computerv1alpha1.Trust_TRUST_GUEST
+		h.Trust = computerv1beta1.Trust_TRUST_GUEST
 	}
 	if by.at != 0 {
-		h.HappenedNs, h.HappenedClock = by.at, computerv1alpha1.Clock_CLOCK_GUEST
+		h.HappenedNs, h.HappenedClock = by.at, computerv1beta1.Clock_CLOCK_GUEST
 	}
 	return h
 }
 
-func (c *Computer) header(stream string, sequence uint64, guest bool) *computerv1alpha1.EventHeader {
+func (c *Computer) header(stream string, sequence uint64, guest bool) *computerv1beta1.EventHeader {
 	now := c.nowNS()
-	h := &computerv1alpha1.EventHeader{
-		Stream: stream, Sequence: sequence, HappenedNs: now, HappenedClock: computerv1alpha1.Clock_CLOCK_COMPUTER,
-		ArrivedNs: now, Generation: c.state().GetGeneration(), Source: ofComputer, Trust: computerv1alpha1.Trust_TRUST_HOST,
+	h := &computerv1beta1.EventHeader{
+		Stream: stream, Sequence: sequence, HappenedNs: now, HappenedClock: computerv1beta1.Clock_CLOCK_COMPUTER,
+		ArrivedNs: now, Generation: c.state().GetGeneration(), Source: ofComputer, Trust: computerv1beta1.Trust_TRUST_HOST,
 	}
 	if guest {
-		h.Source, h.Trust = computerapi.CapabilityProcess, computerv1alpha1.Trust_TRUST_GUEST
+		h.Source, h.Trust = computerapi.CapabilityProcess, computerv1beta1.Trust_TRUST_GUEST
 	}
 	return h
 }
 
-func (s *Session) answer(id uint64, a *computerv1alpha1.Answer) {
+func (s *Session) answer(id uint64, a *computerv1beta1.Answer) {
 	if s.ended {
 		return
 	}
 	delete(s.waiting, id)
 	a.Id = id
-	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Answer{Answer: a}}, "")
+	s.push(&computerv1beta1.ControlMessage{Message: &computerv1beta1.ControlMessage_Answer{Answer: a}}, "")
 }
 
-func (s *Session) refuse(id uint64, reason computerv1alpha1.RefusalReason, detail string) {
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Refusal{
-		Refusal: &computerv1alpha1.Refusal{Reason: reason, Detail: detail},
+func (s *Session) refuse(id uint64, reason computerv1beta1.RefusalReason, detail string) {
+	s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_Refusal{
+		Refusal: &computerv1beta1.Refusal{Reason: reason, Detail: detail},
 	}})
 }
 
 // needsCredential answers whether req may not be asked once the credential expired: what ends
 // something is still done (CC-45).
-func needsCredential(req *computerv1alpha1.ControlRequest) bool {
+func needsCredential(req *computerv1beta1.ControlRequest) bool {
 	switch r := req.GetRequest().(type) {
-	case *computerv1alpha1.ControlRequest_Renew, *computerv1alpha1.ControlRequest_Cancel, *computerv1alpha1.ControlRequest_ReleaseLease:
+	case *computerv1beta1.ControlRequest_Renew, *computerv1beta1.ControlRequest_Cancel, *computerv1beta1.ControlRequest_ReleaseLease:
 		return false
-	case *computerv1alpha1.ControlRequest_Halt:
-		return r.Halt.GetScope() != computerv1alpha1.Scope_SCOPE_SESSION
+	case *computerv1beta1.ControlRequest_Halt:
+		return r.Halt.GetScope() != computerv1beta1.Scope_SCOPE_SESSION
 	}
 	return true
 }
 
 // lapsed answers whether req may no longer be asked; nil is a request of the media connection.
-func (s *Session) lapsed(req *computerv1alpha1.ControlRequest) bool {
+func (s *Session) lapsed(req *computerv1beta1.ControlRequest) bool {
 	return needsCredential(req) && !s.principal.Expires.IsZero() && !time.Now().Before(s.principal.Expires)
 }
 
 // Handle takes one request. A halt of the session is done before Handle returns, and one of the
 // computer as soon as the policy answers, whatever waits; anything else waits its turn. It answers
 // false when the connection is to be closed.
-func (s *Session) Handle(req *computerv1alpha1.ControlRequest) bool {
+func (s *Session) Handle(req *computerv1beta1.ControlRequest) bool {
 	id := req.GetId()
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
@@ -323,24 +323,24 @@ func (s *Session) Handle(req *computerv1alpha1.ControlRequest) bool {
 		return false
 	}
 	if s.waiting[id] {
-		s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Answer{Answer: &computerv1alpha1.Answer{
-			Id: id, Answer: &computerv1alpha1.Answer_Refusal{Refusal: &computerv1alpha1.Refusal{
-				Reason: computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, Detail: "a request that waits has this id",
+		s.push(&computerv1beta1.ControlMessage{Message: &computerv1beta1.ControlMessage_Answer{Answer: &computerv1beta1.Answer{
+			Id: id, Answer: &computerv1beta1.Answer_Refusal{Refusal: &computerv1beta1.Refusal{
+				Reason: computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, Detail: "a request that waits has this id",
 			}},
 		}}}, "")
 		return true
 	}
 	// A client that says what this computer does not know is not taken to have meant less (CC-2).
 	if wire.UnknownField(req) {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 		return true
 	}
 	if s.lapsed(req) {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
 		return true
 	}
 	if halt := req.GetHalt(); halt != nil {
-		if halt.GetScope() == computerv1alpha1.Scope_SCOPE_SESSION {
+		if halt.GetScope() == computerv1beta1.Scope_SCOPE_SESSION {
 			s.halts++
 		}
 		s.waiting[id] = true
@@ -355,7 +355,7 @@ func (s *Session) Handle(req *computerv1alpha1.ControlRequest) bool {
 	case s.requests <- q:
 		s.waiting[id] = true
 	default:
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many requests wait")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_LIMIT, "too many requests wait")
 	}
 	return true
 }
@@ -377,41 +377,41 @@ func (s *Session) do(q queued) {
 	s.c.mu.Lock()
 	// The credential can have expired while the request waited.
 	if s.lapsed(q.req) {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
 		s.c.mu.Unlock()
 		return
 	}
 	s.c.mu.Unlock()
 	switch r := q.req.GetRequest().(type) {
-	case *computerv1alpha1.ControlRequest_Acquire:
+	case *computerv1beta1.ControlRequest_Acquire:
 		s.acquire(id, r.Acquire)
-	case *computerv1alpha1.ControlRequest_Renew:
+	case *computerv1beta1.ControlRequest_Renew:
 		s.renew(id, r.Renew)
-	case *computerv1alpha1.ControlRequest_ReleaseLease:
+	case *computerv1beta1.ControlRequest_ReleaseLease:
 		s.release(id, r.ReleaseLease.GetLease())
-	case *computerv1alpha1.ControlRequest_SetReaders:
+	case *computerv1beta1.ControlRequest_SetReaders:
 		s.setReaders(id, r.SetReaders)
-	case *computerv1alpha1.ControlRequest_Act:
+	case *computerv1beta1.ControlRequest_Act:
 		s.act(id, r.Act)
-	case *computerv1alpha1.ControlRequest_Cancel:
+	case *computerv1beta1.ControlRequest_Cancel:
 		s.cancelAct(id, r.Cancel.GetKey())
-	case *computerv1alpha1.ControlRequest_Resume:
+	case *computerv1beta1.ControlRequest_Resume:
 		s.resume(r.Resume, q)
-	case *computerv1alpha1.ControlRequest_StartProcess:
+	case *computerv1beta1.ControlRequest_StartProcess:
 		s.startProcess(id, r.StartProcess)
-	case *computerv1alpha1.ControlRequest_AttachProcess:
+	case *computerv1beta1.ControlRequest_AttachProcess:
 		s.attachProcess(id, r.AttachProcess)
-	case *computerv1alpha1.ControlRequest_SignalProcess:
+	case *computerv1beta1.ControlRequest_SignalProcess:
 		s.signalProcess(id, r.SignalProcess)
-	case *computerv1alpha1.ControlRequest_ListProcesses:
+	case *computerv1beta1.ControlRequest_ListProcesses:
 		s.listProcesses(id, r.ListProcesses)
 	default:
 		s.c.mu.Lock()
 		defer s.c.mu.Unlock()
 		if q.req.GetRequest() == nil {
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the request is empty")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "the request is empty")
 			return
 		}
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "")
 	}
 }

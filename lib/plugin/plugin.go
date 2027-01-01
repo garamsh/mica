@@ -63,7 +63,7 @@ type Config struct {
 	Env map[string]string `json:"env,omitempty"`
 	// Drivers are the devices the plugin has a driver of, a list of Declaration of the Driver contract
 	// (docs/architecture/device-driver.md §The declaration), whose Go type, schema and checks are
-	// lib/computerapi/driver/v1alpha1's.
+	// lib/computerapi/driver/v1beta1's.
 	Drivers json.RawMessage `json:"drivers,omitempty"`
 	// Services are the command lines of the services the Guest Agent starts while the plugin is on. One
 	// that a driver's declaration names runs only while the driver's device is on.

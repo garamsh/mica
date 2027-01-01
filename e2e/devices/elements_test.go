@@ -20,10 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/drivertest"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/drivertest"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 const elements = computerapi.CapabilityElements
@@ -119,21 +119,21 @@ func (w *window) do(what string) {
 func (d *desktop) watch() *host {
 	d.t.Helper()
 	h := drive(d.t, nil, elements, d.env...).open(d.t, elements)
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{
-		Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}},
+	h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Watch{Watch: &driverv1beta1.Watch{
+		Watch: &driverv1beta1.Watch_Elements{Elements: &elementsv1beta1.Watch{}},
 	}}})
 	return h
 }
 
 // tree waits for a tree that is as asked, and answers its number too.
-func (h *host) tree(what string, is func(*elementsv1alpha1.Tree) bool) (*elementsv1alpha1.Tree, uint64) {
+func (h *host) tree(what string, is func(*elementsv1beta1.Tree) bool) (*elementsv1beta1.Tree, uint64) {
 	h.t.Helper()
-	var last *elementsv1alpha1.Tree
+	var last *elementsv1beta1.Tree
 	over := time.AfterFunc(45*time.Second, func() { _ = h.actions.Close() })
 	defer over.Stop()
 	for {
 		if len(h.events) == 0 {
-			m := &driverv1alpha1.DriverMessage{}
+			m := &driverv1beta1.DriverMessage{}
 			_, err := h.actions.Receive(m)
 			require.NoError(h.t, err, "waited for %s; the last tree was %v", what, last)
 			h.events = append(h.events, m.GetEvent())
@@ -149,7 +149,7 @@ func (h *host) tree(what string, is func(*elementsv1alpha1.Tree) bool) (*element
 }
 
 // node answers the node of a role and a name.
-func node(tree *elementsv1alpha1.Tree, role, name string) *elementsv1alpha1.Node {
+func node(tree *elementsv1beta1.Tree, role, name string) *elementsv1beta1.Node {
 	for _, n := range tree.GetNodes() {
 		if n.GetRole() == role && n.GetName() == name {
 			return n
@@ -159,7 +159,7 @@ func node(tree *elementsv1alpha1.Tree, role, name string) *elementsv1alpha1.Node
 }
 
 // painted answers the part of the screen that has the colour, which no other pixel has.
-func (d *desktop) painted(colour uint32) *monitorv1alpha1.Rect {
+func (d *desktop) painted(colour uint32) *monitorv1beta1.Rect {
 	d.t.Helper()
 	picture, err := xproto.GetImage(d.conn, xproto.ImageFormatZPixmap, xproto.Drawable(d.root), 0, 0, screenWidth, screenHeight, ^uint32(0)).Reply()
 	require.NoError(d.t, err)
@@ -172,9 +172,9 @@ func (d *desktop) painted(colour uint32) *monitorv1alpha1.Rect {
 		}
 	}
 	if right == 0 {
-		return &monitorv1alpha1.Rect{}
+		return &monitorv1beta1.Rect{}
 	}
-	return &monitorv1alpha1.Rect{X: uint32(left), Y: uint32(top), Width: uint32(right - left), Height: uint32(bottom - top)}
+	return &monitorv1beta1.Rect{X: uint32(left), Y: uint32(top), Width: uint32(right - left), Height: uint32(bottom - top)}
 }
 
 // colour answers the pixel of the screen.
@@ -199,7 +199,7 @@ func (d *desktop) windows() (shown []xproto.Window) {
 	return shown
 }
 
-func fields(tree *elementsv1alpha1.Tree) (all []*elementsv1alpha1.Node) {
+func fields(tree *elementsv1beta1.Tree) (all []*elementsv1beta1.Node) {
 	for _, n := range tree.GetNodes() {
 		if n.GetRole() == "textbox" {
 			all = append(all, n)
@@ -208,29 +208,29 @@ func fields(tree *elementsv1alpha1.Tree) (all []*elementsv1alpha1.Node) {
 	return all
 }
 
-func rect(r *monitorv1alpha1.Rect) [4]uint32 {
+func rect(r *monitorv1beta1.Rect) [4]uint32 {
 	return [4]uint32{r.GetX(), r.GetY(), r.GetWidth(), r.GetHeight()}
 }
 
-func on(tree uint64, node uint32, a *elementsv1alpha1.Action) *driverv1alpha1.Perform {
+func on(tree uint64, node uint32, a *elementsv1beta1.Action) *driverv1beta1.Perform {
 	a.Node = node
-	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: tree, Action: a}}}
+	return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Elements{Elements: &driverv1beta1.ElementsAction{Tree: tree, Action: a}}}
 }
 
-func invoking() *elementsv1alpha1.Action {
-	return &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}}
+func invoking() *elementsv1beta1.Action {
+	return &elementsv1beta1.Action{Action: &elementsv1beta1.Action_Invoke{Invoke: &elementsv1beta1.Invoke{}}}
 }
 
-func focusing() *elementsv1alpha1.Action {
-	return &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_Focus{Focus: &elementsv1alpha1.Focus{}}}
+func focusing() *elementsv1beta1.Action {
+	return &elementsv1beta1.Action{Action: &elementsv1beta1.Action_Focus{Focus: &elementsv1beta1.Focus{}}}
 }
 
-func setting(value string) *elementsv1alpha1.Action {
-	return &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: value}}}
+func setting(value string) *elementsv1beta1.Action {
+	return &elementsv1beta1.Action{Action: &elementsv1beta1.Action_SetValue{SetValue: &elementsv1beta1.SetValue{Value: value}}}
 }
 
-func says(tree *elementsv1alpha1.Tree, text string) bool {
-	return slices.ContainsFunc(tree.GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetName() == text })
+func says(tree *elementsv1beta1.Tree, text string) bool {
+	return slices.ContainsFunc(tree.GetNodes(), func(n *elementsv1beta1.Node) bool { return n.GetName() == text })
 }
 
 func TestTheElementsPassTheSuite(t *testing.T) {
@@ -256,7 +256,7 @@ func TestTheElementsAreWhereThePictureShowsThem(t *testing.T) {
 			w.do("secret")
 			h := d.watch()
 			// A tree that is read while GTK makes room for the second field has the button where it was.
-			tree, number := h.tree("one with both fields and the button where it is painted", func(tree *elementsv1alpha1.Tree) bool {
+			tree, number := h.tree("one with both fields and the button where it is painted", func(tree *elementsv1beta1.Tree) bool {
 				press := node(tree, "button", "Press")
 				if press == nil || len(fields(tree)) != 2 {
 					return false
@@ -291,7 +291,7 @@ func TestTheElementsAreWhereThePictureShowsThem(t *testing.T) {
 			h.done(on(number, press.GetId(), invoking()))
 			w.hears("pressed")
 			w.do("change")
-			h.tree("one with the new text", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 1") })
+			h.tree("one with the new text", func(tree *elementsv1beta1.Tree) bool { return says(tree, "says 1") })
 		})
 	}
 }
@@ -305,10 +305,10 @@ func TestAnElementTakesAValueAndTheFocus(t *testing.T) {
 			w := d.show(gtk, 0, 0)
 			w.do("secret")
 			h := d.watch()
-			tree, number := h.tree("one with both fields", func(tree *elementsv1alpha1.Tree) bool { return len(fields(tree)) == 2 })
+			tree, number := h.tree("one with both fields", func(tree *elementsv1beta1.Tree) bool { return len(fields(tree)) == 2 })
 			field, secret := fields(tree)[0].GetId(), fields(tree)[1].GetId()
 			h.done(on(number, field, setting("a value of 한글")))
-			h.tree("one with the value", func(tree *elementsv1alpha1.Tree) bool { return fields(tree)[0].GetValue() == "a value of 한글" })
+			h.tree("one with the value", func(tree *elementsv1beta1.Tree) bool { return fields(tree)[0].GetValue() == "a value of 한글" })
 			if gtk == "3" {
 				h.done(on(number, secret, focusing()))
 			} else {
@@ -317,7 +317,7 @@ func TestAnElementTakesAValueAndTheFocus(t *testing.T) {
 			}
 			h.done(on(number, secret, setting("told to nobody")))
 			w.do("change")
-			tree, _ = h.tree("one with the focus moved", func(tree *elementsv1alpha1.Tree) bool {
+			tree, _ = h.tree("one with the focus moved", func(tree *elementsv1beta1.Tree) bool {
 				return says(tree, "says 1") && fields(tree)[1].GetFocused() == (gtk == "3")
 			})
 			assert.Equal(t, gtk == "4", fields(tree)[0].GetFocused())
@@ -325,7 +325,7 @@ func TestAnElementTakesAValueAndTheFocus(t *testing.T) {
 
 			bar := node(tree, "scrollbar", "")
 			h.done(on(number, bar.GetId(), setting("340")))
-			h.tree("one with the rows further down", func(tree *elementsv1alpha1.Tree) bool {
+			h.tree("one with the rows further down", func(tree *elementsv1beta1.Tree) bool {
 				return node(tree, "scrollbar", "").GetValue() == "340" && says(tree, "row 20") && !says(tree, "row 19")
 			})
 			h.failed(on(number, bar.GetId(), setting("far down")))
@@ -345,12 +345,12 @@ func TestTheTreeFollowsTheWindowsOfTheScreen(t *testing.T) {
 	d := startDesktop(t)
 	d.show("3", 0, 0)
 	h := d.watch()
-	h.tree("one with the button", func(tree *elementsv1alpha1.Tree) bool { return node(tree, "button", "Press") != nil })
+	h.tree("one with the button", func(tree *elementsv1beta1.Tree) bool { return node(tree, "button", "Press") != nil })
 	first := d.windows()
 	require.Len(t, first, 1)
 
 	require.NoError(t, xproto.ConfigureWindowChecked(d.conn, first[0], xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{200, 100}).Check())
-	h.tree("one with the button where it moved", func(tree *elementsv1alpha1.Tree) bool {
+	h.tree("one with the button where it moved", func(tree *elementsv1beta1.Tree) bool {
 		press := node(tree, "button", "Press")
 		return press != nil && rect(press.GetBounds()) == rect(d.painted(magenta))
 	})
@@ -358,13 +358,13 @@ func TestTheTreeFollowsTheWindowsOfTheScreen(t *testing.T) {
 	// The second has the same title and size.
 	w := d.show("3", 200, 100)
 	w.do("change")
-	covered := func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 1") && !says(tree, "says 0") }
+	covered := func(tree *elementsv1beta1.Tree) bool { return says(tree, "says 1") && !says(tree, "says 0") }
 	tree, number := h.tree("one of the window in front alone", covered)
 	h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
 	w.hears("pressed")
 
 	require.NoError(t, xproto.ConfigureWindowChecked(d.conn, first[0], xproto.ConfigWindowStackMode, []uint32{xproto.StackModeAbove}).Check())
-	h.tree("one of the window that is in front now", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 0") && !says(tree, "says 1") })
+	h.tree("one of the window that is in front now", func(tree *elementsv1beta1.Tree) bool { return says(tree, "says 0") && !says(tree, "says 1") })
 }
 
 // A program that hangs is left out, and holds nobody else up.
@@ -374,10 +374,10 @@ func TestAProgramThatHangsIsLeftOut(t *testing.T) {
 	hangs, goes := d.show("3", 0, 0), d.show("4", 0, 0)
 	hangs.do("change")
 	h := d.watch()
-	h.tree("one of the program in front", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 0") })
+	h.tree("one of the program in front", func(tree *elementsv1beta1.Tree) bool { return says(tree, "says 0") })
 	hangs.do("hang")
 	goes.do("change")
-	tree, number := h.tree("one without the program that hangs", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 1") })
+	tree, number := h.tree("one without the program that hangs", func(tree *elementsv1beta1.Tree) bool { return says(tree, "says 1") })
 	assert.Less(t, time.Duration(tree.GetReadNs()), 2*time.Second)
 	assert.True(t, tree.GetCut(), "it says that a program is missing")
 	h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
@@ -393,13 +393,13 @@ func TestAProgramThatAnswersLateIsReadAgain(t *testing.T) {
 	stalls.do("change")
 	stalls.do("change")
 	h := d.watch()
-	h.tree("one of the program in front", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "says 0") })
+	h.tree("one of the program in front", func(tree *elementsv1beta1.Tree) bool { return says(tree, "says 0") })
 	stalls.do("stall")
 	goes.do("change")
-	h.tree("one without the program that stalls", func(tree *elementsv1alpha1.Tree) bool {
+	h.tree("one without the program that stalls", func(tree *elementsv1beta1.Tree) bool {
 		return tree.GetCut() && says(tree, "says 1") && !says(tree, "says 2")
 	})
-	h.tree("one with it again", func(tree *elementsv1alpha1.Tree) bool { return !tree.GetCut() && says(tree, "says 2") })
+	h.tree("one with it again", func(tree *elementsv1beta1.Tree) bool { return !tree.GetCut() && says(tree, "says 2") })
 }
 
 func TestTheElementsEndWithTheirBus(t *testing.T) {
@@ -409,7 +409,7 @@ func TestTheElementsEndWithTheirBus(t *testing.T) {
 	h := driver.open(t, elements)
 	require.NoError(t, d.bus.Process.Signal(syscall.SIGTERM))
 	for {
-		if _, err := h.actions.Receive(&driverv1alpha1.DriverMessage{}); err != nil {
+		if _, err := h.actions.Receive(&driverv1beta1.DriverMessage{}); err != nil {
 			break
 		}
 	}
@@ -444,10 +444,10 @@ func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
 			require.NoError(t, os.WriteFile(file, []byte(page), 0o600))
 			d.start(command[0], append(command[1:], "file://"+file)...)
 			h := d.watch()
-			tree, number := h.tree("one with the button and the field of the page", func(tree *elementsv1alpha1.Tree) bool {
+			tree, number := h.tree("one with the button and the field of the page", func(tree *elementsv1beta1.Tree) bool {
 				press := node(tree, "button", "Press")
 				return press != nil && rect(press.GetBounds()) == rect(d.painted(magenta)) &&
-					slices.ContainsFunc(tree.GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetValue() == "shown" })
+					slices.ContainsFunc(tree.GetNodes(), func(n *elementsv1beta1.Node) bool { return n.GetValue() == "shown" })
 			})
 			assert.False(t, says(tree, "far below"))
 			for _, n := range tree.GetNodes() {
@@ -455,7 +455,7 @@ func TestTheElementsOfAPageAreWhereThePictureShowsThem(t *testing.T) {
 				assert.NotContains(t, n.GetValue(), "hidden")
 			}
 			h.done(on(number, node(tree, "button", "Press").GetId(), invoking()))
-			h.tree("one with what the button did", func(tree *elementsv1alpha1.Tree) bool { return says(tree, "pressed") })
+			h.tree("one with what the button did", func(tree *elementsv1beta1.Tree) bool { return says(tree, "pressed") })
 		})
 	}
 }

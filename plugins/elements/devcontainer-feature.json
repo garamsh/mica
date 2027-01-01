@@ -10,7 +10,7 @@
   "customizations": {
     "mica": {
       "drivers": [
-        { "kind": "elements/v1alpha1", "contract": "v1alpha1", "service": "mica-elements", "port": 1106 }
+        { "kind": "elements/v1beta1", "contract": "v1beta1", "service": "mica-elements", "port": 1106 }
       ]
     }
   }

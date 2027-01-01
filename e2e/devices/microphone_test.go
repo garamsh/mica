@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/drivertest"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/drivertest"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
 )
 
 const (
@@ -93,9 +93,9 @@ func numbered(from, count int) []int16 {
 	return samples
 }
 
-func speaking() *driverv1alpha1.Perform {
-	return &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Microphone{Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{
-		Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: rate, Channels: 1}},
+func speaking() *driverv1beta1.Perform {
+	return &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Microphone{Microphone: &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{
+		Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: rate, Channels: 1}},
 	}}}}
 }
 
@@ -105,12 +105,12 @@ func (h *host) sound(id uint64, position int, samples []int16, last bool) {
 	for _, s := range samples {
 		raw = binary.LittleEndian.AppendUint16(raw, uint16(s))
 	}
-	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_MicrophoneSound{MicrophoneSound: &driverv1alpha1.MicrophoneSound{
-		Id: id, Sound: &microphonev1alpha1.Sound{Position: uint64(position), Samples: raw, Last: last},
+	h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_MicrophoneSound{MicrophoneSound: &driverv1beta1.MicrophoneSound{
+		Id: id, Sound: &microphonev1beta1.Sound{Position: uint64(position), Samples: raw, Last: last},
 	}}})
 }
 
-func heard(e *driverv1alpha1.ActionEnd) int {
+func heard(e *driverv1beta1.ActionEnd) int {
 	return int(e.GetApplied().GetMicrophone().GetHeard())
 }
 
@@ -127,8 +127,8 @@ func (h *host) begun(id uint64) {
 
 func (h *host) halt() {
 	h.t.Helper()
-	require.NoError(h.t, h.stop.Send(&driverv1alpha1.StopRequest{Epoch: 2}))
-	_, err := h.stop.Receive(&driverv1alpha1.StopAnswer{})
+	require.NoError(h.t, h.stop.Send(&driverv1beta1.StopRequest{Epoch: 2}))
+	_, err := h.stop.Receive(&driverv1beta1.StopAnswer{})
 	require.NoError(h.t, err)
 }
 
@@ -149,7 +149,7 @@ func TestAProgramHearsWhatTheHostSaysAndOnce(t *testing.T) {
 		}
 	}()
 	e := h.end(id)
-	require.Equal(t, driverv1alpha1.Outcome_OUTCOME_DONE.String(), e.GetOutcome().String(), "%s", e.GetDetail())
+	require.Equal(t, driverv1beta1.Outcome_OUTCOME_DONE.String(), e.GetOutcome().String(), "%s", e.GetDetail())
 	assert.Equal(t, count, heard(e))
 	assert.Equal(t, all, r.heard(2*time.Second))
 	assert.Empty(t, r.heard(time.Second), "silence follows")
@@ -173,18 +173,18 @@ func TestSoundThatComesLateIsHeardWhole(t *testing.T) {
 
 func TestASpeakThatEndsEarlyLeavesSilenceAndNothingForTheNext(t *testing.T) {
 	t.Parallel()
-	const cancelled = driverv1alpha1.Outcome_OUTCOME_CANCELLED
+	const cancelled = driverv1beta1.Outcome_OUTCOME_CANCELLED
 	for name, c := range map[string]struct {
 		over    func(h *host, id uint64)
-		outcome driverv1alpha1.Outcome
+		outcome driverv1beta1.Outcome
 	}{
 		"a stop":              {func(h *host, _ uint64) { h.halt() }, cancelled},
 		"the stop connection": {func(h *host, _ uint64) { require.NoError(h.t, h.stop.Close()) }, 0},
 		"the host is gone":    {func(h *host, _ uint64) { require.NoError(h.t, h.actions.Close()) }, 0},
 		"a cancel": {func(h *host, id uint64) {
-			h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Cancel{Cancel: &driverv1alpha1.Cancel{Id: id}}})
+			h.send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Cancel{Cancel: &driverv1beta1.Cancel{Id: id}}})
 		}, cancelled},
-		"a piece in the wrong place": {func(h *host, id uint64) { h.sound(id, 5, numbered(0, 9), false) }, driverv1alpha1.Outcome_OUTCOME_FAILED},
+		"a piece in the wrong place": {func(h *host, id uint64) { h.sound(id, 5, numbered(0, 9), false) }, driverv1beta1.Outcome_OUTCOME_FAILED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

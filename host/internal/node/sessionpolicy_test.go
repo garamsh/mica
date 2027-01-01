@@ -29,7 +29,7 @@ import (
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/host/internal/node/nodeauth"
 	"github.com/garamsh/mica/lib/computerapi"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"

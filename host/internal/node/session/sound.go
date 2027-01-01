@@ -10,9 +10,9 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 const (
@@ -36,11 +36,11 @@ type speakerWatch struct {
 	closed bool
 	// waiting are the pieces the client was not given, in order, of that many bytes. The first go when
 	// they are too many: the position of the next shows the gap.
-	waiting []*speakerv1alpha1.Sound
+	waiting []*speakerv1beta1.Sound
 	bytes   int
 }
 
-func (s *Session) watchSpeaker(l *lease, r *speakerv1alpha1.Watch) (watch, error) {
+func (s *Session) watchSpeaker(l *lease, r *speakerv1beta1.Watch) (watch, error) {
 	w := &speakerWatch{s: s, l: l}
 	driven, err := s.c.on.driven.WatchSpeaker(r.GetFormat(), w.heard)
 	if err != nil {
@@ -50,7 +50,7 @@ func (s *Session) watchSpeaker(l *lease, r *speakerv1alpha1.Watch) (watch, error
 	return w, nil
 }
 
-func (w *speakerWatch) heard(sound *speakerv1alpha1.Sound) {
+func (w *speakerWatch) heard(sound *speakerv1beta1.Sound) {
 	c := w.s.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -65,7 +65,7 @@ func (w *speakerWatch) heard(sound *speakerv1alpha1.Sound) {
 	w.s.media.look()
 }
 
-func (w *speakerWatch) take() *speakerv1alpha1.Sound {
+func (w *speakerWatch) take() *speakerv1beta1.Sound {
 	sound := w.waiting[0]
 	w.waiting[0] = nil
 	w.waiting = w.waiting[1:]
@@ -73,11 +73,11 @@ func (w *speakerWatch) take() *speakerv1alpha1.Sound {
 	return sound
 }
 
-func (w *speakerWatch) next(m *Media) (*computerv1alpha1.MediaMessage, *os.File) {
+func (w *speakerWatch) next(m *Media) (*computerv1beta1.MediaMessage, *os.File) {
 	if len(w.waiting) == 0 {
 		return nil, nil
 	}
-	return m.observed(w.l, 0, nil, &computerv1alpha1.MediaEvent{Event: &computerv1alpha1.MediaEvent_Sound{Sound: w.take()}}), nil
+	return m.observed(w.l, 0, nil, &computerv1beta1.MediaEvent{Event: &computerv1beta1.MediaEvent_Sound{Sound: w.take()}}), nil
 }
 
 // anew leaves the sound as it is: it goes on through a new generation, and a gap shows by itself.
@@ -98,33 +98,33 @@ type speaking struct {
 	ahead, received, heard uint64
 	last                   bool
 	// waiting is what the device was not given yet, and retrying says that it is given more later.
-	waiting  []*microphonev1alpha1.Sound
+	waiting  []*microphonev1beta1.Sound
 	retrying bool
 }
 
 // microphoneOffers describes the microphone, with what one Speak may have ahead here.
-func microphoneOffers(m *microphonev1alpha1.Description) *microphonev1alpha1.Description {
+func microphoneOffers(m *microphonev1beta1.Description) *microphonev1beta1.Description {
 	channels := uint32(1)
 	for _, f := range m.GetFormats() {
 		channels = max(channels, f.GetChannels())
 	}
-	return &microphonev1alpha1.Description{Formats: m.GetFormats(), MaxAhead: min(m.GetMaxAhead(), maxAhead/sampleBytes/uint64(channels))}
+	return &microphonev1beta1.Description{Formats: m.GetFormats(), MaxAhead: min(m.GetMaxAhead(), maxAhead/sampleBytes/uint64(channels))}
 }
 
 // checkMicrophone answers why the microphone does not do a, or nil.
-func (c *Computer) checkMicrophone(a *microphonev1alpha1.Action) *computerv1alpha1.Refusal {
+func (c *Computer) checkMicrophone(a *microphonev1beta1.Action) *computerv1beta1.Refusal {
 	offers := c.device(computerapi.CapabilityMicrophone).detail.GetMicrophone()
 	switch {
 	case a.GetSpeak() == nil:
 		return invalidAct("the action is empty")
-	case !slices.ContainsFunc(offers.GetFormats(), func(f *microphonev1alpha1.Format) bool { return proto.Equal(f, a.GetSpeak().GetFormat()) }):
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "no such format")
+	case !slices.ContainsFunc(offers.GetFormats(), func(f *microphonev1beta1.Format) bool { return proto.Equal(f, a.GetSpeak().GetFormat()) }):
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "no such format")
 	}
 	return nil
 }
 
 // speak begins a Speak that was checked, and answers nil for another action.
-func (c *Computer) speak(r *computerv1alpha1.Act) *speaking {
+func (c *Computer) speak(r *computerv1beta1.Act) *speaking {
 	f := r.GetMicrophone().GetSpeak().GetFormat()
 	if f == nil {
 		return nil
@@ -134,37 +134,37 @@ func (c *Computer) speak(r *computerv1alpha1.Act) *speaking {
 }
 
 // speaks takes a piece of a Speak from the client.
-func (m *Media) speaks(r *computerv1alpha1.MicrophoneSound) *computerv1alpha1.Refusal {
+func (m *Media) speaks(r *computerv1beta1.MicrophoneSound) *computerv1beta1.Refusal {
 	s := m.s
 	a := s.acts[r.GetAction()]
 	if a == nil || a.speak == nil {
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such Speak, or it ended")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "no such Speak, or it ended")
 	}
 	if s.stops(a.lease, r.GetEpoch()) {
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_HALTED, "")
 	}
 	p, sound := a.speak, r.GetSound()
 	frame := sampleBytes * int(p.channels)
 	samples := uint64(len(sound.GetSamples()) / frame)
 	switch {
 	case p.last || sound.GetPosition() != p.received || len(sound.GetSamples())%frame != 0:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the piece does not follow the one before it")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "the piece does not follow the one before it")
 	case p.received+samples > p.heard+p.ahead:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the piece is too far ahead")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY, "the piece is too far ahead")
 	}
 	for data := range slices.Chunk(sound.GetSamples(), spokenPiece/frame*frame) {
 		// Joined to the one before it where that has room: many tiny pieces are not kept apart.
 		if n := len(p.waiting); n > 0 && len(p.waiting[n-1].Samples)+len(data) <= spokenPiece {
 			p.waiting[n-1].Samples = append(p.waiting[n-1].Samples, data...)
 		} else {
-			p.waiting = append(p.waiting, &microphonev1alpha1.Sound{Position: p.received, Samples: data})
+			p.waiting = append(p.waiting, &microphonev1beta1.Sound{Position: p.received, Samples: data})
 		}
 		p.received += uint64(len(data) / frame)
 	}
 	if sound.GetLast() {
 		p.last = true
 		if len(sound.GetSamples()) == 0 {
-			p.waiting = append(p.waiting, &microphonev1alpha1.Sound{Position: p.received})
+			p.waiting = append(p.waiting, &microphonev1beta1.Sound{Position: p.received})
 		}
 		p.waiting[len(p.waiting)-1].Last = true
 	}
@@ -209,7 +209,7 @@ func (c *Computer) feedLater(a *action) {
 }
 
 // hears notes how much of a Speak programs were given, which is the guest's word.
-func (a *action) hears(applied *computerv1alpha1.Applied) {
+func (a *action) hears(applied *computerv1beta1.Applied) {
 	if m := applied.GetMicrophone(); a.speak != nil && m != nil {
 		a.speak.heard = max(a.speak.heard, min(m.GetHeard(), a.speak.received))
 	}

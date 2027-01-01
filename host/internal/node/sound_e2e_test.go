@@ -18,9 +18,9 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
@@ -65,14 +65,14 @@ func guestAhead(t *testing.T, conn net.Conn) (ahead, wrong time.Duration) {
 
 // soundSession is a session of the agent with a lease of a device of sound, which it gives back as the test
 // ends, and its media connection.
-func soundSession(t *testing.T, at wire.Endpoint, a *computerv1alpha1.Acquire) (*sessionClient, *sessionMedia) {
+func soundSession(t *testing.T, at wire.Endpoint, a *computerv1beta1.Acquire) (*sessionClient, *sessionMedia) {
 	t.Helper()
 	c := openSession(t, at, suiteAgent)
 	m := c.media()
 	a.Role, a.Ttl = roleAgent, durationpb.New(time.Minute)
-	c.lease = c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: a}}).GetAcquired().GetLease()
+	c.lease = c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: a}}).GetAcquired().GetLease()
 	t.Cleanup(func() {
-		c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ReleaseLease{ReleaseLease: &computerv1alpha1.ReleaseLease{Lease: c.lease}}})
+		c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_ReleaseLease{ReleaseLease: &computerv1beta1.ReleaseLease{Lease: c.lease}}})
 	})
 	return c, m
 }
@@ -104,8 +104,8 @@ func TestSoundPlugin_SaysHowLongSoundTakesThroughASession(t *testing.T) {
 			require.NoError(t, clock.SetDeadline(time.Now().Add(time.Minute)))
 			at := r.listen(t, onSocket)
 			t.Run("heard", func(t *testing.T) {
-				_, m := soundSession(t, at, &computerv1alpha1.Acquire{Capability: computerapi.CapabilitySpeaker, Mode: computerv1alpha1.Mode_MODE_WATCH,
-					Watch: &computerv1alpha1.Acquire_Speaker{Speaker: &speakerv1alpha1.Watch{Format: &speakerv1alpha1.Format{Rate: soundRate, Channels: 2}}}})
+				_, m := soundSession(t, at, &computerv1beta1.Acquire{Capability: computerapi.CapabilitySpeaker, Mode: computerv1beta1.Mode_MODE_WATCH,
+					Watch: &computerv1beta1.Acquire_Speaker{Speaker: &speakerv1beta1.Watch{Format: &speakerv1beta1.Format{Rate: soundRate, Channels: 2}}}})
 				before, wrong := guestAhead(t, clock)
 				plays := sound("play")
 				var heard [markCount]time.Duration
@@ -138,15 +138,15 @@ func TestSoundPlugin_SaysHowLongSoundTakesThroughASession(t *testing.T) {
 					name, took, wrong, (after - before).Abs())
 			})
 			t.Run("spoken", func(t *testing.T) {
-				c, m := soundSession(t, at, &computerv1alpha1.Acquire{Capability: computerapi.CapabilityMicrophone, Mode: computerv1alpha1.Mode_MODE_CONTROL})
+				c, m := soundSession(t, at, &computerv1beta1.Acquire{Capability: computerapi.CapabilityMicrophone, Mode: computerv1beta1.Mode_MODE_CONTROL})
 				before, wrong := guestAhead(t, clock)
 				records := sound("record 8")
 				require.Equal(t, "records\n", records.stdout(1))
 				const key = "speak"
-				c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Act{Act: &computerv1alpha1.Act{
+				c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Act{Act: &computerv1beta1.Act{
 					Lease: c.lease, Key: key, Epoch: c.welcome.GetEpoch(), ExpiresNs: c.welcome.GetNowNs() + uint64(sessionWait),
-					Action: &computerv1alpha1.Act_Microphone{Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{
-						Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: soundRate, Channels: 1}},
+					Action: &computerv1beta1.Act_Microphone{Microphone: &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{
+						Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: soundRate, Channels: 1}},
 					}}},
 				}}})
 				var sent [markCount]time.Duration
@@ -158,8 +158,8 @@ func TestSoundPlugin_SaysHowLongSoundTakesThroughASession(t *testing.T) {
 						binary.LittleEndian.PutUint16(samples[2*i:], uint16((n+1)*markSamples+i))
 					}
 					sent[n] = monotonic(t)
-					m.send(&computerv1alpha1.MediaRequest{Id: 2, Request: &computerv1alpha1.MediaRequest_MicrophoneSound{MicrophoneSound: &computerv1alpha1.MicrophoneSound{
-						Action: key, Epoch: c.welcome.GetEpoch(), Sound: &microphonev1alpha1.Sound{Position: uint64(n * soundBeat), Samples: samples, Last: n+1 == markCount},
+					m.send(&computerv1beta1.MediaRequest{Id: 2, Request: &computerv1beta1.MediaRequest_MicrophoneSound{MicrophoneSound: &computerv1beta1.MicrophoneSound{
+						Action: key, Epoch: c.welcome.GetEpoch(), Sound: &microphonev1beta1.Sound{Position: uint64(n * soundBeat), Samples: samples, Last: n+1 == markCount},
 					}}})
 				}
 				// The program writes a line for each piece of a mark that it hears, and ends after its time.

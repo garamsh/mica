@@ -16,7 +16,7 @@ import (
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2/runtimeapifake"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 const testMachine = "m1"
@@ -90,16 +90,16 @@ func running(t *testing.T) (*node, session.Processes) {
 	return n, processesOf(n, testMachine)
 }
 
-func command(args ...string) *computerv1alpha1.StartProcess {
-	return &computerv1alpha1.StartProcess{Command: args}
+func command(args ...string) *computerv1beta1.StartProcess {
+	return &computerv1beta1.StartProcess{Command: args}
 }
 
-func read(t *testing.T, p session.Processes, ref session.ProcessRef) (string, *computerv1alpha1.ProcessEnd) {
+func read(t *testing.T, p session.Processes, ref session.ProcessRef) (string, *computerv1beta1.ProcessEnd) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var out []byte
-	end, err := p.Output(ctx, ref, 0, func(_ uint64, _ computerv1alpha1.Output, data []byte) error {
+	end, err := p.Output(ctx, ref, 0, func(_ uint64, _ computerv1beta1.Output, data []byte) error {
 		out = append(out, data...)
 		return nil
 	})
@@ -220,7 +220,7 @@ func TestRuntimeProcessesHasNoProcessInAStoppedMachine(t *testing.T) {
 	require.Error(t, p.Start(ctx, ref, command(runtimeapifake.ProgramWait)))
 	_, err := n.StopMachine(t.Context(), &v1alpha2.StopMachineRequest{MachineId: testMachine})
 	require.NoError(t, err)
-	_, err = p.Output(t.Context(), ref, 0, func(uint64, computerv1alpha1.Output, []byte) error { return nil })
+	_, err = p.Output(t.Context(), ref, 0, func(uint64, computerv1beta1.Output, []byte) error { return nil })
 	assert.ErrorIs(t, err, session.ErrNoProcess)
 }
 
@@ -282,7 +282,7 @@ func TestRuntimeProcessesHasNoProcessInAContainerThatExited(t *testing.T) {
 	p, ref := processesOf(n, "pod"), session.ProcessRef{ID: "unasked", Container: "once"}
 	p.Adopt(ref)
 	output := func() error {
-		_, err := p.Output(ctx, ref, 0, func(uint64, computerv1alpha1.Output, []byte) error { return nil })
+		_, err := p.Output(ctx, ref, 0, func(uint64, computerv1beta1.Output, []byte) error { return nil })
 		return err
 	}
 	assert.NotErrorIs(t, output(), session.ErrNoProcess, "the container may yet start")

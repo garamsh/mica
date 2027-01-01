@@ -674,7 +674,7 @@ func (x *Memory) GetOffset() uint64 {
 type Observe struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
-	// mica.driver.v1alpha1.Watch.
+	// mica.driver.v1beta1.Watch.
 	Watch         []byte `protobuf:"bytes,2,opt,name=watch,proto3" json:"watch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -773,7 +773,7 @@ func (x *SendWhole) GetDevice() string {
 type Perform struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
-	// mica.driver.v1alpha1.Perform; its epoch is the process's to set.
+	// mica.driver.v1beta1.Perform; its epoch is the process's to set.
 	Perform       []byte `protobuf:"bytes,2,opt,name=perform,proto3" json:"perform,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -881,7 +881,7 @@ type MicrophoneSound struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
 	Id     uint64                 `protobuf:"varint,2,opt,name=id,proto3" json:"id,omitempty"`
-	// mica.microphone.v1alpha1.Sound.
+	// mica.microphone.v1beta1.Sound.
 	Sound         []byte `protobuf:"bytes,3,opt,name=sound,proto3" json:"sound,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1349,7 +1349,7 @@ func (*Hello) Descriptor() ([]byte, []int) {
 type Up struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
-	// mica.driver.v1alpha1.Ready.
+	// mica.driver.v1beta1.Ready.
 	Ready         []byte `protobuf:"bytes,2,opt,name=ready,proto3" json:"ready,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1457,7 +1457,7 @@ func (x *Down) GetDetail() string {
 type Progress struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
-	// mica.driver.v1alpha1.ActionProgress.
+	// mica.driver.v1beta1.ActionProgress.
 	Progress      []byte `protobuf:"bytes,2,opt,name=progress,proto3" json:"progress,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1511,7 +1511,7 @@ func (x *Progress) GetProgress() []byte {
 type End struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
-	// mica.driver.v1alpha1.ActionEnd; its outcome is unspecified when no driver answered.
+	// mica.driver.v1beta1.ActionEnd; its outcome is unspecified when no driver answered.
 	End           []byte `protobuf:"bytes,2,opt,name=end,proto3" json:"end,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1674,7 +1674,7 @@ func (x *IsNeutral) GetConfirmed() bool {
 type Event struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Device string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
-	// mica.driver.v1alpha1.DriverEvent. A frame's slot is of the guest's memory and says nothing. Its
+	// mica.driver.v1beta1.DriverEvent. A frame's slot is of the guest's memory and says nothing. Its
 	// damage is what the process found to differ from the picture before. Several may answer the same
 	// SendWhole, since the process asks for a whole one by itself after a stop left some out.
 	Event []byte `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`

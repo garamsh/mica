@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/driverfake"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/driverfake"
 )
 
 // vsock is a connection the net package has no type of.

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 // Memory is the memory a monitor's driver writes its frames to, which the guest may change at any
@@ -21,21 +21,21 @@ type Memory struct {
 	At io.ReaderAt
 }
 
-func (m *Memory) message() *driverv1alpha1.SharedMemory {
+func (m *Memory) message() *driverv1beta1.SharedMemory {
 	if m == nil {
 		return nil
 	}
-	return &driverv1alpha1.SharedMemory{Pool: m.Pool, Path: m.Path, Slots: m.Slots, SlotBytes: m.SlotBytes}
+	return &driverv1beta1.SharedMemory{Pool: m.Pool, Path: m.Path, Slots: m.Slots, SlotBytes: m.SlotBytes}
 }
 
 // PictureBytes is the size of a frame's picture in rows with nothing between them.
-func PictureBytes(s *monitorv1alpha1.Size) uint64 {
+func PictureBytes(s *monitorv1beta1.Size) uint64 {
 	return uint64(s.GetWidth()) * uint64(s.GetHeight()) * pixel
 }
 
 // Copy copies rows of the picture of a frame the Listener was given to dst, from one on and with nothing
 // between them. dst holds them, and the frame has them.
-func (m *Memory) Copy(dst []byte, f *monitorv1alpha1.Frame, from, rows int) error {
+func (m *Memory) Copy(dst []byte, f *monitorv1beta1.Frame, from, rows int) error {
 	row, stride := int(f.GetSize().GetWidth())*pixel, int64(f.GetStride())
 	if from < 0 || rows < 0 || from+rows > int(f.GetSize().GetHeight()) || len(dst) < rows*row {
 		return fmt.Errorf("%d rows from %d of a picture of %d are copied to %d bytes", rows, from, f.GetSize().GetHeight(), len(dst))
