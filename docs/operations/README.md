@@ -8,6 +8,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica,
 
 | File | Covers |
 |---|---|
+| [first-computer.md](./first-computer.md) | The whole way once, by copying commands: from one bare machine to a computer with a screen on a cluster of that machine, used, put to sleep, woken and removed |
 | [install.md](./install.md) | The packages, or what to place where by hand, the configuration, the unit and its permissions, boot sets, the first start |
 | [upgrade.md](./upgrade.md) | Replacing micad while Machines run: what survives a restart, the order, a package upgrade, a rollback |
 | [recovery.md](./recovery.md) | After a micad crash, after a host reboot, and when the state directory is damaged or lost |

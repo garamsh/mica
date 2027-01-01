@@ -2,7 +2,7 @@
 
 What a workspace is to its caller on a cluster, and what a desktop takes from micad: the standard resources it is, the extension points our sleep, wake and restore use, the node API beside them, the gateway's boundary, snapshots, and who runs where.
 
-Nothing below is built. Each part is built by a `첫 판` (first version) issue of garamsh/mica; the PR that builds a part states that part here as built. The Machine API, orch and `mica-hostd`'s side of the egress gateway that ran before were removed by PR #1250 (garamsh/mica#1148).
+A line that begins with `Built:` says what `dev` does, and the pull request that builds a part writes its line. A decision with no such line is not built. The Machine API, orch and `mica-hostd`'s side of the egress gateway that ran before were removed by PR #1250 (garamsh/mica#1148).
 
 ## Current decisions
 

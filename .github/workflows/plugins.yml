@@ -4,7 +4,9 @@ name: plugins
 # comes from this tree's packages (make packages), not a release's, and nothing is signed. A plugin
 # that builds here builds at the next tag, on the same runner label, so a change to plugins/ is proved
 # before a tag is pushed. Then the display, the wayland, the sound and the elements plugin it built are started in VMs of each VMM,
-# where their drivers have to pass the suites of the Computer and the Driver contract. It boots VMs, so ci.yml calls it: on every full run, dev's after a merge
+# where their drivers have to pass the suites of the Computer and the Driver contract. A second job gives
+# the display plugin to a computer on a Kubernetes node, by the commands of
+# docs/operations/first-computer.md (make test-first-computer). It boots VMs, so ci.yml calls it: on every full run, dev's after a merge
 # among them, and on a pull request that changes how the plugins are built in CI.
 on:
   workflow_call:
@@ -52,6 +54,13 @@ jobs:
       - uses: ./.github/actions/build-plugins
         with:
           packages: build/packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-display
+          path: ${{ runner.temp }}/plugins/display
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
       - name: Install Cloud Hypervisor
         run: sudo apt-get install -y --no-install-recommends "$(realpath build/packages/mica-vmm-cloud-hypervisor_*.deb)"
       # A micad of its own for each VMM, on a state of its own: the action stopped the one that built.
@@ -80,3 +89,51 @@ jobs:
             sudo plugins/release.sh node-stop "$RUNNER_TEMP/$driver"
             sudo tail -n 50 "$RUNNER_TEMP/$driver/micad.log" "$RUNNER_TEMP/$driver/sluice.log" || true
           done
+
+  first-computer:
+    needs: plugins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/check-host
+      - uses: ./.github/actions/erofs-downloads
+      - uses: ./.github/actions/package-downloads
+      # The entry kubernetes.yml keeps.
+      - name: Key the pinned k3s
+        id: k3s
+        run: echo "key=$(grep -E '^K3S_[A-Z0-9_]+=' tooling/k3s/fetch.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/cache
+        with:
+          path: tooling/k3s/target
+          key: k3s-${{ runner.os }}-${{ runner.arch }}-${{ steps.k3s.outputs.key }}
+      # The registry's release and the computer's image, as kubernetes.yml keeps those of its tests.
+      - name: Key the computer's image
+        id: images
+        run: echo "key=$(grep -hE '^REGISTRY_[A-Z0-9_]+=|^image=' e2e/kubernetes/registry.sh docs/operations/first-computer.md | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/cache
+        with:
+          path: build/test-images
+          key: test-images-${{ runner.os }}-${{ runner.arch }}-${{ steps.images.outputs.key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.guest-kernel-artifact }}
+        with:
+          name: ${{ inputs.guest-kernel-artifact }}
+          path: build/guest-kernel/kernel-guest-naru
+      - uses: ./.github/actions/cache
+        if: ${{ !inputs.guest-kernel-artifact }}
+        with:
+          path: build/guest-kernel/kernel-guest-naru
+          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/builder/**', 'image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-display
+          path: build/plugin-display
+      - uses: ./.github/actions/kvm
+      - name: Make a computer by the document
+        env:
+          MICA_DISPOSABLE_MACHINE: "1"
+        run: make test-first-computer DISPLAY_LAYOUT=build/plugin-display

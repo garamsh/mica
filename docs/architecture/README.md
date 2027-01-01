@@ -24,7 +24,7 @@ Current architecture of the system and the decisions behind it. This file is the
 
 Responsibility documents:
 
-- [target.md](./target.md) — the target of MICA v0.5.0, not built: the Computer and Driver contracts, the computers MICA makes, speed, the order of the work
+- [target.md](./target.md) — the target of MICA v0.5.0 and what is still missing of it: the Computer and Driver contracts, the computers MICA makes, speed, the order of the work
 - [structure.md](./structure.md) — the hexagonal shape, repository layout, boundaries and dependency direction, ports
 - [runtime.md](./runtime.md) — what micad owns on a node, its boundary with its client, fencing, the node network, VMM confinement, registry access, invariants
 - [runtime-api.md](./runtime-api.md) — the runtime API: operations, calling rules, version v1alpha2, its numbered requirements, releases and deprecation, conformance test, fencing deadline
