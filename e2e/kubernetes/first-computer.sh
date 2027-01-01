@@ -103,14 +103,17 @@ run 5 1
 screen() {
   commands 6 1 >"$work/block"
   sed 's/^/    /' "$work/block"
+  # An address left by the screen before would be read for this one's.
+  rm -f "$work/address"
   setsid bash -c 'set -eu; . "$1"' step-6 "$work/block" >"$work/address" &
-  local shown=$!
+  local shown=$! address=
   for _ in $(seq 60); do
-    [ ! -s "$work/address" ] || break
+    address=$(grep -oE 'http://127\.0\.0\.1:7700/[^ ]*' "$work/address" 2>/dev/null) && break
     kill -0 "$shown" 2>/dev/null || fail "step 6 ended and showed no address"
     sleep 1
   done
-  SCREEN_ADDRESS=$(grep -oE 'http://127\.0\.0\.1:7700/[^ ]*' "$work/address") SCREEN_PICTURE=$work/picture \
+  [ -n "$address" ] || fail "step 6 showed no address in a minute: $(cat "$work/address")"
+  SCREEN_ADDRESS=$address SCREEN_PICTURE=$work/picture \
     "$browser" -test.v -test.run "^$1\$" -test.count=1 | tee "$work/browser"
   grep -q "^--- PASS: $1" "$work/browser" || fail "$1 did not pass"
   # A shell starts what it leaves running with interrupts ignored, and the command ends by this alike.
