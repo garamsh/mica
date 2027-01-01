@@ -3,6 +3,7 @@
 package screen_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -74,5 +75,20 @@ func TestChromeShowsTheScreenAndWorksIt(t *testing.T) {
 	b.until("say that the session is over", func() bool {
 		b.eval("said.textContent", &said)
 		return strings.HasPrefix(said, "The session is over: ")
+	})
+}
+
+// colour waits until the picture has about the colour at a place.
+func (b *browser) colour(x, y int, want [3]int) {
+	b.t.Helper()
+	b.until(fmt.Sprintf("show about %v at %d, %d", want, x, y), func() bool {
+		var got [3]int
+		b.eval(fmt.Sprintf("canvas.width ? [...draw.getImageData(%d, %d, 1, 1).data].slice(0, 3) : [0, 0, 0]", x, y), &got)
+		for i := range want {
+			if max(got[i]-want[i], want[i]-got[i]) > 6 {
+				return false
+			}
+		}
+		return true
 	})
 }
