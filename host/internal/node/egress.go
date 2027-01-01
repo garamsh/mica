@@ -103,6 +103,13 @@ type Egress struct {
 	// keyless is set while the gateway answers no key, so that is logged
 	// once.
 	keyless bool
+	// doors are the sockets of containers that are no VM; nil for none.
+	doors DoorKeeper
+	// unserved holds, by door, why the last table does not carry all its
+	// policy names.
+	unserved map[string]error
+	// turn holds a value while a table is being set.
+	turn chan struct{}
 }
 
 // NewEgress answers an Egress over shim's VMs. interval zero is
@@ -112,7 +119,7 @@ func NewEgress(shim *Shim, pods PodReader, sandboxes SandboxReader, policies Egr
 		interval = DefaultEgressInterval
 	}
 	return &Egress{shim: shim, pods: pods, sandboxes: sandboxes, policies: policies, providers: providers, gateway: gateway, opts: opts, interval: interval, log: log,
-		facts: map[string]podFacts{}, sources: map[string]sourceRead{}, now: time.Now, refused: map[string]string{}, unfit: map[string]string{}, sealedProviders: map[string]providerSealed{}}
+		facts: map[string]podFacts{}, sources: map[string]sourceRead{}, now: time.Now, refused: map[string]string{}, unfit: map[string]string{}, sealedProviders: map[string]providerSealed{}, turn: make(chan struct{}, 1)}
 }
 
 // Run sets the gateway's table every interval until ctx ends.
@@ -120,7 +127,7 @@ func (e *Egress) Run(ctx context.Context) {
 	tick := time.NewTicker(e.interval)
 	defer tick.Stop()
 	for {
-		if err := e.sync(ctx); err != nil && ctx.Err() == nil {
+		if err := e.Sync(ctx); err != nil && ctx.Err() == nil {
 			e.log.Warn("the egress gateway's table is not set", "error", err)
 		}
 		select {
@@ -131,7 +138,7 @@ func (e *Egress) Run(ctx context.Context) {
 	}
 }
 
-// sync sets the table the node's VMs call for, when the gateway holds
+// sync sets the table the node's VMs and doors call for, when the gateway holds
 // another or none. A table that cannot be made leaves the one the gateway
 // holds.
 func (e *Egress) sync(ctx context.Context) error {
@@ -149,11 +156,14 @@ func (e *Egress) sync(ctx context.Context) error {
 		e.set = nil
 		return err
 	}
+	if e.doors != nil {
+		e.doors.Unlock()
+	}
 	e.set = &t
 	return nil
 }
 
-// table makes the gateway's table from the node's VMs that run.
+// table makes the gateway's table from the node's VMs that run and its doors.
 func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	policies, err := e.policies.EgressPolicies(ctx)
 	if err != nil {
@@ -251,6 +261,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		maps.Copy(connected, secrets)
 		t.Workspaces = append(t.Workspaces, w)
 	}
+	e.addDoors(&t, specs)
 	for _, name := range slices.Sorted(maps.Keys(bound)) {
 		t.Secrets = append(t.Secrets, ready[name])
 	}
@@ -266,13 +277,19 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 // rightsOf answers w with what spec gives it, the names of the ready
 // ModelProviders it binds and the secrets of the connections it binds.
 func (e *Egress) rightsOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySpec, ready map[string]egressapi.Secret) (egressapi.Workspace, map[string]bool, map[string]egressapi.Secret) {
-	w.Hosts = append(w.Hosts, spec.Hosts...)
-	w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
-	w.Internal = internalOf(e.opts.Internal, spec.Hosts)
+	w = e.reachOf(w, spec)
 	names, secrets := map[string]bool{}, map[string]egressapi.Secret{}
 	bindRoutes(&w, withoutBoth(spec.Routes, spec.Connections), ready, names)
 	e.bindConnections(&w, spec, secrets)
 	return w, names, secrets
+}
+
+// reachOf answers w with the destinations spec gives it.
+func (e *Egress) reachOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySpec) egressapi.Workspace {
+	w.Hosts = append(w.Hosts, spec.Hosts...)
+	w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
+	w.Internal = internalOf(e.opts.Internal, spec.Hosts)
+	return w
 }
 
 // checkAlone is the gateway's check of t with w as its one workspace, beside

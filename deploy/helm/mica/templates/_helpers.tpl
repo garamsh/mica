@@ -29,6 +29,12 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{/* The directory of the gateway's control socket on the node, shared by the gateway and the node agent. */}}
 {{- define "mica.gatewayRunDir" -}}/run/sluice{{- end -}}
 
+{{/* The CSI driver of the containers' gateway sockets (ADR 0261), as mica-node names itself, and its directory on the node. */}}
+{{- define "mica.socketDriver" -}}gateway-socket.sandbox.garam.sh{{- end -}}
+{{- define "mica.socketDriverDir" -}}
+{{- printf "%s/plugins/%s" (clean .Values.node.kubelet.rootDir) (include "mica.socketDriver" .) -}}
+{{- end -}}
+
 {{/* egressControl is "true" when the node agent sets the gateway's table. */}}
 {{- define "mica.egressControl" -}}
 {{- if and .Values.gateway.enabled .Values.gateway.listenAddress -}}true{{- end -}}
