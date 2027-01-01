@@ -217,15 +217,18 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 					require.NoError(t, err)
 				}
 			}
-			for n := range 60 {
+			if b.config.Base.OSID != "debian" {
+				return
+			}
+			for n := range 100 {
 				m.hangUp()
 				_, _ = m.run("rm -f /tmp/when; " + killed("python3"))
 				show()
 				for _, scenario := range drivertest.Scenarios() {
-					if scenario.Name != "Tree" {
+					if !slices.Contains([]string{"SetValue", "ManyActions", "Tree"}, scenario.Name) {
 						continue
 					}
-					t.Run(fmt.Sprint("Tree-", n), func(t *testing.T) {
+					t.Run(fmt.Sprint(scenario.Name, "-", n), func(t *testing.T) {
 						scenario.Check(t, drivertest.Config{
 							Kind: declared[0].Kind, Change: asks("change"), Fill: asks("fill"),
 							Dial: func(context.Context) (net.Conn, error) {

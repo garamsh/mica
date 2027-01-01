@@ -29,6 +29,11 @@ jobs:
       fail-fast: false
       matrix:
         driver: [firecracker, cloud-hypervisor]
+        what: [window, elements]
+        load: [0, 6]
+        exclude:
+          - what: window
+            load: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,19 +78,21 @@ jobs:
           mkdir -p out/reader
           (cd host && CGO_ENABLED=0 go build -o ../out/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o ../out/node.test ./internal/node)
           (cd e2e && CGO_ENABLED=0 go build -o ../out/ ./testdata/window ./testdata/waylandwindow ./testdata/waylandwindowold && go test -c -tags plugins_real -o ../out/plugins.test ./plugins)
+          sudo chown -R root:root out/reader
           failed=0
+          if [ "${{ matrix.what }}" = window ]; then
           for window in waylandwindowold waylandwindow; do for load in 0 6; do
             echo "MEASURE $window with $load busy programs"
             hogs=(); for _ in $(seq $load); do yes >/dev/null & hogs+=($!); done
             (cd out && as WAYLAND_WINDOW="$PWD/$window" ./node.test -test.run '^TestWaylandPlugin_PassesTheComputerContract$/^(unix|websocket)$/^Unchanged$' -test.v -test.parallel 4 -test.count 4 -test.timeout 20m) || failed=1
             for p in "${hogs[@]}"; do kill "$p"; done
           done; done
-          for load in 0 6; do
+          else for load in ${{ matrix.load }}; do
             echo "MEASURE the elements with $load busy programs"
             hogs=(); for _ in $(seq $load); do yes >/dev/null & hogs+=($!); done
             (cd e2e/plugins && as ../../out/plugins.test -test.run '^TestTheElementsPlugin' -test.v -test.timeout 40m) || failed=1
             for p in "${hogs[@]}"; do kill "$p"; done
-          done
+          done; fi
           sudo plugins/release.sh node-stop "$dir"
           exit $failed
       - name: Stop micad

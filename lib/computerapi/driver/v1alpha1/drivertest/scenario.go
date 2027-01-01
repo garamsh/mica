@@ -222,17 +222,31 @@ func checkTree(s *suite) {
 	s.Fill()
 	asked := time.Now()
 	isCut := func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree().GetCut() }
-	for len(h.all(0, isCut)) == 0 && time.Since(asked) < 40*time.Second {
+	for len(h.all(0, isCut)) == 0 && time.Since(asked) < 15*time.Second {
 		s.sleep(2 * time.Millisecond)
 	}
 	took := time.Since(asked)
-	s.sleep(3 * time.Second)
+	s.sleep(500 * time.Millisecond)
 	told := ""
 	for _, m := range h.all(0, isTree) {
 		tree := m.GetEvent().GetTree()
 		told += fmt.Sprintf("  happened %d read %v nodes %d cut %t\n", m.GetEvent().GetHappenedNs(), time.Duration(tree.GetReadNs()), len(tree.GetNodes()), tree.GetCut())
 	}
 	fmt.Printf("MEASURE tree: cut after %v\n%s", took, told)
+	if len(h.all(0, isCut)) == 0 {
+		trees := h.all(0, isTree)
+		for i, n := range trees[len(trees)-1].GetEvent().GetTree().GetNodes() {
+			if i < 60 {
+				fmt.Printf("  node %d in %d %s %q %q %v\n", n.GetId(), n.GetParent(), n.GetRole(), n.GetName(), n.GetValue(), n.GetBounds())
+			}
+		}
+		s.Change()
+		s.sleep(5 * time.Second)
+		for _, m := range h.all(0, isTree)[len(trees):] {
+			tree := m.GetEvent().GetTree()
+			fmt.Printf("  after a change: happened %d nodes %d cut %t\n", m.GetEvent().GetHappenedNs(), len(tree.GetNodes()), tree.GetCut())
+		}
+	}
 	full := h.message("a tree that was cut", 0, isCut)
 	for _, m := range append(h.all(0, isTree), full) {
 		tree := m.GetEvent().GetTree()
