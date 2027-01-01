@@ -247,7 +247,8 @@ gateway:
   # The CAs the gateway trusts for a destination beside the public ones, each {hosts, configMap,
   # key}: the destinations, each name:port or address:port with no "*.", and the ConfigMap in the
   # gateway's namespace whose key holds the CA's PEM certificates. Without the ConfigMap or the key,
-  # the gateway starts and refuses those destinations. It needs a gateway of v0.1.0-dev.18 or later.
+  # the gateway starts and refuses those destinations. A CA it has read stays trusted until it restarts,
+  # also after the ConfigMap is deleted. It needs a gateway of v0.1.0-dev.18 or later.
   destinationCAs: []
   proxyPort: 3128
   llmPort: 3129

@@ -2,6 +2,7 @@ package node
 
 import (
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -107,8 +108,8 @@ func TestEgress_GivesAnAddressAsInternalOnlyWhereThePolicyAndTheInstallationBoth
 	}
 }
 
-// A gateway before addressesSince refuses the whole table for an address in a
-// secret's hosts, so the connection that names one is left unbound there.
+// A gateway before addressesSince refuses the whole table for an address, so
+// none is sent to it and the connection that names one is left unbound there.
 func TestEgress_BindsAConnectionThatNamesAnAddressOnlyOnAGatewayThatTakesIt(t *testing.T) {
 	for version, bound := range map[string]int{"v0.1.0-dev.18": 2, "v0.1.0-dev.17": 1} {
 		e, gw, _ := newIdentityEgress(t, "p")
@@ -119,7 +120,23 @@ func TestEgress_BindsAConnectionThatNamesAnAddressOnlyOnAGatewayThatTakesIt(t *t
 		}
 		require.NoError(t, e.sync(t.Context()), version)
 		assert.Len(t, gw.table(t).Workspaces[0].Bindings, bound, version)
-		assert.Contains(t, gw.table(t).Workspaces[0].Hosts, "10.0.0.5:7443", version)
+		assert.Equal(t, bound == 2, slices.Contains(gw.table(t).Workspaces[0].Hosts, "10.0.0.5:7443"), version)
+		assert.Contains(t, gw.table(t).Workspaces[0].Hosts, "forge.test", version)
+	}
+}
+
+// The names of a policy that also names an address still reach an older gateway.
+func TestEgress_SendsAPolicysAddressOnlyToAGatewayThatTakesIt(t *testing.T) {
+	for version, taken := range map[string]bool{"v0.1.0-dev.18": true, "v0.1.0-dev.17": false} {
+		e, gw, _ := newIdentityEgress(t, "p")
+		gw.version = version
+		e.opts.Internal = []string{"10.0.0.5:7443"}
+		e.policies.(*fakePolicies).items[0].Spec.Hosts = []string{"api.test", "10.0.0.5:7443"}
+		require.NoError(t, e.sync(t.Context()), version)
+		w := gw.table(t).Workspaces[0]
+		assert.Contains(t, w.Hosts, "api.test", version)
+		assert.Equal(t, taken, slices.Contains(w.Hosts, "10.0.0.5:7443"), version)
+		assert.Equal(t, taken, slices.Contains(w.Internal, "10.0.0.5:7443"), version)
 	}
 }
 

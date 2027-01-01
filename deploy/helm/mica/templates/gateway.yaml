@@ -274,10 +274,10 @@ spec:
         {{- range $i, $ca := $gw.destinationCAs }}
         - name: destination-ca-{{ $i }}
           configMap:
-            name: {{ $ca.configMap }}
+            name: {{ $ca.configMap | quote }}
             optional: true
             items:
-              - key: {{ $ca.key }}
+              - key: {{ $ca.key | quote }}
                 path: ca.crt
         {{- end }}
         {{- with .Values.tokenBroker.clientCertificate }}

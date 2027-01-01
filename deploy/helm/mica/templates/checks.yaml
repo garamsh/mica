@@ -96,6 +96,12 @@ one empty string.
 {{- $isName := and (regexMatch $destination $d) (not (regexMatch "(^|\\.)[0-9]+:" $d)) (le (len (first (splitList ":" $d))) 253) -}}
 {{- /* An IPv6 address is taken in its shortest form only: lowercase, no leading zero, its zeros left out, and no IPv4 one mapped into it. */ -}}
 {{- $isIPv6 := and (regexMatch $ipv6Destination $d) (eq $d (lower $d)) (not (regexMatch "(\\[|:)0[0-9a-f]|::0(:|\\])|(\\[|:)0::|^\\[::ffff:[0-9a-f]+:[0-9a-f]+\\]" $d)) (or (contains "::" $d) (not (regexMatch "(\\[|:)0:0(:|\\])" $d))) -}}
+{{- /* "::" stands for the longest run of zero groups, the first of equal ones, and for two or more. */ -}}
+{{- if and $isIPv6 (contains "::" $d) -}}
+{{- $sides := splitList "::" (trimPrefix "[" (first (splitList "]" $d))) -}}
+{{- $zeros := sub 8 (add (len (compact (splitList ":" (first $sides)))) (len (compact (splitList ":" (last $sides))))) -}}
+{{- $isIPv6 = and (ge $zeros 2) (not (regexMatch (printf "(^|:)0(:0){%d}(:|$)" (sub $zeros 1)) (first $sides))) (not (regexMatch (printf "(^|:)0(:0){%d}(:|$)" $zeros) (last $sides))) -}}
+{{- end -}}
 {{- if not (or $isName (regexMatch $ipv4Destination $d) $isIPv6) -}}
 {{- fail (printf "%s holds %q, which is not <name>:<port> or <address>:<port>: a lowercase DNS name, or one IP address in its shortest form, and a port" .at $d) -}}
 {{- end -}}

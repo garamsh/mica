@@ -134,7 +134,7 @@ func TestChart_TheGatewaysBoundsAreSetOnlyWhenNamed(t *testing.T) {
 // agent, micad and the gateway take: a range of the installation's own that is not one, --set's {}
 // among them, would announce internet-egress/v1 to a node that gives no workspace the internet.
 func TestChart_RefusesValuesTheNodeWouldNotTake(t *testing.T) {
-	render(t, "--set", internetValues+",node.egressForbidden={10.0.0.0/8,192.168.1.10/32,fd00::/8,::/0},node.egressInternal={git.example.test:443,db:65535,10.0.0.1:443,[fd12::7]:7443,[2001:db8:0:1::]:7443}")
+	render(t, "--set", internetValues+",node.egressForbidden={10.0.0.0/8,192.168.1.10/32,fd00::/8,::/0},node.egressInternal={git.example.test:443,db:65535,10.0.0.1:443,[fd12::7]:7443,[2001:db8:0:1::]:7443,[1::2:3:4:5:6]:1,[1::2:0:0:3:4]:1,[1:0:0:2::3]:1}")
 	const forbidden, internal, tcp = "node.egressForbidden holds", "node.egressInternal", "gateway.transparent.tcpPort"
 	for set, reason := range map[string]string{
 		"node.egressForbidden={}":                                             forbidden,
@@ -166,6 +166,9 @@ func TestChart_RefusesValuesTheNodeWouldNotTake(t *testing.T) {
 		"node.egressInternal={[fd12::0:7]:7443}":                              internal,
 		"node.egressInternal={[fd12:0:0:1:2:3:4:7]:1,[fd12:0:0:0:0:0:0:7]:1}": internal,
 		"node.egressInternal={[::ffff:a00:1]:443}":                            internal,
+		"node.egressInternal={[1::2:3:4:5:6:7]:443}":                          internal,
+		"node.egressInternal={[1::2:0:0:0:3]:443}":                            internal,
+		"node.egressInternal={[1:0:0:2::3:4]:443}":                            internal,
 		"node.egressInternal={[fe80::1%eth0]:443}":                            internal,
 		"node.egressInternal={Git.example.test:443}":                          internal,
 		"node.egressInternal={a.test:443,a.test:443}":                         "names a destination twice",
@@ -272,6 +275,11 @@ func TestChart_TheGatewayTrustsTheCAsOfTheDestinationsNamed(t *testing.T) {
 	}, flags)
 	assert.Equal(t, []any{mount("destination-ca-0", "/etc/sluice/destination-ca/0"), mount("destination-ca-1", "/etc/sluice/destination-ca/1")}, mounts)
 	assert.Equal(t, []any{volume("destination-ca-0", "node-api", "ca.crt"), volume("destination-ca-1", "git", "root.pem")}, volumes)
+
+	// A name and a key that YAML would read as another type are still strings.
+	_, _, volumes = gateway("--set", "gateway.image.tag=v0.1.0-dev.18", "--set-json",
+		`gateway.destinationCAs=[{"hosts":["a.test:443"],"configMap":"123","key":"true"}]`)
+	assert.Equal(t, []any{volume("destination-ca-0", "123", "true")}, volumes)
 
 	flags, mounts, volumes = gateway()
 	assert.Empty(t, flags)

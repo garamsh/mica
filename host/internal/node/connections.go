@@ -84,7 +84,7 @@ func (e *Egress) bindConnections(w *egressapi.Workspace, spec workspaceapi.Egres
 		}
 		hosts := slices.Clone(w.Hosts)
 		for _, h := range s.Hosts {
-			if !slices.Contains(hosts, h) {
+			if !slices.Contains(hosts, h) && (e.addressed || !isAddress(h)) {
 				hosts = append(hosts, h)
 			}
 		}

@@ -230,7 +230,15 @@ func (e *Egress) table(ctx context.Context, containers bool) (egressapi.Table, e
 			}
 			continue
 		}
-		delete(e.refused, key)
+		if !e.addressed && slices.ContainsFunc(hosts, isAddress) {
+			if e.refused[key] != p.ResourceVersion {
+				e.log.Warn("an EgressPolicy names an address, which the gateway on this node takes from release "+addressesSince+": it is left out", "namespace", p.Namespace, "name", p.Name)
+				e.refused[key] = p.ResourceVersion
+			}
+			hosts = slices.DeleteFunc(hosts, isAddress)
+		} else {
+			delete(e.refused, key)
+		}
 		spec := p.Spec
 		spec.Hosts = hosts
 		specs[key] = spec

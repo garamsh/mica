@@ -314,10 +314,10 @@ How sluice v0.1.0-dev.12 applies the list is in its ADR 0026 (garamsh/sluice):
 
 ## Reaching a node's API
 
-A Pod that goes through the gateway calls the node API of its node, `https://<node IP>:7443`, with a connection's token. It takes a gateway of v0.1.0-dev.18 or later, and each of these:
+A Pod that goes through the gateway calls the node API of its node with a connection's token. It takes a gateway of v0.1.0-dev.18 or later, and each of these:
 
 - `node.nodeAPI.endpoint` empty, or naming the node's own IP at the node API's port.
-- The node's `<node IP>:7443` in `node.egressInternal`, for each node.
+- The node's `<node IP>:7443` in `node.egressInternal`, for each node. The list is the installation's, so with every node in it an `EgressPolicy` may name the node API of another node as well.
 - The same in the `EgressPolicy`'s `hosts` and in the `hosts` of the connection.
 - The authority of the node API's certificate, which holds the node's IP, in a ConfigMap of the gateway's namespace that `gateway.destinationCAs` names:
 
@@ -328,6 +328,12 @@ gateway:
       configMap: node-api-ca
       key: ca.crt
 ```
+
+A container calls `https://<node IP>:7443` through its door, with the gateway's CA. A VM is given no CA of the gateway's, so it calls `http://<node IP>:7443` through the gateway's proxy, and the gateway goes on over TLS with the token put in.
+
+- The node API sees such a call come from the node's IP, which a decision server reads as `remote_address`. Write no rule of it that trusts the nodes' addresses.
+- `mica-node` takes the node's IP when it starts. After the address changes, restart the node agent.
+- The gateway reads a CA file again at each new connection, and keeps the CA it last read while the file is gone or holds no certificate. To withdraw a CA, take its entry out of `gateway.destinationCAs` and apply the chart, which restarts the gateway. A deleted ConfigMap alone takes effect only once the gateway restarts (`kubectl -n mica-gateway rollout restart daemonset/sluice`).
 
 The API server refuses a bracketed IPv6 address in an `EgressPolicy` until its CRD follows sandbox-capabilities 1.0.0-rc.10.
 
