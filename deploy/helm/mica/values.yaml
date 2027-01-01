@@ -230,7 +230,7 @@ gateway:
     repository: registry.garam.sh/sluice
     # The sluice release MICA pins (host/go.mod's sluice egressapi), with its image's digest; the
     # chart test holds the release and go.mod's version equal.
-    tag: v0.1.0-dev.12@sha256:3390dc7867542a15099af2b381ee1352aa0ca2dba09a1fda4f9da1d04782c3f1
+    tag: v0.1.0-dev.16@sha256:0fddd79d1be92e1534857e25cf03f32802f7eaca01c3f522d7348f6581ea3397
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it. Empty,

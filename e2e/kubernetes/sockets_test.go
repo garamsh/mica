@@ -28,9 +28,8 @@ const (
 // are in a namespace at the level restricted, whose network lets nothing out.
 func TestContainerSockets(t *testing.T) {
 	must(t, "kubectl", "-n", "mica-gateway", "rollout", "status", "daemonset/sluice", "--timeout=200s")
+	makeNamespaces(t)
 	serveOutside(t)
-	apply(t, object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": bodies, "labels": object{"pod-security.kubernetes.io/enforce": "restricted"}}})
-	t.Cleanup(func() { must(t, "kubectl", "delete", "namespace", bodies, "outside", "--timeout=200s") })
 	for name, namespace := range map[string]string{"one": bodies, "two": bodies, "elsewhere": "outside"} {
 		host := name
 		if name == "elsewhere" {
@@ -175,10 +174,18 @@ func TestContainerSockets(t *testing.T) {
 	assert.Empty(t, doorMounts(t), "no mount is left")
 }
 
+// makeNamespaces makes, until the test ends, the namespace of the Pods with doors, at the level
+// restricted, and outside, of what they reach.
+func makeNamespaces(t *testing.T) {
+	t.Helper()
+	apply(t, object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": bodies, "labels": object{"pod-security.kubernetes.io/enforce": "restricted"}}})
+	apply(t, object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": "outside"}})
+	t.Cleanup(func() { must(t, "kubectl", "delete", "namespace", bodies, "outside", "--timeout=200s") })
+}
+
 // serveOutside serves, in the namespace outside, a page at each of two names that says the name.
 func serveOutside(t *testing.T) {
 	t.Helper()
-	apply(t, object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": "outside"}})
 	for _, name := range []string{"one", "two"} {
 		apply(t, object{"apiVersion": "v1", "kind": "Service", "metadata": object{"name": name, "namespace": "outside"}, "spec": object{
 			"selector": object{"app": name}, "ports": []object{{"port": 8080}},
@@ -252,14 +259,21 @@ func startBody(t *testing.T, name string, spec object) string {
 	return must(t, "kubectl", "-n", bodies, "get", "pod", name, "-o", "jsonpath={.metadata.uid}")
 }
 
-// giveAsk puts the program ask, which the Makefile builds beside the tests, into the Pod.
+// giveAsk puts the program ask into the Pod.
 func giveAsk(t *testing.T, pod string) {
+	t.Helper()
+	give(t, bodies, pod, "none", "ask")
+}
+
+// give puts a program, which the Makefile builds beside the tests, into the container's /tools.
+func give(t *testing.T, namespace, pod, container, name string) {
 	t.Helper()
 	self, err := os.Executable()
 	require.NoError(t, err)
-	program, err := os.ReadFile(filepath.Join(filepath.Dir(self), "ask"))
+	program, err := os.ReadFile(filepath.Join(filepath.Dir(self), name))
 	require.NoError(t, err)
-	_, err = run(string(program), "kubectl", "-n", bodies, "exec", "-i", pod, "-c", "none", "--", "sh", "-ec", "cat >/tools/ask; chmod 0755 /tools/ask")
+	_, err = run(string(program), "kubectl", "-n", namespace, "exec", "-i", pod, "-c", container, "--", "sh", "-ec",
+		fmt.Sprintf("cat >/tools/.%[1]s; chmod 0755 /tools/.%[1]s; mv /tools/.%[1]s /tools/%[1]s", name))
 	require.NoError(t, err)
 }
 

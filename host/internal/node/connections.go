@@ -63,8 +63,8 @@ func connectionSecret(c workspaceapi.EgressConnection) (egressapi.Secret, error)
 	return s, nil
 }
 
-// bindConnections lets w reach the hosts of spec's connections and, where w has the Sandbox and
-// principal the token broker asks for, binds each connection by its placeholder, marking its
+// bindConnections lets w reach the hosts of spec's connections and, where w is a container or has the
+// Sandbox and principal the token broker asks for, binds each connection by its placeholder, marking its
 // secret in connected. A connection the gateway does not take is left out, and so is one that
 // would pass the gateway's bounds on a workspace's hosts or bindings, since a table past them is
 // refused whole.
@@ -86,7 +86,8 @@ func (e *Egress) bindConnections(w *egressapi.Workspace, spec workspaceapi.Egres
 			continue
 		}
 		w.Hosts = hosts
-		if slices.Contains(spec.Routes, c.Name) || w.Sandbox == nil || w.Principal == "" {
+		known := w.Container != nil || w.Sandbox != nil && w.Principal != ""
+		if slices.Contains(spec.Routes, c.Name) || !known {
 			continue
 		}
 		if len(w.Bindings) >= egressapi.MaxBindings {

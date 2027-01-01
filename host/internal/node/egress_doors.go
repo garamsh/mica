@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/http"
 	"slices"
 
 	"github.com/garamsh/sluice/egressapi"
@@ -19,21 +20,24 @@ import (
 type Door struct {
 	// ID is the container's in the gateway's table, a DNS label.
 	ID string
-	// Namespace and Policy name the EgressPolicy the door is opened with.
-	Namespace, Policy string
-	// Socket is the path the gateway listens at.
-	Socket string
+	// Container is the container, as the API server names it.
+	Container egressapi.Container
+	// Policy is the EgressPolicy of the container's namespace the door is opened
+	// with.
+	Policy string
+	// Socket and LLMSocket are the paths the gateway listens at, as the proxy
+	// and for the model APIs.
+	Socket, LLMSocket string
 }
 
 // MaxDoors is how many doors a node has at most. The gateway keeps 256 file
 // descriptors for its own files (sluice internal/gateway/held.go at
-// v0.1.0-dev.12), and refuses the whole table for one socket it cannot open: a
-// door has one socket, two with the model APIs', and the rest stays the
-// gateway's.
+// v0.1.0-dev.16), and refuses the whole table for one socket it cannot open: a
+// door has two sockets, and the rest stays the gateway's.
 const MaxDoors = 100
 
 // The gateway reads a table of 16 MiB at most (sluice
-// internal/gateway/control.go at v0.1.0-dev.12). Half is the doors', so that
+// internal/gateway/control.go at v0.1.0-dev.16). Half is the doors', so that
 // the VMs', whose number the node's memory bounds, have the other. Each door
 // has an equal share, which no other door's policy makes smaller; a policy of
 // 256 hosts of the longest names fits in it.
@@ -47,10 +51,13 @@ type DoorKeeper interface {
 	// Doors answers every open door whose directory is there, by ID, MaxDoors at
 	// most.
 	Doors() []Door
-	// Unlock lets the container of the door of id use the socket the gateway made
-	// in it, which the gateway makes for its own user alone. It answers
+	// Unlock lets the container of the door of id use the sockets the gateway
+	// made in it, which the gateway makes for its own user alone. It answers
 	// fs.ErrNotExist for a socket that is not there.
 	Unlock(id string) error
+	// Trust puts the certificate of the CA the gateway made for the door of id,
+	// in PEM, into the door.
+	Trust(id, certificate string) error
 }
 
 // SetDoors gives the table the doors of keeper. It is called before Run.
@@ -99,58 +106,72 @@ func (e *Egress) takeTurn(ctx context.Context) (func(), error) {
 	}
 }
 
-// addDoors puts each door into t with the destinations of its policy of specs.
-// One whose policy the gateway would refuse, or takes more than a door's share of
-// the table, is put in with none, so that what it had is taken back, and the
-// whole table is refused for no door.
-func (e *Egress) addDoors(t *egressapi.Table, specs map[string]workspaceapi.EgressPolicySpec) error {
+// addDoors puts each door into t with what its policy of specs gives it, and
+// answers their IDs. One whose policy the gateway would refuse, or takes more
+// than a door's share of the table, is put in with no right, so that what it had
+// is taken back, and the whole table is refused for no door. containers is
+// whether the gateway knows containers: without one named, no connection is
+// bound.
+func (e *Egress) addDoors(t *draft, specs map[string]workspaceapi.EgressPolicySpec, containers bool) (map[string]bool, error) {
 	e.unserved = map[string]error{}
+	ids := map[string]bool{}
 	if e.doors == nil {
-		return nil
+		return ids, nil
 	}
-	others, err := json.Marshal(t)
+	others := t.Table
+	others.Secrets = t.secrets()
+	b, err := json.Marshal(others)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	share := min(maxDoorsTable, maxTable-len(others)) / MaxDoors
+	share := min(maxDoorsTable, maxTable-len(b)) / MaxDoors
 	for _, d := range e.doors.Doors() {
-		policy := d.Namespace + "/" + d.Policy
+		ids[d.ID] = true
+		policy := d.Container.Namespace + "/" + d.Policy
 		spec := specs[policy]
-		if len(spec.Connections)+len(spec.Routes) > 0 {
-			e.unserved[d.ID] = fmt.Errorf("the EgressPolicy %s names connections or routes, which a container's socket does not carry yet", policy)
+		bare := egressapi.Workspace{ID: d.ID, Socket: d.Socket, LLMSocket: d.LLMSocket, Hosts: []string{}}
+		if containers {
+			bare.Container = &d.Container
 		}
-		bare := egressapi.Workspace{ID: d.ID, Socket: d.Socket, Hosts: []string{}}
-		w := e.reachOf(bare, spec)
-		if err := checkDoor(*t, w, share); err != nil {
+		err := t.add(e.rightsOf(bare, spec, t.ready), bare, share)
+		e.noteUnfit(d.ID, d.Container.Namespace, d.Container.Pod, err)
+		switch {
+		case err != nil:
 			e.unserved[d.ID] = fmt.Errorf("the gateway would refuse the door %s with the EgressPolicy %s: %w", d.ID, policy, err)
-			if w = bare; checkDoor(*t, w, share) != nil {
-				continue
-			}
+		case !containers && len(spec.Connections) > 0:
+			e.unserved[d.ID] = fmt.Errorf("the EgressPolicy %s names connections, which the gateway on this node gives a container from release %s", policy, containersSince)
 		}
-		t.Workspaces = append(t.Workspaces, w)
 	}
-	return nil
+	return ids, nil
 }
 
-// checkDoor is checkAlone of a door that may take share bytes of the table.
-func checkDoor(t egressapi.Table, w egressapi.Workspace, share int) error {
-	if err := checkAlone(t, w, nil, nil, nil); err != nil {
-		return err
+// trustDoors puts the certificate of the CA into each door the gateway made one
+// for. A door that lacks its certificate is not served, and is looked at again
+// at the next pass.
+func (e *Egress) trustDoors(ctx context.Context) {
+	e.untrusted = false
+	for _, w := range e.set.Workspaces {
+		if w.Socket == "" {
+			continue
+		}
+		certificate, err := e.gateway.Authority(ctx, w.ID)
+		if refusal, ok := errors.AsType[*egressapi.Error](err); ok && refusal.Status == http.StatusNotFound {
+			continue
+		}
+		if err == nil {
+			err = e.doors.Trust(w.ID, certificate)
+		}
+		if err != nil {
+			e.log.Warn("a door lacks the certificate of its CA", "door", w.ID, "error", err)
+			e.unserved[w.ID] = fmt.Errorf("the certificate of the door's CA: %w", err)
+			e.untrusted = true
+		}
 	}
-	b, err := json.Marshal(w)
-	if err != nil {
-		return err
-	}
-	// The comma before it counts.
-	if size := len(b) + 1; size > share {
-		return fmt.Errorf("it takes %d bytes of the gateway's table, and a door may take %d", size, share)
-	}
-	return nil
 }
 
-// unlockDoors lets each container use the socket the gateway has in its door. A
-// gateway keeps a socket open whose file is gone and makes no other, so such a
-// door is taken out of the table and put in again.
+// unlockDoors lets each container use the sockets the gateway has in its door.
+// A gateway keeps a socket open whose file is gone and makes no other, so such a
+// door is taken out of the table and put in again, with a CA made anew.
 func (e *Egress) unlockDoors(ctx context.Context) error {
 	whole := *e.set
 	locked := map[string]error{}
@@ -166,7 +187,7 @@ func (e *Egress) unlockDoors(ctx context.Context) error {
 		}
 	}
 	if len(lost) > 0 {
-		e.log.Warn("the gateway makes the sockets anew that are gone from their doors", "doors", slices.Sorted(maps.Keys(lost)))
+		e.log.Warn("the gateway makes the sockets anew of doors that lack one", "doors", slices.Sorted(maps.Keys(lost)))
 		rest := whole
 		rest.Workspaces = slices.DeleteFunc(slices.Clone(whole.Workspaces), func(w egressapi.Workspace) bool { return lost[w.ID] })
 		for _, t := range []egressapi.Table{rest, whole} {
@@ -180,8 +201,8 @@ func (e *Egress) unlockDoors(ctx context.Context) error {
 	}
 	for id, err := range locked {
 		if err != nil {
-			e.log.Warn("a door's socket is not opened to its container", "door", id, "error", err)
-			e.unserved[id] = fmt.Errorf("the gateway's socket: %w", err)
+			e.log.Warn("a door's sockets are not opened to its container", "door", id, "error", err)
+			e.unserved[id] = fmt.Errorf("the gateway's sockets: %w", err)
 		}
 	}
 	return nil

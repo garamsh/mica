@@ -1,6 +1,6 @@
 # The chart's values of make test-kubernetes: those docs/operations/kubernetes-node.md names for k3s,
-# and of the egress gateway, which runs with no key prepared, the sockets of containers and the two
-# destinations sockets_test.go serves in the cluster.
+# and of the egress gateway, which runs with no key prepared, the sockets of containers and the
+# destinations sockets_test.go and connections_test.go serve in the cluster.
 gateway:
   containerSockets:
     enabled: true
@@ -8,6 +8,7 @@ node:
   egressInternal:
     - one.outside.svc.cluster.local:8080
     - two.outside.svc.cluster.local:8080
+    - app.outside.svc.cluster.local:443
   kubelet:
     kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
     pkiDir: /var/lib/rancher/k3s/agent

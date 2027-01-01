@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/garamsh/sluice/egressapi"
+	"golang.org/x/mod/semver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/mica/lib/nodeapi"
@@ -47,6 +49,9 @@ type GatewayTable interface {
 	SetTable(ctx context.Context, t egressapi.Table) error
 	Health(ctx context.Context) (egressapi.Health, error)
 	Keys(ctx context.Context) ([]egressapi.Key, error)
+	// Authority answers the certificate of a workspace's CA, in PEM, and an
+	// *egressapi.Error of status 404 for one the gateway made no CA for.
+	Authority(ctx context.Context, id string) (string, error)
 }
 
 // EgressOptions is what the gateway's table holds besides the workspaces.
@@ -98,8 +103,8 @@ type Egress struct {
 	// refused holds the policies whose hosts were refused, by namespace/name
 	// and resource version, so each is logged once.
 	refused map[string]string
-	// unfit holds, by Pod uid, why the gateway would refuse what a workspace
-	// was last given, so each reason is logged once.
+	// unfit holds, by workspace, why the gateway would refuse what it was
+	// last given, so each reason is logged once.
 	unfit map[string]string
 	// sealedProviders holds the key of each ready provider as it was sealed
 	// last, by provider name.
@@ -112,6 +117,9 @@ type Egress struct {
 	// unserved holds, by door, why the last table does not carry all its
 	// policy names.
 	unserved map[string]error
+	// untrusted is set while a door may lack the certificate of the CA the
+	// gateway made for it.
+	untrusted bool
 	// turn holds a value while a table is being set.
 	turn chan struct{}
 }
@@ -142,26 +150,38 @@ func (e *Egress) Run(ctx context.Context) {
 	}
 }
 
+// containersSince is the gateway's first release whose table names a container;
+// one before it refuses the whole table for it (sluice ADR 0035).
+const containersSince = "v0.1.0-dev.16"
+
 // sync sets the table the node's VMs and doors call for, when the gateway holds
 // another or none. A table that cannot be made leaves the one the gateway
 // holds.
 func (e *Egress) sync(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, passTimeout)
 	defer cancel()
-	t, err := e.table(ctx)
+	// The gateway may have been replaced by one of another release.
+	health, unwell := e.gateway.Health(ctx)
+	t, err := e.table(ctx, semver.Compare(health.Version, containersSince) >= 0)
 	if err != nil {
 		return err
 	}
-	if e.set != nil && sameTable(*e.set, t) {
-		health, err := e.gateway.Health(ctx)
-		if err == nil && health.Table {
-			return e.unlockDoors(ctx)
+	if unwell != nil {
+		e.set = nil
+		return fmt.Errorf("the gateway's health: %w", unwell)
+	}
+	if e.set == nil || !sameTable(*e.set, t) || !health.Table {
+		if err := e.setTable(ctx, t); err != nil {
+			return err
 		}
 	}
-	if err := e.setTable(ctx, t); err != nil {
+	if err := e.unlockDoors(ctx); err != nil {
 		return err
 	}
-	return e.unlockDoors(ctx)
+	if e.untrusted {
+		e.trustDoors(ctx)
+	}
+	return nil
 }
 
 // setTable has the gateway take t.
@@ -170,12 +190,13 @@ func (e *Egress) setTable(ctx context.Context, t egressapi.Table) error {
 		e.set = nil
 		return err
 	}
-	e.set = &t
+	e.set, e.untrusted = &t, true
 	return nil
 }
 
-// table makes the gateway's table from the node's VMs that run and its doors.
-func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
+// table makes the gateway's table from the node's VMs that run and its doors,
+// naming the doors' containers where the gateway knows them.
+func (e *Egress) table(ctx context.Context, containers bool) (egressapi.Table, error) {
 	policies, err := e.policies.EgressPolicies(ctx)
 	if err != nil {
 		return egressapi.Table{}, fmt.Errorf("list EgressPolicies: %w", err)
@@ -203,15 +224,14 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		specs[key] = spec
 	}
 
-	t := egressapi.Table{Listen: e.opts.Listen, Forbidden: slices.Clone(e.opts.Forbidden), Workspaces: []egressapi.Workspace{}}
+	t := draft{ready: ready, bound: map[string]bool{}, connected: map[string]egressapi.Secret{},
+		Table: egressapi.Table{Listen: e.opts.Listen, Forbidden: slices.Clone(e.opts.Forbidden), Workspaces: []egressapi.Workspace{}}}
 	if t.WorkspacePrefixes, err = e.machinePrefixes(ctx); err != nil {
 		return egressapi.Table{}, err
 	}
 
 	held := e.shim.heldVMs()
 	uids := map[string]bool{}
-	bound := map[string]bool{}
-	connected := map[string]egressapi.Secret{}
 	sandboxes := slices.SortedFunc(maps.Keys(held), compareSandbox)
 	// Every address is read before a workspace is put in: the gateway refuses a
 	// table that gives one address to two, so a kept address another holds now
@@ -243,58 +263,122 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		if gone {
 			continue
 		}
-		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: []string{}}
-		var names map[string]bool
-		var secrets map[string]egressapi.Secret
+		bare := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: []string{}}
+		given := rights{w: bare}
 		if fresh {
 			var spec workspaceapi.EgressPolicySpec
 			if f.policy != "" {
 				spec = specs[sandbox.Namespace+"/"+f.policy]
 			}
+			w := bare
 			w.Sandbox, w.Principal = f.sandbox, f.principal
-			w, names, secrets = e.rightsOf(w, spec, ready)
+			given = e.rightsOf(w, spec, ready)
 		}
-		if err := checkAlone(t, w, names, ready, secrets); err != nil {
-			if e.unfit[h.podUID] != err.Error() {
-				e.log.Warn("the gateway would refuse what a workspace is given: it is given no right", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-				e.unfit[h.podUID] = err.Error()
-			}
-			w, names, secrets = egressapi.Workspace{ID: h.podUID, Source: source, Hosts: []string{}}, nil, nil
-			// One the gateway takes with no right either, as one at an
-			// address outside every Machine prefix, is left out.
-			if checkAlone(t, w, nil, nil, nil) != nil {
-				continue
-			}
-		} else {
-			delete(e.unfit, h.podUID)
-		}
-		maps.Copy(bound, names)
-		maps.Copy(connected, secrets)
-		t.Workspaces = append(t.Workspaces, w)
+		e.noteUnfit(h.podUID, sandbox.Namespace, sandbox.Name, t.add(given, bare, maxTable))
 	}
-	for _, name := range slices.Sorted(maps.Keys(bound)) {
-		t.Secrets = append(t.Secrets, ready[name])
-	}
-	for _, name := range slices.Sorted(maps.Keys(connected)) {
-		t.Secrets = append(t.Secrets, connected[name])
-	}
-	if err := e.addDoors(&t, specs); err != nil {
+	doors, err := e.addDoors(&t, specs, containers)
+	if err != nil {
 		return egressapi.Table{}, err
 	}
+	t.Secrets = t.secrets()
 	maps.DeleteFunc(e.facts, func(uid string, _ podFacts) bool { return !uids[uid] })
 	maps.DeleteFunc(e.sources, func(uid string, _ sourceRead) bool { return !uids[uid] })
-	maps.DeleteFunc(e.unfit, func(uid, _ string) bool { return !uids[uid] })
-	return t, nil
+	maps.DeleteFunc(e.unfit, func(id, _ string) bool { return !uids[id] && !doors[id] })
+	return t.Table, nil
 }
 
-// rightsOf answers w with what spec gives it, the names of the ready
-// ModelProviders it binds and the secrets of the connections it binds.
-func (e *Egress) rightsOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySpec, ready map[string]egressapi.Secret) (egressapi.Workspace, map[string]bool, map[string]egressapi.Secret) {
+// draft is a table being made, with the secrets its workspaces bind: the names
+// of those of ready, and the connections' by name.
+type draft struct {
+	egressapi.Table
+	ready     map[string]egressapi.Secret
+	bound     map[string]bool
+	connected map[string]egressapi.Secret
+}
+
+// rights are a workspace with what its policy gives it: the names of the
+// ModelProviders it binds and the secrets of its connections.
+type rights struct {
+	w       egressapi.Workspace
+	names   map[string]bool
+	secrets map[string]egressapi.Secret
+}
+
+// secrets are the secrets the workspaces bind.
+func (d *draft) secrets() []egressapi.Secret {
+	return secretsOf(rights{names: d.bound, secrets: d.connected}, d.ready)
+}
+
+// secretsOf are the secrets given binds.
+func secretsOf(given rights, ready map[string]egressapi.Secret) []egressapi.Secret {
+	var out []egressapi.Secret
+	for _, name := range slices.Sorted(maps.Keys(given.names)) {
+		out = append(out, ready[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(given.secrets)) {
+		out = append(out, given.secrets[name])
+	}
+	return out
+}
+
+// add puts a workspace into the table with the rights given, or, where the
+// gateway would refuse them or they take more than most bytes of the table, as
+// bare, which has none, and answers why. One that cannot be put in with no right
+// either, as one at an address outside every Machine prefix, is left out.
+func (d *draft) add(given rights, bare egressapi.Workspace, most int) error {
+	refused := d.checkAlone(given, most)
+	if refused != nil {
+		given = rights{w: bare}
+		if d.checkAlone(given, most) != nil {
+			return refused
+		}
+	}
+	maps.Copy(d.bound, given.names)
+	maps.Copy(d.connected, given.secrets)
+	d.Workspaces = append(d.Workspaces, given.w)
+	return refused
+}
+
+// checkAlone is the gateway's check of the table with given's as its one
+// workspace, beside the secrets it binds, which take most bytes at most. The
+// gateway refuses a table whole, so what it would refuse of one workspace is
+// found before that one is put in.
+func (d *draft) checkAlone(given rights, most int) error {
+	t := d.Table
+	t.Workspaces, t.Secrets = []egressapi.Workspace{given.w}, secretsOf(given, d.ready)
+	if _, err := t.Check(); err != nil {
+		return err
+	}
+	b, err := json.Marshal([]any{t.Workspaces, t.Secrets})
+	if err != nil {
+		return err
+	}
+	if len(b) > most {
+		return fmt.Errorf("it takes %d bytes of the gateway's table, and it may take %d", len(b), most)
+	}
+	return nil
+}
+
+// noteUnfit logs, once, why the gateway would refuse what the workspace of id
+// is given; nil is one it takes.
+func (e *Egress) noteUnfit(id, namespace, name string, err error) {
+	if err == nil {
+		delete(e.unfit, id)
+		return
+	}
+	if e.unfit[id] != err.Error() {
+		e.log.Warn("the gateway would refuse what a workspace is given: it is given no right", "id", id, "namespace", namespace, "name", name, "error", err)
+		e.unfit[id] = err.Error()
+	}
+}
+
+// rightsOf answers w with what spec gives it.
+func (e *Egress) rightsOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySpec, ready map[string]egressapi.Secret) rights {
 	w = e.reachOf(w, spec)
 	names, secrets := map[string]bool{}, map[string]egressapi.Secret{}
 	bindRoutes(&w, withoutBoth(spec.Routes, spec.Connections), ready, names)
 	e.bindConnections(&w, spec, secrets)
-	return w, names, secrets
+	return rights{w: w, names: names, secrets: secrets}
 }
 
 // reachOf answers w with the destinations spec gives it.
@@ -303,21 +387,6 @@ func (e *Egress) reachOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySp
 	w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
 	w.Internal = internalOf(e.opts.Internal, spec.Hosts)
 	return w
-}
-
-// checkAlone is the gateway's check of t with w as its one workspace, beside
-// the secrets w's bindings name. The gateway refuses a table whole, so what it
-// would refuse of one workspace is found before that one is put in.
-func checkAlone(t egressapi.Table, w egressapi.Workspace, names map[string]bool, ready, connected map[string]egressapi.Secret) error {
-	t.Workspaces, t.Secrets = []egressapi.Workspace{w}, nil
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		t.Secrets = append(t.Secrets, ready[name])
-	}
-	for _, name := range slices.Sorted(maps.Keys(connected)) {
-		t.Secrets = append(t.Secrets, connected[name])
-	}
-	_, err := t.Check()
-	return err
 }
 
 // bindRoutes binds w to each ready ModelProvider of names, by the provider's

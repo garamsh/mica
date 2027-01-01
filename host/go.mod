@@ -109,7 +109,7 @@ require (
 	go.opentelemetry.io/proto/otlp v1.12.0 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.12.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
-	golang.org/x/mod v0.44.0 // indirect
+	golang.org/x/mod v0.44.0
 	golang.org/x/term v0.49.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
@@ -127,14 +127,14 @@ require (
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
 )
 
 replace github.com/garamsh/mica/lib/metrics => ../lib/metrics
 
 require (
 	github.com/container-storage-interface/spec v1.14.0
-	github.com/garamsh/sluice/sealed v0.1.0-dev.12
+	github.com/garamsh/sluice/sealed v0.1.0-dev.16
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
@@ -157,7 +157,7 @@ require (
 	github.com/garamsh/mica/lib/podpolicy v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/trust v0.0.0-00010101000000-000000000000
-	github.com/garamsh/sluice/egressapi v0.1.0-dev.12
+	github.com/garamsh/sluice/egressapi v0.1.0-dev.16
 	golang.org/x/sync v0.25.0 // indirect
 )
 

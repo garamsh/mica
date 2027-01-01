@@ -26,25 +26,14 @@ func TestGateway_ServesAWorkspaceWithNothingPrepared(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(must(t, "curl", "-fsS", "--unix-socket", "/run/sluice/control.sock", "http://gateway/v1/keys")), &held))
 	assert.Len(t, held.Keys, 1, "the key it made")
 
-	apply(t, object{"apiVersion": "v1", "kind": "Secret", "metadata": object{"name": "a-model", "namespace": namespace}, "stringData": object{"api-key": "a-key-of-this-test"}})
-	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "ModelProvider", "metadata": object{"name": "a-model"}, "spec": object{
-		"provider": "anthropic", "host": "model.example.test", "allowedModels": []string{"allowed"},
-		"secretRef": object{"name": "a-model", "key": "api-key"},
-	}})
+	registerModel(t)
 	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "EgressPolicy", "metadata": object{"name": "a-model"}, "spec": object{"routes": []string{"a-model"}}})
-	t.Cleanup(func() {
-		must(t, "kubectl", "delete", "egresspolicy/a-model", "modelprovider/a-model")
-		must(t, "kubectl", "-n", namespace, "delete", "secret", "a-model")
-	})
-	must(t, "kubectl", "wait", "--for=condition=Ready=True", "modelprovider/a-model", "--timeout=120s")
+	t.Cleanup(func() { must(t, "kubectl", "delete", "egresspolicy/a-model") })
 
-	// It names a model the provider does not allow. The gateway says so only once it has the secret's
-	// value, sealed to its own key, and asks no model API.
-	const body = `{"model":"another","max_tokens":1,"messages":[]}`
-	ask := fmt.Sprintf(`printf 'POST /llm/a-model/v1/messages HTTP/1.1\r\nHost: gateway\r\nX-Api-Key: {sandbox-route:a-model}\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%%s' '%s' | nc -w 10 10.77.255.1 3129`, len(body), body)
+	ask := fmt.Sprintf(`printf 'POST %s HTTP/1.1\r\nHost: gateway\r\n%s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%%s' '%s' | nc -w 10 10.77.255.1 3129`, modelPath, modelKey, len(modelRequest), modelRequest)
 	for _, c := range []struct{ name, class, policy, answer string }{
-		{"gateway-light", "mica-light", "a-model", "the request names no model the secret allows"},
-		{"gateway-computer", "mica-computer", "a-model", "the request names no model the secret allows"},
+		{"gateway-light", "mica-light", "a-model", modelAnswer},
+		{"gateway-computer", "mica-computer", "a-model", modelAnswer},
 		{"gateway-without", "mica-light", "", "the workspace binds no llm secret of that name"},
 	} {
 		spec := podSpec(busybox, 1000, "")
@@ -61,4 +50,29 @@ func TestGateway_ServesAWorkspaceWithNothingPrepared(t *testing.T) {
 		})
 		deletePod(t, c.name)
 	}
+}
+
+// A request that names a model the provider does not allow. The gateway says so only once it has the
+// secret's value, sealed to its own key, and asks no model API.
+const (
+	modelPath    = "/llm/a-model/v1/messages"
+	modelKey     = "X-Api-Key: {sandbox-route:a-model}"
+	modelRequest = `{"model":"another","max_tokens":1,"messages":[]}`
+	modelAnswer  = "the request names no model the secret allows"
+)
+
+// registerModel registers the ModelProvider a-model with a key until the test ends.
+func registerModel(t *testing.T) {
+	t.Helper()
+	const namespace = "mica-gateway"
+	apply(t, object{"apiVersion": "v1", "kind": "Secret", "metadata": object{"name": "a-model", "namespace": namespace}, "stringData": object{"api-key": "a-key-of-this-test"}})
+	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "ModelProvider", "metadata": object{"name": "a-model"}, "spec": object{
+		"provider": "anthropic", "host": "model.example.test", "allowedModels": []string{"allowed"},
+		"secretRef": object{"name": "a-model", "key": "api-key"},
+	}})
+	t.Cleanup(func() {
+		must(t, "kubectl", "delete", "modelprovider/a-model")
+		must(t, "kubectl", "-n", namespace, "delete", "secret", "a-model")
+	})
+	must(t, "kubectl", "wait", "--for=condition=Ready=True", "modelprovider/a-model", "--timeout=120s")
 }
