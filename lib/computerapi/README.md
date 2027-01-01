@@ -14,4 +14,4 @@ MICA's Computer contract and Driver contract, version `v1beta1`, for modules tha
 - `driver/v1beta1/driverfake/` is an in-memory driver of one device, any of the six, that passes the suite, for a host's tests.
 - `tooling/protogen/` at the repository root pins the generator. Run `make generate` from the repository root after editing a `.proto` file, and commit the output.
 
-An alpha may change in any release. A module that requires this one pins its exact release, whose tag is `lib/computerapi/<release>`, pushed with the release's own.
+A beta changes only in what breaks no caller. What would break one gets a new name, and the old one works beside it for one minor release. A module requires a release of this one by its tag, `lib/computerapi/<release>`, pushed with the release's own.

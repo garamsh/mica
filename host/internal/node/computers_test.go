@@ -304,7 +304,7 @@ func TestDevices_ADriverRunsOnlyWhileItsDeviceIsOn(t *testing.T) {
 	f.want(t, listed("input", p, nil))
 	s := f.state(t, "input")
 	assert.Equal(t, []any{PluginApplied, ReasonPluginApplied}, []any{s.State, s.Reason})
-	assert.Contains(t, s.Message, `"camera/v1alpha1" of the contract "v1alpha1" is left out`)
+	assert.Contains(t, s.Message, `"camera/v1alpha1" of the contract "v1beta1" is left out`)
 	assert.Equal(t, map[string]bool{"sshd": false}, f.services(t))
 	started, _ := f.processes()
 	assert.Zero(t, started, "a process for a VM with no device on")
@@ -326,6 +326,32 @@ func TestDevices_ADriverRunsOnlyWhileItsDeviceIsOn(t *testing.T) {
 	assert.Equal(t, map[string]bool{"sshd": false}, f.services(t))
 	_, running = f.processes()
 	assert.Zero(t, running)
+}
+
+// A plugin made before the contract had its beta name is merged without its devices, and its state says
+// by name what it asks for. To turn a device of it on is refused.
+func TestDevices_RefusesAPluginOfTheAlphaContract(t *testing.T) {
+	const old = `{"kind":"pointer/v1alpha1","contract":"v1alpha1","service":"pointerd","port":5001}`
+	const left = `"pointer/v1alpha1" of the contract "v1alpha1" is left out, which this node does not know`
+	f := newDevices(t)
+	f.drivers.listen(5001, aPointer, "pointerd")
+	p := withDrivers(t, f, "input", "["+old+"]", "/bin/pointerd", "/bin/sshd")
+
+	f.want(t, listed("input", p, nil))
+	s := f.state(t, "input")
+	assert.Equal(t, []any{PluginApplied, ReasonPluginApplied}, []any{s.State, s.Reason})
+	assert.Contains(t, s.Message, left)
+
+	for _, kind := range []string{"pointer/v1alpha1", aPointer} {
+		f.want(t, listed("input", p, wantedDevices{kind: map[string]any{}}))
+		s := f.state(t, "input")
+		assert.Equal(t, []any{PluginFailed, ReasonDeviceRefused}, []any{s.State, s.Reason}, kind)
+		assert.Contains(t, s.Message, fmt.Sprintf("%q is not turned on: the plugin declares no such device", kind))
+		assert.Contains(t, s.Message, left, kind)
+	}
+	assert.Equal(t, map[string]bool{"sshd": false}, f.services(t), "its driver does not run")
+	started, _ := f.processes()
+	assert.Zero(t, started)
 }
 
 func TestDevices_SaysWhyADriverIsNotUp(t *testing.T) {

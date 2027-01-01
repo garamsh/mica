@@ -28,7 +28,7 @@ What a client may ask of a computer, whoever the client is: the description, the
 
 - The contract knows no client. A person's browser, a script and an agent's body use the same calls.
 - **A role says one thing: whether a person is at the device now.** `person` is for a client that passes on what a person does as they do it; everything else, a script among them, is `agent`. The policy grants each.
-- **[CC-1] Names carry the version.** The session is `session/v1beta1`, and `process` and each device has a version of its own, as `monitor/v1beta1`. An alpha may change in any release; both sides pin the exact release (target.md §Compatibility and conformance).
+- **[CC-1] Names carry the version.** The session is `session/v1beta1`, and `process` and each device has a version of its own, as `monitor/v1beta1`. A beta changes only in what breaks no caller; what would break one gets a new name, and the old one works beside it for one minor release (target.md §Compatibility and conformance).
 - **[CC-2] Unknown fields.** A request or an action that carries a field the computer does not know, at any depth, is refused as `UNKNOWN_FIELD` and nothing of it is done. A client ignores an unknown field, capability or event in what it receives.
 - `exec`, `terminal`, `files`, `ports` and `sleep` are base capabilities, at `v1`; `lib/computerapi/computerapi.go` holds every name. Their calls are node API v1's, unchanged, and this contract adds nothing to them but what §Halt says.
 
