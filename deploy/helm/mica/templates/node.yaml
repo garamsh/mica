@@ -407,6 +407,9 @@ spec:
             {{- with .Values.node.egressInternal }}
             - --egress-internal={{ join "," . }}
             {{- end }}
+            {{- if .Values.gateway.containerSockets.enabled }}
+            - --container-sockets={{ include "mica.socketDriverDir" . }}/csi.sock
+            {{- end }}
           env:
             - name: NODE_NAME
               valueFrom:
@@ -465,6 +468,38 @@ spec:
               mountPath: /etc/mica-node/tls
               readOnly: true
             {{- end }}
+            {{- /* The kubelet sees the mounts mica-node makes below a Pod's directory. */}}
+            {{- if .Values.gateway.containerSockets.enabled }}
+            - name: kubelet-pods
+              mountPath: {{ clean .Values.node.kubelet.rootDir }}/pods
+              mountPropagation: Bidirectional
+            - name: socket-driver
+              mountPath: {{ include "mica.socketDriverDir" . }}
+            {{- end }}
+        {{- /* It names the driver's socket to the kubelet, and runs as root for the two directories alone. */}}
+        {{- if .Values.gateway.containerSockets.enabled }}
+        - name: socket-driver-registrar
+          {{- with .Values.gateway.containerSockets.registrar.image }}
+          image: {{ printf "%s:%s" .repository .tag }}
+          imagePullPolicy: {{ .pullPolicy }}
+          {{- end }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path={{ include "mica.socketDriverDir" . }}/csi.sock
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: socket-driver
+              mountPath: /csi
+            - name: kubelet-plugins-registry
+              mountPath: /registration
+        {{- end }}
         {{- range $h, $_ := .Values.node.handlers }}
         - name: {{ $h }}
           image: {{ include "mica.image" (dict "image" $.Values.node.image "root" $) }}
@@ -571,6 +606,16 @@ spec:
           hostPath:
             path: {{ include "mica.gatewayRunDir" . }}
             type: DirectoryOrCreate
+        {{- if .Values.gateway.containerSockets.enabled }}
+        - name: socket-driver
+          hostPath:
+            path: {{ include "mica.socketDriverDir" . }}
+            type: DirectoryOrCreate
+        - name: kubelet-plugins-registry
+          hostPath:
+            path: {{ clean .Values.node.kubelet.rootDir }}/plugins_registry
+            type: Directory
+        {{- end }}
         {{- if $nodeConfig }}
         - name: node-config
           configMap:

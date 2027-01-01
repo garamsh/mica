@@ -25,6 +25,10 @@ import (
 // the cluster's EgressPolicies and ModelProviders for the gateway's table.
 const DefaultEgressInterval = 5 * time.Second
 
+// passTimeout bounds making and setting one table, so that a gateway or a
+// micad that hangs holds up no other pass, nor a door that waits for its own.
+const passTimeout = 30 * time.Second
+
 // EgressPolicyReader lists the EgressPolicies of every namespace.
 type EgressPolicyReader interface {
 	EgressPolicies(ctx context.Context) ([]workspaceapi.EgressPolicy, error)
@@ -103,6 +107,13 @@ type Egress struct {
 	// keyless is set while the gateway answers no key, so that is logged
 	// once.
 	keyless bool
+	// doors are the sockets of containers that are no VM; nil for none.
+	doors DoorKeeper
+	// unserved holds, by door, why the last table does not carry all its
+	// policy names.
+	unserved map[string]error
+	// turn holds a value while a table is being set.
+	turn chan struct{}
 }
 
 // NewEgress answers an Egress over shim's VMs. interval zero is
@@ -112,7 +123,7 @@ func NewEgress(shim *Shim, pods PodReader, sandboxes SandboxReader, policies Egr
 		interval = DefaultEgressInterval
 	}
 	return &Egress{shim: shim, pods: pods, sandboxes: sandboxes, policies: policies, providers: providers, gateway: gateway, opts: opts, interval: interval, log: log,
-		facts: map[string]podFacts{}, sources: map[string]sourceRead{}, now: time.Now, refused: map[string]string{}, unfit: map[string]string{}, sealedProviders: map[string]providerSealed{}}
+		facts: map[string]podFacts{}, sources: map[string]sourceRead{}, now: time.Now, refused: map[string]string{}, unfit: map[string]string{}, sealedProviders: map[string]providerSealed{}, turn: make(chan struct{}, 1)}
 }
 
 // Run sets the gateway's table every interval until ctx ends.
@@ -120,7 +131,7 @@ func (e *Egress) Run(ctx context.Context) {
 	tick := time.NewTicker(e.interval)
 	defer tick.Stop()
 	for {
-		if err := e.sync(ctx); err != nil && ctx.Err() == nil {
+		if err := e.Sync(ctx); err != nil && ctx.Err() == nil {
 			e.log.Warn("the egress gateway's table is not set", "error", err)
 		}
 		select {
@@ -131,10 +142,12 @@ func (e *Egress) Run(ctx context.Context) {
 	}
 }
 
-// sync sets the table the node's VMs call for, when the gateway holds
+// sync sets the table the node's VMs and doors call for, when the gateway holds
 // another or none. A table that cannot be made leaves the one the gateway
 // holds.
 func (e *Egress) sync(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, passTimeout)
+	defer cancel()
 	t, err := e.table(ctx)
 	if err != nil {
 		return err
@@ -142,9 +155,17 @@ func (e *Egress) sync(ctx context.Context) error {
 	if e.set != nil && sameTable(*e.set, t) {
 		health, err := e.gateway.Health(ctx)
 		if err == nil && health.Table {
-			return nil
+			return e.unlockDoors(ctx)
 		}
 	}
+	if err := e.setTable(ctx, t); err != nil {
+		return err
+	}
+	return e.unlockDoors(ctx)
+}
+
+// setTable has the gateway take t.
+func (e *Egress) setTable(ctx context.Context, t egressapi.Table) error {
 	if err := e.gateway.SetTable(ctx, t); err != nil {
 		e.set = nil
 		return err
@@ -153,7 +174,7 @@ func (e *Egress) sync(ctx context.Context) error {
 	return nil
 }
 
-// table makes the gateway's table from the node's VMs that run.
+// table makes the gateway's table from the node's VMs that run and its doors.
 func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	policies, err := e.policies.EgressPolicies(ctx)
 	if err != nil {
@@ -257,6 +278,9 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	for _, name := range slices.Sorted(maps.Keys(connected)) {
 		t.Secrets = append(t.Secrets, connected[name])
 	}
+	if err := e.addDoors(&t, specs); err != nil {
+		return egressapi.Table{}, err
+	}
 	maps.DeleteFunc(e.facts, func(uid string, _ podFacts) bool { return !uids[uid] })
 	maps.DeleteFunc(e.sources, func(uid string, _ sourceRead) bool { return !uids[uid] })
 	maps.DeleteFunc(e.unfit, func(uid, _ string) bool { return !uids[uid] })
@@ -266,13 +290,19 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 // rightsOf answers w with what spec gives it, the names of the ready
 // ModelProviders it binds and the secrets of the connections it binds.
 func (e *Egress) rightsOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySpec, ready map[string]egressapi.Secret) (egressapi.Workspace, map[string]bool, map[string]egressapi.Secret) {
-	w.Hosts = append(w.Hosts, spec.Hosts...)
-	w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
-	w.Internal = internalOf(e.opts.Internal, spec.Hosts)
+	w = e.reachOf(w, spec)
 	names, secrets := map[string]bool{}, map[string]egressapi.Secret{}
 	bindRoutes(&w, withoutBoth(spec.Routes, spec.Connections), ready, names)
 	e.bindConnections(&w, spec, secrets)
 	return w, names, secrets
+}
+
+// reachOf answers w with the destinations spec gives it.
+func (e *Egress) reachOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySpec) egressapi.Workspace {
+	w.Hosts = append(w.Hosts, spec.Hosts...)
+	w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
+	w.Internal = internalOf(e.opts.Internal, spec.Hosts)
+	return w
 }
 
 // checkAlone is the gateway's check of t with w as its one workspace, beside

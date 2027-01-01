@@ -29,6 +29,12 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{/* The directory of the gateway's control socket on the node, shared by the gateway and the node agent. */}}
 {{- define "mica.gatewayRunDir" -}}/run/sluice{{- end -}}
 
+{{/* The CSI driver of the containers' gateway sockets (ADR 0261), as mica-node names itself, and its directory on the node. */}}
+{{- define "mica.socketDriver" -}}gateway-socket.sandbox.garam.sh{{- end -}}
+{{- define "mica.socketDriverDir" -}}
+{{- printf "%s/plugins/%s" (clean .Values.node.kubelet.rootDir) (include "mica.socketDriver" .) -}}
+{{- end -}}
+
 {{/*
 mica.limitedNameArgs is the gateway's --limited-name arguments, one of gateway.limitedNames each, and
 fails the render for a value that is not a list of {name, ports}. gateway.yaml and checks.yaml both
