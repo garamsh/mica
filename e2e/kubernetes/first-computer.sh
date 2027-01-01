@@ -49,6 +49,8 @@ fi
 version=$1 packages=$2 chart=$3 images=$4 k3s=$5 registry=$6 display=$7 browser=$8
 work=$(mktemp -d)
 cd "$work"
+# What the Sandbox says of its computer, which the logs of the node do not have.
+trap '[ "$?" -eq 0 ] || kubectl -n computers get sandbox desktop -o yaml || true' EXIT
 
 # run copies a block into this shell, as a person does, and shows it.
 run() {
