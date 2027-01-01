@@ -11,7 +11,8 @@ name: release
 # hosted runner's Docker daemon runs.
 # The boot tests are `make test-firecracker`, `make test-cloud-hypervisor` and `make test-e2e`,
 # which ci.yml runs on a pull request. This workflow runs neither them nor the checks of the tree: it
-# refuses a tag whose commit no full run of ci.yml has passed (.github/scripts/release-ci-run.py),
+# refuses a tag whose commit no full run of ci.yml has passed (.github/scripts/release-ci-run.py
+# says what counts),
 # before anything is built from it.
 #
 # The release carries the tags of the libraries other repositories require too: lib/runtimeapi and
@@ -159,9 +160,9 @@ jobs:
           echo "release: $TAG is commit $commit"
           echo "commit=$commit" >>"$GITHUB_OUTPUT"
 
-      # The checks of the tree are the ones ci.yml already ran on this commit: every job of a full
-      # run passed, the end-to-end and Kubernetes ones included, none skipped. read-all grants
-      # actions: read, which reading the runs needs.
+      # The checks of the tree are the ones ci.yml already ran on this commit's tree: every job of a
+      # full run passed, the end-to-end and Kubernetes ones included. read-all grants what reading
+      # the runs, the commit and its pull request needs.
       - name: Require a passing full ci run of the commit
         env:
           GH_TOKEN: ${{ github.token }}
