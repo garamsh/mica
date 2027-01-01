@@ -127,3 +127,16 @@ jobs:
         env:
           MICA_DISPOSABLE_MACHINE: "1"
         run: make test-first-computer DISPLAY_LAYOUT=build/plugin-display
+      - name: Look into the computer
+        if: failure()
+        run: |
+          sudo cat /etc/rancher/k3s/k3s.yaml > k.yaml; export KUBECONFIG=$PWD/k.yaml
+          kubectl -n computers exec desktop -- sh -c 'for p in /proc/[0-9]*; do echo "$p $(tr "\0" " " < $p/cmdline | cut -c1-150)"; done; cat /proc/meminfo | head -5; ls -la /tmp /tmp/.X11-unix /dev/shm /run; df -h' || true
+          kubectl -n computers get sandbox desktop -o yaml | head -80 || true
+          kubectl -n computers create token me --audience=sandbox-node-api --duration=1h > t || true
+          kubectl -n mica-system get secret mica-node-api -o jsonpath='{.data.tls\.crt}' | base64 -d > c.crt || true
+          endpoint=$(kubectl -n computers get sandbox desktop -o jsonpath='{.metadata.annotations.sandbox\.garam\.sh/node-endpoint}')
+          mica computer --help | head -30 || true
+          for c in describe; do timeout 30 mica computer $c --url "$endpoint/v1/namespaces/computers/sandboxes/desktop" --ca-file c.crt --token-file t || true; done
+          timeout 60 env MICA_DEBUG=1 mica computer screen --url "$endpoint/v1/namespaces/computers/sandboxes/desktop" --ca-file c.crt --token-file t --listen 127.0.0.1:7701 > a 2>e &
+          sleep 3; cat a e; SCREEN_ADDRESS=$(grep -oE 'http://127[^ ]*' a) SCREEN_PICTURE=$PWD/p build/kubernetes/screen.test -test.v -test.run TestAPerson || true
