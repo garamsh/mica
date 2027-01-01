@@ -112,7 +112,7 @@ kubectl wait --for=condition=mica.garam.sh/NodeReady "node/$node" --timeout=300s
 
 ## 4. Make the computer
 
-A computer is a `Sandbox`. Its annotation lists its plugins, and the `display` plugin brings the screen, the pointer and the keyboard:
+A computer is a `Sandbox`. Its annotation lists its plugins, and each of a plugin's devices that it turns on. The `display` plugin brings the screen, the pointer and the keyboard, and one that `devices` does not name stays off:
 
 ```sh
 kubectl create namespace computers
@@ -123,7 +123,9 @@ metadata:
   name: desktop
   namespace: computers
   annotations:
-    sandbox.garam.sh/plugins: '[{"name": "display", "ref": "$plugin"}]'
+    sandbox.garam.sh/plugins: >-
+      [{"name": "display", "ref": "$plugin",
+        "devices": {"monitor/v1alpha1": {}, "pointer/v1alpha1": {}, "keyboard/v1alpha1": {}}}]
 spec:
   operatingMode: Running
   podTemplate:

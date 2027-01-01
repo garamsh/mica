@@ -7,7 +7,7 @@ How to let programs open sessions with a Sandbox over the node API, and which ri
 - **The node API**, `node.nodeAPI.tlsSecretName` set ([cluster-install.md](./cluster-install.md) §The Secrets the operator makes first).
 - **Release 26 of the runtime API** in each handler's `micad`, for the processes. The chart's node image holds `mica-node` and `micad` of the same release, so an upgrade of the chart brings both ([cluster-upgrade.md](./cluster-upgrade.md)).
 - **Rights for the callers**, which nobody has at first (§The rights).
-- **For a device**, `node.devices.enabled` ([cluster-install.md](./cluster-install.md) §Values) and a plugin with a driver of it in the Sandbox's list: `display` has the monitor, the pointer and the keyboard, `sound` the speaker and the microphone, and `elements` the buttons and the text of the screen. Sessions without them have processes alone.
+- **For a device**, `node.devices.enabled` ([cluster-install.md](./cluster-install.md) §Values) and a plugin with a driver of it in the Sandbox's list, whose entry turns the device on ([first-computer.md](./first-computer.md) §4): `display` has the monitor, the pointer and the keyboard, `sound` the speaker and the microphone, and `elements` the buttons and the text of the screen. Sessions without them have processes alone.
 
 ## Turning it on
 
