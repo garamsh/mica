@@ -5,7 +5,9 @@
 #
 #   release.sh node-start <dir>   starts micad as root on this KVM host from the release's installed
 #                                 packages, its state and socket under <dir>, and arms its fencing
-#                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162). A VM
+#                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162), and
+#                                 the egress gateway at $SLUICE, which make sluice builds and through
+#                                 which alone its VMs reach the internet (ADR 0262). A VM
 #                                 attaches the plugin layers of <dir>/layers. $DRIVER is firecracker,
 #                                 the default, or cloud-hypervisor, whose package the host then has.
 #   release.sh node-config <dir>  writes <dir>/config.json from <dir>/template.json, the part of
@@ -13,7 +15,7 @@
 #   release.sh node-stop <dir>    stops that micad and its gateway.
 #   release.sh build <socket> <layouts>
 #                                 builds each plugin on every base through the runtime API at
-#                                 <socket> into the OCI image layout <layouts>/<id> (mica plugin
+#                                 <socket>, and the egress gateway beside it, into the OCI image layout <layouts>/<id> (mica plugin
 #                                 build), the EROFS made with $MKFS_EROFS, the converter's pinned
 #                                 mkfs.erofs that make erofs-utils builds. It builds the resolve
 #                                 check of plugins/resolve-check into <layouts>/resolve-check first,

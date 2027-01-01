@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -102,8 +104,8 @@ var restarts = map[plugin.RestartPolicy]v1alpha2.RestartPolicy{
 	plugin.RestartAlways:    v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS,
 }
 
-// start starts a VM of the image, which reaches what is named and no more.
-func start(t *testing.T, image string, reaches ...*v1alpha2.NetworkRule) *machine {
+// start starts a VM of the image, which reaches nothing (reachInternet).
+func start(t *testing.T, image string) *machine {
 	t.Helper()
 	m := &machine{t: t, socket: input(t, "MICAD_SOCKET"), id: "plugin-" + strconv.FormatInt(time.Now().UnixNano(), 36)}
 	conn, err := runtimeapi.Dial(t.Context(), m.socket)
@@ -120,8 +122,7 @@ func start(t *testing.T, image string, reaches ...*v1alpha2.NetworkRule) *machin
 		RootDiskBytes: 2 << 30,
 		Command:       []string{"/bin/sh", "-c", "exec sleep infinity"},
 		// An image's PATH may lack the directory that a plugin's programs are in.
-		Env:           []*v1alpha2.EnvVar{{Name: "PATH", Value: "/usr/sbin:/usr/bin:/sbin:/bin"}},
-		NetworkPolicy: &v1alpha2.NetworkPolicy{Egress: reaches},
+		Env: []*v1alpha2.EnvVar{{Name: "PATH", Value: "/usr/sbin:/usr/bin:/sbin:/bin"}},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -142,6 +143,34 @@ func start(t *testing.T, image string, reaches ...*v1alpha2.NetworkRule) *machin
 		assert.NoError(c, err)
 	}, ready, 200*time.Millisecond)
 	return m
+}
+
+// reachInternet gives the VM to the egress gateway that plugins/release.sh node-start runs beside the
+// micad, as mica plugin build gives it a builder VM, and takes it back at the test's end.
+func (m *machine) reachInternet() {
+	m.t.Helper()
+	info, err := m.client.GetRuntimeInfo(m.t.Context(), &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(m.t, err)
+	got, err := m.client.InspectMachine(m.t.Context(), &v1alpha2.InspectMachineRequest{MachineId: m.id})
+	require.NoError(m.t, err)
+	// The address is release.sh's, and the chart's default.
+	table := egressapi.Table{Listen: netip.MustParseAddr("10.77.255.1"), Forbidden: []netip.Prefix{}, Workspaces: []egressapi.Workspace{}}
+	for _, p := range info.GetMachinePrefixes() {
+		table.WorkspacePrefixes = append(table.WorkspacePrefixes, netip.MustParsePrefix(p))
+	}
+	empty := table
+	for _, a := range got.GetMachine().GetAddresses() {
+		if source := netip.MustParseAddr(a); source.Is4() {
+			table.Workspaces = []egressapi.Workspace{{ID: m.id, Source: source, Hosts: []string{}, Internet: true}}
+		}
+	}
+	gateway := egressapi.NewClient(input(m.t, "EGRESS_CONTROL"))
+	require.NoError(m.t, gateway.SetTable(m.t.Context(), table))
+	m.t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		assert.NoError(m.t, gateway.SetTable(ctx, empty))
+	})
 }
 
 // turnOn adds the plugin to the guest's list, as the node agent does.

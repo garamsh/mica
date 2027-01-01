@@ -389,6 +389,17 @@ E2E_TIMEOUT ?= 30m
 # moves its line to the version it leaves.
 E2E_PREVIOUS_FIRECRACKER := v1.16.2
 E2E_PREVIOUS_CLOUD_HYPERVISOR := v54.0
+# sluice builds the egress gateway's program at the version the node agent's client is of, which
+# test-e2e and plugins/release.sh node-start run.
+SLUICE_VERSION := $(shell awk '$$1 == "github.com/garamsh/sluice/egressapi" { print $$2 }' host/go.mod)
+SLUICE := e2e/target/sluice-$(SLUICE_VERSION)
+.PHONY: sluice
+sluice: $(SLUICE)
+	@echo "$(CURDIR)/$(SLUICE)"
+$(SLUICE):
+	@set -e; mkdir -p $(@D); rm -rf e2e/target/sluice-source; \
+	git clone -q --depth 1 --branch "$(SLUICE_VERSION)" https://github.com/garamsh/sluice e2e/target/sluice-source; \
+	cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o "$(CURDIR)/$(SLUICE)" ./cmd/sluice
 .PHONY: converter-initrd test-e2e
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
@@ -402,7 +413,7 @@ E2E_INPUTS ?= guest-initrd converter-initrd
 # Run from source at this version: the module checksum database verifies it. Moved by the PM.
 GOTESPLIT := github.com/Songmu/gotesplit/cmd/gotesplit@v0.5.0
 
-test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX)
+test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX) $(SLUICE)
 	@set -e; \
 	mkdir -p e2e/target; \
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
@@ -410,13 +421,7 @@ test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX)
 	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real -o $(CURDIR)/e2e/target/node.test ./internal/node); \
 	(cd mica && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica ./cmd/mica); \
 	export MICA_E2E_MICA=$(CURDIR)/e2e/target/mica; \
-	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
-	sluice=$(CURDIR)/e2e/target/sluice-$$v; \
-	if [ ! -x "$$sluice" ]; then \
-		rm -rf e2e/target/sluice-source; git clone -q --depth 1 --branch "$$v" https://github.com/garamsh/sluice e2e/target/sluice-source; \
-		(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o "$$sluice" ./cmd/sluice); \
-	fi; \
-	export MICA_E2E_SLUICE=$$sluice; \
+	export MICA_E2E_SLUICE=$(CURDIR)/$(SLUICE); \
 	tooling/containerd/fetch.sh tooling/containerd/target; \
 	set -a; . tooling/containerd/target/inputs.env; set +a; \
 	export MICA_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mica-v2; \
@@ -743,14 +748,15 @@ test-sound-plugin:
 # test-elements-plugin starts the elements plugin of the image layout ELEMENTS_LAYOUT beside the display
 # plugin of DISPLAY_LAYOUT, which mica plugin build made, in VMs of the micad that serves at MICAD_SOCKET and
 # has its layers in MICAD_LAYERS: its driver passes the Driver contract's suite on a dialog that the test
-# installs in the VM from the base's packages, and presses its button (e2e/plugins). The log says how long a
+# installs in the VM from the base's packages, which it reaches through the egress gateway at EGRESS_CONTROL,
+# and presses its button (e2e/plugins). The log says how long a
 # reading takes and what memory the driver and its bus have. It runs as root. It is not part of ci:
 # .github/workflows/plugins.yml runs it on the plugins it built.
 ELEMENTS_TEST := $(CURDIR)/e2e/target/elements
 .PHONY: test-elements-plugin
 test-elements-plugin:
 	@set -e; mkdir -p $(ELEMENTS_TEST); log=$(ELEMENTS_TEST)/log; \
-	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) EGRESS_CONTROL=$(EGRESS_CONTROL) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
 	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 15m -run '^TestTheElementsPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
 	cat $$log; \
 	grep -q "^--- PASS: TestTheElementsPluginReadsAndPressesWhatTheScreenShows " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
