@@ -148,10 +148,14 @@ func (s *Shim) settle(sandboxID, machineID string, epoch uint64, m *v1alpha2.Mac
 			if cur.Proc.Signalled != 0 && faulted != "" {
 				code, faulted = signalExitOffset+cur.Proc.Signalled, ""
 			}
+			withVM := endedWithVM(held.GetExit())
+			if withVM && faulted == "" && cur.Proc.Signalled == 0 {
+				faulted = held.GetExit().GetReason()
+			}
 			if faulted != "" {
 				s.log.Warn("container ended with no exit of its own", "container", cur.ID, "machine", machineID, "exit_status", code, "reason", faulted)
 			}
-			if faulted != "" && held.GetExit().GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT {
+			if withVM {
 				s.stopWithVM(cur)
 			} else {
 				s.stop(cur.ID, "", cur.Proc, code)
@@ -363,6 +367,20 @@ func containerExit(r *v1alpha2.ExecRecord) (uint32, string) {
 		return exitVMFaulted, "the container was cut short: " + r.GetReason()
 	default:
 		return execExitStatus(r), ""
+	}
+}
+
+// endedWithVM answers whether a container's exit is its VM's end and not its
+// own: cut short, or the exit that micad gives a container whose VM ended under
+// it, which carries a reason where a process's own exit has none.
+func endedWithVM(r *v1alpha2.ExecRecord) bool {
+	switch r.GetStatus() {
+	case v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
+		return true
+	case v1alpha2.ExecStatus_EXEC_STATUS_EXITED:
+		return r.GetExitCode() == exitVMFaulted && r.GetReason() != ""
+	default:
+		return false
 	}
 }
 

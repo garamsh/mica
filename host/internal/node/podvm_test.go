@@ -135,6 +135,19 @@ func TestStartAgain_RunsTheVMAndWhatItsEndCutShortOnWhatTheyWrote(t *testing.T) 
 	reaches(t, shim, "vm-1", PhaseEnded)
 }
 
+// micad gives a container whose VM ended under it the code 255, which a process
+// can end with too.
+func TestEndedWithVM_TellsTheVMsEndFromAProcessThatEndsWith255(t *testing.T) {
+	exited := func(code int32, reason string) *v1alpha2.ExecRecord {
+		return &v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: code, Reason: reason}
+	}
+	assert.True(t, endedWithVM(exited(exitVMFaulted, "the Machine ended under the container")))
+	assert.True(t, endedWithVM(&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT}))
+	assert.False(t, endedWithVM(exited(exitVMFaulted, "")))
+	assert.False(t, endedWithVM(exited(0, "")))
+	assert.False(t, endedWithVM(nil), "nothing says what became of it")
+}
+
 func TestStartAgain_StopsAFaultedVMFirst(t *testing.T) {
 	rt, shim := runningPodVM(t)
 	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_FAULTED)

@@ -326,7 +326,7 @@ func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
 func (f *fakeRuntime) endContainers(id string) {
 	for _, c := range f.ctrs[id] {
 		if c.exec != nil && c.exec.record == nil {
-			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "the Machine stopped"})
+			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: exitVMFaulted, Reason: "the Machine ended under the container"})
 		}
 	}
 }
@@ -370,7 +370,7 @@ func (f *fakeRuntime) StartContainer(_ context.Context, req *v1alpha2.StartConta
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container not startable")
 	}
 	// A container the Machine's end cut short starts again on its kept layer (RA-195).
-	if c.exec != nil && c.exec.record != nil && c.exec.record.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT {
+	if c.exec != nil && c.exec.record != nil && endedWithVM(c.exec.record) {
 		c.exec = nil
 	}
 	if c.exec != nil {
