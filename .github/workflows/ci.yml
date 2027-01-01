@@ -297,9 +297,11 @@ jobs:
             # handles, and the controller's code that suspends and deletes.
             vm-cluster:
               - controller/internal/{snapshotref,snapshotrelease,suspendrelease,webhook}/**
-              - deploy/helm/mica/templates/{controller,node}.yaml
+              - deploy/helm/mica/templates/{containersockets,controller,node}.yaml
+              - host/internal/node/door/**
+              - host/internal/node/{egress,egress_doors}.go
               - host/internal/node/nodeauth/{authenticator,authorizer,authzen,certificate,config,jwt}.go
-              - host/internal/node/nodeauth/{kubelet,sar,server,watchedfile}.go
+              - host/internal/node/nodeauth/{kubelet,nodestatus,sar,server,watchedfile}.go
               - host/internal/node/oci/**
               - host/internal/node/session/**
               - host/internal/node/{connections,modelprovider,pullsecrets}.go

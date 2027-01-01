@@ -2,7 +2,7 @@
 
 How the operator installs MICA's install bundle on a cluster they run: the release's bundle and its checks, what the cluster needs first, the Secrets the operator makes, the chart's values, the signing policy, connecting the cluster to garam, and the plain manifests for an operator without Helm ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 2 to 5). The cluster and its nodes are the operator's; this document says what MICA needs of them. The keys of models and APIs are [cluster-keys.md](./cluster-keys.md), and upgrades are [cluster-upgrade.md](./cluster-upgrade.md).
 
-Checked by reading `deploy/helm/mica/`, `.github/workflows/release.yml` and `lib/workspaceapi/`, and by `make test-controller`, which lints the chart, renders it under the default values, the test cluster's (`ci/test-cluster-values.yaml`) and every option on, and creates every rendered object on an envtest API server of Kubernetes 1.36. `make test-kubernetes` installs the chart's `.tgz` of the tree with `helm install` on one k3s node (`e2e/kubernetes/node.sh`), with no value of the egress gateway's set, and runs Sandboxes and Pods on it that reach the gateway. The other steps were not run on a cluster, and none against a published release: every release so far is a pre-release from before the install bundle joined the release.
+Checked by reading `deploy/helm/mica/`, `.github/workflows/release.yml` and `lib/workspaceapi/`, and by `make test-controller`, which lints the chart, renders it under the default values, the test cluster's (`ci/test-cluster-values.yaml`) and every option on, and creates every rendered object on an envtest API server of Kubernetes 1.36. `make test-kubernetes` installs the chart's `.tgz` of the tree with `helm install` on one k3s node (`e2e/kubernetes/node.sh`), with the egress gateway's own address and key and its sockets for containers on, and runs Sandboxes and Pods on it that reach the gateway. The other steps were not run on a cluster, and none against a published release: every release so far is a pre-release from before the install bundle joined the release.
 
 ## Contents
 - The release's bundle
@@ -121,6 +121,8 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `node.egressInternal` | the destinations inside those ranges a workspace may reach, each `name:port`; its `EgressPolicy`'s `hosts` must name one too, without a port standing for 443 |
 | `gateway.transparent.tcpPort` (3181) | the gateway's listener for a workspace's TCP to other ports than 80, 443 and 53; 0 leaves that TCP to the Machine's policy. Internet egress needs it and a `gateway.image.tag` of `v0.1.0-dev.8` or later ([ADR 0231](../architecture/adr/0231-a-workspace-reaches-the-internet-and-its-app-connections-through-the-gateway-which-takes-its-other-tcp-amending-adr-0173-items-2-3-and-6.md)) |
 | `gateway.maxConnections`, `gateway.idleTimeout`, `gateway.maxLLMBodiesMiB` | the connections one workspace may hold at the gateway at once (1024), how long a silent one is kept (2h4m), and the MiB of model requests' bodies the gateway holds for one workspace at once (128); §What the gateway holds open |
+| `gateway.containerSockets.enabled` | give a container of a Pod that is no VM a socket of the gateway, off by default; it needs a gateway that runs as user 0 (§The gateway's socket in a container) |
+| `gateway.containerSockets.registrar.image` | Kubernetes' `csi-node-driver-registrar`, which names the driver to the kubelet; pinned by digest |
 | `gateway.podSecurity`, `podSecurity` | the Pod Security Admission labels `enforce`, `audit` and `warn` of the gateway's namespace and of the release's namespace (§Pod Security), each `privileged` by default; a mode set to `""` puts no label |
 | `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits, an `http` or `https` URL; one per gateway |
 | `gateway.events.tokenSecretName`, `gateway.events.audience` | the bearer token sent with the events, from a Secret (§The Secrets the operator makes first) or a projected token of the ServiceAccount `sluice` of `gateway.namespace` for that audience, which the kubelet refreshes; one of the two, or neither |
@@ -306,6 +308,33 @@ How sluice v0.1.0-dev.12 applies the list is in its ADR 0026 (garamsh/sluice):
 
 **Going back** with a list that is not empty, empty it and apply that first. A chart without this value passes no flag, so the limit ends and every port of those addresses is open to a workspace again; a gateway before v0.1.0-dev.10 does not start with the flag.
 
+## The gateway's socket in a container
+
+A container of a Pod that is no VM reaches what an `EgressPolicy` of its namespace allows through a socket of the gateway on its node ([ADR 0261](../architecture/adr/0261-a-container-of-a-pod-that-is-not-a-vm-gets-its-gateway-socket-through-an-ephemeral-csi-volume-that-names-its-egresspolicy-amending-adr-0174-items-2-and-7.md)). Set `gateway.containerSockets.enabled=true`, and have the Pod name the policy in a volume that one container mounts:
+
+```yaml
+spec:
+  nodeSelector: {mica.garam.sh/node: "true"}
+  containers:
+    - name: app
+      volumeMounts:
+        - {name: gateway, mountPath: /run/sandbox/gateway, readOnly: true}
+  volumes:
+    - name: gateway
+      csi:
+        driver: gateway-socket.sandbox.garam.sh
+        readOnly: true
+        volumeAttributes: {egressPolicy: web}
+```
+
+- `/run/sandbox/gateway/gateway.sock` is an HTTP proxy on a Unix socket: the program connects to it and asks with `CONNECT`, or with the whole URL for plain HTTP. It takes no DNS and no UDP.
+- The `nodeSelector` is the chart's own, where only some nodes have MICA: the scheduler does not know which do, and a Pod elsewhere waits.
+- A Pod that waits says why in its events (`kubectl describe pod`). A policy with `connections` or `routes` is not carried yet, and its Pod waits. A container that runs keeps its socket when its policy is given either, and its Pod waits once the kubelet asks for the volume again, as after the node or the kubelet started again: give neither to a policy that VMs share with such containers. A policy the namespace does not hold opens a socket that reaches nothing.
+- A node has 100 containers with such a socket at most and a Pod 16. Each may take 1/100 of 8 MiB of the gateway's table, in which a policy of 256 `hosts` of the longest names fits; one whose policy takes more reaches nothing until the policy is smaller.
+- The node needs Linux 5.12 or later, which says what is mounted at a place. A node where SELinux enforces was not tried: whether its policy lets a container connect to the gateway's socket is not known.
+- The socket closes nothing else: the Pod's own network stays as the cluster's network policies have it.
+- Delete the Pods with such a volume before you turn the value off or uninstall MICA. Without the driver the kubelet cannot give their volumes back, and they stay `Terminating`.
+
 ## What the gateway holds open
 
 One gateway serves every workspace of its node, and it counts three file descriptors for each connection it carries and keeps 256 for itself. A node of N workspaces that each use their whole bound needs about `3 × N × gateway.maxConnections + 256` descriptors: 307,456 for 100 workspaces at 1024. The chart sets no file limit, so the gateway has what the container runtime gives it. Read it on a node with `grep 'open files' /proc/$(pidof sluice)/limits`. A limit too low does not stop the gateway: it holds fewer connections in all. It lowers what one workspace may hold, and logs `egress holds fewer connections than it is asked to`, only below about `6 × gateway.maxConnections + 256`, 6,400 at 1024. Above that it reaches its total with no such line, and a few busy workspaces can take the whole of it, two of them at 6,400. Where the limit is below what the node needs, raise the runtime's limit or lower `gateway.maxConnections`.
@@ -322,7 +351,7 @@ Add the bodies of model requests, which the gateway holds in memory: for each wo
 
 The rehearsal on a k3s node (garamsh/mica#1119) ran `helm uninstall` and `apt purge mica-node` and found the k3s template, `/var/lib/mica`, `/run/mica` and the CRDs left. The commands below that remove those were not run.
 
-1. Delete the workspaces (`SandboxClaim`s, `SandboxWarmPool`s and `Sandbox`es) while the chart still runs.
+1. Delete the workspaces (`SandboxClaim`s, `SandboxWarmPool`s and `Sandbox`es), and the Pods with a volume of the driver `gateway-socket.sandbox.garam.sh`, while the chart still runs.
 2. `helm uninstall mica --namespace mica-system`. It deletes the gateway's namespace with the Secrets in it, the gateway's key where you made one and the providers' keys among them, so keep a copy of any you need. The gateway's address stays on each node's loopback interface until the node restarts.
 3. On each node, remove the package where one was installed, `sudo apt purge mica-node` or `sudo dnf remove mica-node`, then the directories the chart's Pods wrote: `sudo rm -rf /var/lib/mica /run/mica /var/lib/sluice/state /run/sluice`. Where you set `node.stateDir`, remove that directory in place of `/var/lib/mica`. A Talos node has no shell, and this step does not cover it.
 4. On a k3s node, remove the template you copied, `sudo rm /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`, or only the two `runtimes` tables you added to a template of your own, then restart `k3s` or `k3s-agent`. On a kubeadm node, restart containerd.

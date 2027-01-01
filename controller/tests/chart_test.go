@@ -37,7 +37,7 @@ const (
 
 // allOnValues turns on every optional part of the chart: the operator's own gateway key and
 // address, the CloudEvents sink, a dns:/// token broker with its CA, the node API's configuration
-// file.
+// file, the containers' gateway sockets.
 var allOnValues = []string{
 	"--set", "gateway.listenAddress=10.77.0.1,gateway.keySecretName=sluice-keys",
 	"--set", "gateway.transparent.httpPort=3180,gateway.transparent.tlsPort=3443,gateway.transparent.dnsPort=3053",
@@ -48,6 +48,7 @@ var allOnValues = []string{
 	"--set", "node.nodeAPI.authorization.authzen.url=https://pdp.example.test",
 	"--set", "node.egressForbidden={192.168.0.0/16}",
 	"--set", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824",
+	"--set", "gateway.containerSockets.enabled=true",
 }
 
 // helmTemplate renders the chart with args after the release's, and returns what helm printed and
@@ -134,6 +135,7 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 		{"no gateway address", "gateway.listenAddress=", `gateway.listenAddress must be the IPv4 address on each node the gateway listens on, not ""`},
 		{"a gateway address that is none", "gateway.listenAddress=10.77.0.1/32", "gateway.listenAddress must be the IPv4 address"},
 		{"a gateway without a transparent port", "gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
+		{"containers' sockets of a gateway that is not root", "gateway.containerSockets.enabled=true,gateway.securityContext.runAsUser=65532", `needs a gateway that runs as user 0, not "65532"`},
 		{"an events token from both a Secret and a projected audience", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token,gateway.events.audience=events", "choose one"},
 		{"an events Secret without a sink", "gateway.events.tokenSecretName=events-token", "need gateway.events.sink"},
 		{"an events audience without a sink", "gateway.events.audience=events", "need gateway.events.sink"},

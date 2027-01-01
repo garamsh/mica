@@ -104,6 +104,13 @@ one empty string.
 {{- fail "gateway.transparent.httpPort, tlsPort and dnsPort must each be set: micad opens the gateway to a workspace only with all three" -}}
 {{- end -}}
 {{- end -}}
+{{- if .Values.gateway.containerSockets.enabled -}}
+{{- $user := .Values.gateway.podSecurityContext.runAsUser -}}
+{{- if hasKey .Values.gateway.securityContext "runAsUser" -}}{{- $user = .Values.gateway.securityContext.runAsUser -}}{{- end -}}
+{{- if ne (toString $user) "0" -}}
+{{- fail (printf "gateway.containerSockets.enabled needs a gateway that runs as user 0, not %q: root alone writes the directories of the containers' sockets" (toString $user)) -}}
+{{- end -}}
+{{- end -}}
 {{- with .Values.gateway.events -}}
 {{- if and .tokenSecretName .audience -}}
 {{- fail "gateway.events.tokenSecretName and gateway.events.audience are both set: choose one, the Secret's token or a projected token of the audience" -}}

@@ -133,6 +133,7 @@ require (
 replace github.com/garamsh/mica/lib/metrics => ../lib/metrics
 
 require (
+	github.com/container-storage-interface/spec v1.14.0
 	github.com/garamsh/sluice/sealed v0.1.0-dev.12
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/opencontainers/go-digest v1.0.0

@@ -268,6 +268,18 @@ gateway:
   # of it, the listed ones too. While the gateway finds no public address for a name, a workspace
   # reaches no public destination its EgressPolicy's hosts do not name.
   limitedNames: []
+  # The gateway's socket for a container of a Pod that is no VM (ADR 0261). Enabled, mica-node is the
+  # CSI driver gateway-socket.sandbox.garam.sh on each node, and an ephemeral volume of it gives the
+  # one container that mounts it the destinations of the EgressPolicy the volume names. It needs
+  # a gateway that runs as user 0.
+  containerSockets:
+    enabled: false
+    # The program that names the driver to the kubelet, beside mica-node. Its pin is moved by the PM.
+    registrar:
+      image:
+        repository: registry.k8s.io/sig-storage/csi-node-driver-registrar
+        tag: v2.18.1@sha256:f847fb218cdf1d0f0fa79772ca6f46e11d25635eb49c06efb5dccd00b5245ef5
+        pullPolicy: IfNotPresent
   # The CloudEvents sink, an http or https URL, the gateway sends usage and limits to (ADR 0118
   # item 6); empty sends none, and the other values here then stay empty. One sink per gateway
   # (sluice ADR 0006). The bearer token sent with the events is one of two, or none: the key token
