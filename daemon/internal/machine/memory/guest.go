@@ -31,7 +31,7 @@ type Guest struct {
 	mu        sync.Mutex
 	silent    map[string]bool
 	denied    map[string]error
-	files     map[machine.MachineID]map[string][]byte
+	files     map[machine.MachineID]map[string]*guestFile
 	owners    map[machine.MachineID]map[string]machine.IDs
 	special   map[machine.MachineID]map[string]bool
 	execs     map[machine.ExecID]*guestExec
@@ -106,7 +106,7 @@ type guestExec struct {
 // retention bytes of each command's output, all of it when retention is zero.
 func NewGuest(retention int) *Guest {
 	return &Guest{
-		files:         make(map[machine.MachineID]map[string][]byte),
+		files:         make(map[machine.MachineID]map[string]*guestFile),
 		owners:        make(map[machine.MachineID]map[string]machine.IDs),
 		special:       make(map[machine.MachineID]map[string]bool),
 		execs:         make(map[machine.ExecID]*guestExec),
@@ -132,7 +132,7 @@ func NewGuest(retention int) *Guest {
 		retention:     retention,
 		containers:    make(map[machine.MachineID]map[string]*guestContainer),
 		created:       make(map[machine.MachineID][]machine.GuestContainer),
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup, machine.FeatureDrivers}},
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup, machine.FeatureDrivers, machine.FeatureWholeRead}},
 	}
 }
 
@@ -314,7 +314,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 			if err != nil {
 				return machine.ExecRecord{}, err
 			}
-			if reason := g.startProgram(e, spec, run); reason != "" {
+			if reason := g.startProgram(id, e, spec, run); reason != "" {
 				e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
 			}
 		}
@@ -554,9 +554,9 @@ func (g *Guest) PutFile(id machine.MachineID, path, content string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.files[id] == nil {
-		g.files[id] = make(map[string][]byte)
+		g.files[id] = make(map[string]*guestFile)
 	}
-	g.files[id][path] = []byte(content)
+	g.files[id][path] = &guestFile{content: []byte(content)}
 }
 
 // PutSpecial makes the path name something that is not a regular file.
@@ -573,8 +573,11 @@ func (g *Guest) PutSpecial(id machine.MachineID, path string) {
 func (g *Guest) File(id machine.MachineID, path string) (string, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	c, ok := g.files[id][path]
-	return string(c), ok
+	f, ok := g.files[id][path]
+	if !ok {
+		return "", false
+	}
+	return string(f.content), true
 }
 
 // ContainerFile is File for the writable layer of a container of the Machine.
@@ -602,36 +605,56 @@ func (g *Guest) own(id machine.MachineID, path string, owner *machine.IDs) {
 	g.owners[id][path] = *owner
 }
 
-// read returns the file's content or why it cannot be read.
-func (g *Guest) read(id machine.MachineID, path string) ([]byte, error) {
+// guestFile is a regular file. A write and a patch give its path another one,
+// as the Guest Agent's rename does, and a program of a command changes the
+// content of this one, which a read that holds it open sees.
+type guestFile struct{ content []byte }
+
+// open returns the file or why it cannot be read.
+func (g *Guest) open(id machine.MachineID, path string) (*guestFile, error) {
 	if g.special[id][path] {
 		return nil, machine.ErrNotRegular
 	}
-	c, ok := g.files[id][path]
+	f, ok := g.files[id][path]
 	if !ok {
 		return nil, machine.ErrFileAbsent
 	}
-	return c, nil
+	return f, nil
 }
 
-// ReadFile implements machine.Guest, in chunks of four bytes.
+// ReadFile implements machine.Guest, in chunks of four bytes, or in 64 chunks
+// of a larger file. Each holds what the file does as it is sent, and the last is
+// held back until the file is known to hold what was read, as the Guest Agent
+// does.
 func (g *Guest) ReadFile(ctx context.Context, id machine.MachineID, path string, send func([]byte) error) error {
 	id = scope(ctx, id)
 	if err := g.enter("read-file"); err != nil {
 		return err
 	}
 	g.mu.Lock()
-	content, err := g.read(id, path)
+	f, err := g.open(id, path)
 	g.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	for rest := content; len(rest) > 0; {
-		n := min(4, len(rest))
-		if err := send(slices.Clone(rest[:n])); err != nil {
-			return err
+	var read []byte
+	for sent, ended := 0, false; !ended; {
+		g.mu.Lock()
+		size := max(4, len(f.content)/64)
+		chunk := slices.Clone(f.content[min(len(read), len(f.content)):min(len(read)+size, len(f.content))])
+		read = append(read, chunk...)
+		ended = len(chunk) == 0
+		changed := ended && !bytes.HasPrefix(f.content, read)
+		g.mu.Unlock()
+		if changed {
+			return fmt.Errorf("%w: %s", machine.ErrFileChanged, path)
 		}
-		rest = rest[n:]
+		if ahead := len(read) - len(chunk); sent < ahead {
+			if err := send(slices.Clone(read[sent:ahead])); err != nil {
+				return err
+			}
+			sent = ahead
+		}
 	}
 	return nil
 }
@@ -652,9 +675,9 @@ func (g *Guest) WriteFile(ctx context.Context, id machine.MachineID, path string
 		return machine.ErrNotRegular
 	}
 	if g.files[id] == nil {
-		g.files[id] = make(map[string][]byte)
+		g.files[id] = make(map[string]*guestFile)
 	}
-	g.files[id][path] = buf.Bytes()
+	g.files[id][path] = &guestFile{content: buf.Bytes()}
 	g.own(id, path, owner)
 	return nil
 }
@@ -670,10 +693,11 @@ func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, base,
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	current, err := g.read(id, path)
+	f, err := g.open(id, path)
 	if err != nil {
 		return 0, err
 	}
+	current := f.content
 	switch Digest(current) {
 	case expected:
 		return machine.PatchAlreadyApplied, nil
@@ -685,7 +709,7 @@ func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, base,
 		if Digest(patched) != expected {
 			return 0, fmt.Errorf("%w: the patched file is not at the expected digest", machine.ErrPatchPrecondition)
 		}
-		g.files[id][path] = patched
+		g.files[id][path] = &guestFile{content: patched}
 		g.own(id, path, owner)
 		return machine.PatchApplied, nil
 	}
@@ -757,7 +781,7 @@ func (g *Guest) list(id machine.MachineID, path string) ([]machine.FileEntry, er
 	dir := strings.TrimSuffix(path, "/") + "/"
 	dirs := make(map[string]bool)
 	var out []machine.FileEntry
-	for p, content := range g.files[id] {
+	for p, f := range g.files[id] {
 		rest, under := strings.CutPrefix(p, dir)
 		if !under {
 			continue
@@ -773,7 +797,7 @@ func (g *Guest) list(id machine.MachineID, path string) ([]machine.FileEntry, er
 		if g.special[id][p] {
 			kind = machine.EntryOther
 		}
-		out = append(out, machine.FileEntry{Path: p, Kind: kind, Size: uint64(len(content))})
+		out = append(out, machine.FileEntry{Path: p, Kind: kind, Size: uint64(len(f.content))})
 	}
 	if len(out) == 0 {
 		return nil, machine.ErrFileAbsent
@@ -1229,7 +1253,7 @@ func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins 
 				spec := machine.ExecSpec{Command: slices.Clone(svc.Argv)}
 				run, err := g.runOf(ctx, id, spec)
 				if err == nil {
-					if reason := g.startProgram(e, spec, run); reason != "" {
+					if reason := g.startProgram(id, e, spec, run); reason != "" {
 						e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
 					}
 				}

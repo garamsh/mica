@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -98,6 +99,82 @@ func Files(t *testing.T, cfg Config) {
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "list on a Stopped Machine")
 }
 
+// wholeReadFeature is the Guest Agent feature a read that notices a change needs.
+const wholeReadFeature = "whole-read/v1"
+
+// longFile is the size of a file whose read is under way while its first chunk is all that was
+// taken of it: more than a client, a node and a guest hold of a stream nobody reads, each of whose
+// connections may open its window to 16 MiB.
+const longFile = 64 << 20
+
+// WholeRead checks that a read that ends cleanly carried what the file held at one moment (release
+// 28), on a Machine whose Guest Agent serves whole-read/v1. A file written in place or cut short
+// between two chunks ends the read as failed, with file_changed and without the whole content, and
+// is read again. One that had its mode changed, grew at its end, or had its name taken by another
+// file is read whole, as the file that was opened.
+func WholeRead(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(28), "a read that notices a change is release 28")
+	r.arm()
+	id := r.name("conf-whole-read")
+	r.create(id)
+	r.start(id)
+	require.Contains(t, r.inspect(id).GetGuestAgent().GetFeatures(), wholeReadFeature, "the Guest Agent serves the scenario")
+	path := "/tmp/" + r.name("conformance") + "/long"
+	long := bytes.Repeat([]byte("0123456789abcde\n"), longFile/16)
+	require.NoError(t, r.writeFile(id, path, long, nil))
+
+	// during reads the first chunk, runs the change and reads the rest.
+	during := func(change func()) ([]byte, error) {
+		stream, err := r.c.ReadFile(r.ctx(), &v1alpha2.ReadFileRequest{MachineId: id, Path: path})
+		require.NoError(t, err)
+		first, err := stream.Recv()
+		require.NoError(t, err, "the first chunk")
+		change()
+		content, err := rest(stream)
+		return append(first.GetChunk(), content...), err
+	}
+	program := func(name string, words ...string) func() {
+		return func() {
+			r.execOutput(id, r.execRequest(id, r.name(name), r.program(name, append([]string{path}, words...)...)))
+		}
+	}
+
+	got, err := during(program("mode", "600"))
+	require.NoError(t, err, "a file whose mode alone changed")
+	assert.True(t, bytes.Equal(long, got), "a file whose mode alone changed is read whole: %d bytes", len(got))
+
+	got, err = during(program("append", "grown"))
+	require.NoError(t, err, "a file that grew")
+	long = append(long, "grown\n"...)
+	assert.True(t, len(got) >= longFile && bytes.HasPrefix(long, got), "a file that grew is read whole: %d bytes", len(got))
+
+	for _, c := range []struct {
+		name   string
+		change func()
+		after  []byte
+	}{
+		{"written in place", program("put", "changed"), append([]byte("changed"), long[len("changed"):]...)},
+		{"cut short", program("cut", "1000"), append([]byte("changed"), long[len("changed"):1000]...)},
+	} {
+		got, err := during(c.change)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "read a file "+c.name)
+		assert.True(t, v1alpha2.FileChanged(err), "a read of a file %s says that it changed: %v", c.name, err)
+		assert.Less(t, len(got), len(long), "a read of a file %s lacks its end", c.name)
+		got, err = r.readFile(id, path)
+		require.NoError(t, err, "read the file %s again", c.name)
+		assert.True(t, bytes.Equal(c.after, got), "the file %s is read whole: %d bytes", c.name, len(got))
+	}
+
+	require.NoError(t, r.writeFile(id, path, long, nil))
+	got, err = during(func() { require.NoError(t, r.writeFile(id, path, []byte("another file"), nil)) })
+	require.NoError(t, err, "a file another took the name of")
+	assert.True(t, bytes.Equal(long, got), "the file that was opened is read whole: %d bytes", len(got))
+	got, err = r.readFile(id, path)
+	require.NoError(t, err)
+	assert.Equal(t, "another file", string(got))
+}
+
 // RemoveFile checks Remove file (RA-169, release 4) on a Running Machine's guest: a file is
 // removed and a repeat succeeds; a directory that is not empty is refused and keeps what it holds,
 // and once empty is removed, so a file can take its name; a path below a file, one that names no file and one that is not
@@ -148,7 +225,7 @@ func contentDigest(content []byte) string {
 }
 
 // writeChunk is the size of the chunks the scenarios write in, so a file of a few KiB moves in
-// more than one.
+// more than one. A longer file moves in chunks of 64 KiB.
 const writeChunk = 1000
 
 func (r *run) writeFile(id, path string, content []byte, owner *v1alpha2.FileOwner) error {
@@ -160,8 +237,12 @@ func (r *run) writeFile(id, path string, content []byte, owner *v1alpha2.FileOwn
 		_, err = stream.CloseAndRecv()
 		return err
 	}
+	size := writeChunk
+	if len(content) >= longFile {
+		size = 64 << 10
+	}
 	for len(content) > 0 {
-		n := min(writeChunk, len(content))
+		n := min(size, len(content))
 		if err := stream.Send(&v1alpha2.WriteFileRequest{Part: &v1alpha2.WriteFileRequest_Chunk{Chunk: content[:n]}}); err != nil {
 			_, err = stream.CloseAndRecv()
 			return err
@@ -177,6 +258,16 @@ func (r *run) readFile(id, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	content, err := rest(stream)
+	if err != nil {
+		return nil, err
+	}
+	return content, nil
+}
+
+// rest is what is left of a file read: the content that came and how the stream ended, nil for a
+// clean end.
+func rest(stream grpc.ServerStreamingClient[v1alpha2.ReadFileResponse]) ([]byte, error) {
 	var out bytes.Buffer
 	for {
 		msg, err := stream.Recv()
@@ -184,7 +275,7 @@ func (r *run) readFile(id, path string) ([]byte, error) {
 			return out.Bytes(), nil
 		}
 		if err != nil {
-			return nil, err
+			return out.Bytes(), err
 		}
 		out.Write(msg.GetChunk())
 	}

@@ -345,7 +345,11 @@ func (s *service) ReadFile(ctx context.Context, id MachineID, path string, send 
 	if err := s.requireRunningIn(ctx, id, "read file"); err != nil {
 		return err
 	}
-	if err := s.guest.ReadFile(ctx, id, path, send); err != nil {
+	err := s.guest.ReadFile(ctx, id, path, send)
+	switch {
+	case errors.Is(err, ErrFileChanged):
+		return fmt.Errorf("read file: %w", err)
+	case err != nil:
 		return guestFailure(err, "read file")
 	}
 	return nil

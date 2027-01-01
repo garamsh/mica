@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -20,16 +21,39 @@ import (
 // guestFiles is a Machine's in-memory filesystem: the content of each regular file and the
 // directories, by absolute clean path. The root directory is always there.
 type guestFiles struct {
-	files map[string][]byte
+	files map[string]*guestFile
 	dirs  map[string]bool
 }
 
 func newGuestFiles() *guestFiles {
-	return &guestFiles{files: map[string][]byte{}, dirs: map[string]bool{"/": true}}
+	return &guestFiles{files: map[string]*guestFile{}, dirs: map[string]bool{"/": true}}
+}
+
+// guestFile is a regular file. A write and a patch give its path another one, and a program of a
+// command changes the content of this one, which a read that holds it open sees.
+type guestFile struct{ content []byte }
+
+// change does to the file's content what the program does with the words after the file's name, and
+// reports whether it could.
+func (f *guestFile) change(program string, words []string) bool {
+	text := strings.Join(words, " ")
+	switch program {
+	case ProgramPut:
+		f.content = append([]byte(text), f.content[min(len(text), len(f.content)):]...)
+	case ProgramAppend:
+		f.content = slices.Concat(f.content, []byte(text+"\n"))
+	case ProgramCut:
+		size, err := strconv.Atoi(text)
+		if err != nil || size < 0 || size > len(f.content) {
+			return false
+		}
+		f.content = f.content[:size:size]
+	}
+	return true
 }
 
 // chunkBytes is the size of the chunks a read sends, small enough that a file of a few KiB
-// moves in more than one.
+// moves in more than one. A larger file moves in 64.
 const chunkBytes = 1024
 
 // entriesPerMessage is how many entries or matches one message of a listing or a search holds.
@@ -102,11 +126,13 @@ func (g *guestFiles) put(p string, content []byte) error {
 	for dir := path.Dir(p); !g.dirs[dir]; dir = path.Dir(dir) {
 		g.dirs[dir] = true
 	}
-	g.files[p] = content
+	g.files[p] = &guestFile{content: content}
 	return nil
 }
 
-// ReadFile implements v1alpha2.RuntimeServiceServer.
+// ReadFile implements v1alpha2.RuntimeServiceServer. Each chunk holds what the file does as it is
+// sent, and the last is held back until the file is known to hold what was read, so a file that
+// changed ends the read as a failure.
 func (s *Server) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {
 	p, err := guestPath(req.GetPath(), true)
 	if err != nil {
@@ -114,29 +140,41 @@ func (s *Server) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStrea
 	}
 	s.mu.Lock()
 	g, err := s.guest(req.GetMachineId(), req.GetContainer())
-	var content []byte
+	var f *guestFile
 	if err == nil {
-		content, err = g.read(p)
+		f, err = g.open(p)
 	}
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	for len(content) > 0 {
-		n := min(chunkBytes, len(content))
-		if err := stream.Send(&v1alpha2.ReadFileResponse{Chunk: content[:n]}); err != nil {
-			return err
+	var read []byte
+	for sent, ended := 0, false; !ended; {
+		s.mu.Lock()
+		size := max(chunkBytes, len(f.content)/64)
+		chunk := bytes.Clone(f.content[min(len(read), len(f.content)):min(len(read)+size, len(f.content))])
+		read = append(read, chunk...)
+		ended = len(chunk) == 0
+		changed := ended && !bytes.HasPrefix(f.content, read)
+		s.mu.Unlock()
+		if changed {
+			return v1alpha2.NewFileChanged(p + " changed while it was read")
 		}
-		content = content[n:]
+		if ahead := len(read) - len(chunk); sent < ahead {
+			if err := stream.Send(&v1alpha2.ReadFileResponse{Chunk: read[sent:ahead:ahead]}); err != nil {
+				return err
+			}
+			sent = ahead
+		}
 	}
 	return nil
 }
 
-func (g *guestFiles) read(p string) ([]byte, error) {
-	content, ok := g.files[p]
+func (g *guestFiles) open(p string) (*guestFile, error) {
+	f, ok := g.files[p]
 	switch {
 	case ok:
-		return bytes.Clone(content), nil
+		return f, nil
 	case g.dirs[p]:
 		return nil, invalid(p + " is not a regular file")
 	}
@@ -210,10 +248,11 @@ func (s *Server) PatchFile(_ context.Context, req *v1alpha2.PatchFileRequest) (*
 	if err := s.checkOwner(req.GetMachineId(), req.GetOwner()); err != nil {
 		return nil, err
 	}
-	current, err := g.read(p)
+	f, err := g.open(p)
 	if err != nil {
 		return nil, err
 	}
+	current := f.content
 	switch fileDigest(current) {
 	case req.GetExpectedDigest():
 		return &v1alpha2.PatchFileResponse{}, nil
@@ -228,7 +267,7 @@ func (s *Server) PatchFile(_ context.Context, req *v1alpha2.PatchFileRequest) (*
 	if fileDigest(patched) != req.GetExpectedDigest() {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the patched content of "+p+" is not at the expected digest")
 	}
-	g.files[p] = patched
+	g.files[p] = &guestFile{content: patched}
 	return &v1alpha2.PatchFileResponse{}, nil
 }
 
@@ -280,8 +319,8 @@ func (s *Server) ListFiles(req *v1alpha2.ListFilesRequest, stream grpc.ServerStr
 			if path.Dir(p) != dir {
 				continue
 			}
-			if content, isFile := g.files[p]; isFile {
-				entries = append(entries, &v1alpha2.FileEntry{Path: p, Kind: v1alpha2.EntryKind_ENTRY_KIND_FILE, Size: uint64(len(content))})
+			if f, isFile := g.files[p]; isFile {
+				entries = append(entries, &v1alpha2.FileEntry{Path: p, Kind: v1alpha2.EntryKind_ENTRY_KIND_FILE, Size: uint64(len(f.content))})
 			} else {
 				entries = append(entries, &v1alpha2.FileEntry{Path: p, Kind: v1alpha2.EntryKind_ENTRY_KIND_DIRECTORY})
 			}

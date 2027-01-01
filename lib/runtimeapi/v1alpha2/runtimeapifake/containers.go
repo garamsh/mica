@@ -276,7 +276,7 @@ func (s *Server) startContainerProcess(m *machine, c *podContainer) {
 	if err != nil {
 		reason = err.Error()
 	} else {
-		reason = s.startProgram(e, asked, run)
+		reason = s.startProgram(&c.guestScope, e, asked, run)
 	}
 	if reason != "" {
 		e.record = &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: reason}

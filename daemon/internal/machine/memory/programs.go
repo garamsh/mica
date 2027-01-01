@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,10 @@ const (
 	ProgramGetenv = "getenv"
 	ProgramCwd    = "cwd"
 	ProgramID     = "id"
+	ProgramPut    = "put"
+	ProgramAppend = "append"
+	ProgramCut    = "cut"
+	ProgramMode   = "mode"
 )
 
 // RunsPrograms makes every later Exec run its command as one of the programs
@@ -81,7 +86,7 @@ func (g *Guest) runOf(ctx context.Context, id machine.MachineID, spec machine.Ex
 
 // startProgram starts the program the new exec's command names, or answers why
 // it does not start. g.mu is held.
-func (g *Guest) startProgram(e *guestExec, spec machine.ExecSpec, run programRun) string {
+func (g *Guest) startProgram(id machine.MachineID, e *guestExec, spec machine.ExecSpec, run programRun) string {
 	if len(spec.Command) == 0 {
 		return "the command is empty"
 	}
@@ -116,6 +121,11 @@ func (g *Guest) startProgram(e *guestExec, spec machine.ExecSpec, run programRun
 	case ProgramID:
 		g.emit(e, machine.OutputStdout, fmt.Sprintf("uid=%d gid=%d\n", run.ids.UID, run.ids.GID))
 		e.record.Status = machine.ExecExited
+	case ProgramPut, ProgramAppend, ProgramCut, ProgramMode:
+		e.record.Status = machine.ExecExited
+		if len(args) < 2 || g.files[id][args[0]] == nil || !g.files[id][args[0]].change(name, args[1:]) {
+			e.record.ExitCode = 2
+		}
 	case ProgramCopy, ProgramWait:
 		e.program = name
 		if spec.TimeoutSeconds > 0 {
@@ -131,6 +141,25 @@ func (g *Guest) startProgram(e *guestExec, spec machine.ExecSpec, run programRun
 		return "no program " + strconv.Quote(name) + " in the guest"
 	}
 	return ""
+}
+
+// change does to the file's content what the program does with the words after
+// the file's name, and reports whether it could.
+func (f *guestFile) change(program string, words []string) bool {
+	text := strings.Join(words, " ")
+	switch program {
+	case ProgramPut:
+		f.content = append([]byte(text), f.content[min(len(text), len(f.content)):]...)
+	case ProgramAppend:
+		f.content = slices.Concat(f.content, []byte(text+"\n"))
+	case ProgramCut:
+		size, err := strconv.Atoi(text)
+		if err != nil || size < 0 || size > len(f.content) {
+			return false
+		}
+		f.content = f.content[:size:size]
+	}
+	return true
 }
 
 // endsProgram reports whether the signal ends a program: those whose default
