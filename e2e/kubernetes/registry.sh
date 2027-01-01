@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # registry.sh starts the registry the kubernetes tests' images are pulled from, on this machine at
-# registry.test:5443, and puts the images cluster_test.go pins into it, so that no Pod of the tests
+# registry.test:5443, and puts the images a file pins into it, so that no Pod of the tests
 # asks an outside registry and one's rate limit fails no test. node.sh runs it as root, on a machine
 # that is thrown away: it adds a name to /etc/hosts and a certificate to the system's trust, which
 # containerd reads when it starts.
 #
-#   registry.sh <dir>
+#   registry.sh <dir> [<file>]
 #
+# <file> names the images as registry.test:5443/library/<name>@<digest>, cluster_test.go without it.
 # <dir> keeps the registry's release and what it serves; ci keeps it between runs, so an image
 # already in it is not asked of anyone again. An image is named by its digest, which the registry
 # and every client check.
@@ -18,11 +19,11 @@ set -euo pipefail
 REGISTRY_VERSION=3.1.5
 REGISTRY_SHA256=7f3a513972b879e16d3dda6f95699b71504c953f27516894c76c025472c1808b
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 <dir>" >&2
+if [ "$#" -ne 1 ] && [ "$#" -ne 2 ]; then
+  echo "usage: $0 <dir> [<file>]" >&2
   exit 2
 fi
-here=$(cd "$(dirname "$0")" && pwd)
+pins=${2:-$(dirname "$0")/cluster_test.go}
 mkdir -p "$1/dl" "$1/data"
 dir=$(cd "$1" && pwd)
 address=registry.test:5443
@@ -77,7 +78,7 @@ seed() {
   return 1
 }
 
-images=$(grep -oE "$address/library/[a-z]+@sha256:[0-9a-f]{64}" "$here/cluster_test.go")
+images=$(grep -oE "$address/library/[a-z]+@sha256:[0-9a-f]{64}" "$pins")
 for ref in $images; do
   image=${ref##*/}
   if holds "library/$image"; then
