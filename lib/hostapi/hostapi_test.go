@@ -46,7 +46,7 @@ func TestEveryProblemHasAnErrorStatusAndIsRead(t *testing.T) {
 		if got := w.Header().Get("Content-Type"); got != hostapi.ProblemContentType {
 			t.Errorf("problem %s has the media type %q", name, got)
 		}
-		if got, want := w.Header().Get("Retry-After") != "", name == hostapi.ProblemStateUnavailable; got != want {
+		if got, want := w.Header().Get("Retry-After") != "", name.Status() == 503; got != want {
 			t.Errorf("problem %s says to retry: %v", name, got)
 		}
 	}

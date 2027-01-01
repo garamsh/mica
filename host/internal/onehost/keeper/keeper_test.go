@@ -19,7 +19,6 @@ import (
 	"sigs.k8s.io/agent-sandbox/api/v1beta1"
 
 	"github.com/garamsh/mica/host/internal/node"
-	"github.com/garamsh/mica/host/internal/onehost/admission"
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
@@ -48,6 +47,9 @@ func oneHost(t *testing.T, pod corev1.PodSpec) *host {
 
 func (h *host) open() {
 	h.t.Helper()
+	if h.store != nil {
+		h.store.Close()
+	}
 	held, err := store.Open(h.dir)
 	require.NoError(h.t, err)
 	h.store, h.Keeper = held, New(held, h.vms, slog.New(slog.DiscardHandler))
@@ -58,7 +60,7 @@ func (h *host) put(pod corev1.PodSpec) {
 	sandbox := &v1beta1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: ws.Namespace, Name: ws.Name}}
 	sandbox.Spec.PodTemplate.Spec = pod
 	sandbox.Spec.PodTemplate.Spec.RuntimeClassName = new("mica")
-	_, _, err := h.store.Put(sandbox, func(*v1beta1.Sandbox) []admission.Refusal { return nil })
+	_, _, err := h.store.Put(sandbox, func(*v1beta1.Sandbox, bool) error { return nil })
 	require.NoError(h.t, err)
 }
 

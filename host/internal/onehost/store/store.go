@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -92,6 +93,8 @@ func (r *record) clone() *record {
 type Store struct {
 	dir string
 	now func() time.Time
+	// open holds the lock on dir until it is closed.
+	open *os.File
 
 	mu   sync.Mutex
 	held map[nodeapi.Sandbox]*record
@@ -99,13 +102,34 @@ type Store struct {
 
 // Open reads the Sandboxes kept under dir, which it makes when there is none.
 // A file it cannot read is an error that names it: a computer that is passed
-// over would run with nobody to keep it.
+// over would run with nobody to keep it. So is a dir that another Store has
+// open: two keepers would make and delete the same computers.
 func Open(dir string) (*Store, error) {
-	s := &Store{dir: dir, now: time.Now, held: map[nodeapi.Sandbox]*record{}}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("make the directory of the Sandboxes: %w", err)
 	}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+	open, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open the directory of the Sandboxes: %w", err)
+	}
+	s := &Store{dir: dir, now: time.Now, open: open, held: map[nodeapi.Sandbox]*record{}}
+	if err := syscall.Flock(int(open.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("%s: another program keeps its Sandboxes here: %w", dir, err)
+	}
+	if err := s.read(); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("read the Sandboxes: %w", err)
+	}
+	return s, nil
+}
+
+// Close gives the directory up to another Store.
+func (s *Store) Close() { _ = s.open.Close() }
+
+// read fills s with what its directory holds.
+func (s *Store) read() error {
+	return filepath.WalkDir(s.dir, func(path string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil || entry.IsDir():
 			return err
@@ -131,10 +155,6 @@ func Open(dir string) (*Store, error) {
 		s.held[ref] = &r
 		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("read the Sandboxes: %w", err)
-	}
-	return s, nil
 }
 
 func refOf(sandbox *v1beta1.Sandbox) nodeapi.Sandbox {
@@ -178,10 +198,11 @@ func syncDir(path string) error {
 
 // Put makes the Sandbox asked, or changes the operatingMode, labels and
 // annotations of the one that is there, and answers it as it is kept and
-// whether it was made. check answers what of a Sandbox this host refuses. The
-// status, the times of its making and delete and the annotations the host
-// wrote are the host's own: a put neither sets nor takes off one.
-func (s *Store) Put(asked *v1beta1.Sandbox, check func(*v1beta1.Sandbox) []admission.Refusal) (kept *v1beta1.Sandbox, made bool, err error) {
+// whether it was made. check answers why this host refuses a Sandbox, nil when
+// it does not, and is told whether one is there already. The status, the times
+// of its making and delete and the annotations the host wrote are the host's
+// own: a put neither sets nor takes off one.
+func (s *Store) Put(asked *v1beta1.Sandbox, check func(asked *v1beta1.Sandbox, there bool) error) (kept *v1beta1.Sandbox, made bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ref := refOf(asked)
@@ -194,8 +215,8 @@ func (s *Store) Put(asked *v1beta1.Sandbox, check func(*v1beta1.Sandbox) []admis
 			}
 		}
 	}
-	if refusals := check(asked); len(refusals) > 0 {
-		return nil, false, &RefusedError{refusals}
+	if err := check(asked, there); err != nil {
+		return nil, false, err
 	}
 	if there && !old.Sandbox.DeletionTimestamp.IsZero() {
 		return nil, false, ErrDeleting

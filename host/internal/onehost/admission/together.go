@@ -213,3 +213,25 @@ func limits(r *refusals, at string, held corev1.ResourceRequirements) {
 // absolute answers whether p is an absolute path with no "." or ".." in it
 // and no slash at its end.
 func absolute(p string) bool { return path.IsAbs(p) && path.Clean(p) == p }
+
+// Image is one image a Sandbox names, and the path of the field that does.
+type Image struct{ Field, Reference string }
+
+// Images answers every image the Sandbox names: its containers' and those it
+// has volumes of.
+func Images(sandbox *v1beta1.Sandbox) []Image {
+	pod := sandbox.Spec.PodTemplate.Spec
+	var images []Image
+	for i, c := range pod.InitContainers {
+		images = append(images, Image{podSpec + ".initContainers" + index(i) + ".image", c.Image})
+	}
+	for i, c := range pod.Containers {
+		images = append(images, Image{podSpec + ".containers" + index(i) + ".image", c.Image})
+	}
+	for i, v := range pod.Volumes {
+		if v.Image != nil {
+			images = append(images, Image{podSpec + ".volumes" + index(i) + ".image.reference", v.Image.Reference})
+		}
+	}
+	return images
+}

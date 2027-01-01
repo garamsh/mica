@@ -21,7 +21,7 @@ import (
 
 var ws = nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"}
 
-func anything(*v1beta1.Sandbox) []admission.Refusal { return nil }
+func anything(*v1beta1.Sandbox, bool) error { return nil }
 
 func wanted() *v1beta1.Sandbox {
 	s := &v1beta1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: ws.Namespace, Name: ws.Name, Labels: map[string]string{"a": "1"}}}
@@ -33,9 +33,15 @@ func wanted() *v1beta1.Sandbox {
 func opened(t *testing.T) (*Store, string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "sandboxes")
+	return openedAt(t, dir), dir
+}
+
+func openedAt(t *testing.T, dir string) *Store {
+	t.Helper()
 	s, err := Open(dir)
 	require.NoError(t, err)
-	return s, dir
+	t.Cleanup(s.Close)
+	return s
 }
 
 func put(t *testing.T, s *Store, asked *v1beta1.Sandbox) *v1beta1.Sandbox {
@@ -58,8 +64,10 @@ func TestPut_IsKeptAcrossARestartAndRepeats(t *testing.T) {
 	assert.Equal(t, first, again, "a put that changes nothing is no new version")
 
 	require.NoError(t, s.SetContainer(ws, first.UID, "ws", Container{Attempt: 2}))
-	reopened, err := Open(dir)
-	require.NoError(t, err)
+	_, err = Open(dir)
+	require.ErrorContains(t, err, "another program keeps its Sandboxes here")
+	s.Close()
+	reopened := openedAt(t, dir)
 	kept, err := reopened.Get(ws)
 	require.NoError(t, err)
 	assert.True(t, equality.Semantic.DeepEqual(first, kept), "%v is %v", kept, first)
@@ -95,8 +103,9 @@ func TestPut_ChangesOnlyWhatMayChange(t *testing.T) {
 
 func TestPut_ThatIsRefusedMakesNothing(t *testing.T) {
 	s, dir := opened(t)
-	_, _, err := s.Put(wanted(), func(*v1beta1.Sandbox) []admission.Refusal {
-		return []admission.Refusal{{Field: "spec.x", Reason: "no"}}
+	_, _, err := s.Put(wanted(), func(_ *v1beta1.Sandbox, there bool) error {
+		assert.False(t, there)
+		return &RefusedError{Refusals: []admission.Refusal{{Field: "spec.x", Reason: "no"}}}
 	})
 	require.EqualError(t, err, "spec.x: no")
 	_, err = s.Get(ws)
@@ -135,7 +144,8 @@ func TestPut_LeavesWhatIsTheHosts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, value, read.Annotations["sandbox.garam.sh/own"])
 	for name, asked := range map[string]*v1beta1.Sandbox{"read": read, "file": wanted()} {
-		_, _, err = s.Put(asked, func(asked *v1beta1.Sandbox) []admission.Refusal {
+		_, _, err = s.Put(asked, func(asked *v1beta1.Sandbox, there bool) error {
+			assert.True(t, there)
 			assert.NotContains(t, asked.Annotations, "sandbox.garam.sh/own", "%s: what the host wrote is not asked for", name)
 			return nil
 		})
@@ -167,18 +177,18 @@ func TestDelete_IsBegunOnceAndEndsAtRemove(t *testing.T) {
 	require.ErrorIs(t, err, ErrDeleting)
 
 	require.NoError(t, s.Remove(ws, "another"), "one that is not it")
-	reopened, err := Open(dir)
-	require.NoError(t, err)
-	kept, err := reopened.Get(ws)
+	s.Close()
+	s = openedAt(t, dir)
+	kept, err := s.Get(ws)
 	require.NoError(t, err)
 	assert.NotNil(t, kept.DeletionTimestamp, "a delete that was begun goes on after a restart")
 
 	require.NoError(t, s.Remove(ws, first.UID))
 	_, err = s.Delete(ws)
 	require.ErrorIs(t, err, node.ErrSandboxNotFound)
-	reopened, err = Open(dir)
-	require.NoError(t, err)
-	assert.Empty(t, reopened.List(""))
+	s.Close()
+	s = openedAt(t, dir)
+	assert.Empty(t, s.List(""))
 	second := put(t, s, wanted())
 	assert.NotEqual(t, first.UID, second.UID)
 }
@@ -215,8 +225,10 @@ func TestOpen_NamesAFileItCannotRead(t *testing.T) {
 			dir := t.TempDir()
 			require.NoError(t, os.Mkdir(filepath.Join(dir, "team-a"), 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "team-a", "ws-1.json"), []byte(content), 0o600))
-			_, err := Open(dir)
-			require.ErrorContains(t, err, filepath.Join(dir, "team-a", "ws-1.json"))
+			for range 2 {
+				_, err := Open(dir)
+				require.ErrorContains(t, err, filepath.Join(dir, "team-a", "ws-1.json"), "each time: it keeps no lock")
+			}
 		})
 	}
 }
@@ -226,10 +238,9 @@ func TestOpen_ClearsAWriteThatWasCutOff(t *testing.T) {
 	put(t, s, wanted())
 	left := filepath.Join(dir, ws.Namespace, ".atomic-1")
 	require.NoError(t, os.WriteFile(left, []byte("{"), 0o600))
-	reopened, err := Open(dir)
-	require.NoError(t, err)
-	assert.Len(t, reopened.List(""), 1)
-	_, err = os.Stat(left)
+	s.Close()
+	assert.Len(t, openedAt(t, dir).List(""), 1)
+	_, err := os.Stat(left)
 	assert.True(t, errors.Is(err, os.ErrNotExist))
 }
 

@@ -34,6 +34,10 @@ const (
 	// ProblemSandboxDeleting: a put of a Sandbox whose delete has begun. It
 	// can be put again once it is gone.
 	ProblemSandboxDeleting ProblemName = "sandbox-deleting"
+	// ProblemSignaturesUnavailable: the host's trust policy requires a
+	// signature, and a registry did not say whether an image has one. Nothing
+	// was made.
+	ProblemSignaturesUnavailable ProblemName = "signatures-unavailable"
 	// ProblemStateUnavailable: the host could not read or write its state
 	// directory.
 	ProblemStateUnavailable ProblemName = "state-unavailable"
@@ -44,14 +48,15 @@ var known = map[ProblemName]struct {
 	status int
 	title  string
 }{
-	ProblemInvalidRequest:   {http.StatusBadRequest, "The request breaks the call's rules"},
-	ProblemBodyTooLarge:     {http.StatusRequestEntityTooLarge, "The body is above the largest a call takes"},
-	ProblemCallNotFound:     {http.StatusNotFound, "This version has no such call"},
-	ProblemSandboxRefused:   {http.StatusUnprocessableEntity, "The Sandbox has fields this host does not serve"},
-	ProblemSandboxNotFound:  {http.StatusNotFound, "The host keeps no Sandbox of this name"},
-	ProblemSandboxConflict:  {http.StatusConflict, "The kept Sandbox is another than the put states"},
-	ProblemSandboxDeleting:  {http.StatusConflict, "The Sandbox is being deleted"},
-	ProblemStateUnavailable: {http.StatusServiceUnavailable, "The host's state could not be read or written"},
+	ProblemSignaturesUnavailable: {http.StatusServiceUnavailable, "The signatures of an image could not be read"},
+	ProblemInvalidRequest:        {http.StatusBadRequest, "The request breaks the call's rules"},
+	ProblemBodyTooLarge:          {http.StatusRequestEntityTooLarge, "The body is above the largest a call takes"},
+	ProblemCallNotFound:          {http.StatusNotFound, "This version has no such call"},
+	ProblemSandboxRefused:        {http.StatusUnprocessableEntity, "The Sandbox has fields this host does not serve"},
+	ProblemSandboxNotFound:       {http.StatusNotFound, "The host keeps no Sandbox of this name"},
+	ProblemSandboxConflict:       {http.StatusConflict, "The kept Sandbox is another than the put states"},
+	ProblemSandboxDeleting:       {http.StatusConflict, "The Sandbox is being deleted"},
+	ProblemStateUnavailable:      {http.StatusServiceUnavailable, "The host's state could not be read or written"},
 }
 
 // Problem is an RFC 9457 problem document.
@@ -120,7 +125,7 @@ func (p Problem) Error() string {
 // the same call may pass later.
 func WriteProblem(w http.ResponseWriter, p Problem) {
 	h := w.Header()
-	if p.Name() == ProblemStateUnavailable {
+	if p.Status == http.StatusServiceUnavailable {
 		h.Set("Retry-After", "1")
 	}
 	h.Set("Content-Type", ProblemContentType)

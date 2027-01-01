@@ -154,6 +154,7 @@ require (
 )
 
 require (
+	github.com/garamsh/mica/lib/hostapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/plugin v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/podpolicy v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
@@ -183,3 +184,5 @@ replace github.com/garamsh/mica/lib/plugin => ../lib/plugin
 replace github.com/garamsh/mica/lib/trust => ../lib/trust
 
 replace github.com/garamsh/mica/lib/release => ../lib/release
+
+replace github.com/garamsh/mica/lib/hostapi => ../lib/hostapi
