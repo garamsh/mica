@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -184,9 +185,7 @@ func TestE2E_OneHostRunsTheComputerOfASandboxWithoutKubernetes(t *testing.T) {
 				"resources": map[string]any{"limits": map[string]any{"cpu": "1", "memory": "256Mi"}},
 			}},
 		}
-		for field, value := range extra {
-			spec[field] = value
-		}
+		maps.Copy(spec, extra)
 		return map[string]any{
 			"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
 			"spec": map[string]any{"podTemplate": map[string]any{"spec": spec}},
