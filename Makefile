@@ -803,13 +803,13 @@ BUILDX_BUILDER=mica-kubernetes packaging/bundle/images.sh $(1) $(PACKAGES_DIR) $
 docker buildx rm mica-kubernetes
 endef
 
-# run_kubernetes_tests <build tag>,<node.sh's arguments of the MICA to install>,<time limit>,<environment>,<node.sh's gateway values>
+# run_kubernetes_tests <build tag>,<node.sh's arguments of the MICA to install>,<time limit>,<environment>
 define run_kubernetes_tests
 tooling/k3s/fetch.sh tooling/k3s/target
 @set -e; \
 (cd e2e && go test -c -tags $(1) -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes && CGO_ENABLED=0 go build -o $(KUBERNETES_OUT)/ask ./kubernetes/ask); \
 log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-$(KUBERNETES_NODE) $(2) tooling/k3s/target $(CURDIR)/build/test-images $(5) || { $(KUBERNETES_NODE) logs; exit 1; }; \
+$(KUBERNETES_NODE) $(2) tooling/k3s/target $(CURDIR)/build/test-images || { $(KUBERNETES_NODE) logs; exit 1; }; \
 sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(4) $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout $(3) 2>&1 | tee "$$log"; \
 n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
 echo "$@: $$n test(s) passed, selected by the $(1) tag in e2e/kubernetes"; \
@@ -820,7 +820,7 @@ endef
 test-kubernetes:
 	$(require_disposable_machine)
 	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
-	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),30m,,e2e/kubernetes/gateway-values.yaml)
+	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),30m,)
 
 # test-kubernetes-upgrade makes this machine a node of the release before this tree's
 # (tooling/previous-release/fetch.sh) as test-kubernetes makes one of the tree, and upgrades it to the

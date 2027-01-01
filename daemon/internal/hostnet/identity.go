@@ -130,6 +130,8 @@ func (n *Network) checkRequested(addrs []netip.Addr) (map[int]netip.Addr, error)
 			return nil, machine.NewError(machine.ErrInvalid, "requested address %s is the broadcast address of %s", a, p)
 		case a == n.cfg.IPv4Gateway:
 			return nil, machine.NewError(machine.ErrConflict, "requested address %s is the gateway", a)
+		case a == n.cfg.Gateway.Address:
+			return nil, machine.NewError(machine.ErrConflict, "requested address %s is the egress gateway's", a)
 		case slices.Contains(n.cfg.Resolvers, a):
 			return nil, machine.NewError(machine.ErrConflict, "requested address %s is a resolver", a)
 		}
@@ -223,10 +225,10 @@ func (n *Network) chooseMAC(mac string) (net.HardwareAddr, error) {
 }
 
 // freeAddress is the lowest address of the prefix that no held identity has and
-// that is not the network or broadcast address, a gateway, a resolver or a free
-// slot's.
+// that is not the network or broadcast address, a gateway, the egress gateway's,
+// a resolver or a free slot's.
 func (n *Network) freeAddress(p netip.Prefix) (netip.Addr, error) {
-	taken := map[netip.Addr]bool{n.cfg.IPv4Gateway: true, linkLocalGateway: true}
+	taken := map[netip.Addr]bool{n.cfg.IPv4Gateway: true, linkLocalGateway: true, n.cfg.Gateway.Address: true}
 	for _, r := range n.cfg.Resolvers {
 		taken[r] = true
 	}
@@ -252,8 +254,8 @@ func (n *Network) freeAddress(p netip.Prefix) (netip.Addr, error) {
 
 // MachineAddresses is how many Machines the prefixes can address: the fewest
 // assignable addresses of a family the node serves, which is every address of
-// the prefix but the network and, for IPv4, the broadcast address, the gateway
-// and the resolvers. It stops at the largest uint32.
+// the prefix but the network and, for IPv4, the broadcast address, the gateway,
+// the egress gateway's and the resolvers. It stops at the largest uint32.
 func (c Config) MachineAddresses() uint32 {
 	var most uint32 = math.MaxUint32
 	for _, p := range []netip.Prefix{c.IPv4Prefix, c.IPv6Prefix} {
@@ -272,7 +274,7 @@ func (c Config) assignable(p netip.Prefix) uint32 {
 		return math.MaxUint32
 	}
 	size := uint64(1) << host
-	reserved := map[netip.Addr]bool{c.IPv4Gateway: true, linkLocalGateway: true}
+	reserved := map[netip.Addr]bool{c.IPv4Gateway: true, linkLocalGateway: true, c.Gateway.Address: true}
 	for _, r := range c.Resolvers {
 		reserved[r] = true
 	}

@@ -4,13 +4,12 @@
 # a step those documents lack fails here. It changes the whole machine and takes nothing back, so it
 # runs only on one that is thrown away afterwards. It runs as root.
 #
-#   node.sh <version> <packages dir> <chart .tgz> <images dir> <k3s dir> <registry dir> [<gateway values>]
+#   node.sh <version> <packages dir> <chart .tgz> <images dir> <k3s dir> <registry dir>
 #   node.sh logs
 #
 # <packages dir> is make packages', <chart .tgz> make bundle's, <images dir>
 # packaging/bundle/images.sh's, <k3s dir> tooling/k3s/fetch.sh's and <registry dir> registry.sh's.
-# With <gateway values>, a file of chart values that turns the egress gateway on, its address and its
-# key are made too (docs/operations/cluster-keys.md). "logs" prints what a failed run needs to be read.
+# "logs" prints what a failed run needs to be read.
 set -euo pipefail
 
 if [ "${MICA_DISPOSABLE_MACHINE:-}" != 1 ]; then
@@ -50,11 +49,11 @@ if [ "${1:-}" = logs ]; then
   exit 0
 fi
 
-if [ "$#" -ne 6 ] && [ "$#" -ne 7 ]; then
-  echo "usage: $0 <version> <packages dir> <chart .tgz> <images dir> <k3s dir> <registry dir> [<gateway values>] | logs" >&2
+if [ "$#" -ne 6 ]; then
+  echo "usage: $0 <version> <packages dir> <chart .tgz> <images dir> <k3s dir> <registry dir> | logs" >&2
   exit 2
 fi
-version=$1 packages=$2 chart=$3 images=$4 k3s=$5 registry=$6 gateway=${7:-}
+version=$1 packages=$2 chart=$3 images=$4 k3s=$5 registry=$6
 here=$(cd "$(dirname "$0")" && pwd)
 node=$(hostname | tr '[:upper:]' '[:lower:]')
 
@@ -120,14 +119,7 @@ echo "node.sh: docs/operations/cluster-install.md"
 for name in mica-node mica-controller; do
   k3s ctr -n k8s.io images import --index-name "registry.garam.sh/mica/$name:$version" "$images/$name-$version.oci.tar"
 done
-if [ -n "$gateway" ]; then
-  ip address add 10.77.255.1/32 dev lo
-fi
-helm install mica "$chart" --namespace mica-system --create-namespace --values "$here/values.yaml" ${gateway:+--values "$gateway"}
-if [ -n "$gateway" ]; then
-  openssl genpkey -algorithm X25519 |
-    kubectl -n mica-gateway create secret generic sluice-keys --from-file=gateway.pem=/dev/stdin
-fi
+helm install mica "$chart" --namespace mica-system --create-namespace --values "$here/values.yaml"
 kubectl -n mica-system rollout status daemonset/mica-node --timeout=240s
 kubectl -n mica-system wait --for=condition=Available deployment --all --timeout=240s
 timeout 120 sh -c "until kubectl wait --for=condition=mica.garam.sh/NodeReady node/$node --timeout=60s; do sleep 1; done"

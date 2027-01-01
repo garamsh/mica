@@ -35,11 +35,6 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- printf "%s/plugins/%s" (clean .Values.node.kubelet.rootDir) (include "mica.socketDriver" .) -}}
 {{- end -}}
 
-{{/* egressControl is "true" when the node agent sets the gateway's table. */}}
-{{- define "mica.egressControl" -}}
-{{- if and .Values.gateway.enabled .Values.gateway.listenAddress -}}true{{- end -}}
-{{- end -}}
-
 {{/*
 mica.limitedNameArgs is the gateway's --limited-name arguments, one of gateway.limitedNames each, and
 fails the render for a value that is not a list of {name, ports}. gateway.yaml and checks.yaml both
@@ -88,12 +83,11 @@ text, after every number.
 
 {{/*
 mica.gatewayTCP is "true" where a workspace's TCP to other ports than 80, 443 and 53 goes to the
-gateway (ADR 0231): egress control, gateway.transparent.tcpPort set, and a gateway release that
-serves it. A tag mica.gatewayVersion reads no version from counts as a release that does not.
+gateway (ADR 0231): gateway.transparent.tcpPort set and a gateway release that serves it. A tag mica.gatewayVersion reads no version from counts as a release that does not.
 */}}
 {{- define "mica.gatewayTCP" -}}
 {{- $version := include "mica.gatewayVersion" . -}}
-{{- if and (include "mica.egressControl" .) .Values.gateway.transparent.tcpPort $version -}}
+{{- if and .Values.gateway.transparent.tcpPort $version -}}
 {{- if semverCompare ">=0.1.0-dev.8" $version -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
@@ -103,7 +97,7 @@ mica.gatewayTagWarning is the warning where node.egressForbidden is set and the 
 keeps internet egress off, and empty otherwise (checks.yaml, NOTES.txt).
 */}}
 {{- define "mica.gatewayTagWarning" -}}
-{{- if and .Values.node.egressForbidden (include "mica.egressControl" .) .Values.gateway.transparent.tcpPort (not (include "mica.gatewayTCP" .)) -}}
+{{- if and .Values.node.egressForbidden .Values.gateway.transparent.tcpPort (not (include "mica.gatewayTCP" .)) -}}
 node.egressForbidden is set, but gateway.image.tag {{ toString .Values.gateway.image.tag | quote }} is not read as v0.1.0-dev.8 or later, so internet egress is not turned on; use a version tag of v0.1.0-dev.8 or later, with or without @sha256:<digest> after it
 {{- end -}}
 {{- end -}}
@@ -112,8 +106,7 @@ node.egressForbidden is set, but gateway.image.tag {{ toString .Values.gateway.i
 mica.capabilities is the value of the annotation sandbox.garam.sh/capabilities on the RuntimeClass named
 by the context's "class" (ADR 0194 item 6): runtimeClassCapabilities.<class> when the operator sets it,
 empty for none, and otherwise what every node of the class serves. node-api and node-wake need the node
-API, which is served once node.nodeAPI.tlsSecretName is set; egress needs the gateway's table set by the
-node agent (mica.egressControl). internet-egress also needs the installation's own ranges
+API, which is served once node.nodeAPI.tlsSecretName is set. internet-egress needs the installation's own ranges
 (node.egressForbidden) and the gateway's TCP listener (mica.gatewayTCP). grow-disk is never announced: the root disk does not grow.
 */}}
 {{- define "mica.capabilities" -}}
@@ -123,8 +116,7 @@ node agent (mica.egressControl). internet-egress also needs the installation's o
 {{- else -}}
 {{- $caps := list -}}
 {{- if $root.Values.node.nodeAPI.tlsSecretName -}}{{- $caps = concat $caps (list "node-api/v1" "node-wake/v1") -}}{{- end -}}
-{{- $caps = concat $caps (list "suspend-memory/v1" "snapshot/v1" "template-restore/v1" "plugins/v1" "display/v1") -}}
-{{- if include "mica.egressControl" $root -}}{{- $caps = append $caps "egress/v1" -}}{{- end -}}
+{{- $caps = concat $caps (list "suspend-memory/v1" "snapshot/v1" "template-restore/v1" "plugins/v1" "display/v1" "egress/v1") -}}
 {{- if and (include "mica.gatewayTCP" $root) $root.Values.node.egressForbidden -}}{{- $caps = append $caps "internet-egress/v1" -}}{{- end -}}
 {{- $caps = concat $caps (list "trust-policy/v1" "multi-container/v1" "claim-volume/v1") -}}
 {{- join "," $caps -}}

@@ -294,6 +294,9 @@ func (n *Network) reconcile(machines []machine.Machine, lost *[]machine.MachineI
 	if err != nil {
 		return errors.Join(adopted, err)
 	}
+	if err := n.holdGatewayAddress(); err != nil {
+		return errors.Join(adopted, err)
+	}
 
 	var errs []error
 	if adopted != nil {

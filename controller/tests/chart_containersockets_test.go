@@ -84,7 +84,7 @@ func withoutContainerSockets(template string) (string, int) {
 }
 
 func TestChart_ContainerSocketsAreServedByTheNodeAgentAsACSIDriver(t *testing.T) {
-	objs := render(t, "--set", "gateway.listenAddress=10.77.0.1,gateway.containerSockets.enabled=true")
+	objs := render(t, "--set", "gateway.containerSockets.enabled=true")
 
 	var driver storagev1.CSIDriver
 	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(find(t, objs, "CSIDriver", socketDriver).Object, &driver))
@@ -129,7 +129,7 @@ func TestChart_ContainerSocketsAreServedByTheNodeAgentAsACSIDriver(t *testing.T)
 func TestChart_ContainerSocketsAddNoRight(t *testing.T) {
 	rights := func(args ...string) []map[string]any {
 		var found []map[string]any
-		for _, o := range render(t, append([]string{"--set", "gateway.listenAddress=10.77.0.1"}, args...)...) {
+		for _, o := range render(t, args...) {
 			if o.GroupVersionKind().Group == "rbac.authorization.k8s.io" {
 				found = append(found, o.Object)
 			}
