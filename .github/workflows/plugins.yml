@@ -66,7 +66,7 @@ jobs:
               MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound"
             sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-elements-plugin EGRESS_CONTROL="$dir/sluice.sock" \
               MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-desk-plugins \
+            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-desk-plugins EGRESS_CONTROL="$dir/sluice.sock" \
               MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" \
               SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
             sudo plugins/release.sh node-stop "$dir"

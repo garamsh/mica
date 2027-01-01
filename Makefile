@@ -766,14 +766,15 @@ test-elements-plugin:
 # DISPLAY_LAYOUT, SOUND_LAYOUT and ELEMENTS_LAYOUT, which mica plugin build made, by a Sandbox's list in one
 # VM of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: in a session with that
 # computer their drivers pass what the Computer contract's suite asks of the speaker, the microphone and the
-# elements (host/internal/node). It runs as root. It is not part of ci: .github/workflows/plugins.yml runs it
+# elements (host/internal/node). The test's window is of the base's packages, which the VM reaches through the
+# egress gateway at EGRESS_CONTROL. It runs as root. It is not part of ci: .github/workflows/plugins.yml runs it
 # on the plugins it built.
 DESK_TEST := $(CURDIR)/e2e/target/desk
 .PHONY: test-desk-plugins
 test-desk-plugins:
 	@set -e; mkdir -p $(DESK_TEST)/reader; log=$(DESK_TEST)/log; \
 	(cd host && CGO_ENABLED=0 go build -o $(DESK_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(DESK_TEST)/node.test ./internal/node); \
-	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) SOUND_LAYOUT=$(SOUND_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) EGRESS_CONTROL=$(EGRESS_CONTROL) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) SOUND_LAYOUT=$(SOUND_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
 	export DEVICE_READER=$(DESK_TEST)/reader/mica-device-reader ELEMENTS_WINDOW=$(CURDIR)/e2e/testdata/elements/window.py; \
 	if ! (cd $(DESK_TEST) && ./node.test -test.run '^TestDesk_' -test.v -test.timeout 15m) >$$log 2>&1; then cat $$log; exit 1; fi; \
 	cat $$log; \

@@ -188,7 +188,7 @@ func execLines(t *testing.T, resp *http.Response) []nodeapi.ExecEvent {
 func TestSnapshotShrinkGrowRestore(t *testing.T) {
 	cluster := newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
 	srv, rt, _, shim := newNodeAPIWith(t, cluster)
-	policy := &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{Prefix: "10.1.0.0/16", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}}}
+	policy := &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{{Prefix: "10.1.0.0/16", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}}}
 	rt.mu.Lock()
 	rt.policies["pod-1"] = policy
 	rt.mu.Unlock()
@@ -241,7 +241,7 @@ func TestSnapshotShrinkGrowRestore(t *testing.T) {
 	restore := rt.restores["pod-1-r1"]
 	rt.mu.Unlock()
 	assert.Equal(t, fakeDigest("pod-1-s0"), restore.GetSnapshotDigest())
-	assert.Equal(t, policy.GetEgress()[0].GetPrefix(), restore.GetNetworkPolicy().GetEgress()[0].GetPrefix(), "the restore applies the Machine's policy")
+	assert.Equal(t, policy.GetIngress()[0].GetPrefix(), restore.GetNetworkPolicy().GetIngress()[0].GetPrefix(), "the restore applies the Machine's policy")
 	rec = record(t, shim, "pod-1")
 	assert.Nil(t, rec.Disk)
 	assert.Equal(t, "pod-1-r1", rec.MachineID)

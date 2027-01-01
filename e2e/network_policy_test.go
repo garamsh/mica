@@ -6,11 +6,14 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -42,7 +45,6 @@ func (n *node) policyMachine(t *testing.T, ctx context.Context, id, image string
 	inspected, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: id})
 	require.NoError(t, err)
 	got := inspected.Machine.NetworkPolicy
-	assert.Equal(t, describeRules(policy.GetEgress()), describeRules(got.GetEgress()), "the egress rules %s is in effect under", id)
 	assert.Equal(t, describeRules(policy.GetIngress()), describeRules(got.GetIngress()), "the ingress rules %s is in effect under", id)
 	require.Len(t, inspected.Machine.Addresses, 1, "the node serves IPv4 only")
 	return inspected.Machine.Addresses[0]
@@ -69,9 +71,10 @@ type hostListener struct {
 	from []string
 }
 
-func listenOnHost(t *testing.T) *hostListener {
+// listenOnHost listens on the port, one of its own choice for 0.
+func listenOnHost(t *testing.T, port int) *hostListener {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "0.0.0.0:0")
+	listener, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", port))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	l := &hostListener{port: listener.Addr().(*net.TCPAddr).Port}
@@ -126,43 +129,99 @@ func hostDial(address string) string {
 	return err.Error()
 }
 
-// A Machine under an empty policy reaches nothing: its dial to a listener on the host's gateway
-// address times out, the kind of failure a dropped packet gives and a refusal does not. A Machine
-// under an egress rule reaches the allowed address and port, and a second port of the same
-// listener host, which no rule allows, times out the same way. The listeners exist throughout:
-// the host reaches each of them, and the host's count says who connected.
-func TestE2E_AnEgressRuleAllowsItsAddressAndPortAndAnEmptyPolicyReachesNothing(t *testing.T) {
+// guestAsk asks the address from inside the Machine, over TCP or UDP, and returns the greeting it
+// got or how the guest says the asking ended.
+func (n *node) guestAsk(t *testing.T, ctx context.Context, machine, network, address string) string {
+	t.Helper()
+	command := map[string]string{"tcp": "ask", "udp": "ask-udp"}[network]
+	id := strings.NewReplacer(".", "-", ":", "-").Replace(command + "-" + address)
+	out, code := n.exec(t, ctx, machine, id, "/bin/entry", command, address)
+	require.Zero(t, code, "the %s command ran", command)
+	return strings.TrimSpace(out)
+}
+
+// A node with no egress gateway has no way out at all (ADR 0262): a Machine's dial to a listener on
+// the host's own address, to the node's resolver, and to a public address over TCP and UDP times
+// out, the end a dropped packet gives and a refusal does not. The host reaches every one of them but
+// the resolver. A policy that asks for a way out is refused with the place that has one, at
+// CreateMachine and at SetNetworkPolicy.
+func TestE2E_WithNoGatewayAMachineReachesNothingAndNoPolicyOpensAWayOut(t *testing.T) {
 	n := startNode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	n.arm(t)
 	pulled := n.pullBootable(t, "egress")
+	startFarNetwork(t)
+	host := listenOnHost(t, 0)
+	address := n.policyMachine(t, ctx, "closed", pulled.Digest, &v1alpha2.NetworkPolicy{})
 
-	allowed, other := listenOnHost(t), listenOnHost(t)
-	closed := n.policyMachine(t, ctx, "closed", pulled.Digest, &v1alpha2.NetworkPolicy{})
-	open := n.policyMachine(t, ctx, "open", pulled.Digest, &v1alpha2.NetworkPolicy{
-		Egress: []*v1alpha2.NetworkRule{tcpAllow(gateway, allowed.port)},
-	})
+	wayOut := &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{tcpAllow(farPublic, 22)}}
+	req := createRequest("asks", pulled.Digest)
+	req.NetworkPolicy = wayOut
+	_, err := n.client.CreateMachine(ctx, req)
+	require.ErrorContains(t, err, "allow the destination in the table of the node's egress gateway")
+	_, err = n.client.SetNetworkPolicy(ctx, &v1alpha2.SetNetworkPolicyRequest{MachineId: "closed", Policy: wayOut})
+	require.ErrorContains(t, err, "allow the destination in the table of the node's egress gateway")
 
-	// The listeners are there: the host connects to each of them.
-	for _, l := range []*hostListener{allowed, other} {
-		conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", l.port), 4*time.Second)
-		require.NoError(t, err, "the listener on port %d", l.port)
-		conn.Close()
+	hosts := net.JoinHostPort(gateway, strconv.Itoa(host.port))
+	conn, err := net.DialTimeout("tcp4", hosts, 4*time.Second)
+	require.NoError(t, err, "control: the host reaches its listener")
+	conn.Close()
+	require.True(t, greetsNode(farPublic+":22"), "control: the host reaches the public address over TCP")
+	require.True(t, greetsNodeOverUDP(farPublic+":"+otherPort), "control: and over UDP")
+
+	assert.Equal(t, "timeout", n.guestAsk(t, ctx, "closed", "tcp", hosts), "the host's own address")
+	assert.Zero(t, host.connections(address), "the Machine reached the host's listener")
+	resolv, code := n.exec(t, ctx, "closed", "resolv", "/bin/entry", "cat", "/etc/resolv.conf")
+	require.Zero(t, code, "read the guest's resolv.conf")
+	assert.Contains(t, resolv, "nameserver "+gateway, "the guest's resolver is the node's")
+	assert.Equal(t, "timeout", n.guestAsk(t, ctx, "closed", "tcp", gateway+":53"), "the node's resolver")
+	assert.Equal(t, "timeout", n.guestAsk(t, ctx, "closed", "tcp", farPublic+":22"), "a public address over TCP")
+	assert.Equal(t, "timeout", n.guestAsk(t, ctx, "closed", "udp", farPublic+":"+otherPort), "a public address over UDP")
+}
+
+// With a gateway, what a Machine reaches is what the gateway's table names for it and nothing else
+// (ADR 0262): a Machine with an empty entry, and one whose entry names another host, reach a public
+// destination neither by its address nor by its name, over neither TCP nor UDP. The node reaches it
+// each way, and the named host is reached.
+func TestE2E_WithAGatewayAMachineReachesNoDestinationItsEntryDoesNotName(t *testing.T) {
+	const namedHost = "named.e2e.test"
+	n := startEgressNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	n.arm(t)
+	pulled := n.pullBootable(t, "egress-gateway")
+	startFarNetwork(t)
+	hostsNames(t)(farPublic+" "+changingName, farLimited+" "+namedHost)
+
+	empty := n.policyMachine(t, ctx, "empty", pulled.Digest, &v1alpha2.NetworkPolicy{})
+	other := n.policyMachine(t, ctx, "other", pulled.Digest, &v1alpha2.NetworkPolicy{})
+	require.NoError(t, startSluice(t).SetTable(ctx, egressapi.Table{
+		Listen:            netip.MustParseAddr(gateway),
+		WorkspacePrefixes: []netip.Prefix{netip.MustParsePrefix("10.77.0.0/24")},
+		Workspaces: []egressapi.Workspace{
+			{ID: "empty", Source: netip.MustParseAddr(empty), Hosts: []string{}},
+			{ID: "other", Source: netip.MustParseAddr(other), Hosts: []string{namedHost + ":22"}},
+		},
+	}))
+
+	tunnel := func(machine, to string) string {
+		out, code := n.exec(t, ctx, machine, "tunnel", "/bin/entry", "ask", fmt.Sprintf("%s:%d", gateway, egressProxy), "CONNECT "+to+" HTTP/1.1\r\nHost: "+to)
+		require.Zero(t, code, "the ask command ran")
+		return strings.TrimSpace(out)
 	}
+	assert.Contains(t, tunnel("other", namedHost+":22"), "200", "control: the gateway carries the host the entry names")
+	assert.Contains(t, tunnel("empty", namedHost+":22"), "403", "and to no Machine whose entry does not")
 
-	// The control: the allowed address and port is reached, and the listener saw the Machine.
-	assert.Equal(t, "connected", n.guestDial(t, ctx, "open", "allowed", fmt.Sprintf("%s:%d", gateway, allowed.port)))
-	require.Eventually(t, func() bool { return allowed.connections(open) == 1 }, 10*time.Second, 100*time.Millisecond,
-		"the listener on the allowed port saw a connection from %s", open)
-
-	assert.Equal(t, "timeout", n.guestDial(t, ctx, "closed", "empty-allowed", fmt.Sprintf("%s:%d", gateway, allowed.port)), "an empty policy, the port the rule above allows")
-	assert.Equal(t, "timeout", n.guestDial(t, ctx, "closed", "empty-other", fmt.Sprintf("%s:%d", gateway, other.port)), "an empty policy")
-	assert.Equal(t, "timeout", n.guestDial(t, ctx, "open", "other", fmt.Sprintf("%s:%d", gateway, other.port)), "a second port of the allowed host, which no rule names")
-
-	assert.Zero(t, allowed.connections(closed), "the Machine with no policy reached the listener")
-	assert.Zero(t, other.connections(closed), "the Machine with no policy reached the listener")
-	assert.Zero(t, other.connections(open), "the Machine reached a port its rule does not name")
+	const greeted = "hello from"
+	for _, host := range []string{farPublic, changingName} {
+		require.True(t, greetsNode(host+":22"), "control: the node reaches %s over TCP", host)
+		require.True(t, greetsNodeOverUDP(host+":"+otherPort), "control: the node reaches %s over UDP", host)
+		for _, machine := range []string{"empty", "other"} {
+			assert.NotContains(t, n.guestAsk(t, ctx, machine, "tcp", host+":22"), greeted, "%s over TCP to %s", machine, host)
+			assert.NotContains(t, n.guestAsk(t, ctx, machine, "udp", host+":"+otherPort), greeted, "%s over UDP to %s", machine, host)
+		}
+	}
 }
 
 // startListening runs a command in the Machine that listens on the ports and returns once the
@@ -202,7 +261,7 @@ func (n *node) startServing(t *testing.T, ctx context.Context, machine, serve, s
 	require.ErrorIs(t, err, errFirstLineIn, "the listener's output so far on %s: %q", machine, out.String())
 }
 
-// The same for ingress. Both Machines listen on two ports in the guest. The host dials from the
+// Both Machines listen on two ports in the guest. The host dials from the
 // gateway address: under an empty policy the dial times out, and under an ingress rule for that
 // address and one port it connects to that port and times out at the other.
 func TestE2E_AnIngressRuleAllowsItsSourceAndPortAndAnEmptyPolicyAdmitsNothing(t *testing.T) {
@@ -227,37 +286,4 @@ func TestE2E_AnIngressRuleAllowsItsSourceAndPortAndAnEmptyPolicyAdmitsNothing(t 
 	assert.Equal(t, "timeout", hostDial(fmt.Sprintf("%s:%d", closed, allowed)), "an empty policy, the port the rule above allows")
 	assert.Equal(t, "timeout", hostDial(fmt.Sprintf("%s:%d", closed, other)), "an empty policy")
 	assert.Equal(t, "timeout", hostDial(fmt.Sprintf("%s:%d", open, other)), "a second port of the allowed source, which no rule names")
-}
-
-// DNS is an address like any other (RA-84): the guest's resolver is the node's, which
-// node_test.go's network section names as the gateway, and a policy reaches it as it reaches any
-// address. Under an empty policy a TCP dial to the resolver's port 53 times out, the drop a policy
-// gives; under a rule allowing the resolver's address on UDP and TCP port 53 the same dial is
-// answered, whether by a DNS server or by the host's refusal, so the packet passed; and a rule for
-// another port of the same address leaves port 53 dropped.
-func TestE2E_APolicyReachesTheNodesResolverAsAnAddressOnPort53(t *testing.T) {
-	n := startNode(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-	n.arm(t)
-	pulled := n.pullBootable(t, "dns")
-	dns := func(protocol v1alpha2.Protocol, port uint32) *v1alpha2.NetworkRule {
-		return &v1alpha2.NetworkRule{Prefix: gateway + "/32", Protocol: protocol, Ports: []*v1alpha2.PortRange{{First: port, Last: port}}}
-	}
-	n.policyMachine(t, ctx, "dns-closed", pulled.Digest, &v1alpha2.NetworkPolicy{})
-	n.policyMachine(t, ctx, "dns-open", pulled.Digest, &v1alpha2.NetworkPolicy{
-		Egress: []*v1alpha2.NetworkRule{dns(v1alpha2.Protocol_PROTOCOL_UDP, 53), dns(v1alpha2.Protocol_PROTOCOL_TCP, 53)},
-	})
-	n.policyMachine(t, ctx, "dns-other", pulled.Digest, &v1alpha2.NetworkPolicy{
-		Egress: []*v1alpha2.NetworkRule{dns(v1alpha2.Protocol_PROTOCOL_TCP, 54)},
-	})
-
-	resolv, code := n.exec(t, ctx, "dns-open", "resolv", "/bin/entry", "cat", "/etc/resolv.conf")
-	require.Zero(t, code, "read the guest's resolv.conf")
-	assert.Contains(t, resolv, "nameserver "+gateway, "the guest's resolver is the node's")
-
-	resolver := gateway + ":53"
-	assert.Equal(t, "timeout", n.guestDial(t, ctx, "dns-closed", "dns-closed", resolver), "an empty policy drops the resolver's port 53")
-	assert.Contains(t, []string{"connected", "refused"}, n.guestDial(t, ctx, "dns-open", "dns-open", resolver), "a rule for the resolver's address and port 53 lets the dial through")
-	assert.Equal(t, "timeout", n.guestDial(t, ctx, "dns-other", "dns-other", resolver), "a rule for another port of the resolver's address drops port 53")
 }
