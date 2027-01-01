@@ -322,7 +322,7 @@ func TestWaylandPlugin_AndTheDisplayPluginShareNoComputer(t *testing.T) {
 				assert.Contains(t, said[later].Message, fmt.Sprintf("the plugins %s and %s both have a driver of the %s", first, later, kind))
 			}
 			// The first plugin's drivers are the ones that run. The command reads their arguments, which every user
-			// may, and leaves out the process that guards a driver, which has --guarded before the driver's own.
+			// may, and leaves out the inner one of the two processes that a device which holds keys or buttons is.
 			drives := map[string]string{"display": "", "wayland": "wayland "}[first]
 			ran := startInGuest(t, r.guest, `for p in /proc/[0-9]*; do tr '\0' ' ' <$p/cmdline; echo; done 2>/dev/null |
   sed -n 's/^[^ ]*\/mica-device-driver //p' | grep -v '^--guarded ' | sort -u`).stdout(3)
