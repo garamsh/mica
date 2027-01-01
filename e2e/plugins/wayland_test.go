@@ -97,30 +97,26 @@ func TestTheWaylandPluginServesItsScreenAndItsDrivers(t *testing.T) {
 const diagnose = `
 exec 2>&1
 as() { setpriv --reuid 65534 --regid 65534 --clear-groups "$@"; }
-export DISPLAY=:0
-w=/usr/local/lib/mica-wayland/xwayland
-try() {
-  echo "== $1"; as timeout 5 /usr/local/bin/x-window; echo "client $?"; sleep 1
-  grep -v "Could not resolve keysym" /tmp/xw.log | tail -60; : >/tmp/xw.log; chmod 666 /tmp/xw.log
-}
-echo "$(date +%s.%N) up $(cat /proc/uptime)"; ip a 2>/dev/null; cat /proc/net/dev; hostname; cat /etc/hosts
-cat >$w <<'X'
+own() { /usr/local/lib/mica-wayland/as-user env XDG_RUNTIME_DIR=/run/mica-wayland/screen.d WAYLAND_DISPLAY=wayland-1 "$@"; }
+quiet() { grep -v "Could not resolve keysym"; }
+w=/usr/local/lib/mica-wayland/xwayland l=/run/mica-wayland/xw; mkdir -p $l; chown 61101 $l
+sysctl -a 2>/dev/null | grep protected
+echo "== by hand"
+own timeout 4 Xwayland :5 -rootless -ac -verbose 10 2>&1 | quiet | tail -50 &
+sleep 2; DISPLAY=:5 as timeout 1 /usr/local/bin/x-window; echo "client $?"; wait
+echo "== by hand, traced"
+own timeout 5 strace -f -s 80 -o $l/hand Xwayland :6 -rootless -ac -verbose 10 >/dev/null 2>&1; wc -l $l/hand; tail -90 $l/hand | cut -c1-170
+cat >$w <<X
 #!/bin/sh
-echo "START $*" >>/tmp/xw.log
-Xwayland "$@" -ac -verbose 10 >>/tmp/xw.log 2>&1
-echo "ENDED $?" >>/tmp/xw.log
+echo "START \$*" >>$l/log
+Xwayland "\$@" -ac -verbose 10 >>$l/log 2>&1
+echo "ENDED \$?" >>$l/log
 X
-: >/tmp/xw.log; chmod 666 /tmp/xw.log
-try "log 1"; try "log 2"; try "log 3"
-cat >$w <<'X'
-#!/bin/sh
-echo "START $*" >>/tmp/xw.log
-strace -f -tt -s 80 -o /tmp/xw.strace Xwayland "$@" -ac -verbose 10 >>/tmp/xw.log 2>&1
-echo "ENDED $?" >>/tmp/xw.log
-X
-try "strace 1"; wc -l /tmp/xw.strace; tail -250 /tmp/xw.strace | cut -c1-170
-echo "== sway"
-(strace -f -tt -s 80 -o /tmp/sway.strace -p $(pidof sway) & sleep 1; as timeout 5 /usr/local/bin/x-window; sleep 1; pkill strace) 2>&1 | tail -3
-grep -v "clock_gettime\|xkb" /tmp/sway.strace | tail -80 | cut -c1-170
+pkill -9 -x sway; sleep 3
+echo "== from sway"
+strace -f -tt -s 80 -o $l/sway -p $(pidof sway) >/dev/null 2>&1 &
+sleep 0.5; DISPLAY=:0 as timeout 5 /usr/local/bin/x-window; echo "client $?"; sleep 1; pkill -x strace
+quiet <$l/log | tail -60
+grep -v "timerfd\|xkb/\|epoll_wait.*EPOLLIN" $l/sway | grep -n "clone\|fork\|exec\|exit\|killed\|SIG\|accept\|connect\|close(\|write(2\|= -1" | grep -v ENOENT | tail -150 | cut -c1-180
 true
 `
