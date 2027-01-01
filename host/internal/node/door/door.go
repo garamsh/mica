@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
+
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/lib/atomicfile"
 )
@@ -26,8 +28,13 @@ import (
 // DriverName is the driver's in a Pod's volume and in the CSIDriver object.
 const DriverName = "gateway-socket.sandbox.garam.sh"
 
-// socketName is the proxy's socket in a door.
-const socketName = "gateway.sock"
+// What is in a door: the proxy's socket, the model APIs' socket and, where the gateway made a CA for
+// the container, its certificate.
+const (
+	socketName      = "gateway.sock"
+	llmSocketName   = "llm.sock"
+	certificateName = "ca.pem"
+)
 
 // SweepInterval is how often the driver looks for doors whose Pod is gone.
 const SweepInterval = time.Minute
@@ -163,7 +170,12 @@ func (d *Driver) Doors() []node.Door {
 			d.log.Error("a door's directory is not made: its container reaches nothing", "namespace", r.Namespace, "pod", r.Pod, "container", r.Container, "error", err)
 			continue
 		}
-		doors = append(doors, node.Door{ID: r.id(), Namespace: r.Namespace, Policy: r.Policy, Socket: filepath.Join(d.opts.Dir, r.id(), socketName)})
+		doors = append(doors, node.Door{
+			ID: r.id(), Policy: r.Policy,
+			Container: egressapi.Container{PodUID: r.Volume.PodUID, Name: r.Container, Namespace: r.Namespace, Pod: r.Pod},
+			Socket:    filepath.Join(d.opts.Dir, r.id(), socketName),
+			LLMSocket: filepath.Join(d.opts.Dir, r.id(), llmSocketName),
+		})
 	}
 	slices.SortFunc(doors, func(a, b node.Door) int { return strings.Compare(a.ID, b.ID) })
 	return doors
@@ -189,11 +201,11 @@ func (d *Driver) makeDir(id string) error {
 	return root.Chmod(id, 0o755)
 }
 
-// Unlock lets everybody who reaches a door use its socket.
+// Unlock lets everybody who reaches a door use its sockets.
 func (d *Driver) Unlock() {
 	for _, door := range d.Doors() {
 		if err := unlock(d.opts.Dir, door.ID); err != nil {
-			d.log.Error("a door's socket is not opened to its container", "door", door.ID, "error", err)
+			d.log.Error("a door's sockets are not opened to its container", "door", door.ID, "error", err)
 		}
 	}
 }
@@ -204,15 +216,47 @@ func unlock(dir, id string) error {
 		return err
 	}
 	defer root.Close()
-	socket := filepath.Join(id, socketName)
-	info, err := root.Lstat(socket)
+	for _, name := range []string{socketName, llmSocketName} {
+		socket := filepath.Join(id, name)
+		info, err := root.Lstat(socket)
+		if err != nil {
+			return err
+		}
+		if info.Mode().Type() != fs.ModeSocket {
+			return fmt.Errorf("%s is no socket", socket)
+		}
+		if err := root.Chmod(socket, 0o666); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Trust puts the certificate into the door of id, where it is not there already. Its container sees
+// the old one or the new one and never a part. The gateway may write beside it, so no link is followed
+// out of the door.
+func (d *Driver) Trust(id, certificate string) error {
+	doors, err := os.OpenRoot(d.opts.Dir)
 	if err != nil {
 		return err
 	}
-	if info.Mode().Type() != fs.ModeSocket {
-		return fmt.Errorf("%s is no socket", socket)
+	defer doors.Close()
+	door, err := doors.OpenRoot(id)
+	if err != nil {
+		return err
 	}
-	return root.Chmod(socket, 0o666)
+	defer door.Close()
+	if held, err := door.ReadFile(certificateName); err == nil && string(held) == certificate {
+		return nil
+	}
+	const made = "." + certificateName
+	if err := door.WriteFile(made, []byte(certificate), 0o644); err != nil {
+		return err
+	}
+	if err := door.Chmod(made, 0o644); err != nil {
+		return err
+	}
+	return door.Rename(made, certificateName)
 }
 
 // open makes r's door and mounts it.
@@ -231,7 +275,7 @@ func (d *Driver) open(ctx context.Context, r record) error {
 	}
 	// The gateway keeps a socket it has open, also where its file is gone.
 	if err := unlock(d.opts.Dir, r.id()); err != nil {
-		return fmt.Errorf("the gateway's socket: %w", err)
+		return fmt.Errorf("the gateway's sockets: %w", err)
 	}
 	return d.mounts.mount(r.id(), r.Volume)
 }

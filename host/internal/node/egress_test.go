@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"path/filepath"
 	"sync"
@@ -32,6 +33,24 @@ type fakeGateway struct {
 	held   *egressapi.Table
 	opened egressapi.Rules
 	sets   int
+	// version is the gateway's release, authorities the certificate of each
+	// workspace's CA, and away why it answers no certificate.
+	version     string
+	authorities map[string]string
+	away        error
+}
+
+func (g *fakeGateway) Authority(_ context.Context, id string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.away != nil {
+		return "", g.away
+	}
+	certificate, ok := g.authorities[id]
+	if !ok {
+		return "", &egressapi.Error{Status: http.StatusNotFound, Message: "no CA"}
+	}
+	return certificate, nil
 }
 
 func (g *fakeGateway) SetTable(_ context.Context, t egressapi.Table) error {
@@ -78,7 +97,7 @@ func (g *fakeGateway) workspace(t *testing.T, source netip.Addr) egressapi.Allow
 func (g *fakeGateway) Health(context.Context) (egressapi.Health, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return egressapi.Health{Table: g.held != nil}, nil
+	return egressapi.Health{Version: g.version, Table: g.held != nil}, nil
 }
 
 func (g *fakeGateway) lost() {
