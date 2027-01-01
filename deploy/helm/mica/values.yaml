@@ -229,7 +229,9 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release MICA pins (host/go.mod's sluice egressapi), with its image's digest; the
-    # chart test holds the release and go.mod's version equal.
+    # chart test holds the release and go.mod's version equal. Another tag must be a version of
+    # v0.1.0-dev.8 or later, with or without a digest, since an earlier one has no listener for a
+    # workspace's other TCP.
     tag: v0.1.0-dev.12@sha256:3390dc7867542a15099af2b381ee1352aa0ca2dba09a1fda4f9da1d04782c3f1
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
@@ -243,20 +245,18 @@ gateway:
   listenAddress: 10.77.255.1
   proxyPort: 3128
   llmPort: 3129
-  # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173).
-  # All three are needed.
+  # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173), and
+  # its TCP to every other port but 25 (ADR 0231). All four are needed: a workspace has no other way
+  # out (ADR 0262).
   transparent:
     httpPort: 3180
     tlsPort: 3443
     dnsPort: 3053
-    # Where micad sends a workspace's TCP to every other port but 25 (ADR 0231); 0 sends none.
-    # It is used only with a gateway release that serves it, v0.1.0-dev.8 or later.
     tcpPort: 3181
   # What one workspace may hold open at the gateway at once, and how long a connection that carries
   # nothing is kept, such as 1h; empty leaves the gateway's defaults, 1024 and 2h4m.
   # maxLLMBodiesMiB is the MiB of model requests' bodies one workspace may have the gateway hold at
-  # once, beside one that came alone; empty leaves 128. All three need a gateway release of
-  # v0.1.0-dev.8 or later.
+  # once, beside one that came alone; empty leaves 128.
   maxConnections: ""
   idleTimeout: ""
   maxLLMBodiesMiB: ""

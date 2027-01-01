@@ -110,9 +110,7 @@ spec:
             {{- with $gw.transparent.tlsPort }}
             - --transparent-tls-port={{ . }}
             {{- end }}
-            {{- if include "mica.gatewayTCP" . }}
             - --transparent-tcp-port={{ $gw.transparent.tcpPort }}
-            {{- end }}
             {{- with $gw.maxConnections }}
             - --max-connections={{ if kindIs "float64" . }}{{ int64 . }}{{ else }}{{ . }}{{ end }}
             {{- end }}

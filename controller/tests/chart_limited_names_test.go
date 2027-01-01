@@ -50,8 +50,8 @@ func TestChart_EachLimitedNameIsAFlagOfTheGateway(t *testing.T) {
 }
 
 // TestChart_LimitedNamesNeedAGatewayReleaseThatKnowsTheFlag holds that a list that is not empty
-// is refused with a gateway whose tag is not read as v0.1.0-dev.10 or later, which would not start,
-// and that an empty list asks nothing of the tag.
+// is refused with a gateway whose tag is read as an earlier release than v0.1.0-dev.10, which would
+// not start, and that an empty list does not ask for that one.
 func TestChart_LimitedNamesNeedAGatewayReleaseThatKnowsTheFlag(t *testing.T) {
 	const names = "gateway.limitedNames[0].name=www.example.com,gateway.limitedNames[0].ports={443}"
 	digest := "@sha256:" + strings.Repeat("0123456789abcdef", 4)
@@ -61,9 +61,6 @@ func TestChart_LimitedNamesNeedAGatewayReleaseThatKnowsTheFlag(t *testing.T) {
 	for _, set := range []string{
 		"gateway.image.tag=v0.1.0-dev.9",
 		"gateway.image.tag=v0.1.0-dev.9" + digest,
-		"gateway.image.tag=latest",
-		"gateway.image.tag=v0.1.0-dev.9-amd64",
-		"gateway.image.repository=registry.example.test/sluice@sha256,gateway.image.tag=" + strings.Repeat("0123456789abcdef", 4),
 	} {
 		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", names+","+set)
 		require.Error(t, err, set)

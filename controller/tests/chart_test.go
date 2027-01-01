@@ -201,10 +201,9 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 
 // TestChart_RuntimeClassesAreThePackagedOnes holds the default render of the RuntimeClasses to
 // packaging/kubernetes/runtimeclasses.yaml, the chart adding its labels alone. That file knows no
-// installation's ranges, so it announces no internet-egress/v1; the render has no TCP listener,
-// which leaves the entry out as naming no range does.
+// installation's ranges, so it announces no internet-egress/v1, and the render is given none.
 func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
-	objs := render(t, append(slices.Clone(allOnValues), "--set", "gateway.transparent.tcpPort=0")...)
+	objs := render(t, append(slices.Clone(allOnValues), "--set", "node.egressForbidden=null")...)
 	b, err := os.ReadFile(filepath.Join("..", "..", "packaging", "kubernetes", "runtimeclasses.yaml"))
 	require.NoError(t, err)
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
