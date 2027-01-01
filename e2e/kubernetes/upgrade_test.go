@@ -444,7 +444,9 @@ func (u *upgrade) holdRollout(t *testing.T) {
 	})
 }
 
-// releaseRollout takes the second Node away, and its Pod with it.
+// releaseRollout takes the second Node away, and its Pods with it. The DaemonSets hear of no Node
+// that is deleted, so each goes on waiting for that Node's Pod until something happens to one of its
+// own.
 func (u *upgrade) releaseRollout(t *testing.T) {
 	t.Helper()
 	must(t, "kubectl", "delete", "node", heldNode)
@@ -460,6 +462,15 @@ func (u *upgrade) releaseRollout(t *testing.T) {
 			must(t, "kubectl", "-n", "mica-system", "patch", "pod", p.Metadata.Name, "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
 		}
 	}
+	eventually(t, "the gateway's Pod of the second Node is gone", func() error {
+		out := must(t, "kubectl", "-n", "mica-gateway", "get", "pods", "-l", "app.kubernetes.io/name=sluice", "-o",
+			`jsonpath={.items[?(@.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].values[0]=="`+heldNode+`")].metadata.name}`)
+		if out = strings.TrimSpace(out); out == "" {
+			return nil
+		}
+		must(t, "kubectl", "-n", "mica-gateway", "delete", "pod", out, "--ignore-not-found", "--wait=false")
+		return fmt.Errorf("the Pod %s is there", out)
+	})
 }
 
 // requireWindow waits until the Node says that its programs are of the releases and in one window. The
