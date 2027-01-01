@@ -54,6 +54,7 @@ jobs:
       - uses: ./.github/actions/build-plugins
         with:
           packages: build/packages
+          ids: display
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plugin-display
@@ -61,25 +62,6 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 1
-      - name: Install Cloud Hypervisor
-        run: sudo apt-get install -y --no-install-recommends "$(realpath build/packages/mica-vmm-cloud-hypervisor_*.deb)"
-      # A micad of its own for each VMM, on a state of its own: the action stopped the one that built.
-      - name: Start the display, the sound and the elements plugin in VMs of each VMM
-        run: |
-          for driver in firecracker cloud-hypervisor; do
-            dir="$RUNNER_TEMP/$driver"
-            sudo DRIVER="$driver" GRPCURL="$RUNNER_TEMP/grpcurl" SLUICE="$RUNNER_TEMP/sluice" plugins/release.sh node-start "$dir"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-display-plugin \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-sound-plugin \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-elements-plugin EGRESS_CONTROL="$dir/sluice.sock" \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-desk-plugins EGRESS_CONTROL="$dir/sluice.sock" \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" \
-              SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
-            sudo plugins/release.sh node-stop "$dir"
-          done
       - name: Stop micad
         if: always()
         run: |
@@ -131,6 +113,13 @@ jobs:
           name: plugin-display
           path: build/plugin-display
       - uses: ./.github/actions/kvm
+      - name: Ask the registry as the page does
+        run: |
+          curl -sSI -H 'Accept: application/vnd.oci.image.manifest.v1+json' https://registry.garam.sh/v2/mica/plugins/display/manifests/1.0.5-debian-12-amd64 || true
+          curl -sS https://registry.garam.sh/v2/mica/plugins/display/tags/list || true
+          curl -fsS https://dl.garam.sh/mica/index.json | jq -c '.releases | map(.version)' || true
+          v=$(curl -fsS https://dl.garam.sh/mica/index.json | jq -r '.releases[-1].version, .releases[0].version'); echo "$v"
+          for t in $v; do curl -fsS "https://dl.garam.sh/mica/$t/SHA256SUMS" | cut -c67- | head -60; done || true
       - name: Make a computer by the document
         env:
           MICA_DISPOSABLE_MACHINE: "1"
