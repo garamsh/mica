@@ -237,6 +237,7 @@ test-rust:
 
 test-scripts:
 	python3 -I .github/scripts/release-ci-run-test.py
+	python3 -I .github/scripts/ci-passed-test.py
 	packaging/release-index-test.sh
 	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
