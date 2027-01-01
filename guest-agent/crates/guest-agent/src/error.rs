@@ -69,6 +69,10 @@ pub enum Error {
         mount: Option<String>,
     },
 
+    /// A file's content changed while it was read, so what was read is no content it held.
+    #[error("{0} changed while it was read")]
+    Changed(String),
+
     /// A plugin was built for another base than the guest's, and nothing changed.
     #[error("precondition failed: plugin {plugin} is refused: {reason}")]
     PluginRefused {

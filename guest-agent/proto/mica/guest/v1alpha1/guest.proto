@@ -90,7 +90,16 @@ service GuestService {
   // stream ends.
   rpc WatchProbes(WatchProbesRequest) returns (stream WatchProbesResponse);
 
-  // Read a file as a stream of chunks.
+  // Read a file as a stream of chunks, from its start to its end. A stream that
+  // ends cleanly carried what the file held at one moment; a file whose content
+  // changed while it was read ends it as ABORTED with a FileChanged detail,
+  // before the last chunk is sent. Bytes added to the file after its end was
+  // reached, and a change of its name, mode or owner alone, end nothing. A
+  // change is not seen when it is written through a memory mapping, when its
+  // write began before the read did, or when the same bytes are back before
+  // the read ends. A file that grows faster than its chunks are taken has no
+  // end. Feature "whole-read/v1"; an agent without it ends a stream cleanly
+  // whatever changed.
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
   // Write a file atomically: whole old or whole new content. The stream is
   // a start, chunks, then an end that carries the content digest; a stream
@@ -1163,9 +1172,10 @@ message HelloResponse {
   // "containers/v1": BootRequest.pod, the container calls and the container
   // field of the guest access calls; "hold-output/v1":
   // ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
-  // ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group; and
+  // ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group;
   // "drivers/v1": PluginService.restart and the shared memory at
-  // /dev/mica/memory.
+  // /dev/mica/memory; and "whole-read/v1": a ReadFile that ends as ABORTED
+  // when the file changed.
   repeated string features = 3;
 }
 
@@ -1248,6 +1258,14 @@ message NotBooted {
 message DiskInUse {
   // The disk_id the call named.
   string disk_id = 1;
+}
+
+// The detail of an ABORTED status from ReadFile: the file's content changed
+// while it was read, so the chunks sent are not what it held at any one moment.
+// Another read may find it whole.
+message FileChanged {
+  // The path the call named.
+  string path = 1;
 }
 
 // The detail of a FAILED_PRECONDITION status from ApplyPlugins: a plugin was

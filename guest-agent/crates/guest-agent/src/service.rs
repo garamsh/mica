@@ -27,20 +27,20 @@ use crate::v1alpha1::{
     ApplyPluginsRequest, ApplyPluginsResponse, BootFailed, BootRequest, BootResponse, BootState,
     BootStep as ProtoStep, CatchUpRequest, CatchUpResponse, CreateContainerRequest,
     CreateContainerResponse, DeleteContainerRequest, DeleteContainerResponse, DiskInUse, EntryKind,
-    ExecOutputGone, ExecRequest, ExecResponse, FileEntry, FindDiskRequest, FindDiskResponse,
-    FindSharedMemoryRequest, FindSharedMemoryResponse, FreezeClaimsRequest, FreezeClaimsResponse,
-    GrowDiskRequest, GrowDiskResponse, HealthRequest, HealthResponse, HelloRequest, HelloResponse,
-    Ids, ListFilesRequest, ListFilesResponse, NotBooted, OnlineVcpusRequest, OnlineVcpusResponse,
-    PatchFileRequest, PatchFileResponse, PluginRefused, ReadExecOutputRequest,
-    ReadExecOutputResponse, ReadFileRequest, ReadFileResponse, ReleaseDiskRequest,
-    ReleaseDiskResponse, ReleaseSharedMemoryRequest, ReleaseSharedMemoryResponse,
-    RemoveFileRequest, RemoveFileResponse, ResizeTerminalRequest, ResizeTerminalResponse,
-    SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse, StartContainerRequest,
-    StartContainerResponse, StopContainerRequest, StopContainerResponse, SyncClaimsRequest,
-    SyncClaimsResponse, TerminateRequest, TerminateResponse, ThawClaimsRequest, ThawClaimsResponse,
-    UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse,
-    WriteExecInputRequest, WriteExecInputResponse, WriteFileRequest, WriteFileResponse,
-    WrongFileKind, read_exec_output_response, write_file_request,
+    ExecOutputGone, ExecRequest, ExecResponse, FileChanged, FileEntry, FindDiskRequest,
+    FindDiskResponse, FindSharedMemoryRequest, FindSharedMemoryResponse, FreezeClaimsRequest,
+    FreezeClaimsResponse, GrowDiskRequest, GrowDiskResponse, HealthRequest, HealthResponse,
+    HelloRequest, HelloResponse, Ids, ListFilesRequest, ListFilesResponse, NotBooted,
+    OnlineVcpusRequest, OnlineVcpusResponse, PatchFileRequest, PatchFileResponse, PluginRefused,
+    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, ReadFileResponse,
+    ReleaseDiskRequest, ReleaseDiskResponse, ReleaseSharedMemoryRequest,
+    ReleaseSharedMemoryResponse, RemoveFileRequest, RemoveFileResponse, ResizeTerminalRequest,
+    ResizeTerminalResponse, SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse,
+    StartContainerRequest, StartContainerResponse, StopContainerRequest, StopContainerResponse,
+    SyncClaimsRequest, SyncClaimsResponse, TerminateRequest, TerminateResponse, ThawClaimsRequest,
+    ThawClaimsResponse, UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest,
+    WatchProbesResponse, WriteExecInputRequest, WriteExecInputResponse, WriteFileRequest,
+    WriteFileResponse, WrongFileKind, read_exec_output_response, write_file_request,
 };
 
 /// The contract versions the agent serves.
@@ -48,7 +48,7 @@ const API_VERSIONS: [&str; 1] = ["v1alpha1"];
 
 /// The features the agent serves, each a name and a major version, which `Hello` answers with
 /// those the client also serves.
-const FEATURES: [&str; 9] = [
+const FEATURES: [&str; 10] = [
     "terminal/v1",
     "plugins/v1",
     "remove-file/v1",
@@ -58,6 +58,7 @@ const FEATURES: [&str; 9] = [
     "shared-memory/v1",
     "process-group/v1",
     "drivers/v1",
+    "whole-read/v1",
 ];
 
 /// The features of `FEATURES` that the client lists, in the agent's order.
@@ -254,6 +255,7 @@ impl From<Error> for Status {
             Error::DiskInUse { disk_id, .. } => {
                 with_detail(Status::failed_precondition(message), &DiskInUse { disk_id })
             }
+            Error::Changed(path) => with_detail(Status::aborted(message), &FileChanged { path }),
             Error::PluginRefused { plugin, reason } => with_detail(
                 Status::failed_precondition(message),
                 &PluginRefused { plugin, reason },
