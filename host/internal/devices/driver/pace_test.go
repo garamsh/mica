@@ -23,7 +23,7 @@ type counted struct{ events, ends, progress, neutral atomic.Int64 }
 
 func (c *counted) Progressed(uint64, *driverv1beta1.Applied)   { c.progress.Add(1) }
 func (c *counted) Ended(*driverv1beta1.ActionEnd)              { c.ends.Add(1) }
-func (c *counted) WentNeutral()                                 { c.neutral.Add(1) }
+func (c *counted) WentNeutral()                                { c.neutral.Add(1) }
 func (c *counted) Observed(*driverv1beta1.DriverEvent, uint64) { c.events.Add(1) }
 
 // counting answers a link in a bubble, whose clock a busy machine does not hurry.

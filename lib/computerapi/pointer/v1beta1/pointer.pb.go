@@ -10,7 +10,7 @@
 package pointerv1beta1
 
 import (
-	v1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	v1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -38,7 +38,7 @@ type Position struct {
 
 func (x *Position) Reset() {
 	*x = Position{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[0]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -50,7 +50,7 @@ func (x *Position) String() string {
 func (*Position) ProtoMessage() {}
 
 func (x *Position) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[0]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -63,7 +63,7 @@ func (x *Position) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Position.ProtoReflect.Descriptor instead.
 func (*Position) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{0}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Position) GetX() uint32 {
@@ -94,7 +94,7 @@ type Description struct {
 
 func (x *Description) Reset() {
 	*x = Description{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[1]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -106,7 +106,7 @@ func (x *Description) String() string {
 func (*Description) ProtoMessage() {}
 
 func (x *Description) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[1]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -119,7 +119,7 @@ func (x *Description) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Description.ProtoReflect.Descriptor instead.
 func (*Description) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{1}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Description) GetButtons() []uint32 {
@@ -150,14 +150,14 @@ type Action struct {
 	Action isAction_Action `protobuf_oneof:"action"`
 	// A part of what was observed, in the pixels a position is in, that must not have changed since;
 	// the action is refused when it has.
-	Unchanged     *v1alpha1.Rect `protobuf:"bytes,6,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
+	Unchanged     *v1beta1.Rect `protobuf:"bytes,6,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[2]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -169,7 +169,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[2]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -182,7 +182,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{2}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Action) GetAction() isAction_Action {
@@ -237,7 +237,7 @@ func (x *Action) GetScroll() *Scroll {
 	return nil
 }
 
-func (x *Action) GetUnchanged() *v1alpha1.Rect {
+func (x *Action) GetUnchanged() *v1beta1.Rect {
 	if x != nil {
 		return x.Unchanged
 	}
@@ -288,7 +288,7 @@ type Move struct {
 
 func (x *Move) Reset() {
 	*x = Move{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[3]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -300,7 +300,7 @@ func (x *Move) String() string {
 func (*Move) ProtoMessage() {}
 
 func (x *Move) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[3]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -313,7 +313,7 @@ func (x *Move) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Move.ProtoReflect.Descriptor instead.
 func (*Move) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{3}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Move) GetTo() *Position {
@@ -333,7 +333,7 @@ type Press struct {
 
 func (x *Press) Reset() {
 	*x = Press{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[4]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -345,7 +345,7 @@ func (x *Press) String() string {
 func (*Press) ProtoMessage() {}
 
 func (x *Press) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[4]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -358,7 +358,7 @@ func (x *Press) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Press.ProtoReflect.Descriptor instead.
 func (*Press) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{4}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Press) GetButton() uint32 {
@@ -378,7 +378,7 @@ type Release struct {
 
 func (x *Release) Reset() {
 	*x = Release{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[5]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -390,7 +390,7 @@ func (x *Release) String() string {
 func (*Release) ProtoMessage() {}
 
 func (x *Release) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[5]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -403,7 +403,7 @@ func (x *Release) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Release.ProtoReflect.Descriptor instead.
 func (*Release) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{5}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Release) GetButton() uint32 {
@@ -426,7 +426,7 @@ type Click struct {
 
 func (x *Click) Reset() {
 	*x = Click{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[6]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -438,7 +438,7 @@ func (x *Click) String() string {
 func (*Click) ProtoMessage() {}
 
 func (x *Click) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[6]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -451,7 +451,7 @@ func (x *Click) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Click.ProtoReflect.Descriptor instead.
 func (*Click) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{6}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Click) GetAt() *Position {
@@ -489,7 +489,7 @@ type Scroll struct {
 
 func (x *Scroll) Reset() {
 	*x = Scroll{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[7]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -501,7 +501,7 @@ func (x *Scroll) String() string {
 func (*Scroll) ProtoMessage() {}
 
 func (x *Scroll) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[7]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -514,7 +514,7 @@ func (x *Scroll) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Scroll.ProtoReflect.Descriptor instead.
 func (*Scroll) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{7}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Scroll) GetAt() *Position {
@@ -549,7 +549,7 @@ type Applied struct {
 
 func (x *Applied) Reset() {
 	*x = Applied{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[8]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -561,7 +561,7 @@ func (x *Applied) String() string {
 func (*Applied) ProtoMessage() {}
 
 func (x *Applied) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[8]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -574,7 +574,7 @@ func (x *Applied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Applied.ProtoReflect.Descriptor instead.
 func (*Applied) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{8}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Applied) GetPosition() *Position {
@@ -596,7 +596,7 @@ type State struct {
 
 func (x *State) Reset() {
 	*x = State{}
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[9]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -608,7 +608,7 @@ func (x *State) String() string {
 func (*State) ProtoMessage() {}
 
 func (x *State) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_pointer_v1alpha1_pointer_proto_msgTypes[9]
+	mi := &file_mica_pointer_v1beta1_pointer_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -621,7 +621,7 @@ func (x *State) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use State.ProtoReflect.Descriptor instead.
 func (*State) Descriptor() ([]byte, []int) {
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP(), []int{9}
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *State) GetPosition() *Position {
@@ -638,74 +638,74 @@ func (x *State) GetHeld() []uint32 {
 	return nil
 }
 
-var File_mica_pointer_v1alpha1_pointer_proto protoreflect.FileDescriptor
+var File_mica_pointer_v1beta1_pointer_proto protoreflect.FileDescriptor
 
-const file_mica_pointer_v1alpha1_pointer_proto_rawDesc = "" +
+const file_mica_pointer_v1beta1_pointer_proto_rawDesc = "" +
 	"\n" +
-	"#mica/pointer/v1beta1/pointer.proto\x12\x15mica.pointer.v1alpha1\x1a#mica/monitor/v1beta1/monitor.proto\"&\n" +
+	"\"mica/pointer/v1beta1/pointer.proto\x12\x14mica.pointer.v1beta1\x1a\"mica/monitor/v1beta1/monitor.proto\"&\n" +
 	"\bPosition\x12\f\n" +
 	"\x01x\x18\x01 \x01(\rR\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\rR\x01y\"R\n" +
 	"\vDescription\x12\x18\n" +
 	"\abuttons\x18\x01 \x03(\rR\abuttons\x12)\n" +
-	"\x10checks_unchanged\x18\x02 \x01(\bR\x0fchecksUnchanged\"\xe1\x02\n" +
-	"\x06Action\x121\n" +
-	"\x04move\x18\x01 \x01(\v2\x1b.mica.pointer.v1beta1.MoveH\x00R\x04move\x124\n" +
-	"\x05press\x18\x02 \x01(\v2\x1c.mica.pointer.v1beta1.PressH\x00R\x05press\x12:\n" +
-	"\arelease\x18\x03 \x01(\v2\x1e.mica.pointer.v1beta1.ReleaseH\x00R\arelease\x124\n" +
-	"\x05click\x18\x04 \x01(\v2\x1c.mica.pointer.v1beta1.ClickH\x00R\x05click\x127\n" +
-	"\x06scroll\x18\x05 \x01(\v2\x1d.mica.pointer.v1beta1.ScrollH\x00R\x06scroll\x129\n" +
-	"\tunchanged\x18\x06 \x01(\v2\x1b.mica.monitor.v1beta1.RectR\tunchangedB\b\n" +
-	"\x06action\"7\n" +
-	"\x04Move\x12/\n" +
-	"\x02to\x18\x01 \x01(\v2\x1f.mica.pointer.v1beta1.PositionR\x02to\"\x1f\n" +
+	"\x10checks_unchanged\x18\x02 \x01(\bR\x0fchecksUnchanged\"\xdb\x02\n" +
+	"\x06Action\x120\n" +
+	"\x04move\x18\x01 \x01(\v2\x1a.mica.pointer.v1beta1.MoveH\x00R\x04move\x123\n" +
+	"\x05press\x18\x02 \x01(\v2\x1b.mica.pointer.v1beta1.PressH\x00R\x05press\x129\n" +
+	"\arelease\x18\x03 \x01(\v2\x1d.mica.pointer.v1beta1.ReleaseH\x00R\arelease\x123\n" +
+	"\x05click\x18\x04 \x01(\v2\x1b.mica.pointer.v1beta1.ClickH\x00R\x05click\x126\n" +
+	"\x06scroll\x18\x05 \x01(\v2\x1c.mica.pointer.v1beta1.ScrollH\x00R\x06scroll\x128\n" +
+	"\tunchanged\x18\x06 \x01(\v2\x1a.mica.monitor.v1beta1.RectR\tunchangedB\b\n" +
+	"\x06action\"6\n" +
+	"\x04Move\x12.\n" +
+	"\x02to\x18\x01 \x01(\v2\x1e.mica.pointer.v1beta1.PositionR\x02to\"\x1f\n" +
 	"\x05Press\x12\x16\n" +
 	"\x06button\x18\x01 \x01(\rR\x06button\"!\n" +
 	"\aRelease\x12\x16\n" +
-	"\x06button\x18\x01 \x01(\rR\x06button\"f\n" +
-	"\x05Click\x12/\n" +
-	"\x02at\x18\x01 \x01(\v2\x1f.mica.pointer.v1beta1.PositionR\x02at\x12\x16\n" +
+	"\x06button\x18\x01 \x01(\rR\x06button\"e\n" +
+	"\x05Click\x12.\n" +
+	"\x02at\x18\x01 \x01(\v2\x1e.mica.pointer.v1beta1.PositionR\x02at\x12\x16\n" +
 	"\x06button\x18\x02 \x01(\rR\x06button\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\rR\x05count\"u\n" +
-	"\x06Scroll\x12/\n" +
-	"\x02at\x18\x01 \x01(\v2\x1f.mica.pointer.v1beta1.PositionR\x02at\x12\x1e\n" +
+	"\x05count\x18\x03 \x01(\rR\x05count\"t\n" +
+	"\x06Scroll\x12.\n" +
+	"\x02at\x18\x01 \x01(\v2\x1e.mica.pointer.v1beta1.PositionR\x02at\x12\x1e\n" +
 	"\n" +
 	"horizontal\x18\x02 \x01(\x11R\n" +
 	"horizontal\x12\x1a\n" +
-	"\bvertical\x18\x03 \x01(\x11R\bvertical\"F\n" +
-	"\aApplied\x12;\n" +
-	"\bposition\x18\x01 \x01(\v2\x1f.mica.pointer.v1beta1.PositionR\bposition\"X\n" +
-	"\x05State\x12;\n" +
-	"\bposition\x18\x01 \x01(\v2\x1f.mica.pointer.v1beta1.PositionR\bposition\x12\x12\n" +
-	"\x04held\x18\x02 \x03(\rR\x04heldBJZHgithub.com/garamsh/mica/lib/computerapi/pointer/v1beta1;pointerv1alpha1b\x06proto3"
+	"\bvertical\x18\x03 \x01(\x11R\bvertical\"E\n" +
+	"\aApplied\x12:\n" +
+	"\bposition\x18\x01 \x01(\v2\x1e.mica.pointer.v1beta1.PositionR\bposition\"W\n" +
+	"\x05State\x12:\n" +
+	"\bposition\x18\x01 \x01(\v2\x1e.mica.pointer.v1beta1.PositionR\bposition\x12\x12\n" +
+	"\x04held\x18\x02 \x03(\rR\x04heldBHZFgithub.com/garamsh/mica/lib/computerapi/pointer/v1beta1;pointerv1beta1b\x06proto3"
 
 var (
-	file_mica_pointer_v1alpha1_pointer_proto_rawDescOnce sync.Once
-	file_mica_pointer_v1alpha1_pointer_proto_rawDescData []byte
+	file_mica_pointer_v1beta1_pointer_proto_rawDescOnce sync.Once
+	file_mica_pointer_v1beta1_pointer_proto_rawDescData []byte
 )
 
-func file_mica_pointer_v1alpha1_pointer_proto_rawDescGZIP() []byte {
-	file_mica_pointer_v1alpha1_pointer_proto_rawDescOnce.Do(func() {
-		file_mica_pointer_v1alpha1_pointer_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_pointer_v1alpha1_pointer_proto_rawDesc), len(file_mica_pointer_v1alpha1_pointer_proto_rawDesc)))
+func file_mica_pointer_v1beta1_pointer_proto_rawDescGZIP() []byte {
+	file_mica_pointer_v1beta1_pointer_proto_rawDescOnce.Do(func() {
+		file_mica_pointer_v1beta1_pointer_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_pointer_v1beta1_pointer_proto_rawDesc), len(file_mica_pointer_v1beta1_pointer_proto_rawDesc)))
 	})
-	return file_mica_pointer_v1alpha1_pointer_proto_rawDescData
+	return file_mica_pointer_v1beta1_pointer_proto_rawDescData
 }
 
-var file_mica_pointer_v1alpha1_pointer_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
-var file_mica_pointer_v1alpha1_pointer_proto_goTypes = []any{
-	(*Position)(nil),      // 0: mica.pointer.v1beta1.Position
-	(*Description)(nil),   // 1: mica.pointer.v1beta1.Description
-	(*Action)(nil),        // 2: mica.pointer.v1beta1.Action
-	(*Move)(nil),          // 3: mica.pointer.v1beta1.Move
-	(*Press)(nil),         // 4: mica.pointer.v1beta1.Press
-	(*Release)(nil),       // 5: mica.pointer.v1beta1.Release
-	(*Click)(nil),         // 6: mica.pointer.v1beta1.Click
-	(*Scroll)(nil),        // 7: mica.pointer.v1beta1.Scroll
-	(*Applied)(nil),       // 8: mica.pointer.v1beta1.Applied
-	(*State)(nil),         // 9: mica.pointer.v1beta1.State
-	(*v1alpha1.Rect)(nil), // 10: mica.monitor.v1beta1.Rect
+var file_mica_pointer_v1beta1_pointer_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_mica_pointer_v1beta1_pointer_proto_goTypes = []any{
+	(*Position)(nil),     // 0: mica.pointer.v1beta1.Position
+	(*Description)(nil),  // 1: mica.pointer.v1beta1.Description
+	(*Action)(nil),       // 2: mica.pointer.v1beta1.Action
+	(*Move)(nil),         // 3: mica.pointer.v1beta1.Move
+	(*Press)(nil),        // 4: mica.pointer.v1beta1.Press
+	(*Release)(nil),      // 5: mica.pointer.v1beta1.Release
+	(*Click)(nil),        // 6: mica.pointer.v1beta1.Click
+	(*Scroll)(nil),       // 7: mica.pointer.v1beta1.Scroll
+	(*Applied)(nil),      // 8: mica.pointer.v1beta1.Applied
+	(*State)(nil),        // 9: mica.pointer.v1beta1.State
+	(*v1beta1.Rect)(nil), // 10: mica.monitor.v1beta1.Rect
 }
-var file_mica_pointer_v1alpha1_pointer_proto_depIdxs = []int32{
+var file_mica_pointer_v1beta1_pointer_proto_depIdxs = []int32{
 	3,  // 0: mica.pointer.v1beta1.Action.move:type_name -> mica.pointer.v1beta1.Move
 	4,  // 1: mica.pointer.v1beta1.Action.press:type_name -> mica.pointer.v1beta1.Press
 	5,  // 2: mica.pointer.v1beta1.Action.release:type_name -> mica.pointer.v1beta1.Release
@@ -724,12 +724,12 @@ var file_mica_pointer_v1alpha1_pointer_proto_depIdxs = []int32{
 	0,  // [0:11] is the sub-list for field type_name
 }
 
-func init() { file_mica_pointer_v1alpha1_pointer_proto_init() }
-func file_mica_pointer_v1alpha1_pointer_proto_init() {
-	if File_mica_pointer_v1alpha1_pointer_proto != nil {
+func init() { file_mica_pointer_v1beta1_pointer_proto_init() }
+func file_mica_pointer_v1beta1_pointer_proto_init() {
+	if File_mica_pointer_v1beta1_pointer_proto != nil {
 		return
 	}
-	file_mica_pointer_v1alpha1_pointer_proto_msgTypes[2].OneofWrappers = []any{
+	file_mica_pointer_v1beta1_pointer_proto_msgTypes[2].OneofWrappers = []any{
 		(*Action_Move)(nil),
 		(*Action_Press)(nil),
 		(*Action_Release)(nil),
@@ -740,17 +740,17 @@ func file_mica_pointer_v1alpha1_pointer_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_pointer_v1alpha1_pointer_proto_rawDesc), len(file_mica_pointer_v1alpha1_pointer_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_pointer_v1beta1_pointer_proto_rawDesc), len(file_mica_pointer_v1beta1_pointer_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_pointer_v1alpha1_pointer_proto_goTypes,
-		DependencyIndexes: file_mica_pointer_v1alpha1_pointer_proto_depIdxs,
-		MessageInfos:      file_mica_pointer_v1alpha1_pointer_proto_msgTypes,
+		GoTypes:           file_mica_pointer_v1beta1_pointer_proto_goTypes,
+		DependencyIndexes: file_mica_pointer_v1beta1_pointer_proto_depIdxs,
+		MessageInfos:      file_mica_pointer_v1beta1_pointer_proto_msgTypes,
 	}.Build()
-	File_mica_pointer_v1alpha1_pointer_proto = out.File
-	file_mica_pointer_v1alpha1_pointer_proto_goTypes = nil
-	file_mica_pointer_v1alpha1_pointer_proto_depIdxs = nil
+	File_mica_pointer_v1beta1_pointer_proto = out.File
+	file_mica_pointer_v1beta1_pointer_proto_goTypes = nil
+	file_mica_pointer_v1beta1_pointer_proto_depIdxs = nil
 }

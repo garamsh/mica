@@ -12,12 +12,12 @@
 package driverv1beta1
 
 import (
-	v1alpha12 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
-	v1alpha14 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
-	v1alpha15 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
-	v1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
-	v1alpha13 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
-	v1alpha11 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
+	v1beta12 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	v1beta14 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	v1beta15 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	v1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	v1beta13 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
+	v1beta11 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -67,11 +67,11 @@ func (x Channel) String() string {
 }
 
 func (Channel) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_driver_v1alpha1_driver_proto_enumTypes[0].Descriptor()
+	return file_mica_driver_v1beta1_driver_proto_enumTypes[0].Descriptor()
 }
 
 func (Channel) Type() protoreflect.EnumType {
-	return &file_mica_driver_v1alpha1_driver_proto_enumTypes[0]
+	return &file_mica_driver_v1beta1_driver_proto_enumTypes[0]
 }
 
 func (x Channel) Number() protoreflect.EnumNumber {
@@ -80,7 +80,7 @@ func (x Channel) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Channel.Descriptor instead.
 func (Channel) EnumDescriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{0}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{0}
 }
 
 // Outcome is how a Perform ended. What the driver never says is the host's to call uncertain,
@@ -130,11 +130,11 @@ func (x Outcome) String() string {
 }
 
 func (Outcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_driver_v1alpha1_driver_proto_enumTypes[1].Descriptor()
+	return file_mica_driver_v1beta1_driver_proto_enumTypes[1].Descriptor()
 }
 
 func (Outcome) Type() protoreflect.EnumType {
-	return &file_mica_driver_v1alpha1_driver_proto_enumTypes[1]
+	return &file_mica_driver_v1beta1_driver_proto_enumTypes[1]
 }
 
 func (x Outcome) Number() protoreflect.EnumNumber {
@@ -143,7 +143,7 @@ func (x Outcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Outcome.Descriptor instead.
 func (Outcome) EnumDescriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{1}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{1}
 }
 
 // Preamble is the host's first message on each connection.
@@ -161,7 +161,7 @@ type Preamble struct {
 
 func (x *Preamble) Reset() {
 	*x = Preamble{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[0]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -173,7 +173,7 @@ func (x *Preamble) String() string {
 func (*Preamble) ProtoMessage() {}
 
 func (x *Preamble) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[0]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -186,7 +186,7 @@ func (x *Preamble) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Preamble.ProtoReflect.Descriptor instead.
 func (*Preamble) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{0}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Preamble) GetKind() string {
@@ -232,7 +232,7 @@ type HostMessage struct {
 
 func (x *HostMessage) Reset() {
 	*x = HostMessage{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[1]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -244,7 +244,7 @@ func (x *HostMessage) String() string {
 func (*HostMessage) ProtoMessage() {}
 
 func (x *HostMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[1]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -257,7 +257,7 @@ func (x *HostMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostMessage.ProtoReflect.Descriptor instead.
 func (*HostMessage) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{1}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *HostMessage) GetMessage() isHostMessage_Message {
@@ -422,7 +422,7 @@ type Open struct {
 
 func (x *Open) Reset() {
 	*x = Open{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[2]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -434,7 +434,7 @@ func (x *Open) String() string {
 func (*Open) ProtoMessage() {}
 
 func (x *Open) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[2]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -447,7 +447,7 @@ func (x *Open) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Open.ProtoReflect.Descriptor instead.
 func (*Open) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{2}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Open) GetSettings() string {
@@ -487,7 +487,7 @@ type SharedMemory struct {
 
 func (x *SharedMemory) Reset() {
 	*x = SharedMemory{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[3]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -499,7 +499,7 @@ func (x *SharedMemory) String() string {
 func (*SharedMemory) ProtoMessage() {}
 
 func (x *SharedMemory) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[3]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -512,7 +512,7 @@ func (x *SharedMemory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SharedMemory.ProtoReflect.Descriptor instead.
 func (*SharedMemory) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{3}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SharedMemory) GetPool() uint64 {
@@ -553,7 +553,7 @@ type Configure struct {
 
 func (x *Configure) Reset() {
 	*x = Configure{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[4]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -565,7 +565,7 @@ func (x *Configure) String() string {
 func (*Configure) ProtoMessage() {}
 
 func (x *Configure) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[4]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -578,7 +578,7 @@ func (x *Configure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Configure.ProtoReflect.Descriptor instead.
 func (*Configure) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{4}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Configure) GetSettings() string {
@@ -604,7 +604,7 @@ type Watch struct {
 
 func (x *Watch) Reset() {
 	*x = Watch{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[5]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -616,7 +616,7 @@ func (x *Watch) String() string {
 func (*Watch) ProtoMessage() {}
 
 func (x *Watch) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[5]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -629,7 +629,7 @@ func (x *Watch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Watch.ProtoReflect.Descriptor instead.
 func (*Watch) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{5}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Watch) GetWatch() isWatch_Watch {
@@ -639,7 +639,7 @@ func (x *Watch) GetWatch() isWatch_Watch {
 	return nil
 }
 
-func (x *Watch) GetMonitor() *v1alpha1.Watch {
+func (x *Watch) GetMonitor() *v1beta1.Watch {
 	if x != nil {
 		if x, ok := x.Watch.(*Watch_Monitor); ok {
 			return x.Monitor
@@ -648,7 +648,7 @@ func (x *Watch) GetMonitor() *v1alpha1.Watch {
 	return nil
 }
 
-func (x *Watch) GetSpeaker() *v1alpha11.Watch {
+func (x *Watch) GetSpeaker() *v1beta11.Watch {
 	if x != nil {
 		if x, ok := x.Watch.(*Watch_Speaker); ok {
 			return x.Speaker
@@ -657,7 +657,7 @@ func (x *Watch) GetSpeaker() *v1alpha11.Watch {
 	return nil
 }
 
-func (x *Watch) GetElements() *v1alpha12.Watch {
+func (x *Watch) GetElements() *v1beta12.Watch {
 	if x != nil {
 		if x, ok := x.Watch.(*Watch_Elements); ok {
 			return x.Elements
@@ -682,15 +682,15 @@ type isWatch_Watch interface {
 type Watch_Monitor struct {
 	// The formats and the readers are the host's own matter; a driver writes FORMAT_XRGB8888, and
 	// the host makes H.264 of it.
-	Monitor *v1alpha1.Watch `protobuf:"bytes,1,opt,name=monitor,proto3,oneof"`
+	Monitor *v1beta1.Watch `protobuf:"bytes,1,opt,name=monitor,proto3,oneof"`
 }
 
 type Watch_Speaker struct {
-	Speaker *v1alpha11.Watch `protobuf:"bytes,2,opt,name=speaker,proto3,oneof"`
+	Speaker *v1beta11.Watch `protobuf:"bytes,2,opt,name=speaker,proto3,oneof"`
 }
 
 type Watch_Elements struct {
-	Elements *v1alpha12.Watch `protobuf:"bytes,3,opt,name=elements,proto3,oneof"`
+	Elements *v1beta12.Watch `protobuf:"bytes,3,opt,name=elements,proto3,oneof"`
 }
 
 type Watch_Off struct {
@@ -714,7 +714,7 @@ type Off struct {
 
 func (x *Off) Reset() {
 	*x = Off{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[6]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -726,7 +726,7 @@ func (x *Off) String() string {
 func (*Off) ProtoMessage() {}
 
 func (x *Off) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[6]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -739,7 +739,7 @@ func (x *Off) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Off.ProtoReflect.Descriptor instead.
 func (*Off) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{6}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{6}
 }
 
 // Perform asks for one action. The host has checked it, and sends each once.
@@ -764,7 +764,7 @@ type Perform struct {
 
 func (x *Perform) Reset() {
 	*x = Perform{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[7]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -776,7 +776,7 @@ func (x *Perform) String() string {
 func (*Perform) ProtoMessage() {}
 
 func (x *Perform) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[7]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -789,7 +789,7 @@ func (x *Perform) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Perform.ProtoReflect.Descriptor instead.
 func (*Perform) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{7}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Perform) GetId() uint64 {
@@ -820,7 +820,7 @@ func (x *Perform) GetAction() isPerform_Action {
 	return nil
 }
 
-func (x *Perform) GetMonitor() *v1alpha1.Action {
+func (x *Perform) GetMonitor() *v1beta1.Action {
 	if x != nil {
 		if x, ok := x.Action.(*Perform_Monitor); ok {
 			return x.Monitor
@@ -829,7 +829,7 @@ func (x *Perform) GetMonitor() *v1alpha1.Action {
 	return nil
 }
 
-func (x *Perform) GetPointer() *v1alpha13.Action {
+func (x *Perform) GetPointer() *v1beta13.Action {
 	if x != nil {
 		if x, ok := x.Action.(*Perform_Pointer); ok {
 			return x.Pointer
@@ -838,7 +838,7 @@ func (x *Perform) GetPointer() *v1alpha13.Action {
 	return nil
 }
 
-func (x *Perform) GetKeyboard() *v1alpha14.Action {
+func (x *Perform) GetKeyboard() *v1beta14.Action {
 	if x != nil {
 		if x, ok := x.Action.(*Perform_Keyboard); ok {
 			return x.Keyboard
@@ -847,7 +847,7 @@ func (x *Perform) GetKeyboard() *v1alpha14.Action {
 	return nil
 }
 
-func (x *Perform) GetMicrophone() *v1alpha15.Action {
+func (x *Perform) GetMicrophone() *v1beta15.Action {
 	if x != nil {
 		if x, ok := x.Action.(*Perform_Microphone); ok {
 			return x.Microphone
@@ -870,19 +870,19 @@ type isPerform_Action interface {
 }
 
 type Perform_Monitor struct {
-	Monitor *v1alpha1.Action `protobuf:"bytes,4,opt,name=monitor,proto3,oneof"`
+	Monitor *v1beta1.Action `protobuf:"bytes,4,opt,name=monitor,proto3,oneof"`
 }
 
 type Perform_Pointer struct {
-	Pointer *v1alpha13.Action `protobuf:"bytes,5,opt,name=pointer,proto3,oneof"`
+	Pointer *v1beta13.Action `protobuf:"bytes,5,opt,name=pointer,proto3,oneof"`
 }
 
 type Perform_Keyboard struct {
-	Keyboard *v1alpha14.Action `protobuf:"bytes,6,opt,name=keyboard,proto3,oneof"`
+	Keyboard *v1beta14.Action `protobuf:"bytes,6,opt,name=keyboard,proto3,oneof"`
 }
 
 type Perform_Microphone struct {
-	Microphone *v1alpha15.Action `protobuf:"bytes,7,opt,name=microphone,proto3,oneof"`
+	Microphone *v1beta15.Action `protobuf:"bytes,7,opt,name=microphone,proto3,oneof"`
 }
 
 type Perform_Elements struct {
@@ -903,15 +903,15 @@ func (*Perform_Elements) isPerform_Action() {}
 type ElementsAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The sequence of the DriverEvent that carried the tree.
-	Tree          uint64            `protobuf:"varint,1,opt,name=tree,proto3" json:"tree,omitempty"`
-	Action        *v1alpha12.Action `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	Tree          uint64           `protobuf:"varint,1,opt,name=tree,proto3" json:"tree,omitempty"`
+	Action        *v1beta12.Action `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ElementsAction) Reset() {
 	*x = ElementsAction{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[8]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -923,7 +923,7 @@ func (x *ElementsAction) String() string {
 func (*ElementsAction) ProtoMessage() {}
 
 func (x *ElementsAction) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[8]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -936,7 +936,7 @@ func (x *ElementsAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ElementsAction.ProtoReflect.Descriptor instead.
 func (*ElementsAction) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{8}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ElementsAction) GetTree() uint64 {
@@ -946,7 +946,7 @@ func (x *ElementsAction) GetTree() uint64 {
 	return 0
 }
 
-func (x *ElementsAction) GetAction() *v1alpha12.Action {
+func (x *ElementsAction) GetAction() *v1beta12.Action {
 	if x != nil {
 		return x.Action
 	}
@@ -963,7 +963,7 @@ type Cancel struct {
 
 func (x *Cancel) Reset() {
 	*x = Cancel{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[9]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -975,7 +975,7 @@ func (x *Cancel) String() string {
 func (*Cancel) ProtoMessage() {}
 
 func (x *Cancel) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[9]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -988,7 +988,7 @@ func (x *Cancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cancel.ProtoReflect.Descriptor instead.
 func (*Cancel) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{9}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Cancel) GetId() uint64 {
@@ -1007,7 +1007,7 @@ type KeepAlive struct {
 
 func (x *KeepAlive) Reset() {
 	*x = KeepAlive{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[10]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1019,7 +1019,7 @@ func (x *KeepAlive) String() string {
 func (*KeepAlive) ProtoMessage() {}
 
 func (x *KeepAlive) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[10]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1032,7 +1032,7 @@ func (x *KeepAlive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepAlive.ProtoReflect.Descriptor instead.
 func (*KeepAlive) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{10}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{10}
 }
 
 // SendWhole asks for a whole frame or tree now, whether or not anything changed.
@@ -1046,7 +1046,7 @@ type SendWhole struct {
 
 func (x *SendWhole) Reset() {
 	*x = SendWhole{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[11]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1058,7 +1058,7 @@ func (x *SendWhole) String() string {
 func (*SendWhole) ProtoMessage() {}
 
 func (x *SendWhole) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[11]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1071,7 +1071,7 @@ func (x *SendWhole) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendWhole.ProtoReflect.Descriptor instead.
 func (*SendWhole) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{11}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SendWhole) GetId() uint64 {
@@ -1091,7 +1091,7 @@ type ReleaseSlot struct {
 
 func (x *ReleaseSlot) Reset() {
 	*x = ReleaseSlot{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[12]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1103,7 +1103,7 @@ func (x *ReleaseSlot) String() string {
 func (*ReleaseSlot) ProtoMessage() {}
 
 func (x *ReleaseSlot) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[12]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1116,7 +1116,7 @@ func (x *ReleaseSlot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseSlot.ProtoReflect.Descriptor instead.
 func (*ReleaseSlot) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{12}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ReleaseSlot) GetSlot() uint32 {
@@ -1130,14 +1130,14 @@ func (x *ReleaseSlot) GetSlot() uint32 {
 type MicrophoneSound struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Sound         *v1alpha15.Sound       `protobuf:"bytes,2,opt,name=sound,proto3" json:"sound,omitempty"`
+	Sound         *v1beta15.Sound        `protobuf:"bytes,2,opt,name=sound,proto3" json:"sound,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MicrophoneSound) Reset() {
 	*x = MicrophoneSound{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[13]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1149,7 +1149,7 @@ func (x *MicrophoneSound) String() string {
 func (*MicrophoneSound) ProtoMessage() {}
 
 func (x *MicrophoneSound) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[13]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1162,7 +1162,7 @@ func (x *MicrophoneSound) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MicrophoneSound.ProtoReflect.Descriptor instead.
 func (*MicrophoneSound) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{13}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *MicrophoneSound) GetId() uint64 {
@@ -1172,7 +1172,7 @@ func (x *MicrophoneSound) GetId() uint64 {
 	return 0
 }
 
-func (x *MicrophoneSound) GetSound() *v1alpha15.Sound {
+func (x *MicrophoneSound) GetSound() *v1beta15.Sound {
 	if x != nil {
 		return x.Sound
 	}
@@ -1197,7 +1197,7 @@ type DriverMessage struct {
 
 func (x *DriverMessage) Reset() {
 	*x = DriverMessage{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[14]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1209,7 +1209,7 @@ func (x *DriverMessage) String() string {
 func (*DriverMessage) ProtoMessage() {}
 
 func (x *DriverMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[14]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1222,7 +1222,7 @@ func (x *DriverMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DriverMessage.ProtoReflect.Descriptor instead.
 func (*DriverMessage) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{14}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *DriverMessage) GetMessage() isDriverMessage_Message {
@@ -1347,7 +1347,7 @@ type Ready struct {
 
 func (x *Ready) Reset() {
 	*x = Ready{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[15]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1359,7 +1359,7 @@ func (x *Ready) String() string {
 func (*Ready) ProtoMessage() {}
 
 func (x *Ready) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[15]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1372,7 +1372,7 @@ func (x *Ready) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ready.ProtoReflect.Descriptor instead.
 func (*Ready) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{15}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Ready) GetDescription() isReady_Description {
@@ -1382,7 +1382,7 @@ func (x *Ready) GetDescription() isReady_Description {
 	return nil
 }
 
-func (x *Ready) GetMonitor() *v1alpha1.Description {
+func (x *Ready) GetMonitor() *v1beta1.Description {
 	if x != nil {
 		if x, ok := x.Description.(*Ready_Monitor); ok {
 			return x.Monitor
@@ -1391,7 +1391,7 @@ func (x *Ready) GetMonitor() *v1alpha1.Description {
 	return nil
 }
 
-func (x *Ready) GetPointer() *v1alpha13.Description {
+func (x *Ready) GetPointer() *v1beta13.Description {
 	if x != nil {
 		if x, ok := x.Description.(*Ready_Pointer); ok {
 			return x.Pointer
@@ -1400,7 +1400,7 @@ func (x *Ready) GetPointer() *v1alpha13.Description {
 	return nil
 }
 
-func (x *Ready) GetKeyboard() *v1alpha14.Description {
+func (x *Ready) GetKeyboard() *v1beta14.Description {
 	if x != nil {
 		if x, ok := x.Description.(*Ready_Keyboard); ok {
 			return x.Keyboard
@@ -1409,7 +1409,7 @@ func (x *Ready) GetKeyboard() *v1alpha14.Description {
 	return nil
 }
 
-func (x *Ready) GetSpeaker() *v1alpha11.Description {
+func (x *Ready) GetSpeaker() *v1beta11.Description {
 	if x != nil {
 		if x, ok := x.Description.(*Ready_Speaker); ok {
 			return x.Speaker
@@ -1418,7 +1418,7 @@ func (x *Ready) GetSpeaker() *v1alpha11.Description {
 	return nil
 }
 
-func (x *Ready) GetMicrophone() *v1alpha15.Description {
+func (x *Ready) GetMicrophone() *v1beta15.Description {
 	if x != nil {
 		if x, ok := x.Description.(*Ready_Microphone); ok {
 			return x.Microphone
@@ -1427,7 +1427,7 @@ func (x *Ready) GetMicrophone() *v1alpha15.Description {
 	return nil
 }
 
-func (x *Ready) GetElements() *v1alpha12.Description {
+func (x *Ready) GetElements() *v1beta12.Description {
 	if x != nil {
 		if x, ok := x.Description.(*Ready_Elements); ok {
 			return x.Elements
@@ -1448,27 +1448,27 @@ type isReady_Description interface {
 }
 
 type Ready_Monitor struct {
-	Monitor *v1alpha1.Description `protobuf:"bytes,1,opt,name=monitor,proto3,oneof"`
+	Monitor *v1beta1.Description `protobuf:"bytes,1,opt,name=monitor,proto3,oneof"`
 }
 
 type Ready_Pointer struct {
-	Pointer *v1alpha13.Description `protobuf:"bytes,2,opt,name=pointer,proto3,oneof"`
+	Pointer *v1beta13.Description `protobuf:"bytes,2,opt,name=pointer,proto3,oneof"`
 }
 
 type Ready_Keyboard struct {
-	Keyboard *v1alpha14.Description `protobuf:"bytes,3,opt,name=keyboard,proto3,oneof"`
+	Keyboard *v1beta14.Description `protobuf:"bytes,3,opt,name=keyboard,proto3,oneof"`
 }
 
 type Ready_Speaker struct {
-	Speaker *v1alpha11.Description `protobuf:"bytes,4,opt,name=speaker,proto3,oneof"`
+	Speaker *v1beta11.Description `protobuf:"bytes,4,opt,name=speaker,proto3,oneof"`
 }
 
 type Ready_Microphone struct {
-	Microphone *v1alpha15.Description `protobuf:"bytes,5,opt,name=microphone,proto3,oneof"`
+	Microphone *v1beta15.Description `protobuf:"bytes,5,opt,name=microphone,proto3,oneof"`
 }
 
 type Ready_Elements struct {
-	Elements *v1alpha12.Description `protobuf:"bytes,6,opt,name=elements,proto3,oneof"`
+	Elements *v1beta12.Description `protobuf:"bytes,6,opt,name=elements,proto3,oneof"`
 }
 
 func (*Ready_Monitor) isReady_Description() {}
@@ -1494,7 +1494,7 @@ type Fault struct {
 
 func (x *Fault) Reset() {
 	*x = Fault{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[16]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1506,7 +1506,7 @@ func (x *Fault) String() string {
 func (*Fault) ProtoMessage() {}
 
 func (x *Fault) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[16]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1519,7 +1519,7 @@ func (x *Fault) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fault.ProtoReflect.Descriptor instead.
 func (*Fault) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{16}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Fault) GetDetail() string {
@@ -1555,7 +1555,7 @@ type DriverEvent struct {
 
 func (x *DriverEvent) Reset() {
 	*x = DriverEvent{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[17]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1567,7 +1567,7 @@ func (x *DriverEvent) String() string {
 func (*DriverEvent) ProtoMessage() {}
 
 func (x *DriverEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[17]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1580,7 +1580,7 @@ func (x *DriverEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DriverEvent.ProtoReflect.Descriptor instead.
 func (*DriverEvent) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{17}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DriverEvent) GetSequence() uint64 {
@@ -1618,7 +1618,7 @@ func (x *DriverEvent) GetEvent() isDriverEvent_Event {
 	return nil
 }
 
-func (x *DriverEvent) GetFrame() *v1alpha1.Frame {
+func (x *DriverEvent) GetFrame() *v1beta1.Frame {
 	if x != nil {
 		if x, ok := x.Event.(*DriverEvent_Frame); ok {
 			return x.Frame
@@ -1627,7 +1627,7 @@ func (x *DriverEvent) GetFrame() *v1alpha1.Frame {
 	return nil
 }
 
-func (x *DriverEvent) GetSound() *v1alpha11.Sound {
+func (x *DriverEvent) GetSound() *v1beta11.Sound {
 	if x != nil {
 		if x, ok := x.Event.(*DriverEvent_Sound); ok {
 			return x.Sound
@@ -1636,7 +1636,7 @@ func (x *DriverEvent) GetSound() *v1alpha11.Sound {
 	return nil
 }
 
-func (x *DriverEvent) GetTree() *v1alpha12.Tree {
+func (x *DriverEvent) GetTree() *v1beta12.Tree {
 	if x != nil {
 		if x, ok := x.Event.(*DriverEvent_Tree); ok {
 			return x.Tree
@@ -1645,7 +1645,7 @@ func (x *DriverEvent) GetTree() *v1alpha12.Tree {
 	return nil
 }
 
-func (x *DriverEvent) GetPointer() *v1alpha13.State {
+func (x *DriverEvent) GetPointer() *v1beta13.State {
 	if x != nil {
 		if x, ok := x.Event.(*DriverEvent_Pointer); ok {
 			return x.Pointer
@@ -1654,7 +1654,7 @@ func (x *DriverEvent) GetPointer() *v1alpha13.State {
 	return nil
 }
 
-func (x *DriverEvent) GetKeyboard() *v1alpha14.State {
+func (x *DriverEvent) GetKeyboard() *v1beta14.State {
 	if x != nil {
 		if x, ok := x.Event.(*DriverEvent_Keyboard); ok {
 			return x.Keyboard
@@ -1668,23 +1668,23 @@ type isDriverEvent_Event interface {
 }
 
 type DriverEvent_Frame struct {
-	Frame *v1alpha1.Frame `protobuf:"bytes,4,opt,name=frame,proto3,oneof"`
+	Frame *v1beta1.Frame `protobuf:"bytes,4,opt,name=frame,proto3,oneof"`
 }
 
 type DriverEvent_Sound struct {
-	Sound *v1alpha11.Sound `protobuf:"bytes,5,opt,name=sound,proto3,oneof"`
+	Sound *v1beta11.Sound `protobuf:"bytes,5,opt,name=sound,proto3,oneof"`
 }
 
 type DriverEvent_Tree struct {
-	Tree *v1alpha12.Tree `protobuf:"bytes,6,opt,name=tree,proto3,oneof"`
+	Tree *v1beta12.Tree `protobuf:"bytes,6,opt,name=tree,proto3,oneof"`
 }
 
 type DriverEvent_Pointer struct {
-	Pointer *v1alpha13.State `protobuf:"bytes,7,opt,name=pointer,proto3,oneof"`
+	Pointer *v1beta13.State `protobuf:"bytes,7,opt,name=pointer,proto3,oneof"`
 }
 
 type DriverEvent_Keyboard struct {
-	Keyboard *v1alpha14.State `protobuf:"bytes,8,opt,name=keyboard,proto3,oneof"`
+	Keyboard *v1beta14.State `protobuf:"bytes,8,opt,name=keyboard,proto3,oneof"`
 }
 
 func (*DriverEvent_Frame) isDriverEvent_Event() {}
@@ -1708,7 +1708,7 @@ type ActionProgress struct {
 
 func (x *ActionProgress) Reset() {
 	*x = ActionProgress{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[18]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1720,7 +1720,7 @@ func (x *ActionProgress) String() string {
 func (*ActionProgress) ProtoMessage() {}
 
 func (x *ActionProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[18]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1733,7 +1733,7 @@ func (x *ActionProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionProgress.ProtoReflect.Descriptor instead.
 func (*ActionProgress) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{18}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ActionProgress) GetId() uint64 {
@@ -1765,7 +1765,7 @@ type ActionEnd struct {
 
 func (x *ActionEnd) Reset() {
 	*x = ActionEnd{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[19]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1777,7 +1777,7 @@ func (x *ActionEnd) String() string {
 func (*ActionEnd) ProtoMessage() {}
 
 func (x *ActionEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[19]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1790,7 +1790,7 @@ func (x *ActionEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionEnd.ProtoReflect.Descriptor instead.
 func (*ActionEnd) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{19}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ActionEnd) GetId() uint64 {
@@ -1838,7 +1838,7 @@ type Applied struct {
 
 func (x *Applied) Reset() {
 	*x = Applied{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[20]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1850,7 +1850,7 @@ func (x *Applied) String() string {
 func (*Applied) ProtoMessage() {}
 
 func (x *Applied) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[20]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1863,7 +1863,7 @@ func (x *Applied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Applied.ProtoReflect.Descriptor instead.
 func (*Applied) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{20}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Applied) GetApplied() isApplied_Applied {
@@ -1873,7 +1873,7 @@ func (x *Applied) GetApplied() isApplied_Applied {
 	return nil
 }
 
-func (x *Applied) GetMonitor() *v1alpha1.Applied {
+func (x *Applied) GetMonitor() *v1beta1.Applied {
 	if x != nil {
 		if x, ok := x.Applied.(*Applied_Monitor); ok {
 			return x.Monitor
@@ -1882,7 +1882,7 @@ func (x *Applied) GetMonitor() *v1alpha1.Applied {
 	return nil
 }
 
-func (x *Applied) GetPointer() *v1alpha13.Applied {
+func (x *Applied) GetPointer() *v1beta13.Applied {
 	if x != nil {
 		if x, ok := x.Applied.(*Applied_Pointer); ok {
 			return x.Pointer
@@ -1891,7 +1891,7 @@ func (x *Applied) GetPointer() *v1alpha13.Applied {
 	return nil
 }
 
-func (x *Applied) GetKeyboard() *v1alpha14.Applied {
+func (x *Applied) GetKeyboard() *v1beta14.Applied {
 	if x != nil {
 		if x, ok := x.Applied.(*Applied_Keyboard); ok {
 			return x.Keyboard
@@ -1900,7 +1900,7 @@ func (x *Applied) GetKeyboard() *v1alpha14.Applied {
 	return nil
 }
 
-func (x *Applied) GetMicrophone() *v1alpha15.Applied {
+func (x *Applied) GetMicrophone() *v1beta15.Applied {
 	if x != nil {
 		if x, ok := x.Applied.(*Applied_Microphone); ok {
 			return x.Microphone
@@ -1909,7 +1909,7 @@ func (x *Applied) GetMicrophone() *v1alpha15.Applied {
 	return nil
 }
 
-func (x *Applied) GetElements() *v1alpha12.Applied {
+func (x *Applied) GetElements() *v1beta12.Applied {
 	if x != nil {
 		if x, ok := x.Applied.(*Applied_Elements); ok {
 			return x.Elements
@@ -1923,23 +1923,23 @@ type isApplied_Applied interface {
 }
 
 type Applied_Monitor struct {
-	Monitor *v1alpha1.Applied `protobuf:"bytes,1,opt,name=monitor,proto3,oneof"`
+	Monitor *v1beta1.Applied `protobuf:"bytes,1,opt,name=monitor,proto3,oneof"`
 }
 
 type Applied_Pointer struct {
-	Pointer *v1alpha13.Applied `protobuf:"bytes,2,opt,name=pointer,proto3,oneof"`
+	Pointer *v1beta13.Applied `protobuf:"bytes,2,opt,name=pointer,proto3,oneof"`
 }
 
 type Applied_Keyboard struct {
-	Keyboard *v1alpha14.Applied `protobuf:"bytes,3,opt,name=keyboard,proto3,oneof"`
+	Keyboard *v1beta14.Applied `protobuf:"bytes,3,opt,name=keyboard,proto3,oneof"`
 }
 
 type Applied_Microphone struct {
-	Microphone *v1alpha15.Applied `protobuf:"bytes,4,opt,name=microphone,proto3,oneof"`
+	Microphone *v1beta15.Applied `protobuf:"bytes,4,opt,name=microphone,proto3,oneof"`
 }
 
 type Applied_Elements struct {
-	Elements *v1alpha12.Applied `protobuf:"bytes,5,opt,name=elements,proto3,oneof"`
+	Elements *v1beta12.Applied `protobuf:"bytes,5,opt,name=elements,proto3,oneof"`
 }
 
 func (*Applied_Monitor) isApplied_Applied() {}
@@ -1966,7 +1966,7 @@ type WentNeutral struct {
 
 func (x *WentNeutral) Reset() {
 	*x = WentNeutral{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[21]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1978,7 +1978,7 @@ func (x *WentNeutral) String() string {
 func (*WentNeutral) ProtoMessage() {}
 
 func (x *WentNeutral) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[21]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1991,7 +1991,7 @@ func (x *WentNeutral) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WentNeutral.ProtoReflect.Descriptor instead.
 func (*WentNeutral) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{21}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *WentNeutral) GetEpoch() uint64 {
@@ -2012,7 +2012,7 @@ type StopRequest struct {
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[22]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2024,7 +2024,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[22]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2037,7 +2037,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{22}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *StopRequest) GetEpoch() uint64 {
@@ -2057,7 +2057,7 @@ type StopAnswer struct {
 
 func (x *StopAnswer) Reset() {
 	*x = StopAnswer{}
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[23]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2069,7 +2069,7 @@ func (x *StopAnswer) String() string {
 func (*StopAnswer) ProtoMessage() {}
 
 func (x *StopAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_driver_v1alpha1_driver_proto_msgTypes[23]
+	mi := &file_mica_driver_v1beta1_driver_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2082,7 +2082,7 @@ func (x *StopAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopAnswer.ProtoReflect.Descriptor instead.
 func (*StopAnswer) Descriptor() ([]byte, []int) {
-	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{23}
+	return file_mica_driver_v1beta1_driver_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *StopAnswer) GetEpoch() uint64 {
@@ -2092,32 +2092,32 @@ func (x *StopAnswer) GetEpoch() uint64 {
 	return 0
 }
 
-var File_mica_driver_v1alpha1_driver_proto protoreflect.FileDescriptor
+var File_mica_driver_v1beta1_driver_proto protoreflect.FileDescriptor
 
-const file_mica_driver_v1alpha1_driver_proto_rawDesc = "" +
+const file_mica_driver_v1beta1_driver_proto_rawDesc = "" +
 	"\n" +
-	"!mica/driver/v1beta1/driver.proto\x12\x14mica.driver.v1alpha1\x1a\x1egoogle/protobuf/duration.proto\x1a%mica/elements/v1beta1/elements.proto\x1a%mica/keyboard/v1beta1/keyboard.proto\x1a)mica/microphone/v1beta1/microphone.proto\x1a#mica/monitor/v1beta1/monitor.proto\x1a#mica/pointer/v1beta1/pointer.proto\x1a#mica/speaker/v1beta1/speaker.proto\"k\n" +
+	" mica/driver/v1beta1/driver.proto\x12\x13mica.driver.v1beta1\x1a\x1egoogle/protobuf/duration.proto\x1a$mica/elements/v1beta1/elements.proto\x1a$mica/keyboard/v1beta1/keyboard.proto\x1a(mica/microphone/v1beta1/microphone.proto\x1a\"mica/monitor/v1beta1/monitor.proto\x1a\"mica/pointer/v1beta1/pointer.proto\x1a\"mica/speaker/v1beta1/speaker.proto\"j\n" +
 	"\bPreamble\x12\x12\n" +
-	"\x04kind\x18\x01 \x01(\tR\x04kind\x127\n" +
-	"\achannel\x18\x02 \x01(\x0e2\x1d.mica.driver.v1beta1.ChannelR\achannel\x12\x12\n" +
-	"\x04pair\x18\x03 \x01(\x04R\x04pair\"\xd3\x04\n" +
-	"\vHostMessage\x120\n" +
-	"\x04open\x18\x01 \x01(\v2\x1a.mica.driver.v1beta1.OpenH\x00R\x04open\x12?\n" +
-	"\tconfigure\x18\x02 \x01(\v2\x1f.mica.driver.v1beta1.ConfigureH\x00R\tconfigure\x123\n" +
-	"\x05watch\x18\x03 \x01(\v2\x1b.mica.driver.v1beta1.WatchH\x00R\x05watch\x129\n" +
-	"\aperform\x18\x04 \x01(\v2\x1d.mica.driver.v1beta1.PerformH\x00R\aperform\x126\n" +
-	"\x06cancel\x18\x05 \x01(\v2\x1c.mica.driver.v1beta1.CancelH\x00R\x06cancel\x12@\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x126\n" +
+	"\achannel\x18\x02 \x01(\x0e2\x1c.mica.driver.v1beta1.ChannelR\achannel\x12\x12\n" +
+	"\x04pair\x18\x03 \x01(\x04R\x04pair\"\xca\x04\n" +
+	"\vHostMessage\x12/\n" +
+	"\x04open\x18\x01 \x01(\v2\x19.mica.driver.v1beta1.OpenH\x00R\x04open\x12>\n" +
+	"\tconfigure\x18\x02 \x01(\v2\x1e.mica.driver.v1beta1.ConfigureH\x00R\tconfigure\x122\n" +
+	"\x05watch\x18\x03 \x01(\v2\x1a.mica.driver.v1beta1.WatchH\x00R\x05watch\x128\n" +
+	"\aperform\x18\x04 \x01(\v2\x1c.mica.driver.v1beta1.PerformH\x00R\aperform\x125\n" +
+	"\x06cancel\x18\x05 \x01(\v2\x1b.mica.driver.v1beta1.CancelH\x00R\x06cancel\x12?\n" +
 	"\n" +
-	"keep_alive\x18\x06 \x01(\v2\x1f.mica.driver.v1beta1.KeepAliveH\x00R\tkeepAlive\x12@\n" +
+	"keep_alive\x18\x06 \x01(\v2\x1e.mica.driver.v1beta1.KeepAliveH\x00R\tkeepAlive\x12?\n" +
 	"\n" +
-	"send_whole\x18\a \x01(\v2\x1f.mica.driver.v1beta1.SendWholeH\x00R\tsendWhole\x12F\n" +
-	"\frelease_slot\x18\b \x01(\v2!.mica.driver.v1beta1.ReleaseSlotH\x00R\vreleaseSlot\x12R\n" +
-	"\x10microphone_sound\x18\t \x01(\v2%.mica.driver.v1beta1.MicrophoneSoundH\x00R\x0fmicrophoneSoundB\t\n" +
-	"\amessage\"t\n" +
+	"send_whole\x18\a \x01(\v2\x1e.mica.driver.v1beta1.SendWholeH\x00R\tsendWhole\x12E\n" +
+	"\frelease_slot\x18\b \x01(\v2 .mica.driver.v1beta1.ReleaseSlotH\x00R\vreleaseSlot\x12Q\n" +
+	"\x10microphone_sound\x18\t \x01(\v2$.mica.driver.v1beta1.MicrophoneSoundH\x00R\x0fmicrophoneSoundB\t\n" +
+	"\amessage\"s\n" +
 	"\x04Open\x12\x1a\n" +
 	"\bsettings\x18\x01 \x01(\tR\bsettings\x12\x14\n" +
-	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12:\n" +
-	"\x06memory\x18\x03 \x01(\v2\".mica.driver.v1beta1.SharedMemoryR\x06memory\"k\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x129\n" +
+	"\x06memory\x18\x03 \x01(\v2!.mica.driver.v1beta1.SharedMemoryR\x06memory\"k\n" +
 	"\fSharedMemory\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x14\n" +
@@ -2125,90 +2125,90 @@ const file_mica_driver_v1alpha1_driver_proto_rawDesc = "" +
 	"\n" +
 	"slot_bytes\x18\x04 \x01(\x04R\tslotBytes\"'\n" +
 	"\tConfigure\x12\x1a\n" +
-	"\bsettings\x18\x01 \x01(\tR\bsettings\"\xf0\x01\n" +
-	"\x05Watch\x128\n" +
-	"\amonitor\x18\x01 \x01(\v2\x1c.mica.monitor.v1beta1.WatchH\x00R\amonitor\x128\n" +
-	"\aspeaker\x18\x02 \x01(\v2\x1c.mica.speaker.v1beta1.WatchH\x00R\aspeaker\x12;\n" +
-	"\belements\x18\x03 \x01(\v2\x1d.mica.elements.v1beta1.WatchH\x00R\belements\x12-\n" +
-	"\x03off\x18\x04 \x01(\v2\x19.mica.driver.v1beta1.OffH\x00R\x03offB\a\n" +
+	"\bsettings\x18\x01 \x01(\tR\bsettings\"\xec\x01\n" +
+	"\x05Watch\x127\n" +
+	"\amonitor\x18\x01 \x01(\v2\x1b.mica.monitor.v1beta1.WatchH\x00R\amonitor\x127\n" +
+	"\aspeaker\x18\x02 \x01(\v2\x1b.mica.speaker.v1beta1.WatchH\x00R\aspeaker\x12:\n" +
+	"\belements\x18\x03 \x01(\v2\x1c.mica.elements.v1beta1.WatchH\x00R\belements\x12,\n" +
+	"\x03off\x18\x04 \x01(\v2\x18.mica.driver.v1beta1.OffH\x00R\x03offB\a\n" +
 	"\x05watch\"\x05\n" +
-	"\x03Off\"\xad\x03\n" +
+	"\x03Off\"\xa8\x03\n" +
 	"\aPerform\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x126\n" +
-	"\tvalid_for\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\bvalidFor\x129\n" +
-	"\amonitor\x18\x04 \x01(\v2\x1d.mica.monitor.v1beta1.ActionH\x00R\amonitor\x129\n" +
-	"\apointer\x18\x05 \x01(\v2\x1d.mica.pointer.v1beta1.ActionH\x00R\apointer\x12<\n" +
-	"\bkeyboard\x18\x06 \x01(\v2\x1e.mica.keyboard.v1beta1.ActionH\x00R\bkeyboard\x12B\n" +
+	"\tvalid_for\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\bvalidFor\x128\n" +
+	"\amonitor\x18\x04 \x01(\v2\x1c.mica.monitor.v1beta1.ActionH\x00R\amonitor\x128\n" +
+	"\apointer\x18\x05 \x01(\v2\x1c.mica.pointer.v1beta1.ActionH\x00R\apointer\x12;\n" +
+	"\bkeyboard\x18\x06 \x01(\v2\x1d.mica.keyboard.v1beta1.ActionH\x00R\bkeyboard\x12A\n" +
 	"\n" +
-	"microphone\x18\a \x01(\v2 .mica.microphone.v1beta1.ActionH\x00R\n" +
-	"microphone\x12B\n" +
-	"\belements\x18\b \x01(\v2$.mica.driver.v1beta1.ElementsActionH\x00R\belementsB\b\n" +
-	"\x06action\"\\\n" +
+	"microphone\x18\a \x01(\v2\x1f.mica.microphone.v1beta1.ActionH\x00R\n" +
+	"microphone\x12A\n" +
+	"\belements\x18\b \x01(\v2#.mica.driver.v1beta1.ElementsActionH\x00R\belementsB\b\n" +
+	"\x06action\"[\n" +
 	"\x0eElementsAction\x12\x12\n" +
-	"\x04tree\x18\x01 \x01(\x04R\x04tree\x126\n" +
-	"\x06action\x18\x02 \x01(\v2\x1e.mica.elements.v1beta1.ActionR\x06action\"\x18\n" +
+	"\x04tree\x18\x01 \x01(\x04R\x04tree\x125\n" +
+	"\x06action\x18\x02 \x01(\v2\x1d.mica.elements.v1beta1.ActionR\x06action\"\x18\n" +
 	"\x06Cancel\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\"\v\n" +
 	"\tKeepAlive\"\x1b\n" +
 	"\tSendWhole\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\"!\n" +
 	"\vReleaseSlot\x12\x12\n" +
-	"\x04slot\x18\x01 \x01(\rR\x04slot\"X\n" +
+	"\x04slot\x18\x01 \x01(\rR\x04slot\"W\n" +
 	"\x0fMicrophoneSound\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x04R\x02id\x125\n" +
-	"\x05sound\x18\x02 \x01(\v2\x1f.mica.microphone.v1beta1.SoundR\x05sound\"\x9a\x03\n" +
-	"\rDriverMessage\x123\n" +
-	"\x05ready\x18\x01 \x01(\v2\x1b.mica.driver.v1beta1.ReadyH\x00R\x05ready\x123\n" +
-	"\x05fault\x18\x02 \x01(\v2\x1b.mica.driver.v1beta1.FaultH\x00R\x05fault\x129\n" +
-	"\x05event\x18\x03 \x01(\v2!.mica.driver.v1beta1.DriverEventH\x00R\x05event\x12O\n" +
-	"\x0faction_progress\x18\x04 \x01(\v2$.mica.driver.v1beta1.ActionProgressH\x00R\x0eactionProgress\x12@\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x124\n" +
+	"\x05sound\x18\x02 \x01(\v2\x1e.mica.microphone.v1beta1.SoundR\x05sound\"\x94\x03\n" +
+	"\rDriverMessage\x122\n" +
+	"\x05ready\x18\x01 \x01(\v2\x1a.mica.driver.v1beta1.ReadyH\x00R\x05ready\x122\n" +
+	"\x05fault\x18\x02 \x01(\v2\x1a.mica.driver.v1beta1.FaultH\x00R\x05fault\x128\n" +
+	"\x05event\x18\x03 \x01(\v2 .mica.driver.v1beta1.DriverEventH\x00R\x05event\x12N\n" +
+	"\x0faction_progress\x18\x04 \x01(\v2#.mica.driver.v1beta1.ActionProgressH\x00R\x0eactionProgress\x12?\n" +
 	"\n" +
-	"action_end\x18\x05 \x01(\v2\x1f.mica.driver.v1beta1.ActionEndH\x00R\tactionEnd\x12F\n" +
-	"\fwent_neutral\x18\x06 \x01(\v2!.mica.driver.v1beta1.WentNeutralH\x00R\vwentNeutralB\t\n" +
-	"\amessage\"\xe1\x03\n" +
-	"\x05Ready\x12>\n" +
-	"\amonitor\x18\x01 \x01(\v2\".mica.monitor.v1beta1.DescriptionH\x00R\amonitor\x12>\n" +
-	"\apointer\x18\x02 \x01(\v2\".mica.pointer.v1beta1.DescriptionH\x00R\apointer\x12A\n" +
-	"\bkeyboard\x18\x03 \x01(\v2#.mica.keyboard.v1beta1.DescriptionH\x00R\bkeyboard\x12>\n" +
-	"\aspeaker\x18\x04 \x01(\v2\".mica.speaker.v1beta1.DescriptionH\x00R\aspeaker\x12G\n" +
+	"action_end\x18\x05 \x01(\v2\x1e.mica.driver.v1beta1.ActionEndH\x00R\tactionEnd\x12E\n" +
+	"\fwent_neutral\x18\x06 \x01(\v2 .mica.driver.v1beta1.WentNeutralH\x00R\vwentNeutralB\t\n" +
+	"\amessage\"\xdb\x03\n" +
+	"\x05Ready\x12=\n" +
+	"\amonitor\x18\x01 \x01(\v2!.mica.monitor.v1beta1.DescriptionH\x00R\amonitor\x12=\n" +
+	"\apointer\x18\x02 \x01(\v2!.mica.pointer.v1beta1.DescriptionH\x00R\apointer\x12@\n" +
+	"\bkeyboard\x18\x03 \x01(\v2\".mica.keyboard.v1beta1.DescriptionH\x00R\bkeyboard\x12=\n" +
+	"\aspeaker\x18\x04 \x01(\v2!.mica.speaker.v1beta1.DescriptionH\x00R\aspeaker\x12F\n" +
 	"\n" +
-	"microphone\x18\x05 \x01(\v2%.mica.microphone.v1beta1.DescriptionH\x00R\n" +
-	"microphone\x12A\n" +
-	"\belements\x18\x06 \x01(\v2#.mica.elements.v1beta1.DescriptionH\x00R\belements\x12:\n" +
+	"microphone\x18\x05 \x01(\v2$.mica.microphone.v1beta1.DescriptionH\x00R\n" +
+	"microphone\x12@\n" +
+	"\belements\x18\x06 \x01(\v2\".mica.elements.v1beta1.DescriptionH\x00R\belements\x12:\n" +
 	"\vmax_silence\x18\a \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"maxSilenceB\r\n" +
 	"\vdescription\"\x1f\n" +
 	"\x05Fault\x12\x16\n" +
-	"\x06detail\x18\x01 \x01(\tR\x06detail\"\x9a\x03\n" +
+	"\x06detail\x18\x01 \x01(\tR\x06detail\"\x95\x03\n" +
 	"\vDriverEvent\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12\x1f\n" +
 	"\vhappened_ns\x18\x02 \x01(\x04R\n" +
 	"happenedNs\x12\x14\n" +
 	"\x05after\x18\x03 \x03(\x04R\x05after\x12\x18\n" +
-	"\aanswers\x18\t \x01(\x04R\aanswers\x124\n" +
-	"\x05frame\x18\x04 \x01(\v2\x1c.mica.monitor.v1beta1.FrameH\x00R\x05frame\x124\n" +
-	"\x05sound\x18\x05 \x01(\v2\x1c.mica.speaker.v1beta1.SoundH\x00R\x05sound\x122\n" +
-	"\x04tree\x18\x06 \x01(\v2\x1c.mica.elements.v1beta1.TreeH\x00R\x04tree\x128\n" +
-	"\apointer\x18\a \x01(\v2\x1c.mica.pointer.v1beta1.StateH\x00R\apointer\x12;\n" +
-	"\bkeyboard\x18\b \x01(\v2\x1d.mica.keyboard.v1beta1.StateH\x00R\bkeyboardB\a\n" +
-	"\x05event\"Y\n" +
+	"\aanswers\x18\t \x01(\x04R\aanswers\x123\n" +
+	"\x05frame\x18\x04 \x01(\v2\x1b.mica.monitor.v1beta1.FrameH\x00R\x05frame\x123\n" +
+	"\x05sound\x18\x05 \x01(\v2\x1b.mica.speaker.v1beta1.SoundH\x00R\x05sound\x121\n" +
+	"\x04tree\x18\x06 \x01(\v2\x1b.mica.elements.v1beta1.TreeH\x00R\x04tree\x127\n" +
+	"\apointer\x18\a \x01(\v2\x1b.mica.pointer.v1beta1.StateH\x00R\apointer\x12:\n" +
+	"\bkeyboard\x18\b \x01(\v2\x1c.mica.keyboard.v1beta1.StateH\x00R\bkeyboardB\a\n" +
+	"\x05event\"X\n" +
 	"\x0eActionProgress\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x04R\x02id\x127\n" +
-	"\aapplied\x18\x02 \x01(\v2\x1d.mica.driver.v1beta1.AppliedR\aapplied\"\xa5\x01\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x126\n" +
+	"\aapplied\x18\x02 \x01(\v2\x1c.mica.driver.v1beta1.AppliedR\aapplied\"\xa3\x01\n" +
 	"\tActionEnd\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x04R\x02id\x127\n" +
-	"\aoutcome\x18\x02 \x01(\x0e2\x1d.mica.driver.v1beta1.OutcomeR\aoutcome\x127\n" +
-	"\aapplied\x18\x03 \x01(\v2\x1d.mica.driver.v1beta1.AppliedR\aapplied\x12\x16\n" +
-	"\x06detail\x18\x04 \x01(\tR\x06detail\"\xcf\x02\n" +
-	"\aApplied\x12:\n" +
-	"\amonitor\x18\x01 \x01(\v2\x1e.mica.monitor.v1beta1.AppliedH\x00R\amonitor\x12:\n" +
-	"\apointer\x18\x02 \x01(\v2\x1e.mica.pointer.v1beta1.AppliedH\x00R\apointer\x12=\n" +
-	"\bkeyboard\x18\x03 \x01(\v2\x1f.mica.keyboard.v1beta1.AppliedH\x00R\bkeyboard\x12C\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x126\n" +
+	"\aoutcome\x18\x02 \x01(\x0e2\x1c.mica.driver.v1beta1.OutcomeR\aoutcome\x126\n" +
+	"\aapplied\x18\x03 \x01(\v2\x1c.mica.driver.v1beta1.AppliedR\aapplied\x12\x16\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\"\xca\x02\n" +
+	"\aApplied\x129\n" +
+	"\amonitor\x18\x01 \x01(\v2\x1d.mica.monitor.v1beta1.AppliedH\x00R\amonitor\x129\n" +
+	"\apointer\x18\x02 \x01(\v2\x1d.mica.pointer.v1beta1.AppliedH\x00R\apointer\x12<\n" +
+	"\bkeyboard\x18\x03 \x01(\v2\x1e.mica.keyboard.v1beta1.AppliedH\x00R\bkeyboard\x12B\n" +
 	"\n" +
-	"microphone\x18\x04 \x01(\v2!.mica.microphone.v1beta1.AppliedH\x00R\n" +
-	"microphone\x12=\n" +
-	"\belements\x18\x05 \x01(\v2\x1f.mica.elements.v1beta1.AppliedH\x00R\belementsB\t\n" +
+	"microphone\x18\x04 \x01(\v2 .mica.microphone.v1beta1.AppliedH\x00R\n" +
+	"microphone\x12<\n" +
+	"\belements\x18\x05 \x01(\v2\x1e.mica.elements.v1beta1.AppliedH\x00R\belementsB\t\n" +
 	"\aapplied\"#\n" +
 	"\vWentNeutral\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\"#\n" +
@@ -2227,77 +2227,77 @@ const file_mica_driver_v1alpha1_driver_proto_rawDesc = "" +
 	"\x0eOUTCOME_FAILED\x10\x02\x12\x15\n" +
 	"\x11OUTCOME_CANCELLED\x10\x03\x12\x13\n" +
 	"\x0fOUTCOME_EXPIRED\x10\x04\x12\x15\n" +
-	"\x11OUTCOME_OLD_EPOCH\x10\x05BHZFgithub.com/garamsh/mica/lib/computerapi/driver/v1beta1;driverv1alpha1b\x06proto3"
+	"\x11OUTCOME_OLD_EPOCH\x10\x05BFZDgithub.com/garamsh/mica/lib/computerapi/driver/v1beta1;driverv1beta1b\x06proto3"
 
 var (
-	file_mica_driver_v1alpha1_driver_proto_rawDescOnce sync.Once
-	file_mica_driver_v1alpha1_driver_proto_rawDescData []byte
+	file_mica_driver_v1beta1_driver_proto_rawDescOnce sync.Once
+	file_mica_driver_v1beta1_driver_proto_rawDescData []byte
 )
 
-func file_mica_driver_v1alpha1_driver_proto_rawDescGZIP() []byte {
-	file_mica_driver_v1alpha1_driver_proto_rawDescOnce.Do(func() {
-		file_mica_driver_v1alpha1_driver_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_driver_v1alpha1_driver_proto_rawDesc), len(file_mica_driver_v1alpha1_driver_proto_rawDesc)))
+func file_mica_driver_v1beta1_driver_proto_rawDescGZIP() []byte {
+	file_mica_driver_v1beta1_driver_proto_rawDescOnce.Do(func() {
+		file_mica_driver_v1beta1_driver_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_driver_v1beta1_driver_proto_rawDesc), len(file_mica_driver_v1beta1_driver_proto_rawDesc)))
 	})
-	return file_mica_driver_v1alpha1_driver_proto_rawDescData
+	return file_mica_driver_v1beta1_driver_proto_rawDescData
 }
 
-var file_mica_driver_v1alpha1_driver_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_mica_driver_v1alpha1_driver_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
-var file_mica_driver_v1alpha1_driver_proto_goTypes = []any{
-	(Channel)(0),                  // 0: mica.driver.v1beta1.Channel
-	(Outcome)(0),                  // 1: mica.driver.v1beta1.Outcome
-	(*Preamble)(nil),              // 2: mica.driver.v1beta1.Preamble
-	(*HostMessage)(nil),           // 3: mica.driver.v1beta1.HostMessage
-	(*Open)(nil),                  // 4: mica.driver.v1beta1.Open
-	(*SharedMemory)(nil),          // 5: mica.driver.v1beta1.SharedMemory
-	(*Configure)(nil),             // 6: mica.driver.v1beta1.Configure
-	(*Watch)(nil),                 // 7: mica.driver.v1beta1.Watch
-	(*Off)(nil),                   // 8: mica.driver.v1beta1.Off
-	(*Perform)(nil),               // 9: mica.driver.v1beta1.Perform
-	(*ElementsAction)(nil),        // 10: mica.driver.v1beta1.ElementsAction
-	(*Cancel)(nil),                // 11: mica.driver.v1beta1.Cancel
-	(*KeepAlive)(nil),             // 12: mica.driver.v1beta1.KeepAlive
-	(*SendWhole)(nil),             // 13: mica.driver.v1beta1.SendWhole
-	(*ReleaseSlot)(nil),           // 14: mica.driver.v1beta1.ReleaseSlot
-	(*MicrophoneSound)(nil),       // 15: mica.driver.v1beta1.MicrophoneSound
-	(*DriverMessage)(nil),         // 16: mica.driver.v1beta1.DriverMessage
-	(*Ready)(nil),                 // 17: mica.driver.v1beta1.Ready
-	(*Fault)(nil),                 // 18: mica.driver.v1beta1.Fault
-	(*DriverEvent)(nil),           // 19: mica.driver.v1beta1.DriverEvent
-	(*ActionProgress)(nil),        // 20: mica.driver.v1beta1.ActionProgress
-	(*ActionEnd)(nil),             // 21: mica.driver.v1beta1.ActionEnd
-	(*Applied)(nil),               // 22: mica.driver.v1beta1.Applied
-	(*WentNeutral)(nil),           // 23: mica.driver.v1beta1.WentNeutral
-	(*StopRequest)(nil),           // 24: mica.driver.v1beta1.StopRequest
-	(*StopAnswer)(nil),            // 25: mica.driver.v1beta1.StopAnswer
-	(*v1alpha1.Watch)(nil),        // 26: mica.monitor.v1beta1.Watch
-	(*v1alpha11.Watch)(nil),       // 27: mica.speaker.v1beta1.Watch
-	(*v1alpha12.Watch)(nil),       // 28: mica.elements.v1beta1.Watch
-	(*durationpb.Duration)(nil),   // 29: google.protobuf.Duration
-	(*v1alpha1.Action)(nil),       // 30: mica.monitor.v1beta1.Action
-	(*v1alpha13.Action)(nil),      // 31: mica.pointer.v1beta1.Action
-	(*v1alpha14.Action)(nil),      // 32: mica.keyboard.v1beta1.Action
-	(*v1alpha15.Action)(nil),      // 33: mica.microphone.v1beta1.Action
-	(*v1alpha12.Action)(nil),      // 34: mica.elements.v1beta1.Action
-	(*v1alpha15.Sound)(nil),       // 35: mica.microphone.v1beta1.Sound
-	(*v1alpha1.Description)(nil),  // 36: mica.monitor.v1beta1.Description
-	(*v1alpha13.Description)(nil), // 37: mica.pointer.v1beta1.Description
-	(*v1alpha14.Description)(nil), // 38: mica.keyboard.v1beta1.Description
-	(*v1alpha11.Description)(nil), // 39: mica.speaker.v1beta1.Description
-	(*v1alpha15.Description)(nil), // 40: mica.microphone.v1beta1.Description
-	(*v1alpha12.Description)(nil), // 41: mica.elements.v1beta1.Description
-	(*v1alpha1.Frame)(nil),        // 42: mica.monitor.v1beta1.Frame
-	(*v1alpha11.Sound)(nil),       // 43: mica.speaker.v1beta1.Sound
-	(*v1alpha12.Tree)(nil),        // 44: mica.elements.v1beta1.Tree
-	(*v1alpha13.State)(nil),       // 45: mica.pointer.v1beta1.State
-	(*v1alpha14.State)(nil),       // 46: mica.keyboard.v1beta1.State
-	(*v1alpha1.Applied)(nil),      // 47: mica.monitor.v1beta1.Applied
-	(*v1alpha13.Applied)(nil),     // 48: mica.pointer.v1beta1.Applied
-	(*v1alpha14.Applied)(nil),     // 49: mica.keyboard.v1beta1.Applied
-	(*v1alpha15.Applied)(nil),     // 50: mica.microphone.v1beta1.Applied
-	(*v1alpha12.Applied)(nil),     // 51: mica.elements.v1beta1.Applied
+var file_mica_driver_v1beta1_driver_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_mica_driver_v1beta1_driver_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_mica_driver_v1beta1_driver_proto_goTypes = []any{
+	(Channel)(0),                 // 0: mica.driver.v1beta1.Channel
+	(Outcome)(0),                 // 1: mica.driver.v1beta1.Outcome
+	(*Preamble)(nil),             // 2: mica.driver.v1beta1.Preamble
+	(*HostMessage)(nil),          // 3: mica.driver.v1beta1.HostMessage
+	(*Open)(nil),                 // 4: mica.driver.v1beta1.Open
+	(*SharedMemory)(nil),         // 5: mica.driver.v1beta1.SharedMemory
+	(*Configure)(nil),            // 6: mica.driver.v1beta1.Configure
+	(*Watch)(nil),                // 7: mica.driver.v1beta1.Watch
+	(*Off)(nil),                  // 8: mica.driver.v1beta1.Off
+	(*Perform)(nil),              // 9: mica.driver.v1beta1.Perform
+	(*ElementsAction)(nil),       // 10: mica.driver.v1beta1.ElementsAction
+	(*Cancel)(nil),               // 11: mica.driver.v1beta1.Cancel
+	(*KeepAlive)(nil),            // 12: mica.driver.v1beta1.KeepAlive
+	(*SendWhole)(nil),            // 13: mica.driver.v1beta1.SendWhole
+	(*ReleaseSlot)(nil),          // 14: mica.driver.v1beta1.ReleaseSlot
+	(*MicrophoneSound)(nil),      // 15: mica.driver.v1beta1.MicrophoneSound
+	(*DriverMessage)(nil),        // 16: mica.driver.v1beta1.DriverMessage
+	(*Ready)(nil),                // 17: mica.driver.v1beta1.Ready
+	(*Fault)(nil),                // 18: mica.driver.v1beta1.Fault
+	(*DriverEvent)(nil),          // 19: mica.driver.v1beta1.DriverEvent
+	(*ActionProgress)(nil),       // 20: mica.driver.v1beta1.ActionProgress
+	(*ActionEnd)(nil),            // 21: mica.driver.v1beta1.ActionEnd
+	(*Applied)(nil),              // 22: mica.driver.v1beta1.Applied
+	(*WentNeutral)(nil),          // 23: mica.driver.v1beta1.WentNeutral
+	(*StopRequest)(nil),          // 24: mica.driver.v1beta1.StopRequest
+	(*StopAnswer)(nil),           // 25: mica.driver.v1beta1.StopAnswer
+	(*v1beta1.Watch)(nil),        // 26: mica.monitor.v1beta1.Watch
+	(*v1beta11.Watch)(nil),       // 27: mica.speaker.v1beta1.Watch
+	(*v1beta12.Watch)(nil),       // 28: mica.elements.v1beta1.Watch
+	(*durationpb.Duration)(nil),  // 29: google.protobuf.Duration
+	(*v1beta1.Action)(nil),       // 30: mica.monitor.v1beta1.Action
+	(*v1beta13.Action)(nil),      // 31: mica.pointer.v1beta1.Action
+	(*v1beta14.Action)(nil),      // 32: mica.keyboard.v1beta1.Action
+	(*v1beta15.Action)(nil),      // 33: mica.microphone.v1beta1.Action
+	(*v1beta12.Action)(nil),      // 34: mica.elements.v1beta1.Action
+	(*v1beta15.Sound)(nil),       // 35: mica.microphone.v1beta1.Sound
+	(*v1beta1.Description)(nil),  // 36: mica.monitor.v1beta1.Description
+	(*v1beta13.Description)(nil), // 37: mica.pointer.v1beta1.Description
+	(*v1beta14.Description)(nil), // 38: mica.keyboard.v1beta1.Description
+	(*v1beta11.Description)(nil), // 39: mica.speaker.v1beta1.Description
+	(*v1beta15.Description)(nil), // 40: mica.microphone.v1beta1.Description
+	(*v1beta12.Description)(nil), // 41: mica.elements.v1beta1.Description
+	(*v1beta1.Frame)(nil),        // 42: mica.monitor.v1beta1.Frame
+	(*v1beta11.Sound)(nil),       // 43: mica.speaker.v1beta1.Sound
+	(*v1beta12.Tree)(nil),        // 44: mica.elements.v1beta1.Tree
+	(*v1beta13.State)(nil),       // 45: mica.pointer.v1beta1.State
+	(*v1beta14.State)(nil),       // 46: mica.keyboard.v1beta1.State
+	(*v1beta1.Applied)(nil),      // 47: mica.monitor.v1beta1.Applied
+	(*v1beta13.Applied)(nil),     // 48: mica.pointer.v1beta1.Applied
+	(*v1beta14.Applied)(nil),     // 49: mica.keyboard.v1beta1.Applied
+	(*v1beta15.Applied)(nil),     // 50: mica.microphone.v1beta1.Applied
+	(*v1beta12.Applied)(nil),     // 51: mica.elements.v1beta1.Applied
 }
-var file_mica_driver_v1alpha1_driver_proto_depIdxs = []int32{
+var file_mica_driver_v1beta1_driver_proto_depIdxs = []int32{
 	0,  // 0: mica.driver.v1beta1.Preamble.channel:type_name -> mica.driver.v1beta1.Channel
 	4,  // 1: mica.driver.v1beta1.HostMessage.open:type_name -> mica.driver.v1beta1.Open
 	6,  // 2: mica.driver.v1beta1.HostMessage.configure:type_name -> mica.driver.v1beta1.Configure
@@ -2354,12 +2354,12 @@ var file_mica_driver_v1alpha1_driver_proto_depIdxs = []int32{
 	0,  // [0:49] is the sub-list for field type_name
 }
 
-func init() { file_mica_driver_v1alpha1_driver_proto_init() }
-func file_mica_driver_v1alpha1_driver_proto_init() {
-	if File_mica_driver_v1alpha1_driver_proto != nil {
+func init() { file_mica_driver_v1beta1_driver_proto_init() }
+func file_mica_driver_v1beta1_driver_proto_init() {
+	if File_mica_driver_v1beta1_driver_proto != nil {
 		return
 	}
-	file_mica_driver_v1alpha1_driver_proto_msgTypes[1].OneofWrappers = []any{
+	file_mica_driver_v1beta1_driver_proto_msgTypes[1].OneofWrappers = []any{
 		(*HostMessage_Open)(nil),
 		(*HostMessage_Configure)(nil),
 		(*HostMessage_Watch)(nil),
@@ -2370,20 +2370,20 @@ func file_mica_driver_v1alpha1_driver_proto_init() {
 		(*HostMessage_ReleaseSlot)(nil),
 		(*HostMessage_MicrophoneSound)(nil),
 	}
-	file_mica_driver_v1alpha1_driver_proto_msgTypes[5].OneofWrappers = []any{
+	file_mica_driver_v1beta1_driver_proto_msgTypes[5].OneofWrappers = []any{
 		(*Watch_Monitor)(nil),
 		(*Watch_Speaker)(nil),
 		(*Watch_Elements)(nil),
 		(*Watch_Off)(nil),
 	}
-	file_mica_driver_v1alpha1_driver_proto_msgTypes[7].OneofWrappers = []any{
+	file_mica_driver_v1beta1_driver_proto_msgTypes[7].OneofWrappers = []any{
 		(*Perform_Monitor)(nil),
 		(*Perform_Pointer)(nil),
 		(*Perform_Keyboard)(nil),
 		(*Perform_Microphone)(nil),
 		(*Perform_Elements)(nil),
 	}
-	file_mica_driver_v1alpha1_driver_proto_msgTypes[14].OneofWrappers = []any{
+	file_mica_driver_v1beta1_driver_proto_msgTypes[14].OneofWrappers = []any{
 		(*DriverMessage_Ready)(nil),
 		(*DriverMessage_Fault)(nil),
 		(*DriverMessage_Event)(nil),
@@ -2391,7 +2391,7 @@ func file_mica_driver_v1alpha1_driver_proto_init() {
 		(*DriverMessage_ActionEnd)(nil),
 		(*DriverMessage_WentNeutral)(nil),
 	}
-	file_mica_driver_v1alpha1_driver_proto_msgTypes[15].OneofWrappers = []any{
+	file_mica_driver_v1beta1_driver_proto_msgTypes[15].OneofWrappers = []any{
 		(*Ready_Monitor)(nil),
 		(*Ready_Pointer)(nil),
 		(*Ready_Keyboard)(nil),
@@ -2399,14 +2399,14 @@ func file_mica_driver_v1alpha1_driver_proto_init() {
 		(*Ready_Microphone)(nil),
 		(*Ready_Elements)(nil),
 	}
-	file_mica_driver_v1alpha1_driver_proto_msgTypes[17].OneofWrappers = []any{
+	file_mica_driver_v1beta1_driver_proto_msgTypes[17].OneofWrappers = []any{
 		(*DriverEvent_Frame)(nil),
 		(*DriverEvent_Sound)(nil),
 		(*DriverEvent_Tree)(nil),
 		(*DriverEvent_Pointer)(nil),
 		(*DriverEvent_Keyboard)(nil),
 	}
-	file_mica_driver_v1alpha1_driver_proto_msgTypes[20].OneofWrappers = []any{
+	file_mica_driver_v1beta1_driver_proto_msgTypes[20].OneofWrappers = []any{
 		(*Applied_Monitor)(nil),
 		(*Applied_Pointer)(nil),
 		(*Applied_Keyboard)(nil),
@@ -2417,18 +2417,18 @@ func file_mica_driver_v1alpha1_driver_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_driver_v1alpha1_driver_proto_rawDesc), len(file_mica_driver_v1alpha1_driver_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_driver_v1beta1_driver_proto_rawDesc), len(file_mica_driver_v1beta1_driver_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_driver_v1alpha1_driver_proto_goTypes,
-		DependencyIndexes: file_mica_driver_v1alpha1_driver_proto_depIdxs,
-		EnumInfos:         file_mica_driver_v1alpha1_driver_proto_enumTypes,
-		MessageInfos:      file_mica_driver_v1alpha1_driver_proto_msgTypes,
+		GoTypes:           file_mica_driver_v1beta1_driver_proto_goTypes,
+		DependencyIndexes: file_mica_driver_v1beta1_driver_proto_depIdxs,
+		EnumInfos:         file_mica_driver_v1beta1_driver_proto_enumTypes,
+		MessageInfos:      file_mica_driver_v1beta1_driver_proto_msgTypes,
 	}.Build()
-	File_mica_driver_v1alpha1_driver_proto = out.File
-	file_mica_driver_v1alpha1_driver_proto_goTypes = nil
-	file_mica_driver_v1alpha1_driver_proto_depIdxs = nil
+	File_mica_driver_v1beta1_driver_proto = out.File
+	file_mica_driver_v1beta1_driver_proto_goTypes = nil
+	file_mica_driver_v1beta1_driver_proto_depIdxs = nil
 }

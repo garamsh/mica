@@ -36,7 +36,7 @@ type Format struct {
 
 func (x *Format) Reset() {
 	*x = Format{}
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[0]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -48,7 +48,7 @@ func (x *Format) String() string {
 func (*Format) ProtoMessage() {}
 
 func (x *Format) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[0]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -61,7 +61,7 @@ func (x *Format) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Format.ProtoReflect.Descriptor instead.
 func (*Format) Descriptor() ([]byte, []int) {
-	return file_mica_microphone_v1alpha1_microphone_proto_rawDescGZIP(), []int{0}
+	return file_mica_microphone_v1beta1_microphone_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Format) GetRate() uint32 {
@@ -90,7 +90,7 @@ type Description struct {
 
 func (x *Description) Reset() {
 	*x = Description{}
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[1]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -102,7 +102,7 @@ func (x *Description) String() string {
 func (*Description) ProtoMessage() {}
 
 func (x *Description) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[1]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -115,7 +115,7 @@ func (x *Description) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Description.ProtoReflect.Descriptor instead.
 func (*Description) Descriptor() ([]byte, []int) {
-	return file_mica_microphone_v1alpha1_microphone_proto_rawDescGZIP(), []int{1}
+	return file_mica_microphone_v1beta1_microphone_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Description) GetFormats() []*Format {
@@ -145,7 +145,7 @@ type Action struct {
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[2]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -157,7 +157,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[2]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -170,7 +170,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_mica_microphone_v1alpha1_microphone_proto_rawDescGZIP(), []int{2}
+	return file_mica_microphone_v1beta1_microphone_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Action) GetAction() isAction_Action {
@@ -212,7 +212,7 @@ type Speak struct {
 
 func (x *Speak) Reset() {
 	*x = Speak{}
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[3]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -224,7 +224,7 @@ func (x *Speak) String() string {
 func (*Speak) ProtoMessage() {}
 
 func (x *Speak) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[3]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -237,7 +237,7 @@ func (x *Speak) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Speak.ProtoReflect.Descriptor instead.
 func (*Speak) Descriptor() ([]byte, []int) {
-	return file_mica_microphone_v1alpha1_microphone_proto_rawDescGZIP(), []int{3}
+	return file_mica_microphone_v1beta1_microphone_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Speak) GetFormat() *Format {
@@ -262,7 +262,7 @@ type Sound struct {
 
 func (x *Sound) Reset() {
 	*x = Sound{}
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[4]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -274,7 +274,7 @@ func (x *Sound) String() string {
 func (*Sound) ProtoMessage() {}
 
 func (x *Sound) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[4]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -287,7 +287,7 @@ func (x *Sound) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Sound.ProtoReflect.Descriptor instead.
 func (*Sound) Descriptor() ([]byte, []int) {
-	return file_mica_microphone_v1alpha1_microphone_proto_rawDescGZIP(), []int{4}
+	return file_mica_microphone_v1beta1_microphone_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Sound) GetPosition() uint64 {
@@ -322,7 +322,7 @@ type Applied struct {
 
 func (x *Applied) Reset() {
 	*x = Applied{}
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[5]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -334,7 +334,7 @@ func (x *Applied) String() string {
 func (*Applied) ProtoMessage() {}
 
 func (x *Applied) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_microphone_v1alpha1_microphone_proto_msgTypes[5]
+	mi := &file_mica_microphone_v1beta1_microphone_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -347,7 +347,7 @@ func (x *Applied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Applied.ProtoReflect.Descriptor instead.
 func (*Applied) Descriptor() ([]byte, []int) {
-	return file_mica_microphone_v1alpha1_microphone_proto_rawDescGZIP(), []int{5}
+	return file_mica_microphone_v1beta1_microphone_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Applied) GetHeard() uint64 {
@@ -357,43 +357,43 @@ func (x *Applied) GetHeard() uint64 {
 	return 0
 }
 
-var File_mica_microphone_v1alpha1_microphone_proto protoreflect.FileDescriptor
+var File_mica_microphone_v1beta1_microphone_proto protoreflect.FileDescriptor
 
-const file_mica_microphone_v1alpha1_microphone_proto_rawDesc = "" +
+const file_mica_microphone_v1beta1_microphone_proto_rawDesc = "" +
 	"\n" +
-	")mica/microphone/v1beta1/microphone.proto\x12\x18mica.microphone.v1alpha1\"8\n" +
+	"(mica/microphone/v1beta1/microphone.proto\x12\x17mica.microphone.v1beta1\"8\n" +
 	"\x06Format\x12\x12\n" +
 	"\x04rate\x18\x01 \x01(\rR\x04rate\x12\x1a\n" +
-	"\bchannels\x18\x02 \x01(\rR\bchannels\"f\n" +
-	"\vDescription\x12:\n" +
-	"\aformats\x18\x01 \x03(\v2 .mica.microphone.v1beta1.FormatR\aformats\x12\x1b\n" +
-	"\tmax_ahead\x18\x02 \x01(\x04R\bmaxAhead\"K\n" +
-	"\x06Action\x127\n" +
-	"\x05speak\x18\x01 \x01(\v2\x1f.mica.microphone.v1beta1.SpeakH\x00R\x05speakB\b\n" +
-	"\x06action\"A\n" +
-	"\x05Speak\x128\n" +
-	"\x06format\x18\x01 \x01(\v2 .mica.microphone.v1beta1.FormatR\x06format\"Q\n" +
+	"\bchannels\x18\x02 \x01(\rR\bchannels\"e\n" +
+	"\vDescription\x129\n" +
+	"\aformats\x18\x01 \x03(\v2\x1f.mica.microphone.v1beta1.FormatR\aformats\x12\x1b\n" +
+	"\tmax_ahead\x18\x02 \x01(\x04R\bmaxAhead\"J\n" +
+	"\x06Action\x126\n" +
+	"\x05speak\x18\x01 \x01(\v2\x1e.mica.microphone.v1beta1.SpeakH\x00R\x05speakB\b\n" +
+	"\x06action\"@\n" +
+	"\x05Speak\x127\n" +
+	"\x06format\x18\x01 \x01(\v2\x1f.mica.microphone.v1beta1.FormatR\x06format\"Q\n" +
 	"\x05Sound\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x04R\bposition\x12\x18\n" +
 	"\asamples\x18\x02 \x01(\fR\asamples\x12\x12\n" +
 	"\x04last\x18\x03 \x01(\bR\x04last\"\x1f\n" +
 	"\aApplied\x12\x14\n" +
-	"\x05heard\x18\x01 \x01(\x04R\x05heardBPZNgithub.com/garamsh/mica/lib/computerapi/microphone/v1beta1;microphonev1alpha1b\x06proto3"
+	"\x05heard\x18\x01 \x01(\x04R\x05heardBNZLgithub.com/garamsh/mica/lib/computerapi/microphone/v1beta1;microphonev1beta1b\x06proto3"
 
 var (
-	file_mica_microphone_v1alpha1_microphone_proto_rawDescOnce sync.Once
-	file_mica_microphone_v1alpha1_microphone_proto_rawDescData []byte
+	file_mica_microphone_v1beta1_microphone_proto_rawDescOnce sync.Once
+	file_mica_microphone_v1beta1_microphone_proto_rawDescData []byte
 )
 
-func file_mica_microphone_v1alpha1_microphone_proto_rawDescGZIP() []byte {
-	file_mica_microphone_v1alpha1_microphone_proto_rawDescOnce.Do(func() {
-		file_mica_microphone_v1alpha1_microphone_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_microphone_v1alpha1_microphone_proto_rawDesc), len(file_mica_microphone_v1alpha1_microphone_proto_rawDesc)))
+func file_mica_microphone_v1beta1_microphone_proto_rawDescGZIP() []byte {
+	file_mica_microphone_v1beta1_microphone_proto_rawDescOnce.Do(func() {
+		file_mica_microphone_v1beta1_microphone_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_microphone_v1beta1_microphone_proto_rawDesc), len(file_mica_microphone_v1beta1_microphone_proto_rawDesc)))
 	})
-	return file_mica_microphone_v1alpha1_microphone_proto_rawDescData
+	return file_mica_microphone_v1beta1_microphone_proto_rawDescData
 }
 
-var file_mica_microphone_v1alpha1_microphone_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
-var file_mica_microphone_v1alpha1_microphone_proto_goTypes = []any{
+var file_mica_microphone_v1beta1_microphone_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_mica_microphone_v1beta1_microphone_proto_goTypes = []any{
 	(*Format)(nil),      // 0: mica.microphone.v1beta1.Format
 	(*Description)(nil), // 1: mica.microphone.v1beta1.Description
 	(*Action)(nil),      // 2: mica.microphone.v1beta1.Action
@@ -401,7 +401,7 @@ var file_mica_microphone_v1alpha1_microphone_proto_goTypes = []any{
 	(*Sound)(nil),       // 4: mica.microphone.v1beta1.Sound
 	(*Applied)(nil),     // 5: mica.microphone.v1beta1.Applied
 }
-var file_mica_microphone_v1alpha1_microphone_proto_depIdxs = []int32{
+var file_mica_microphone_v1beta1_microphone_proto_depIdxs = []int32{
 	0, // 0: mica.microphone.v1beta1.Description.formats:type_name -> mica.microphone.v1beta1.Format
 	3, // 1: mica.microphone.v1beta1.Action.speak:type_name -> mica.microphone.v1beta1.Speak
 	0, // 2: mica.microphone.v1beta1.Speak.format:type_name -> mica.microphone.v1beta1.Format
@@ -412,29 +412,29 @@ var file_mica_microphone_v1alpha1_microphone_proto_depIdxs = []int32{
 	0, // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_mica_microphone_v1alpha1_microphone_proto_init() }
-func file_mica_microphone_v1alpha1_microphone_proto_init() {
-	if File_mica_microphone_v1alpha1_microphone_proto != nil {
+func init() { file_mica_microphone_v1beta1_microphone_proto_init() }
+func file_mica_microphone_v1beta1_microphone_proto_init() {
+	if File_mica_microphone_v1beta1_microphone_proto != nil {
 		return
 	}
-	file_mica_microphone_v1alpha1_microphone_proto_msgTypes[2].OneofWrappers = []any{
+	file_mica_microphone_v1beta1_microphone_proto_msgTypes[2].OneofWrappers = []any{
 		(*Action_Speak)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_microphone_v1alpha1_microphone_proto_rawDesc), len(file_mica_microphone_v1alpha1_microphone_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_microphone_v1beta1_microphone_proto_rawDesc), len(file_mica_microphone_v1beta1_microphone_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_microphone_v1alpha1_microphone_proto_goTypes,
-		DependencyIndexes: file_mica_microphone_v1alpha1_microphone_proto_depIdxs,
-		MessageInfos:      file_mica_microphone_v1alpha1_microphone_proto_msgTypes,
+		GoTypes:           file_mica_microphone_v1beta1_microphone_proto_goTypes,
+		DependencyIndexes: file_mica_microphone_v1beta1_microphone_proto_depIdxs,
+		MessageInfos:      file_mica_microphone_v1beta1_microphone_proto_msgTypes,
 	}.Build()
-	File_mica_microphone_v1alpha1_microphone_proto = out.File
-	file_mica_microphone_v1alpha1_microphone_proto_goTypes = nil
-	file_mica_microphone_v1alpha1_microphone_proto_depIdxs = nil
+	File_mica_microphone_v1beta1_microphone_proto = out.File
+	file_mica_microphone_v1beta1_microphone_proto_goTypes = nil
+	file_mica_microphone_v1beta1_microphone_proto_depIdxs = nil
 }

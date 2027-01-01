@@ -11,12 +11,12 @@
 package computerv1beta1
 
 import (
-	v1alpha15 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
-	v1alpha12 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
-	v1alpha14 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
-	v1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
-	v1alpha11 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
-	v1alpha13 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
+	v1beta15 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	v1beta12 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	v1beta14 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	v1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	v1beta11 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
+	v1beta13 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -67,11 +67,11 @@ func (x Role) String() string {
 }
 
 func (Role) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_computer_v1alpha1_computer_proto_enumTypes[0].Descriptor()
+	return file_mica_computer_v1beta1_computer_proto_enumTypes[0].Descriptor()
 }
 
 func (Role) Type() protoreflect.EnumType {
-	return &file_mica_computer_v1alpha1_computer_proto_enumTypes[0]
+	return &file_mica_computer_v1beta1_computer_proto_enumTypes[0]
 }
 
 func (x Role) Number() protoreflect.EnumNumber {
@@ -80,7 +80,7 @@ func (x Role) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Role.Descriptor instead.
 func (Role) EnumDescriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_computer_proto_rawDescGZIP(), []int{0}
+	return file_mica_computer_v1beta1_computer_proto_rawDescGZIP(), []int{0}
 }
 
 // Power is whether a computer runs.
@@ -121,11 +121,11 @@ func (x Power) String() string {
 }
 
 func (Power) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_computer_v1alpha1_computer_proto_enumTypes[1].Descriptor()
+	return file_mica_computer_v1beta1_computer_proto_enumTypes[1].Descriptor()
 }
 
 func (Power) Type() protoreflect.EnumType {
-	return &file_mica_computer_v1alpha1_computer_proto_enumTypes[1]
+	return &file_mica_computer_v1beta1_computer_proto_enumTypes[1]
 }
 
 func (x Power) Number() protoreflect.EnumNumber {
@@ -134,7 +134,7 @@ func (x Power) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Power.Descriptor instead.
 func (Power) EnumDescriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_computer_proto_rawDescGZIP(), []int{1}
+	return file_mica_computer_v1beta1_computer_proto_rawDescGZIP(), []int{1}
 }
 
 // State is what is true of the whole computer now.
@@ -155,7 +155,7 @@ type State struct {
 
 func (x *State) Reset() {
 	*x = State{}
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[0]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -167,7 +167,7 @@ func (x *State) String() string {
 func (*State) ProtoMessage() {}
 
 func (x *State) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[0]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -180,7 +180,7 @@ func (x *State) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use State.ProtoReflect.Descriptor instead.
 func (*State) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_computer_proto_rawDescGZIP(), []int{0}
+	return file_mica_computer_v1beta1_computer_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *State) GetPower() Power {
@@ -224,7 +224,7 @@ type Description struct {
 
 func (x *Description) Reset() {
 	*x = Description{}
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[1]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -236,7 +236,7 @@ func (x *Description) String() string {
 func (*Description) ProtoMessage() {}
 
 func (x *Description) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[1]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -249,7 +249,7 @@ func (x *Description) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Description.ProtoReflect.Descriptor instead.
 func (*Description) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_computer_proto_rawDescGZIP(), []int{1}
+	return file_mica_computer_v1beta1_computer_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Description) GetId() string {
@@ -297,7 +297,7 @@ type Capability struct {
 
 func (x *Capability) Reset() {
 	*x = Capability{}
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[2]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -309,7 +309,7 @@ func (x *Capability) String() string {
 func (*Capability) ProtoMessage() {}
 
 func (x *Capability) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[2]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -322,7 +322,7 @@ func (x *Capability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Capability.ProtoReflect.Descriptor instead.
 func (*Capability) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_computer_proto_rawDescGZIP(), []int{2}
+	return file_mica_computer_v1beta1_computer_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Capability) GetName() string {
@@ -348,7 +348,7 @@ func (x *Capability) GetProcess() *ProcessDescription {
 	return nil
 }
 
-func (x *Capability) GetMonitor() *v1alpha1.Description {
+func (x *Capability) GetMonitor() *v1beta1.Description {
 	if x != nil {
 		if x, ok := x.Detail.(*Capability_Monitor); ok {
 			return x.Monitor
@@ -357,7 +357,7 @@ func (x *Capability) GetMonitor() *v1alpha1.Description {
 	return nil
 }
 
-func (x *Capability) GetPointer() *v1alpha11.Description {
+func (x *Capability) GetPointer() *v1beta11.Description {
 	if x != nil {
 		if x, ok := x.Detail.(*Capability_Pointer); ok {
 			return x.Pointer
@@ -366,7 +366,7 @@ func (x *Capability) GetPointer() *v1alpha11.Description {
 	return nil
 }
 
-func (x *Capability) GetKeyboard() *v1alpha12.Description {
+func (x *Capability) GetKeyboard() *v1beta12.Description {
 	if x != nil {
 		if x, ok := x.Detail.(*Capability_Keyboard); ok {
 			return x.Keyboard
@@ -375,7 +375,7 @@ func (x *Capability) GetKeyboard() *v1alpha12.Description {
 	return nil
 }
 
-func (x *Capability) GetSpeaker() *v1alpha13.Description {
+func (x *Capability) GetSpeaker() *v1beta13.Description {
 	if x != nil {
 		if x, ok := x.Detail.(*Capability_Speaker); ok {
 			return x.Speaker
@@ -384,7 +384,7 @@ func (x *Capability) GetSpeaker() *v1alpha13.Description {
 	return nil
 }
 
-func (x *Capability) GetMicrophone() *v1alpha14.Description {
+func (x *Capability) GetMicrophone() *v1beta14.Description {
 	if x != nil {
 		if x, ok := x.Detail.(*Capability_Microphone); ok {
 			return x.Microphone
@@ -393,7 +393,7 @@ func (x *Capability) GetMicrophone() *v1alpha14.Description {
 	return nil
 }
 
-func (x *Capability) GetElements() *v1alpha15.Description {
+func (x *Capability) GetElements() *v1beta15.Description {
 	if x != nil {
 		if x, ok := x.Detail.(*Capability_Elements); ok {
 			return x.Elements
@@ -411,27 +411,27 @@ type Capability_Process struct {
 }
 
 type Capability_Monitor struct {
-	Monitor *v1alpha1.Description `protobuf:"bytes,3,opt,name=monitor,proto3,oneof"`
+	Monitor *v1beta1.Description `protobuf:"bytes,3,opt,name=monitor,proto3,oneof"`
 }
 
 type Capability_Pointer struct {
-	Pointer *v1alpha11.Description `protobuf:"bytes,4,opt,name=pointer,proto3,oneof"`
+	Pointer *v1beta11.Description `protobuf:"bytes,4,opt,name=pointer,proto3,oneof"`
 }
 
 type Capability_Keyboard struct {
-	Keyboard *v1alpha12.Description `protobuf:"bytes,5,opt,name=keyboard,proto3,oneof"`
+	Keyboard *v1beta12.Description `protobuf:"bytes,5,opt,name=keyboard,proto3,oneof"`
 }
 
 type Capability_Speaker struct {
-	Speaker *v1alpha13.Description `protobuf:"bytes,6,opt,name=speaker,proto3,oneof"`
+	Speaker *v1beta13.Description `protobuf:"bytes,6,opt,name=speaker,proto3,oneof"`
 }
 
 type Capability_Microphone struct {
-	Microphone *v1alpha14.Description `protobuf:"bytes,7,opt,name=microphone,proto3,oneof"`
+	Microphone *v1beta14.Description `protobuf:"bytes,7,opt,name=microphone,proto3,oneof"`
 }
 
 type Capability_Elements struct {
-	Elements *v1alpha15.Description `protobuf:"bytes,8,opt,name=elements,proto3,oneof"`
+	Elements *v1beta15.Description `protobuf:"bytes,8,opt,name=elements,proto3,oneof"`
 }
 
 func (*Capability_Process) isCapability_Detail() {}
@@ -459,7 +459,7 @@ type ProcessDescription struct {
 
 func (x *ProcessDescription) Reset() {
 	*x = ProcessDescription{}
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[3]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -471,7 +471,7 @@ func (x *ProcessDescription) String() string {
 func (*ProcessDescription) ProtoMessage() {}
 
 func (x *ProcessDescription) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_computer_proto_msgTypes[3]
+	mi := &file_mica_computer_v1beta1_computer_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -484,7 +484,7 @@ func (x *ProcessDescription) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessDescription.ProtoReflect.Descriptor instead.
 func (*ProcessDescription) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_computer_proto_rawDescGZIP(), []int{3}
+	return file_mica_computer_v1beta1_computer_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ProcessDescription) GetKeptOutputBytes() uint64 {
@@ -494,34 +494,34 @@ func (x *ProcessDescription) GetKeptOutputBytes() uint64 {
 	return 0
 }
 
-var File_mica_computer_v1alpha1_computer_proto protoreflect.FileDescriptor
+var File_mica_computer_v1beta1_computer_proto protoreflect.FileDescriptor
 
-const file_mica_computer_v1alpha1_computer_proto_rawDesc = "" +
+const file_mica_computer_v1beta1_computer_proto_rawDesc = "" +
 	"\n" +
-	"%mica/computer/v1beta1/computer.proto\x12\x16mica.computer.v1alpha1\x1a%mica/elements/v1beta1/elements.proto\x1a%mica/keyboard/v1beta1/keyboard.proto\x1a)mica/microphone/v1beta1/microphone.proto\x1a#mica/monitor/v1beta1/monitor.proto\x1a#mica/pointer/v1beta1/pointer.proto\x1a#mica/speaker/v1beta1/speaker.proto\"\xbc\x01\n" +
-	"\x05State\x123\n" +
-	"\x05power\x18\x01 \x01(\x0e2\x1d.mica.computer.v1beta1.PowerR\x05power\x12\x1e\n" +
+	"$mica/computer/v1beta1/computer.proto\x12\x15mica.computer.v1beta1\x1a$mica/elements/v1beta1/elements.proto\x1a$mica/keyboard/v1beta1/keyboard.proto\x1a(mica/microphone/v1beta1/microphone.proto\x1a\"mica/monitor/v1beta1/monitor.proto\x1a\"mica/pointer/v1beta1/pointer.proto\x1a\"mica/speaker/v1beta1/speaker.proto\"\xba\x01\n" +
+	"\x05State\x122\n" +
+	"\x05power\x18\x01 \x01(\x0e2\x1c.mica.computer.v1beta1.PowerR\x05power\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
-	"generation\x129\n" +
-	"\thalted_by\x18\x03 \x01(\x0e2\x1c.mica.computer.v1beta1.RoleR\bhaltedBy\x12#\n" +
-	"\rperson_active\x18\x04 \x01(\bR\fpersonActive\"\x9a\x01\n" +
+	"generation\x128\n" +
+	"\thalted_by\x18\x03 \x01(\x0e2\x1b.mica.computer.v1beta1.RoleR\bhaltedBy\x12#\n" +
+	"\rperson_active\x18\x04 \x01(\bR\fpersonActive\"\x98\x01\n" +
 	"\vDescription\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x123\n" +
-	"\x05state\x18\x02 \x01(\v2\x1d.mica.computer.v1beta1.StateR\x05state\x12F\n" +
-	"\fcapabilities\x18\x03 \x03(\v2\".mica.computer.v1beta1.CapabilityR\fcapabilities\"\x81\x04\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x122\n" +
+	"\x05state\x18\x02 \x01(\v2\x1c.mica.computer.v1beta1.StateR\x05state\x12E\n" +
+	"\fcapabilities\x18\x03 \x03(\v2!.mica.computer.v1beta1.CapabilityR\fcapabilities\"\xfa\x03\n" +
 	"\n" +
 	"Capability\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12F\n" +
-	"\aprocess\x18\x02 \x01(\v2*.mica.computer.v1beta1.ProcessDescriptionH\x00R\aprocess\x12>\n" +
-	"\amonitor\x18\x03 \x01(\v2\".mica.monitor.v1beta1.DescriptionH\x00R\amonitor\x12>\n" +
-	"\apointer\x18\x04 \x01(\v2\".mica.pointer.v1beta1.DescriptionH\x00R\apointer\x12A\n" +
-	"\bkeyboard\x18\x05 \x01(\v2#.mica.keyboard.v1beta1.DescriptionH\x00R\bkeyboard\x12>\n" +
-	"\aspeaker\x18\x06 \x01(\v2\".mica.speaker.v1beta1.DescriptionH\x00R\aspeaker\x12G\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12E\n" +
+	"\aprocess\x18\x02 \x01(\v2).mica.computer.v1beta1.ProcessDescriptionH\x00R\aprocess\x12=\n" +
+	"\amonitor\x18\x03 \x01(\v2!.mica.monitor.v1beta1.DescriptionH\x00R\amonitor\x12=\n" +
+	"\apointer\x18\x04 \x01(\v2!.mica.pointer.v1beta1.DescriptionH\x00R\apointer\x12@\n" +
+	"\bkeyboard\x18\x05 \x01(\v2\".mica.keyboard.v1beta1.DescriptionH\x00R\bkeyboard\x12=\n" +
+	"\aspeaker\x18\x06 \x01(\v2!.mica.speaker.v1beta1.DescriptionH\x00R\aspeaker\x12F\n" +
 	"\n" +
-	"microphone\x18\a \x01(\v2%.mica.microphone.v1beta1.DescriptionH\x00R\n" +
-	"microphone\x12A\n" +
-	"\belements\x18\b \x01(\v2#.mica.elements.v1beta1.DescriptionH\x00R\belementsB\b\n" +
+	"microphone\x18\a \x01(\v2$.mica.microphone.v1beta1.DescriptionH\x00R\n" +
+	"microphone\x12@\n" +
+	"\belements\x18\b \x01(\v2\".mica.elements.v1beta1.DescriptionH\x00R\belementsB\b\n" +
 	"\x06detail\"@\n" +
 	"\x12ProcessDescription\x12*\n" +
 	"\x11kept_output_bytes\x18\x01 \x01(\x04R\x0fkeptOutputBytes*=\n" +
@@ -534,37 +534,37 @@ const file_mica_computer_v1alpha1_computer_proto_rawDesc = "" +
 	"\x11POWER_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rPOWER_RUNNING\x10\x01\x12\x10\n" +
 	"\fPOWER_ASLEEP\x10\x02\x12\x11\n" +
-	"\rPOWER_STOPPED\x10\x03BLZJgithub.com/garamsh/mica/lib/computerapi/computer/v1beta1;computerv1alpha1b\x06proto3"
+	"\rPOWER_STOPPED\x10\x03BJZHgithub.com/garamsh/mica/lib/computerapi/computer/v1beta1;computerv1beta1b\x06proto3"
 
 var (
-	file_mica_computer_v1alpha1_computer_proto_rawDescOnce sync.Once
-	file_mica_computer_v1alpha1_computer_proto_rawDescData []byte
+	file_mica_computer_v1beta1_computer_proto_rawDescOnce sync.Once
+	file_mica_computer_v1beta1_computer_proto_rawDescData []byte
 )
 
-func file_mica_computer_v1alpha1_computer_proto_rawDescGZIP() []byte {
-	file_mica_computer_v1alpha1_computer_proto_rawDescOnce.Do(func() {
-		file_mica_computer_v1alpha1_computer_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_computer_v1alpha1_computer_proto_rawDesc), len(file_mica_computer_v1alpha1_computer_proto_rawDesc)))
+func file_mica_computer_v1beta1_computer_proto_rawDescGZIP() []byte {
+	file_mica_computer_v1beta1_computer_proto_rawDescOnce.Do(func() {
+		file_mica_computer_v1beta1_computer_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_computer_v1beta1_computer_proto_rawDesc), len(file_mica_computer_v1beta1_computer_proto_rawDesc)))
 	})
-	return file_mica_computer_v1alpha1_computer_proto_rawDescData
+	return file_mica_computer_v1beta1_computer_proto_rawDescData
 }
 
-var file_mica_computer_v1alpha1_computer_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_mica_computer_v1alpha1_computer_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
-var file_mica_computer_v1alpha1_computer_proto_goTypes = []any{
-	(Role)(0),                     // 0: mica.computer.v1beta1.Role
-	(Power)(0),                    // 1: mica.computer.v1beta1.Power
-	(*State)(nil),                 // 2: mica.computer.v1beta1.State
-	(*Description)(nil),           // 3: mica.computer.v1beta1.Description
-	(*Capability)(nil),            // 4: mica.computer.v1beta1.Capability
-	(*ProcessDescription)(nil),    // 5: mica.computer.v1beta1.ProcessDescription
-	(*v1alpha1.Description)(nil),  // 6: mica.monitor.v1beta1.Description
-	(*v1alpha11.Description)(nil), // 7: mica.pointer.v1beta1.Description
-	(*v1alpha12.Description)(nil), // 8: mica.keyboard.v1beta1.Description
-	(*v1alpha13.Description)(nil), // 9: mica.speaker.v1beta1.Description
-	(*v1alpha14.Description)(nil), // 10: mica.microphone.v1beta1.Description
-	(*v1alpha15.Description)(nil), // 11: mica.elements.v1beta1.Description
+var file_mica_computer_v1beta1_computer_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_mica_computer_v1beta1_computer_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_mica_computer_v1beta1_computer_proto_goTypes = []any{
+	(Role)(0),                    // 0: mica.computer.v1beta1.Role
+	(Power)(0),                   // 1: mica.computer.v1beta1.Power
+	(*State)(nil),                // 2: mica.computer.v1beta1.State
+	(*Description)(nil),          // 3: mica.computer.v1beta1.Description
+	(*Capability)(nil),           // 4: mica.computer.v1beta1.Capability
+	(*ProcessDescription)(nil),   // 5: mica.computer.v1beta1.ProcessDescription
+	(*v1beta1.Description)(nil),  // 6: mica.monitor.v1beta1.Description
+	(*v1beta11.Description)(nil), // 7: mica.pointer.v1beta1.Description
+	(*v1beta12.Description)(nil), // 8: mica.keyboard.v1beta1.Description
+	(*v1beta13.Description)(nil), // 9: mica.speaker.v1beta1.Description
+	(*v1beta14.Description)(nil), // 10: mica.microphone.v1beta1.Description
+	(*v1beta15.Description)(nil), // 11: mica.elements.v1beta1.Description
 }
-var file_mica_computer_v1alpha1_computer_proto_depIdxs = []int32{
+var file_mica_computer_v1beta1_computer_proto_depIdxs = []int32{
 	1,  // 0: mica.computer.v1beta1.State.power:type_name -> mica.computer.v1beta1.Power
 	0,  // 1: mica.computer.v1beta1.State.halted_by:type_name -> mica.computer.v1beta1.Role
 	2,  // 2: mica.computer.v1beta1.Description.state:type_name -> mica.computer.v1beta1.State
@@ -583,12 +583,12 @@ var file_mica_computer_v1alpha1_computer_proto_depIdxs = []int32{
 	0,  // [0:11] is the sub-list for field type_name
 }
 
-func init() { file_mica_computer_v1alpha1_computer_proto_init() }
-func file_mica_computer_v1alpha1_computer_proto_init() {
-	if File_mica_computer_v1alpha1_computer_proto != nil {
+func init() { file_mica_computer_v1beta1_computer_proto_init() }
+func file_mica_computer_v1beta1_computer_proto_init() {
+	if File_mica_computer_v1beta1_computer_proto != nil {
 		return
 	}
-	file_mica_computer_v1alpha1_computer_proto_msgTypes[2].OneofWrappers = []any{
+	file_mica_computer_v1beta1_computer_proto_msgTypes[2].OneofWrappers = []any{
 		(*Capability_Process)(nil),
 		(*Capability_Monitor)(nil),
 		(*Capability_Pointer)(nil),
@@ -601,18 +601,18 @@ func file_mica_computer_v1alpha1_computer_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_computer_v1alpha1_computer_proto_rawDesc), len(file_mica_computer_v1alpha1_computer_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_computer_v1beta1_computer_proto_rawDesc), len(file_mica_computer_v1beta1_computer_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_computer_v1alpha1_computer_proto_goTypes,
-		DependencyIndexes: file_mica_computer_v1alpha1_computer_proto_depIdxs,
-		EnumInfos:         file_mica_computer_v1alpha1_computer_proto_enumTypes,
-		MessageInfos:      file_mica_computer_v1alpha1_computer_proto_msgTypes,
+		GoTypes:           file_mica_computer_v1beta1_computer_proto_goTypes,
+		DependencyIndexes: file_mica_computer_v1beta1_computer_proto_depIdxs,
+		EnumInfos:         file_mica_computer_v1beta1_computer_proto_enumTypes,
+		MessageInfos:      file_mica_computer_v1beta1_computer_proto_msgTypes,
 	}.Build()
-	File_mica_computer_v1alpha1_computer_proto = out.File
-	file_mica_computer_v1alpha1_computer_proto_goTypes = nil
-	file_mica_computer_v1alpha1_computer_proto_depIdxs = nil
+	File_mica_computer_v1beta1_computer_proto = out.File
+	file_mica_computer_v1beta1_computer_proto_goTypes = nil
+	file_mica_computer_v1beta1_computer_proto_depIdxs = nil
 }

@@ -11,7 +11,7 @@
 package elementsv1beta1
 
 import (
-	v1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	v1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -37,7 +37,7 @@ type Description struct {
 
 func (x *Description) Reset() {
 	*x = Description{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[0]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -49,7 +49,7 @@ func (x *Description) String() string {
 func (*Description) ProtoMessage() {}
 
 func (x *Description) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[0]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -62,7 +62,7 @@ func (x *Description) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Description.ProtoReflect.Descriptor instead.
 func (*Description) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{0}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Description) GetMaxNodes() uint32 {
@@ -81,7 +81,7 @@ type Watch struct {
 
 func (x *Watch) Reset() {
 	*x = Watch{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[1]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -93,7 +93,7 @@ func (x *Watch) String() string {
 func (*Watch) ProtoMessage() {}
 
 func (x *Watch) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[1]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -106,7 +106,7 @@ func (x *Watch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Watch.ProtoReflect.Descriptor instead.
 func (*Watch) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{1}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{1}
 }
 
 // Tree is what the screen shows, from every program: an element that is scrolled away or hidden is
@@ -128,7 +128,7 @@ type Tree struct {
 
 func (x *Tree) Reset() {
 	*x = Tree{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[2]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -140,7 +140,7 @@ func (x *Tree) String() string {
 func (*Tree) ProtoMessage() {}
 
 func (x *Tree) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[2]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -153,7 +153,7 @@ func (x *Tree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tree.ProtoReflect.Descriptor instead.
 func (*Tree) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{2}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Tree) GetNodes() []*Node {
@@ -189,16 +189,16 @@ type Node struct {
 	Name  string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	Value string `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
 	// In pixels of the monitor; absent when it is not shown.
-	Bounds        *v1alpha1.Rect `protobuf:"bytes,6,opt,name=bounds,proto3" json:"bounds,omitempty"`
-	Focused       bool           `protobuf:"varint,7,opt,name=focused,proto3" json:"focused,omitempty"`
-	Disabled      bool           `protobuf:"varint,8,opt,name=disabled,proto3" json:"disabled,omitempty"`
+	Bounds        *v1beta1.Rect `protobuf:"bytes,6,opt,name=bounds,proto3" json:"bounds,omitempty"`
+	Focused       bool          `protobuf:"varint,7,opt,name=focused,proto3" json:"focused,omitempty"`
+	Disabled      bool          `protobuf:"varint,8,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Node) Reset() {
 	*x = Node{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[3]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -210,7 +210,7 @@ func (x *Node) String() string {
 func (*Node) ProtoMessage() {}
 
 func (x *Node) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[3]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -223,7 +223,7 @@ func (x *Node) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Node.ProtoReflect.Descriptor instead.
 func (*Node) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{3}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Node) GetId() uint32 {
@@ -261,7 +261,7 @@ func (x *Node) GetValue() string {
 	return ""
 }
 
-func (x *Node) GetBounds() *v1alpha1.Rect {
+func (x *Node) GetBounds() *v1beta1.Rect {
 	if x != nil {
 		return x.Bounds
 	}
@@ -299,7 +299,7 @@ type Action struct {
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[4]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -311,7 +311,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[4]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -324,7 +324,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{4}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Action) GetNode() uint32 {
@@ -400,7 +400,7 @@ type Invoke struct {
 
 func (x *Invoke) Reset() {
 	*x = Invoke{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[5]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -412,7 +412,7 @@ func (x *Invoke) String() string {
 func (*Invoke) ProtoMessage() {}
 
 func (x *Invoke) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[5]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -425,7 +425,7 @@ func (x *Invoke) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Invoke.ProtoReflect.Descriptor instead.
 func (*Invoke) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{5}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{5}
 }
 
 // Focus gives the element the keyboard.
@@ -437,7 +437,7 @@ type Focus struct {
 
 func (x *Focus) Reset() {
 	*x = Focus{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[6]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -449,7 +449,7 @@ func (x *Focus) String() string {
 func (*Focus) ProtoMessage() {}
 
 func (x *Focus) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[6]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -462,7 +462,7 @@ func (x *Focus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Focus.ProtoReflect.Descriptor instead.
 func (*Focus) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{6}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{6}
 }
 
 // SetValue replaces the element's value.
@@ -475,7 +475,7 @@ type SetValue struct {
 
 func (x *SetValue) Reset() {
 	*x = SetValue{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[7]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -487,7 +487,7 @@ func (x *SetValue) String() string {
 func (*SetValue) ProtoMessage() {}
 
 func (x *SetValue) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[7]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -500,7 +500,7 @@ func (x *SetValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetValue.ProtoReflect.Descriptor instead.
 func (*SetValue) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{7}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SetValue) GetValue() string {
@@ -519,7 +519,7 @@ type Applied struct {
 
 func (x *Applied) Reset() {
 	*x = Applied{}
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[8]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -531,7 +531,7 @@ func (x *Applied) String() string {
 func (*Applied) ProtoMessage() {}
 
 func (x *Applied) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_elements_v1alpha1_elements_proto_msgTypes[8]
+	mi := &file_mica_elements_v1beta1_elements_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -544,68 +544,68 @@ func (x *Applied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Applied.ProtoReflect.Descriptor instead.
 func (*Applied) Descriptor() ([]byte, []int) {
-	return file_mica_elements_v1alpha1_elements_proto_rawDescGZIP(), []int{8}
+	return file_mica_elements_v1beta1_elements_proto_rawDescGZIP(), []int{8}
 }
 
-var File_mica_elements_v1alpha1_elements_proto protoreflect.FileDescriptor
+var File_mica_elements_v1beta1_elements_proto protoreflect.FileDescriptor
 
-const file_mica_elements_v1alpha1_elements_proto_rawDesc = "" +
+const file_mica_elements_v1beta1_elements_proto_rawDesc = "" +
 	"\n" +
-	"%mica/elements/v1beta1/elements.proto\x12\x16mica.elements.v1alpha1\x1a#mica/monitor/v1beta1/monitor.proto\"*\n" +
+	"$mica/elements/v1beta1/elements.proto\x12\x15mica.elements.v1beta1\x1a\"mica/monitor/v1beta1/monitor.proto\"*\n" +
 	"\vDescription\x12\x1b\n" +
 	"\tmax_nodes\x18\x01 \x01(\rR\bmaxNodes\"\a\n" +
-	"\x05Watch\"e\n" +
-	"\x04Tree\x122\n" +
-	"\x05nodes\x18\x01 \x03(\v2\x1c.mica.elements.v1beta1.NodeR\x05nodes\x12\x10\n" +
+	"\x05Watch\"d\n" +
+	"\x04Tree\x121\n" +
+	"\x05nodes\x18\x01 \x03(\v2\x1b.mica.elements.v1beta1.NodeR\x05nodes\x12\x10\n" +
 	"\x03cut\x18\x02 \x01(\bR\x03cut\x12\x17\n" +
-	"\aread_ns\x18\x03 \x01(\x04R\x06readNs\"\xd7\x01\n" +
+	"\aread_ns\x18\x03 \x01(\x04R\x06readNs\"\xd6\x01\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x16\n" +
 	"\x06parent\x18\x02 \x01(\rR\x06parent\x12\x12\n" +
 	"\x04role\x18\x03 \x01(\tR\x04role\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x05 \x01(\tR\x05value\x123\n" +
-	"\x06bounds\x18\x06 \x01(\v2\x1b.mica.monitor.v1beta1.RectR\x06bounds\x12\x18\n" +
+	"\x05value\x18\x05 \x01(\tR\x05value\x122\n" +
+	"\x06bounds\x18\x06 \x01(\v2\x1a.mica.monitor.v1beta1.RectR\x06bounds\x12\x18\n" +
 	"\afocused\x18\a \x01(\bR\afocused\x12\x1a\n" +
-	"\bdisabled\x18\b \x01(\bR\bdisabled\"\xd8\x01\n" +
+	"\bdisabled\x18\b \x01(\bR\bdisabled\"\xd5\x01\n" +
 	"\x06Action\x12\x12\n" +
-	"\x04node\x18\x01 \x01(\rR\x04node\x128\n" +
-	"\x06invoke\x18\x02 \x01(\v2\x1e.mica.elements.v1beta1.InvokeH\x00R\x06invoke\x125\n" +
-	"\x05focus\x18\x03 \x01(\v2\x1d.mica.elements.v1beta1.FocusH\x00R\x05focus\x12?\n" +
-	"\tset_value\x18\x04 \x01(\v2 .mica.elements.v1beta1.SetValueH\x00R\bsetValueB\b\n" +
+	"\x04node\x18\x01 \x01(\rR\x04node\x127\n" +
+	"\x06invoke\x18\x02 \x01(\v2\x1d.mica.elements.v1beta1.InvokeH\x00R\x06invoke\x124\n" +
+	"\x05focus\x18\x03 \x01(\v2\x1c.mica.elements.v1beta1.FocusH\x00R\x05focus\x12>\n" +
+	"\tset_value\x18\x04 \x01(\v2\x1f.mica.elements.v1beta1.SetValueH\x00R\bsetValueB\b\n" +
 	"\x06action\"\b\n" +
 	"\x06Invoke\"\a\n" +
 	"\x05Focus\" \n" +
 	"\bSetValue\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\"\t\n" +
-	"\aAppliedBLZJgithub.com/garamsh/mica/lib/computerapi/elements/v1beta1;elementsv1alpha1b\x06proto3"
+	"\aAppliedBJZHgithub.com/garamsh/mica/lib/computerapi/elements/v1beta1;elementsv1beta1b\x06proto3"
 
 var (
-	file_mica_elements_v1alpha1_elements_proto_rawDescOnce sync.Once
-	file_mica_elements_v1alpha1_elements_proto_rawDescData []byte
+	file_mica_elements_v1beta1_elements_proto_rawDescOnce sync.Once
+	file_mica_elements_v1beta1_elements_proto_rawDescData []byte
 )
 
-func file_mica_elements_v1alpha1_elements_proto_rawDescGZIP() []byte {
-	file_mica_elements_v1alpha1_elements_proto_rawDescOnce.Do(func() {
-		file_mica_elements_v1alpha1_elements_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_elements_v1alpha1_elements_proto_rawDesc), len(file_mica_elements_v1alpha1_elements_proto_rawDesc)))
+func file_mica_elements_v1beta1_elements_proto_rawDescGZIP() []byte {
+	file_mica_elements_v1beta1_elements_proto_rawDescOnce.Do(func() {
+		file_mica_elements_v1beta1_elements_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_elements_v1beta1_elements_proto_rawDesc), len(file_mica_elements_v1beta1_elements_proto_rawDesc)))
 	})
-	return file_mica_elements_v1alpha1_elements_proto_rawDescData
+	return file_mica_elements_v1beta1_elements_proto_rawDescData
 }
 
-var file_mica_elements_v1alpha1_elements_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
-var file_mica_elements_v1alpha1_elements_proto_goTypes = []any{
-	(*Description)(nil),   // 0: mica.elements.v1beta1.Description
-	(*Watch)(nil),         // 1: mica.elements.v1beta1.Watch
-	(*Tree)(nil),          // 2: mica.elements.v1beta1.Tree
-	(*Node)(nil),          // 3: mica.elements.v1beta1.Node
-	(*Action)(nil),        // 4: mica.elements.v1beta1.Action
-	(*Invoke)(nil),        // 5: mica.elements.v1beta1.Invoke
-	(*Focus)(nil),         // 6: mica.elements.v1beta1.Focus
-	(*SetValue)(nil),      // 7: mica.elements.v1beta1.SetValue
-	(*Applied)(nil),       // 8: mica.elements.v1beta1.Applied
-	(*v1alpha1.Rect)(nil), // 9: mica.monitor.v1beta1.Rect
+var file_mica_elements_v1beta1_elements_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_mica_elements_v1beta1_elements_proto_goTypes = []any{
+	(*Description)(nil),  // 0: mica.elements.v1beta1.Description
+	(*Watch)(nil),        // 1: mica.elements.v1beta1.Watch
+	(*Tree)(nil),         // 2: mica.elements.v1beta1.Tree
+	(*Node)(nil),         // 3: mica.elements.v1beta1.Node
+	(*Action)(nil),       // 4: mica.elements.v1beta1.Action
+	(*Invoke)(nil),       // 5: mica.elements.v1beta1.Invoke
+	(*Focus)(nil),        // 6: mica.elements.v1beta1.Focus
+	(*SetValue)(nil),     // 7: mica.elements.v1beta1.SetValue
+	(*Applied)(nil),      // 8: mica.elements.v1beta1.Applied
+	(*v1beta1.Rect)(nil), // 9: mica.monitor.v1beta1.Rect
 }
-var file_mica_elements_v1alpha1_elements_proto_depIdxs = []int32{
+var file_mica_elements_v1beta1_elements_proto_depIdxs = []int32{
 	3, // 0: mica.elements.v1beta1.Tree.nodes:type_name -> mica.elements.v1beta1.Node
 	9, // 1: mica.elements.v1beta1.Node.bounds:type_name -> mica.monitor.v1beta1.Rect
 	5, // 2: mica.elements.v1beta1.Action.invoke:type_name -> mica.elements.v1beta1.Invoke
@@ -618,12 +618,12 @@ var file_mica_elements_v1alpha1_elements_proto_depIdxs = []int32{
 	0, // [0:5] is the sub-list for field type_name
 }
 
-func init() { file_mica_elements_v1alpha1_elements_proto_init() }
-func file_mica_elements_v1alpha1_elements_proto_init() {
-	if File_mica_elements_v1alpha1_elements_proto != nil {
+func init() { file_mica_elements_v1beta1_elements_proto_init() }
+func file_mica_elements_v1beta1_elements_proto_init() {
+	if File_mica_elements_v1beta1_elements_proto != nil {
 		return
 	}
-	file_mica_elements_v1alpha1_elements_proto_msgTypes[4].OneofWrappers = []any{
+	file_mica_elements_v1beta1_elements_proto_msgTypes[4].OneofWrappers = []any{
 		(*Action_Invoke)(nil),
 		(*Action_Focus)(nil),
 		(*Action_SetValue)(nil),
@@ -632,17 +632,17 @@ func file_mica_elements_v1alpha1_elements_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_elements_v1alpha1_elements_proto_rawDesc), len(file_mica_elements_v1alpha1_elements_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_elements_v1beta1_elements_proto_rawDesc), len(file_mica_elements_v1beta1_elements_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_elements_v1alpha1_elements_proto_goTypes,
-		DependencyIndexes: file_mica_elements_v1alpha1_elements_proto_depIdxs,
-		MessageInfos:      file_mica_elements_v1alpha1_elements_proto_msgTypes,
+		GoTypes:           file_mica_elements_v1beta1_elements_proto_goTypes,
+		DependencyIndexes: file_mica_elements_v1beta1_elements_proto_depIdxs,
+		MessageInfos:      file_mica_elements_v1beta1_elements_proto_msgTypes,
 	}.Build()
-	File_mica_elements_v1alpha1_elements_proto = out.File
-	file_mica_elements_v1alpha1_elements_proto_goTypes = nil
-	file_mica_elements_v1alpha1_elements_proto_depIdxs = nil
+	File_mica_elements_v1beta1_elements_proto = out.File
+	file_mica_elements_v1beta1_elements_proto_goTypes = nil
+	file_mica_elements_v1beta1_elements_proto_depIdxs = nil
 }

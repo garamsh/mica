@@ -53,7 +53,7 @@ func (l *told) Progressed(id uint64, a *driverv1beta1.Applied) {
 	l.ch <- &driverv1beta1.ActionProgress{Id: id, Applied: a}
 }
 func (l *told) Ended(e *driverv1beta1.ActionEnd) { l.ch <- e }
-func (l *told) WentNeutral()                      { l.ch <- &driverv1beta1.WentNeutral{} }
+func (l *told) WentNeutral()                     { l.ch <- &driverv1beta1.WentNeutral{} }
 func (l *told) Observed(e *driverv1beta1.DriverEvent, before uint64) {
 	if before != 0 {
 		l.before <- before

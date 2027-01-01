@@ -63,11 +63,11 @@ func (x Format) String() string {
 }
 
 func (Format) Descriptor() protoreflect.EnumDescriptor {
-	return file_mica_monitor_v1alpha1_monitor_proto_enumTypes[0].Descriptor()
+	return file_mica_monitor_v1beta1_monitor_proto_enumTypes[0].Descriptor()
 }
 
 func (Format) Type() protoreflect.EnumType {
-	return &file_mica_monitor_v1alpha1_monitor_proto_enumTypes[0]
+	return &file_mica_monitor_v1beta1_monitor_proto_enumTypes[0]
 }
 
 func (x Format) Number() protoreflect.EnumNumber {
@@ -76,7 +76,7 @@ func (x Format) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Format.Descriptor instead.
 func (Format) EnumDescriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{0}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{0}
 }
 
 // Size is a picture's size in pixels, at most 16384 in each direction.
@@ -90,7 +90,7 @@ type Size struct {
 
 func (x *Size) Reset() {
 	*x = Size{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[0]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -102,7 +102,7 @@ func (x *Size) String() string {
 func (*Size) ProtoMessage() {}
 
 func (x *Size) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[0]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -115,7 +115,7 @@ func (x *Size) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Size.ProtoReflect.Descriptor instead.
 func (*Size) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{0}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Size) GetWidth() uint32 {
@@ -145,7 +145,7 @@ type Rect struct {
 
 func (x *Rect) Reset() {
 	*x = Rect{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[1]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -157,7 +157,7 @@ func (x *Rect) String() string {
 func (*Rect) ProtoMessage() {}
 
 func (x *Rect) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[1]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -170,7 +170,7 @@ func (x *Rect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rect.ProtoReflect.Descriptor instead.
 func (*Rect) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{1}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Rect) GetX() uint32 {
@@ -218,7 +218,7 @@ type Description struct {
 
 func (x *Description) Reset() {
 	*x = Description{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[2]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -230,7 +230,7 @@ func (x *Description) String() string {
 func (*Description) ProtoMessage() {}
 
 func (x *Description) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[2]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -243,7 +243,7 @@ func (x *Description) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Description.ProtoReflect.Descriptor instead.
 func (*Description) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{2}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Description) GetSize() *Size {
@@ -289,7 +289,7 @@ type Watch struct {
 
 func (x *Watch) Reset() {
 	*x = Watch{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[3]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -301,7 +301,7 @@ func (x *Watch) String() string {
 func (*Watch) ProtoMessage() {}
 
 func (x *Watch) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[3]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -314,7 +314,7 @@ func (x *Watch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Watch.ProtoReflect.Descriptor instead.
 func (*Watch) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{3}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Watch) GetFormats() []Format {
@@ -344,7 +344,7 @@ type Slot struct {
 
 func (x *Slot) Reset() {
 	*x = Slot{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[4]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -356,7 +356,7 @@ func (x *Slot) String() string {
 func (*Slot) ProtoMessage() {}
 
 func (x *Slot) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[4]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -369,7 +369,7 @@ func (x *Slot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Slot.ProtoReflect.Descriptor instead.
 func (*Slot) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{4}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Slot) GetPool() uint64 {
@@ -418,7 +418,7 @@ type Frame struct {
 
 func (x *Frame) Reset() {
 	*x = Frame{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[5]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -430,7 +430,7 @@ func (x *Frame) String() string {
 func (*Frame) ProtoMessage() {}
 
 func (x *Frame) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[5]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -443,7 +443,7 @@ func (x *Frame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Frame.ProtoReflect.Descriptor instead.
 func (*Frame) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{5}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Frame) GetSize() *Size {
@@ -542,7 +542,7 @@ type Action struct {
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[6]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -554,7 +554,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[6]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -567,7 +567,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{6}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Action) GetAction() isAction_Action {
@@ -607,7 +607,7 @@ type Resize struct {
 
 func (x *Resize) Reset() {
 	*x = Resize{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[7]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -619,7 +619,7 @@ func (x *Resize) String() string {
 func (*Resize) ProtoMessage() {}
 
 func (x *Resize) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[7]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -632,7 +632,7 @@ func (x *Resize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resize.ProtoReflect.Descriptor instead.
 func (*Resize) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{7}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Resize) GetSize() *Size {
@@ -653,7 +653,7 @@ type Applied struct {
 
 func (x *Applied) Reset() {
 	*x = Applied{}
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[8]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -665,7 +665,7 @@ func (x *Applied) String() string {
 func (*Applied) ProtoMessage() {}
 
 func (x *Applied) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_monitor_v1alpha1_monitor_proto_msgTypes[8]
+	mi := &file_mica_monitor_v1beta1_monitor_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -678,7 +678,7 @@ func (x *Applied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Applied.ProtoReflect.Descriptor instead.
 func (*Applied) Descriptor() ([]byte, []int) {
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP(), []int{8}
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Applied) GetSize() *Size {
@@ -688,11 +688,11 @@ func (x *Applied) GetSize() *Size {
 	return nil
 }
 
-var File_mica_monitor_v1alpha1_monitor_proto protoreflect.FileDescriptor
+var File_mica_monitor_v1beta1_monitor_proto protoreflect.FileDescriptor
 
-const file_mica_monitor_v1alpha1_monitor_proto_rawDesc = "" +
+const file_mica_monitor_v1beta1_monitor_proto_rawDesc = "" +
 	"\n" +
-	"#mica/monitor/v1beta1/monitor.proto\x12\x15mica.monitor.v1alpha1\"4\n" +
+	"\"mica/monitor/v1beta1/monitor.proto\x12\x14mica.monitor.v1beta1\"4\n" +
 	"\x04Size\x12\x14\n" +
 	"\x05width\x18\x01 \x01(\rR\x05width\x12\x16\n" +
 	"\x06height\x18\x02 \x01(\rR\x06height\"P\n" +
@@ -700,57 +700,57 @@ const file_mica_monitor_v1alpha1_monitor_proto_rawDesc = "" +
 	"\x01x\x18\x01 \x01(\rR\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\rR\x01y\x12\x14\n" +
 	"\x05width\x18\x03 \x01(\rR\x05width\x12\x16\n" +
-	"\x06height\x18\x04 \x01(\rR\x06height\"\xd0\x01\n" +
-	"\vDescription\x12/\n" +
-	"\x04size\x18\x01 \x01(\v2\x1b.mica.monitor.v1beta1.SizeR\x04size\x126\n" +
-	"\bmax_size\x18\x02 \x01(\v2\x1b.mica.monitor.v1beta1.SizeR\amaxSize\x127\n" +
-	"\aformats\x18\x03 \x03(\x0e2\x1d.mica.monitor.v1beta1.FormatR\aformats\x12\x1f\n" +
+	"\x06height\x18\x04 \x01(\rR\x06height\"\xcd\x01\n" +
+	"\vDescription\x12.\n" +
+	"\x04size\x18\x01 \x01(\v2\x1a.mica.monitor.v1beta1.SizeR\x04size\x125\n" +
+	"\bmax_size\x18\x02 \x01(\v2\x1a.mica.monitor.v1beta1.SizeR\amaxSize\x126\n" +
+	"\aformats\x18\x03 \x03(\x0e2\x1c.mica.monitor.v1beta1.FormatR\aformats\x12\x1f\n" +
 	"\vmax_readers\x18\x04 \x01(\rR\n" +
-	"maxReaders\"Z\n" +
-	"\x05Watch\x127\n" +
-	"\aformats\x18\x01 \x03(\x0e2\x1d.mica.monitor.v1beta1.FormatR\aformats\x12\x18\n" +
+	"maxReaders\"Y\n" +
+	"\x05Watch\x126\n" +
+	"\aformats\x18\x01 \x03(\x0e2\x1c.mica.monitor.v1beta1.FormatR\aformats\x12\x18\n" +
 	"\areaders\x18\x02 \x01(\rR\areaders\"F\n" +
 	"\x04Slot\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\x04R\x04pool\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\rR\x04slot\x12\x16\n" +
-	"\x06length\x18\x03 \x01(\x04R\x06length\"\xbf\x02\n" +
-	"\x05Frame\x12/\n" +
-	"\x04size\x18\x01 \x01(\v2\x1b.mica.monitor.v1beta1.SizeR\x04size\x125\n" +
-	"\x06format\x18\x02 \x01(\x0e2\x1d.mica.monitor.v1beta1.FormatR\x06format\x12\x16\n" +
+	"\x06length\x18\x03 \x01(\x04R\x06length\"\xbb\x02\n" +
+	"\x05Frame\x12.\n" +
+	"\x04size\x18\x01 \x01(\v2\x1a.mica.monitor.v1beta1.SizeR\x04size\x124\n" +
+	"\x06format\x18\x02 \x01(\x0e2\x1c.mica.monitor.v1beta1.FormatR\x06format\x12\x16\n" +
 	"\x06stride\x18\x03 \x01(\rR\x06stride\x12\x14\n" +
-	"\x05whole\x18\x04 \x01(\bR\x05whole\x123\n" +
-	"\x06damage\x18\x05 \x03(\v2\x1b.mica.monitor.v1beta1.RectR\x06damage\x121\n" +
-	"\x04slot\x18\x06 \x01(\v2\x1b.mica.monitor.v1beta1.SlotH\x00R\x04slot\x12\x14\n" +
+	"\x05whole\x18\x04 \x01(\bR\x05whole\x122\n" +
+	"\x06damage\x18\x05 \x03(\v2\x1a.mica.monitor.v1beta1.RectR\x06damage\x120\n" +
+	"\x04slot\x18\x06 \x01(\v2\x1a.mica.monitor.v1beta1.SlotH\x00R\x04slot\x12\x14\n" +
 	"\x04data\x18\a \x01(\fH\x00R\x04data\x12\x18\n" +
 	"\askipped\x18\b \x01(\x04R\askippedB\b\n" +
-	"\x06pixels\"K\n" +
-	"\x06Action\x127\n" +
-	"\x06resize\x18\x01 \x01(\v2\x1d.mica.monitor.v1beta1.ResizeH\x00R\x06resizeB\b\n" +
-	"\x06action\"9\n" +
-	"\x06Resize\x12/\n" +
-	"\x04size\x18\x01 \x01(\v2\x1b.mica.monitor.v1beta1.SizeR\x04size\":\n" +
-	"\aApplied\x12/\n" +
-	"\x04size\x18\x01 \x01(\v2\x1b.mica.monitor.v1beta1.SizeR\x04size*F\n" +
+	"\x06pixels\"J\n" +
+	"\x06Action\x126\n" +
+	"\x06resize\x18\x01 \x01(\v2\x1c.mica.monitor.v1beta1.ResizeH\x00R\x06resizeB\b\n" +
+	"\x06action\"8\n" +
+	"\x06Resize\x12.\n" +
+	"\x04size\x18\x01 \x01(\v2\x1a.mica.monitor.v1beta1.SizeR\x04size\"9\n" +
+	"\aApplied\x12.\n" +
+	"\x04size\x18\x01 \x01(\v2\x1a.mica.monitor.v1beta1.SizeR\x04size*F\n" +
 	"\x06Format\x12\x16\n" +
 	"\x12FORMAT_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fFORMAT_XRGB8888\x10\x01\x12\x0f\n" +
-	"\vFORMAT_H264\x10\x02BJZHgithub.com/garamsh/mica/lib/computerapi/monitor/v1beta1;monitorv1alpha1b\x06proto3"
+	"\vFORMAT_H264\x10\x02BHZFgithub.com/garamsh/mica/lib/computerapi/monitor/v1beta1;monitorv1beta1b\x06proto3"
 
 var (
-	file_mica_monitor_v1alpha1_monitor_proto_rawDescOnce sync.Once
-	file_mica_monitor_v1alpha1_monitor_proto_rawDescData []byte
+	file_mica_monitor_v1beta1_monitor_proto_rawDescOnce sync.Once
+	file_mica_monitor_v1beta1_monitor_proto_rawDescData []byte
 )
 
-func file_mica_monitor_v1alpha1_monitor_proto_rawDescGZIP() []byte {
-	file_mica_monitor_v1alpha1_monitor_proto_rawDescOnce.Do(func() {
-		file_mica_monitor_v1alpha1_monitor_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_monitor_v1alpha1_monitor_proto_rawDesc), len(file_mica_monitor_v1alpha1_monitor_proto_rawDesc)))
+func file_mica_monitor_v1beta1_monitor_proto_rawDescGZIP() []byte {
+	file_mica_monitor_v1beta1_monitor_proto_rawDescOnce.Do(func() {
+		file_mica_monitor_v1beta1_monitor_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_monitor_v1beta1_monitor_proto_rawDesc), len(file_mica_monitor_v1beta1_monitor_proto_rawDesc)))
 	})
-	return file_mica_monitor_v1alpha1_monitor_proto_rawDescData
+	return file_mica_monitor_v1beta1_monitor_proto_rawDescData
 }
 
-var file_mica_monitor_v1alpha1_monitor_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_mica_monitor_v1alpha1_monitor_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
-var file_mica_monitor_v1alpha1_monitor_proto_goTypes = []any{
+var file_mica_monitor_v1beta1_monitor_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_mica_monitor_v1beta1_monitor_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_mica_monitor_v1beta1_monitor_proto_goTypes = []any{
 	(Format)(0),         // 0: mica.monitor.v1beta1.Format
 	(*Size)(nil),        // 1: mica.monitor.v1beta1.Size
 	(*Rect)(nil),        // 2: mica.monitor.v1beta1.Rect
@@ -762,7 +762,7 @@ var file_mica_monitor_v1alpha1_monitor_proto_goTypes = []any{
 	(*Resize)(nil),      // 8: mica.monitor.v1beta1.Resize
 	(*Applied)(nil),     // 9: mica.monitor.v1beta1.Applied
 }
-var file_mica_monitor_v1alpha1_monitor_proto_depIdxs = []int32{
+var file_mica_monitor_v1beta1_monitor_proto_depIdxs = []int32{
 	1,  // 0: mica.monitor.v1beta1.Description.size:type_name -> mica.monitor.v1beta1.Size
 	1,  // 1: mica.monitor.v1beta1.Description.max_size:type_name -> mica.monitor.v1beta1.Size
 	0,  // 2: mica.monitor.v1beta1.Description.formats:type_name -> mica.monitor.v1beta1.Format
@@ -781,34 +781,34 @@ var file_mica_monitor_v1alpha1_monitor_proto_depIdxs = []int32{
 	0,  // [0:11] is the sub-list for field type_name
 }
 
-func init() { file_mica_monitor_v1alpha1_monitor_proto_init() }
-func file_mica_monitor_v1alpha1_monitor_proto_init() {
-	if File_mica_monitor_v1alpha1_monitor_proto != nil {
+func init() { file_mica_monitor_v1beta1_monitor_proto_init() }
+func file_mica_monitor_v1beta1_monitor_proto_init() {
+	if File_mica_monitor_v1beta1_monitor_proto != nil {
 		return
 	}
-	file_mica_monitor_v1alpha1_monitor_proto_msgTypes[5].OneofWrappers = []any{
+	file_mica_monitor_v1beta1_monitor_proto_msgTypes[5].OneofWrappers = []any{
 		(*Frame_Slot)(nil),
 		(*Frame_Data)(nil),
 	}
-	file_mica_monitor_v1alpha1_monitor_proto_msgTypes[6].OneofWrappers = []any{
+	file_mica_monitor_v1beta1_monitor_proto_msgTypes[6].OneofWrappers = []any{
 		(*Action_Resize)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_monitor_v1alpha1_monitor_proto_rawDesc), len(file_mica_monitor_v1alpha1_monitor_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_monitor_v1beta1_monitor_proto_rawDesc), len(file_mica_monitor_v1beta1_monitor_proto_rawDesc)),
 			NumEnums:      1,
 			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_monitor_v1alpha1_monitor_proto_goTypes,
-		DependencyIndexes: file_mica_monitor_v1alpha1_monitor_proto_depIdxs,
-		EnumInfos:         file_mica_monitor_v1alpha1_monitor_proto_enumTypes,
-		MessageInfos:      file_mica_monitor_v1alpha1_monitor_proto_msgTypes,
+		GoTypes:           file_mica_monitor_v1beta1_monitor_proto_goTypes,
+		DependencyIndexes: file_mica_monitor_v1beta1_monitor_proto_depIdxs,
+		EnumInfos:         file_mica_monitor_v1beta1_monitor_proto_enumTypes,
+		MessageInfos:      file_mica_monitor_v1beta1_monitor_proto_msgTypes,
 	}.Build()
-	File_mica_monitor_v1alpha1_monitor_proto = out.File
-	file_mica_monitor_v1alpha1_monitor_proto_goTypes = nil
-	file_mica_monitor_v1alpha1_monitor_proto_depIdxs = nil
+	File_mica_monitor_v1beta1_monitor_proto = out.File
+	file_mica_monitor_v1beta1_monitor_proto_goTypes = nil
+	file_mica_monitor_v1beta1_monitor_proto_depIdxs = nil
 }

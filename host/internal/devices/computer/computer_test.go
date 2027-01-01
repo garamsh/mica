@@ -71,16 +71,16 @@ type (
 )
 
 func (l *told) Progressed(uint64, *driverv1beta1.Applied) {}
-func (l *told) Ended(e devices.End)                        { l.ch <- e }
+func (l *told) Ended(e devices.End)                       { l.ch <- e }
 func (l *told) State(_ string, e *driverv1beta1.DriverEvent) {
 	l.ch <- state(e)
 }
-func (l *told) WentNeutral(c string)            { l.ch <- neutral(c) }
-func (l *told) Up(c string)                     { l.ch <- up(c) }
+func (l *told) WentNeutral(c string)           { l.ch <- neutral(c) }
+func (l *told) Up(c string)                    { l.ch <- up(c) }
 func (l *told) Resized(s *monitorv1beta1.Size) { l.ch <- resized(s) }
-func (l *told) Down(c string)                   { l.ch <- down(c); l.hold.Lock(); l.hold.Unlock() } //nolint:staticcheck // It waits.
-func (l *told) frame(f devices.Frame)           { l.ch <- f }
-func (l *told) tree(t devices.Tree)             { l.ch <- t }
+func (l *told) Down(c string)                  { l.ch <- down(c); l.hold.Lock(); l.hold.Unlock() } //nolint:staticcheck // It waits.
+func (l *told) frame(f devices.Frame)          { l.ch <- f }
+func (l *told) tree(t devices.Tree)            { l.ch <- t }
 func (l *told) sound(s *speakerv1beta1.Sound)  { l.ch <- s }
 
 // next waits for the next thing told that is a T.

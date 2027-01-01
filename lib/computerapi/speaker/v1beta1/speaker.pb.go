@@ -36,7 +36,7 @@ type Format struct {
 
 func (x *Format) Reset() {
 	*x = Format{}
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[0]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -48,7 +48,7 @@ func (x *Format) String() string {
 func (*Format) ProtoMessage() {}
 
 func (x *Format) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[0]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -61,7 +61,7 @@ func (x *Format) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Format.ProtoReflect.Descriptor instead.
 func (*Format) Descriptor() ([]byte, []int) {
-	return file_mica_speaker_v1alpha1_speaker_proto_rawDescGZIP(), []int{0}
+	return file_mica_speaker_v1beta1_speaker_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Format) GetRate() uint32 {
@@ -88,7 +88,7 @@ type Description struct {
 
 func (x *Description) Reset() {
 	*x = Description{}
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[1]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -100,7 +100,7 @@ func (x *Description) String() string {
 func (*Description) ProtoMessage() {}
 
 func (x *Description) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[1]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -113,7 +113,7 @@ func (x *Description) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Description.ProtoReflect.Descriptor instead.
 func (*Description) Descriptor() ([]byte, []int) {
-	return file_mica_speaker_v1alpha1_speaker_proto_rawDescGZIP(), []int{1}
+	return file_mica_speaker_v1beta1_speaker_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Description) GetFormats() []*Format {
@@ -134,7 +134,7 @@ type Watch struct {
 
 func (x *Watch) Reset() {
 	*x = Watch{}
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[2]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -146,7 +146,7 @@ func (x *Watch) String() string {
 func (*Watch) ProtoMessage() {}
 
 func (x *Watch) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[2]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -159,7 +159,7 @@ func (x *Watch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Watch.ProtoReflect.Descriptor instead.
 func (*Watch) Descriptor() ([]byte, []int) {
-	return file_mica_speaker_v1alpha1_speaker_proto_rawDescGZIP(), []int{2}
+	return file_mica_speaker_v1beta1_speaker_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Watch) GetFormat() *Format {
@@ -182,7 +182,7 @@ type Sound struct {
 
 func (x *Sound) Reset() {
 	*x = Sound{}
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[3]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -194,7 +194,7 @@ func (x *Sound) String() string {
 func (*Sound) ProtoMessage() {}
 
 func (x *Sound) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_speaker_v1alpha1_speaker_proto_msgTypes[3]
+	mi := &file_mica_speaker_v1beta1_speaker_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -207,7 +207,7 @@ func (x *Sound) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Sound.ProtoReflect.Descriptor instead.
 func (*Sound) Descriptor() ([]byte, []int) {
-	return file_mica_speaker_v1alpha1_speaker_proto_rawDescGZIP(), []int{3}
+	return file_mica_speaker_v1beta1_speaker_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Sound) GetPosition() uint64 {
@@ -224,42 +224,42 @@ func (x *Sound) GetSamples() []byte {
 	return nil
 }
 
-var File_mica_speaker_v1alpha1_speaker_proto protoreflect.FileDescriptor
+var File_mica_speaker_v1beta1_speaker_proto protoreflect.FileDescriptor
 
-const file_mica_speaker_v1alpha1_speaker_proto_rawDesc = "" +
+const file_mica_speaker_v1beta1_speaker_proto_rawDesc = "" +
 	"\n" +
-	"#mica/speaker/v1beta1/speaker.proto\x12\x15mica.speaker.v1alpha1\"8\n" +
+	"\"mica/speaker/v1beta1/speaker.proto\x12\x14mica.speaker.v1beta1\"8\n" +
 	"\x06Format\x12\x12\n" +
 	"\x04rate\x18\x01 \x01(\rR\x04rate\x12\x1a\n" +
-	"\bchannels\x18\x02 \x01(\rR\bchannels\"F\n" +
-	"\vDescription\x127\n" +
-	"\aformats\x18\x01 \x03(\v2\x1d.mica.speaker.v1beta1.FormatR\aformats\">\n" +
-	"\x05Watch\x125\n" +
-	"\x06format\x18\x01 \x01(\v2\x1d.mica.speaker.v1beta1.FormatR\x06format\"=\n" +
+	"\bchannels\x18\x02 \x01(\rR\bchannels\"E\n" +
+	"\vDescription\x126\n" +
+	"\aformats\x18\x01 \x03(\v2\x1c.mica.speaker.v1beta1.FormatR\aformats\"=\n" +
+	"\x05Watch\x124\n" +
+	"\x06format\x18\x01 \x01(\v2\x1c.mica.speaker.v1beta1.FormatR\x06format\"=\n" +
 	"\x05Sound\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x04R\bposition\x12\x18\n" +
-	"\asamples\x18\x02 \x01(\fR\asamplesBJZHgithub.com/garamsh/mica/lib/computerapi/speaker/v1beta1;speakerv1alpha1b\x06proto3"
+	"\asamples\x18\x02 \x01(\fR\asamplesBHZFgithub.com/garamsh/mica/lib/computerapi/speaker/v1beta1;speakerv1beta1b\x06proto3"
 
 var (
-	file_mica_speaker_v1alpha1_speaker_proto_rawDescOnce sync.Once
-	file_mica_speaker_v1alpha1_speaker_proto_rawDescData []byte
+	file_mica_speaker_v1beta1_speaker_proto_rawDescOnce sync.Once
+	file_mica_speaker_v1beta1_speaker_proto_rawDescData []byte
 )
 
-func file_mica_speaker_v1alpha1_speaker_proto_rawDescGZIP() []byte {
-	file_mica_speaker_v1alpha1_speaker_proto_rawDescOnce.Do(func() {
-		file_mica_speaker_v1alpha1_speaker_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_speaker_v1alpha1_speaker_proto_rawDesc), len(file_mica_speaker_v1alpha1_speaker_proto_rawDesc)))
+func file_mica_speaker_v1beta1_speaker_proto_rawDescGZIP() []byte {
+	file_mica_speaker_v1beta1_speaker_proto_rawDescOnce.Do(func() {
+		file_mica_speaker_v1beta1_speaker_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_speaker_v1beta1_speaker_proto_rawDesc), len(file_mica_speaker_v1beta1_speaker_proto_rawDesc)))
 	})
-	return file_mica_speaker_v1alpha1_speaker_proto_rawDescData
+	return file_mica_speaker_v1beta1_speaker_proto_rawDescData
 }
 
-var file_mica_speaker_v1alpha1_speaker_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
-var file_mica_speaker_v1alpha1_speaker_proto_goTypes = []any{
+var file_mica_speaker_v1beta1_speaker_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_mica_speaker_v1beta1_speaker_proto_goTypes = []any{
 	(*Format)(nil),      // 0: mica.speaker.v1beta1.Format
 	(*Description)(nil), // 1: mica.speaker.v1beta1.Description
 	(*Watch)(nil),       // 2: mica.speaker.v1beta1.Watch
 	(*Sound)(nil),       // 3: mica.speaker.v1beta1.Sound
 }
-var file_mica_speaker_v1alpha1_speaker_proto_depIdxs = []int32{
+var file_mica_speaker_v1beta1_speaker_proto_depIdxs = []int32{
 	0, // 0: mica.speaker.v1beta1.Description.formats:type_name -> mica.speaker.v1beta1.Format
 	0, // 1: mica.speaker.v1beta1.Watch.format:type_name -> mica.speaker.v1beta1.Format
 	2, // [2:2] is the sub-list for method output_type
@@ -269,26 +269,26 @@ var file_mica_speaker_v1alpha1_speaker_proto_depIdxs = []int32{
 	0, // [0:2] is the sub-list for field type_name
 }
 
-func init() { file_mica_speaker_v1alpha1_speaker_proto_init() }
-func file_mica_speaker_v1alpha1_speaker_proto_init() {
-	if File_mica_speaker_v1alpha1_speaker_proto != nil {
+func init() { file_mica_speaker_v1beta1_speaker_proto_init() }
+func file_mica_speaker_v1beta1_speaker_proto_init() {
+	if File_mica_speaker_v1beta1_speaker_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_speaker_v1alpha1_speaker_proto_rawDesc), len(file_mica_speaker_v1alpha1_speaker_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_speaker_v1beta1_speaker_proto_rawDesc), len(file_mica_speaker_v1beta1_speaker_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_speaker_v1alpha1_speaker_proto_goTypes,
-		DependencyIndexes: file_mica_speaker_v1alpha1_speaker_proto_depIdxs,
-		MessageInfos:      file_mica_speaker_v1alpha1_speaker_proto_msgTypes,
+		GoTypes:           file_mica_speaker_v1beta1_speaker_proto_goTypes,
+		DependencyIndexes: file_mica_speaker_v1beta1_speaker_proto_depIdxs,
+		MessageInfos:      file_mica_speaker_v1beta1_speaker_proto_msgTypes,
 	}.Build()
-	File_mica_speaker_v1alpha1_speaker_proto = out.File
-	file_mica_speaker_v1alpha1_speaker_proto_goTypes = nil
-	file_mica_speaker_v1alpha1_speaker_proto_depIdxs = nil
+	File_mica_speaker_v1beta1_speaker_proto = out.File
+	file_mica_speaker_v1beta1_speaker_proto_goTypes = nil
+	file_mica_speaker_v1beta1_speaker_proto_depIdxs = nil
 }

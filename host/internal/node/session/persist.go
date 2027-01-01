@@ -89,23 +89,23 @@ func (f fileStore) Save(data []byte) error { return atomicfile.Write(string(f), 
 const savedVersion = 1
 
 type savedComputer struct {
-	Version   int                   `json:"version"`
+	Version   int                  `json:"version"`
 	HaltedBy  computerv1beta1.Role `json:"haltedBy,omitempty"`
-	Processes []savedProcess        `json:"processes,omitempty"`
+	Processes []savedProcess       `json:"processes,omitempty"`
 }
 
 type savedProcess struct {
-	ID         string                     `json:"id"`
-	Container  string                     `json:"container,omitempty"`
-	Caller     string                     `json:"caller"`
-	Actor      string                     `json:"actor,omitempty"`
-	Key        string                     `json:"key"`
-	Digest     []byte                     `json:"digest"`
+	ID         string                    `json:"id"`
+	Container  string                    `json:"container,omitempty"`
+	Caller     string                    `json:"caller"`
+	Actor      string                    `json:"actor,omitempty"`
+	Key        string                    `json:"key"`
+	Digest     []byte                    `json:"digest"`
 	Role       computerv1beta1.Role      `json:"role"`
 	EndOfLife  computerv1beta1.EndOfLife `json:"endOfLife"`
-	TakesInput bool                       `json:"takesInput,omitempty"`
-	Stopping   bool                       `json:"stopping,omitempty"`
-	End        *savedEnd                  `json:"end,omitempty"`
+	TakesInput bool                      `json:"takesInput,omitempty"`
+	Stopping   bool                      `json:"stopping,omitempty"`
+	End        *savedEnd                 `json:"end,omitempty"`
 }
 
 // savedEnd is how a command ended, which the guest need not know any more after a restart.

@@ -35,7 +35,7 @@ type Description struct {
 
 func (x *Description) Reset() {
 	*x = Description{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[0]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -47,7 +47,7 @@ func (x *Description) String() string {
 func (*Description) ProtoMessage() {}
 
 func (x *Description) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[0]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -60,7 +60,7 @@ func (x *Description) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Description.ProtoReflect.Descriptor instead.
 func (*Description) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{0}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Description) GetMaxTextBytes() uint32 {
@@ -85,7 +85,7 @@ type Action struct {
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[1]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -97,7 +97,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[1]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -110,7 +110,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{1}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Action) GetAction() isAction_Action {
@@ -183,7 +183,7 @@ type Key struct {
 
 func (x *Key) Reset() {
 	*x = Key{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[2]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -195,7 +195,7 @@ func (x *Key) String() string {
 func (*Key) ProtoMessage() {}
 
 func (x *Key) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[2]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -208,7 +208,7 @@ func (x *Key) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Key.ProtoReflect.Descriptor instead.
 func (*Key) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{2}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Key) GetCode() uint32 {
@@ -235,7 +235,7 @@ type Press struct {
 
 func (x *Press) Reset() {
 	*x = Press{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[3]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -247,7 +247,7 @@ func (x *Press) String() string {
 func (*Press) ProtoMessage() {}
 
 func (x *Press) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[3]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -260,7 +260,7 @@ func (x *Press) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Press.ProtoReflect.Descriptor instead.
 func (*Press) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{3}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Press) GetKey() *Key {
@@ -280,7 +280,7 @@ type Release struct {
 
 func (x *Release) Reset() {
 	*x = Release{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[4]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -292,7 +292,7 @@ func (x *Release) String() string {
 func (*Release) ProtoMessage() {}
 
 func (x *Release) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[4]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -305,7 +305,7 @@ func (x *Release) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Release.ProtoReflect.Descriptor instead.
 func (*Release) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{4}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Release) GetCode() uint32 {
@@ -325,7 +325,7 @@ type Type struct {
 
 func (x *Type) Reset() {
 	*x = Type{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[5]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -337,7 +337,7 @@ func (x *Type) String() string {
 func (*Type) ProtoMessage() {}
 
 func (x *Type) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[5]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -350,7 +350,7 @@ func (x *Type) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Type.ProtoReflect.Descriptor instead.
 func (*Type) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{5}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Type) GetText() string {
@@ -371,7 +371,7 @@ type Applied struct {
 
 func (x *Applied) Reset() {
 	*x = Applied{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[6]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -383,7 +383,7 @@ func (x *Applied) String() string {
 func (*Applied) ProtoMessage() {}
 
 func (x *Applied) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[6]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -396,7 +396,7 @@ func (x *Applied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Applied.ProtoReflect.Descriptor instead.
 func (*Applied) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{6}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Applied) GetTextBytes() uint32 {
@@ -416,7 +416,7 @@ type State struct {
 
 func (x *State) Reset() {
 	*x = State{}
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[7]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -428,7 +428,7 @@ func (x *State) String() string {
 func (*State) ProtoMessage() {}
 
 func (x *State) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[7]
+	mi := &file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -441,7 +441,7 @@ func (x *State) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use State.ProtoReflect.Descriptor instead.
 func (*State) Descriptor() ([]byte, []int) {
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP(), []int{7}
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *State) GetHeld() []uint32 {
@@ -451,23 +451,23 @@ func (x *State) GetHeld() []uint32 {
 	return nil
 }
 
-var File_mica_keyboard_v1alpha1_keyboard_proto protoreflect.FileDescriptor
+var File_mica_keyboard_v1beta1_keyboard_proto protoreflect.FileDescriptor
 
-const file_mica_keyboard_v1alpha1_keyboard_proto_rawDesc = "" +
+const file_mica_keyboard_v1beta1_keyboard_proto_rawDesc = "" +
 	"\n" +
-	"%mica/keyboard/v1beta1/keyboard.proto\x12\x16mica.keyboard.v1alpha1\"3\n" +
+	"$mica/keyboard/v1beta1/keyboard.proto\x12\x15mica.keyboard.v1beta1\"3\n" +
 	"\vDescription\x12$\n" +
-	"\x0emax_text_bytes\x18\x01 \x01(\rR\fmaxTextBytes\"\xba\x01\n" +
-	"\x06Action\x125\n" +
-	"\x05press\x18\x01 \x01(\v2\x1d.mica.keyboard.v1beta1.PressH\x00R\x05press\x12;\n" +
-	"\arelease\x18\x02 \x01(\v2\x1f.mica.keyboard.v1beta1.ReleaseH\x00R\arelease\x122\n" +
-	"\x04type\x18\x03 \x01(\v2\x1c.mica.keyboard.v1beta1.TypeH\x00R\x04typeB\b\n" +
+	"\x0emax_text_bytes\x18\x01 \x01(\rR\fmaxTextBytes\"\xb7\x01\n" +
+	"\x06Action\x124\n" +
+	"\x05press\x18\x01 \x01(\v2\x1c.mica.keyboard.v1beta1.PressH\x00R\x05press\x12:\n" +
+	"\arelease\x18\x02 \x01(\v2\x1e.mica.keyboard.v1beta1.ReleaseH\x00R\arelease\x121\n" +
+	"\x04type\x18\x03 \x01(\v2\x1b.mica.keyboard.v1beta1.TypeH\x00R\x04typeB\b\n" +
 	"\x06action\"-\n" +
 	"\x03Key\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"6\n" +
-	"\x05Press\x12-\n" +
-	"\x03key\x18\x01 \x01(\v2\x1b.mica.keyboard.v1beta1.KeyR\x03key\"\x1d\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"5\n" +
+	"\x05Press\x12,\n" +
+	"\x03key\x18\x01 \x01(\v2\x1a.mica.keyboard.v1beta1.KeyR\x03key\"\x1d\n" +
 	"\aRelease\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\"\x1a\n" +
 	"\x04Type\x12\x12\n" +
@@ -476,22 +476,22 @@ const file_mica_keyboard_v1alpha1_keyboard_proto_rawDesc = "" +
 	"\n" +
 	"text_bytes\x18\x01 \x01(\rR\ttextBytes\"\x1b\n" +
 	"\x05State\x12\x12\n" +
-	"\x04held\x18\x01 \x03(\rR\x04heldBLZJgithub.com/garamsh/mica/lib/computerapi/keyboard/v1beta1;keyboardv1alpha1b\x06proto3"
+	"\x04held\x18\x01 \x03(\rR\x04heldBJZHgithub.com/garamsh/mica/lib/computerapi/keyboard/v1beta1;keyboardv1beta1b\x06proto3"
 
 var (
-	file_mica_keyboard_v1alpha1_keyboard_proto_rawDescOnce sync.Once
-	file_mica_keyboard_v1alpha1_keyboard_proto_rawDescData []byte
+	file_mica_keyboard_v1beta1_keyboard_proto_rawDescOnce sync.Once
+	file_mica_keyboard_v1beta1_keyboard_proto_rawDescData []byte
 )
 
-func file_mica_keyboard_v1alpha1_keyboard_proto_rawDescGZIP() []byte {
-	file_mica_keyboard_v1alpha1_keyboard_proto_rawDescOnce.Do(func() {
-		file_mica_keyboard_v1alpha1_keyboard_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_keyboard_v1alpha1_keyboard_proto_rawDesc), len(file_mica_keyboard_v1alpha1_keyboard_proto_rawDesc)))
+func file_mica_keyboard_v1beta1_keyboard_proto_rawDescGZIP() []byte {
+	file_mica_keyboard_v1beta1_keyboard_proto_rawDescOnce.Do(func() {
+		file_mica_keyboard_v1beta1_keyboard_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_keyboard_v1beta1_keyboard_proto_rawDesc), len(file_mica_keyboard_v1beta1_keyboard_proto_rawDesc)))
 	})
-	return file_mica_keyboard_v1alpha1_keyboard_proto_rawDescData
+	return file_mica_keyboard_v1beta1_keyboard_proto_rawDescData
 }
 
-var file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
-var file_mica_keyboard_v1alpha1_keyboard_proto_goTypes = []any{
+var file_mica_keyboard_v1beta1_keyboard_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_mica_keyboard_v1beta1_keyboard_proto_goTypes = []any{
 	(*Description)(nil), // 0: mica.keyboard.v1beta1.Description
 	(*Action)(nil),      // 1: mica.keyboard.v1beta1.Action
 	(*Key)(nil),         // 2: mica.keyboard.v1beta1.Key
@@ -501,7 +501,7 @@ var file_mica_keyboard_v1alpha1_keyboard_proto_goTypes = []any{
 	(*Applied)(nil),     // 6: mica.keyboard.v1beta1.Applied
 	(*State)(nil),       // 7: mica.keyboard.v1beta1.State
 }
-var file_mica_keyboard_v1alpha1_keyboard_proto_depIdxs = []int32{
+var file_mica_keyboard_v1beta1_keyboard_proto_depIdxs = []int32{
 	3, // 0: mica.keyboard.v1beta1.Action.press:type_name -> mica.keyboard.v1beta1.Press
 	4, // 1: mica.keyboard.v1beta1.Action.release:type_name -> mica.keyboard.v1beta1.Release
 	5, // 2: mica.keyboard.v1beta1.Action.type:type_name -> mica.keyboard.v1beta1.Type
@@ -513,12 +513,12 @@ var file_mica_keyboard_v1alpha1_keyboard_proto_depIdxs = []int32{
 	0, // [0:4] is the sub-list for field type_name
 }
 
-func init() { file_mica_keyboard_v1alpha1_keyboard_proto_init() }
-func file_mica_keyboard_v1alpha1_keyboard_proto_init() {
-	if File_mica_keyboard_v1alpha1_keyboard_proto != nil {
+func init() { file_mica_keyboard_v1beta1_keyboard_proto_init() }
+func file_mica_keyboard_v1beta1_keyboard_proto_init() {
+	if File_mica_keyboard_v1beta1_keyboard_proto != nil {
 		return
 	}
-	file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes[1].OneofWrappers = []any{
+	file_mica_keyboard_v1beta1_keyboard_proto_msgTypes[1].OneofWrappers = []any{
 		(*Action_Press)(nil),
 		(*Action_Release)(nil),
 		(*Action_Type)(nil),
@@ -527,17 +527,17 @@ func file_mica_keyboard_v1alpha1_keyboard_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_keyboard_v1alpha1_keyboard_proto_rawDesc), len(file_mica_keyboard_v1alpha1_keyboard_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_keyboard_v1beta1_keyboard_proto_rawDesc), len(file_mica_keyboard_v1beta1_keyboard_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_mica_keyboard_v1alpha1_keyboard_proto_goTypes,
-		DependencyIndexes: file_mica_keyboard_v1alpha1_keyboard_proto_depIdxs,
-		MessageInfos:      file_mica_keyboard_v1alpha1_keyboard_proto_msgTypes,
+		GoTypes:           file_mica_keyboard_v1beta1_keyboard_proto_goTypes,
+		DependencyIndexes: file_mica_keyboard_v1beta1_keyboard_proto_depIdxs,
+		MessageInfos:      file_mica_keyboard_v1beta1_keyboard_proto_msgTypes,
 	}.Build()
-	File_mica_keyboard_v1alpha1_keyboard_proto = out.File
-	file_mica_keyboard_v1alpha1_keyboard_proto_goTypes = nil
-	file_mica_keyboard_v1alpha1_keyboard_proto_depIdxs = nil
+	File_mica_keyboard_v1beta1_keyboard_proto = out.File
+	file_mica_keyboard_v1beta1_keyboard_proto_goTypes = nil
+	file_mica_keyboard_v1beta1_keyboard_proto_depIdxs = nil
 }
