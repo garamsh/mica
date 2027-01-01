@@ -36,7 +36,10 @@ type registry struct {
 	asked []string
 }
 
-func (r *registry) Signatures(_ context.Context, repository string, _ trust.Digest) ([]trust.Signature, error) {
+func (r *registry) Signatures(ctx context.Context, repository string, _ trust.Digest) ([]trust.Signature, error) {
+	if _, limited := ctx.Deadline(); !limited {
+		return nil, errors.New("a registry that never answers would hold the caller for good")
+	}
 	r.asked = append(r.asked, repository)
 	return r.held[repository], r.fails[repository]
 }

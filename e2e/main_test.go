@@ -36,6 +36,8 @@ const (
 	envPreviousVersion = "MICA_E2E_PREVIOUS_VMM_VERSION"
 	// The mica CLI, which writes a packaged node's configuration.
 	envMica = "MICA_E2E_MICA"
+	// The program that runs computers on one host without Kubernetes.
+	envHost = "MICA_E2E_MICA_HOST"
 	// The program that reads what a VM's devices send, and the tests of host/internal/node as a program.
 	envDeviceReader = "MICA_E2E_DEVICE_READER"
 	envNodeTest     = "MICA_E2E_NODE_TEST"
@@ -60,7 +62,7 @@ var requiredInputs = []string{
 	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs,
 	envContainerd, envCrictl, envShim, envNodeAgent,
 	envPreviousMicad, envPreviousVMM, envPreviousVMMSHA, envPreviousVersion, envMica,
-	envDeviceReader, envNodeTest,
+	envDeviceReader, envNodeTest, envHost,
 }
 
 // TestMain checks the inputs, then runs the tests as root. The daemon starts supervisors, makes
