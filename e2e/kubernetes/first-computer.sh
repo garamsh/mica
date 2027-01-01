@@ -91,6 +91,9 @@ cat >>values.yaml <<'EOF'
     mica-computer: {config: {registry: {ca_file: /var/lib/mica/registry-ca.crt}}}
 EOF
 run 3 3
+# The chart has no setting for an authority the node agent trusts when it pulls a plugin.
+kubectl -n mica-system set env daemonset/mica-node -c mica-node SSL_CERT_FILE=/var/lib/mica/registry-ca.crt
+kubectl -n mica-system rollout status daemonset/mica-node --timeout=300s
 run 4 1
 run 5 1
 
