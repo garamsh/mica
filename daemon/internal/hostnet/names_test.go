@@ -45,7 +45,7 @@ func tablesNamed(t *testing.T, name string) (netdev, inet bool) {
 
 func TestReconcile_TwoDaemonsOfANodeEachRestartWithoutTouchingTheOthersMachines(t *testing.T) {
 	inNamespace(t, func(t *testing.T) {
-		policy := egressTo(5000)
+		policy := ingressOn(5000)
 		lightCfg := dualStack()
 		lightCfg.Name = "mcl"
 		light := newLab(t, lightCfg)
@@ -68,8 +68,8 @@ func TestReconcile_TwoDaemonsOfANodeEachRestartWithoutTouchingTheOthersMachines(
 		assert.NotNil(t, linkNamed(t, a.tap), "the other daemon's tap is not this one's to delete")
 		netdev, inet := tablesNamed(t, "mcld")
 		assert.True(t, netdev && inet, "nor are its tables")
-		assert.True(t, a.reaches(t, a.to4(outside4, 5000), outside4, 5000), "and its Machine is still filtered by them: what its policy allows passes")
-		assert.False(t, a.reaches(t, a.to4(outside4, 5001), outside4, 5001), "what it does not is dropped")
+		assert.True(t, a.admits(t, outside4, 5000), "and its Machine is still filtered by them: what its policy allows passes")
+		assert.False(t, a.admits(t, outside4, 5001), "what it does not is dropped")
 
 		// Then mica-light restarts, and the same holds the other way.
 		lost, err = restarted(t, light).Reconcile(context.Background(), []machine.Machine{record(a, machine.StateRunning, policy)})
@@ -78,13 +78,13 @@ func TestReconcile_TwoDaemonsOfANodeEachRestartWithoutTouchingTheOthersMachines(
 		assert.NotNil(t, linkNamed(t, b.tap), "and leaves mica-computer's")
 		netdev, inet = tablesNamed(t, "mccd")
 		assert.True(t, netdev && inet)
-		assert.True(t, b.reaches(t, b.to4(outside4, 5000), outside4, 5000))
+		assert.True(t, b.admits(t, outside4, 5000))
 	})
 }
 
 func TestReconcile_TakesOverTheTapsItsMachinesHadUnderTheDefaultName(t *testing.T) {
 	inNamespace(t, func(t *testing.T) {
-		policy := egressTo(5000)
+		policy := ingressOn(5000)
 		l := newLab(t, dualStack())
 		running := l.start("running", policy)
 		require.True(t, strings.HasPrefix(running.tap, "mcad"), "setup: a daemon of no name makes taps of the default name")

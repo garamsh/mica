@@ -209,8 +209,10 @@ type storedAttachment struct {
 }
 
 type storedPolicy struct {
-	Egress  []storedRule `json:"Egress"`
-	Ingress []storedRule `json:"Ingress"`
+	// Egress is what a record written before ADR 0262 let the Machine open. No
+	// record is written with it, and decode says which Machine loses what.
+	Egress  []json.RawMessage `json:"Egress,omitempty"`
+	Ingress []storedRule      `json:"Ingress"`
 }
 
 type storedRule struct {
@@ -453,10 +455,6 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 	if err != nil {
 		return storedSpec{}, err
 	}
-	egress, err := mapSlice(s.Policy.Egress, storeRule)
-	if err != nil {
-		return storedSpec{}, err
-	}
 	ingress, err := mapSlice(s.Policy.Ingress, storeRule)
 	if err != nil {
 		return storedSpec{}, err
@@ -472,7 +470,7 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 		Ceiling:            storedResources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
 		RootDiskBytes:      s.RootDiskBytes,
 		Disks:              disks,
-		Policy:             storedPolicy{Egress: egress, Ingress: ingress},
+		Policy:             storedPolicy{Ingress: ingress},
 		Kernel:             s.Kernel,
 		Command:            s.Command,
 		Args:               s.Args,
@@ -554,10 +552,6 @@ func (s storedSpec) load() (machine.Spec, error) {
 	if err != nil {
 		return machine.Spec{}, err
 	}
-	egress, err := mapSlice(s.Policy.Egress, loadRule)
-	if err != nil {
-		return machine.Spec{}, err
-	}
 	ingress, err := mapSlice(s.Policy.Ingress, loadRule)
 	if err != nil {
 		return machine.Spec{}, err
@@ -573,7 +567,7 @@ func (s storedSpec) load() (machine.Spec, error) {
 		Ceiling:            machine.Resources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
 		RootDiskBytes:      s.RootDiskBytes,
 		Disks:              disks,
-		Policy:             machine.NetworkPolicy{Egress: egress, Ingress: ingress},
+		Policy:             machine.NetworkPolicy{Ingress: ingress},
 		Kernel:             s.Kernel,
 		Command:            s.Command,
 		Args:               s.Args,

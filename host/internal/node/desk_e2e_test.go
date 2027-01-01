@@ -3,11 +3,15 @@
 package node
 
 import (
+	"context"
+	"net/netip"
 	"os"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -27,15 +31,39 @@ func (r *realDesk) showsAWindow(t *testing.T) {
 	program, err := os.ReadFile(input(t, "ELEMENTS_WINDOW"))
 	require.NoError(t, err)
 	r.write(t, "/tmp/window.py", program)
-	// The base's packages come from its archive.
-	_, err = r.client.SetNetworkPolicy(t.Context(), &v1alpha2.SetNetworkPolicyRequest{MachineId: r.vm, Policy: &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{
-		{Prefix: "0.0.0.0/0", Protocol: v1alpha2.Protocol_PROTOCOL_ANY}, {Prefix: "::/0", Protocol: v1alpha2.Protocol_PROTOCOL_ANY},
-	}}})
-	require.NoError(t, err)
+	r.reachInternet(t)
 	shows := startInGuest(t, r.guest, `export DEBIAN_FRONTEND=noninteractive
 { apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-`+gtk+`.0; } >/tmp/installed 2>&1 || { tail -n 20 /tmp/installed >&2; exit 1; }
 mkfifo /tmp/asks && . /etc/profile && exec python3 /tmp/window.py `+gtk+` 100 100 <>/tmp/asks`)
 	require.Equal(t, "shown\n", shows.stdout(1))
+}
+
+// reachInternet gives the VM to the egress gateway that plugins/release.sh node-start runs beside the
+// micad, for the base's packages, which come from its archive, and takes it back at the test's end.
+func (r *realDesk) reachInternet(t *testing.T) {
+	t.Helper()
+	info, err := r.client.GetRuntimeInfo(t.Context(), &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(t, err)
+	got, err := r.client.InspectMachine(t.Context(), &v1alpha2.InspectMachineRequest{MachineId: r.vm})
+	require.NoError(t, err)
+	// The address is release.sh's, and the chart's default.
+	table := egressapi.Table{Listen: netip.MustParseAddr("10.77.255.1"), Forbidden: []netip.Prefix{}, Workspaces: []egressapi.Workspace{}}
+	for _, p := range info.GetMachinePrefixes() {
+		table.WorkspacePrefixes = append(table.WorkspacePrefixes, netip.MustParsePrefix(p))
+	}
+	empty := table
+	for _, a := range got.GetMachine().GetAddresses() {
+		if source := netip.MustParseAddr(a); source.Is4() {
+			table.Workspaces = []egressapi.Workspace{{ID: r.vm, Source: source, Hosts: []string{}, Internet: true}}
+		}
+	}
+	gateway := egressapi.NewClient(input(t, "EGRESS_CONTROL"))
+	require.NoError(t, gateway.SetTable(t.Context(), table))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		assert.NoError(t, gateway.SetTable(ctx, empty))
+	})
 }
 
 // checkbox answers the middle of the window's checkbox, which looks different after each click.

@@ -43,10 +43,7 @@ holds the digest of.
   {{- $_ := set $set "registry" . }}
   {{- end }}
   {{- $t := $.Values.gateway.transparent }}
-  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
-  {{- if include "mica.gatewayTCP" $ }}
-  {{- $_ := set $gateway "tcp_port" $t.tcpPort }}
-  {{- end }}
+  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "tcp_port" $t.tcpPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
   {{- $_ := set $set "network" (dict "gateway" $gateway) }}
   {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
   {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}

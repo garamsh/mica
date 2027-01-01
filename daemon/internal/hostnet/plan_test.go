@@ -142,9 +142,9 @@ func TestPlan_AddsTheMachinesChainsBeforeTheRulesInThem(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, []string{"mcadtest", "eg_mcadtest", "in_mcadtest"}, chains)
+	assert.Equal(t, []string{"mcadtest", "in_mcadtest"}, chains)
 	assert.Equal(t, byte(netdev), only(msgs, "chain")[0].family, "the tap's chain is in the netdev table")
-	assert.Equal(t, byte(inet), only(msgs, "chain")[1].family, "the policy chains are in the inet table")
+	assert.Equal(t, byte(inet), only(msgs, "chain")[1].family, "the policy's chain is in the inet table")
 
 	// The jumps from the base chains come after the chains they jump to, and
 	// every rule that is not in the Machine's own chains carries its tap.
@@ -184,16 +184,15 @@ func TestPlan_SpellsOneRulePerCheckForEachFamilyTheMachineHolds(t *testing.T) {
 
 func TestPlan_AddsOneRuleForEachPortRangeOfARule(t *testing.T) {
 	m := testMachine(true, false)
-	base := len(rulesIn(planOf(t, m), inet, "eg_mcadtest"))
+	base := len(rulesIn(planOf(t, m), inet, "in_mcadtest"))
 
 	rule := machine.NetworkRule{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Protocol: machine.ProtocolTCP}
-	m.policy.Egress = []machine.NetworkRule{rule}
-	assert.Equal(t, base+1, len(rulesIn(planOf(t, m), inet, "eg_mcadtest")), "a rule with no ports is one rule")
+	m.policy.Ingress = []machine.NetworkRule{rule}
+	assert.Equal(t, base+1, len(rulesIn(planOf(t, m), inet, "in_mcadtest")), "a rule with no ports is one rule")
 
 	rule.Ports = []machine.PortRange{{First: 80, Last: 80}, {First: 8000, Last: 8999}}
-	m.policy.Egress = []machine.NetworkRule{rule}
-	assert.Equal(t, base+2, len(rulesIn(planOf(t, m), inet, "eg_mcadtest")), "and with two ranges, two")
-	assert.Equal(t, base, len(rulesIn(planOf(t, m), inet, "in_mcadtest")), "an egress rule adds nothing to the ingress chain")
+	m.policy.Ingress = []machine.NetworkRule{rule}
+	assert.Equal(t, base+2, len(rulesIn(planOf(t, m), inet, "in_mcadtest")), "and with two ranges, two")
 }
 
 func TestPlan_RefusesAPolicyItCannotExpress(t *testing.T) {
@@ -216,19 +215,13 @@ func TestPlan_RefusesAPolicyItCannotExpress(t *testing.T) {
 		{"a protocol that does not exist", machine.NetworkRule{Prefix: v4, Protocol: machine.Protocol(99)}, false},
 	}
 	for _, tc := range tests {
-		for _, egress := range []bool{true, false} {
-			m := testMachine(true, true)
-			if egress {
-				m.policy.Egress = []machine.NetworkRule{tc.rule}
-			} else {
-				m.policy.Ingress = []machine.NetworkRule{tc.rule}
-			}
-			_, err := namesOf(DefaultName).tables().plan(m)
-			if tc.ok {
-				assert.NoError(t, err, "%s, egress %v", tc.name, egress)
-			} else {
-				assert.Error(t, err, "%s, egress %v", tc.name, egress)
-			}
+		m := testMachine(true, true)
+		m.policy.Ingress = []machine.NetworkRule{tc.rule}
+		_, err := namesOf(DefaultName).tables().plan(m)
+		if tc.ok {
+			assert.NoError(t, err, tc.name)
+		} else {
+			assert.Error(t, err, tc.name)
 		}
 	}
 }
@@ -260,13 +253,12 @@ func TestPlan_NamesTheMachinesOwnAddressesAtItsTap(t *testing.T) {
 
 func TestAddBase_AddsTheTablesTheBaseChainsAndTheRulesNoMachineOwns(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		cfg        Config
-		masquerade int
+		name string
+		cfg  Config
 	}{
-		{"both", Config{IPv4Prefix: netip.MustParsePrefix("10.77.0.0/24"), IPv4Gateway: netip.MustParseAddr("10.77.0.1"), IPv6Prefix: netip.MustParsePrefix("fd77::/64"), VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000}}, 2},
-		{"IPv4 only", Config{IPv4Prefix: netip.MustParsePrefix("10.77.0.0/24"), IPv4Gateway: netip.MustParseAddr("10.77.0.1"), VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000}}, 1},
-		{"IPv6 only", Config{IPv6Prefix: netip.MustParsePrefix("fd77::/64"), VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000}}, 1},
+		{"both", Config{IPv4Prefix: netip.MustParsePrefix("10.77.0.0/24"), IPv4Gateway: netip.MustParseAddr("10.77.0.1"), IPv6Prefix: netip.MustParsePrefix("fd77::/64"), VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000}}},
+		{"IPv4 only", Config{IPv4Prefix: netip.MustParsePrefix("10.77.0.0/24"), IPv4Gateway: netip.MustParseAddr("10.77.0.1"), VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000}}},
+		{"IPv6 only", Config{IPv6Prefix: netip.MustParsePrefix("fd77::/64"), VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, err := New(tc.cfg)
@@ -278,8 +270,7 @@ func TestAddBase_AddsTheTablesTheBaseChainsAndTheRulesNoMachineOwns(t *testing.T
 			for _, c := range only(msgs, "chain") {
 				chains = append(chains, c.chain)
 			}
-			assert.Equal(t, []string{"forward", "input", "output", "postrouting"}, chains)
-			assert.Len(t, rulesIn(msgs, inet, "postrouting"), tc.masquerade, "one masquerade rule for each family the node serves")
+			assert.Equal(t, []string{"forward", "input", "output", "out"}, chains, "no chain translates what leaves the node, since nothing of a Machine's does")
 
 			out := rulesIn(msgs, inet, "output")
 			require.Len(t, out, 1, "the VMM users' drop")
@@ -289,101 +280,4 @@ func TestAddBase_AddsTheTablesTheBaseChainsAndTheRulesNoMachineOwns(t *testing.T
 			assert.True(t, bytes.Contains(out[0].raw, first) && bytes.Contains(out[0].raw, last), "it names the first and the last user of the range")
 		})
 	}
-}
-
-func TestAddBase_AddsOneAcceptBeforeTheMasqueradeForEachNoMasqueradePrefix(t *testing.T) {
-	cfg := Config{
-		IPv4Prefix: netip.MustParsePrefix("10.77.0.0/24"), IPv4Gateway: netip.MustParseAddr("10.77.0.1"), IPv6Prefix: netip.MustParsePrefix("fd77::/64"),
-		VMMUIDRange:  machine.UIDRange{First: 4000, Count: 1000},
-		NoMasquerade: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8:1::/64")},
-	}
-	n, err := New(cfg)
-	require.NoError(t, err)
-	rules := rulesIn(sent(t, func(c *nftables.Conn) { n.addBase(c, namesOf(DefaultName).tables()) }), inet, "postrouting")
-	require.Len(t, rules, 4, "an accept for each prefix, then the masquerade of each family")
-	for i, p := range cfg.NoMasquerade {
-		assert.True(t, bytes.Contains(rules[i].raw, p.Addr().AsSlice()), "rule %d names %s", i, p)
-	}
-	for _, r := range rules[2:] {
-		for _, p := range cfg.NoMasquerade {
-			assert.False(t, bytes.Contains(r.raw, p.Addr().AsSlice()), "control: a masquerade rule does not name %s", p)
-		}
-	}
-}
-
-func privateConfig() Config {
-	return Config{
-		IPv4Prefix: netip.MustParsePrefix("10.77.0.0/24"), IPv4Gateway: netip.MustParseAddr("10.77.0.1"),
-		IPv6Prefix:  netip.MustParsePrefix("fd77::/64"),
-		Resolvers:   []netip.Addr{netip.MustParseAddr("192.168.0.1")},
-		VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000},
-	}
-}
-
-func baseRules(t *testing.T, cfg Config) []message {
-	t.Helper()
-	n, err := New(cfg)
-	require.NoError(t, err)
-	return sent(t, func(c *nftables.Conn) { n.addBase(c, namesOf(DefaultName).tables()) })
-}
-
-func TestAddBase_DropsANewConnectionToEachPrivateRangeFromAMachineInForwardAndInput(t *testing.T) {
-	msgs := baseRules(t, privateConfig())
-	forward, input := rulesIn(msgs, inet, "forward"), rulesIn(msgs, inet, "input")
-	require.Len(t, forward, len(privateRanges), "a drop for each range, both families being served")
-	require.Len(t, input, len(privateRanges))
-	for i, r := range privateRanges {
-		assert.True(t, bytes.Contains(forward[i].raw, r.Masked().Addr().AsSlice()), "forward rule %d names %s", i, r)
-		assert.True(t, bytes.Contains(input[i].raw, r.Masked().Addr().AsSlice()), "input rule %d names %s", i, r)
-	}
-}
-
-func TestAddBase_LeavesOutOfTheDropWhatTheNodeKnows(t *testing.T) {
-	cfg := privateConfig()
-	cfg.NoMasquerade = []netip.Prefix{netip.MustParsePrefix("10.78.0.0/16")}
-	cfg.AllowPrefixes = []netip.Prefix{netip.MustParsePrefix("172.20.0.0/16")}
-	forward := rulesIn(baseRules(t, cfg), inet, "forward")
-
-	byRange := map[netip.Prefix][]byte{}
-	for i, r := range privateRanges {
-		byRange[r] = forward[i].raw
-	}
-	ten := byRange[privateRanges[0]]
-	for _, p := range []string{"10.77.0.0", "10.78.0.0"} {
-		assert.True(t, bytes.Contains(ten, netip.MustParseAddr(p).AsSlice()), "the 10/8 drop excepts %s", p)
-	}
-	assert.True(t, bytes.Contains(byRange[privateRanges[1]], netip.MustParseAddr("172.20.0.0").AsSlice()), "the allowed prefix is left out of 172.16/12")
-	assert.True(t, bytes.Contains(byRange[privateRanges[2]], netip.MustParseAddr("192.168.0.1").AsSlice()), "the resolver is left out of 192.168/16")
-	assert.True(t, bytes.Contains(byRange[privateRanges[6]], linkLocalGateway.AsSlice()), "fe80::1 is left out of fe80::/10")
-	assert.False(t, bytes.Contains(byRange[privateRanges[3]], netip.MustParseAddr("10.77.0.0").AsSlice()), "control: 100.64/10 has no exception")
-}
-
-func TestAddBase_AddsNoRuleForARangeAnExceptionHoldsWholeOrAFamilyTheNodeDoesNotServe(t *testing.T) {
-	cfg := privateConfig()
-	cfg.AllowPrefixes = []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}
-	assert.Len(t, rulesIn(baseRules(t, cfg), inet, "forward"), len(privateRanges)-1, "192.168/16 is opened whole")
-
-	cfg = privateConfig()
-	cfg.IPv6Prefix = netip.Prefix{}
-	assert.Len(t, rulesIn(baseRules(t, cfg), inet, "forward"), 5, "the five IPv4 ranges only")
-}
-
-func TestAddBase_PutsThePrivateRangeDropsBeforeEveryMachinesJump(t *testing.T) {
-	n, err := New(privateConfig())
-	require.NoError(t, err)
-	plan, err := namesOf(DefaultName).tables().plan(testMachine(true, true))
-	require.NoError(t, err)
-	msgs := sent(t, func(c *nftables.Conn) { n.addBase(c, namesOf(DefaultName).tables()); plan.add(c) })
-	forward := rulesIn(msgs, inet, "forward")
-	require.Len(t, forward, len(privateRanges)+2)
-	for _, r := range forward[:len(privateRanges)] {
-		assert.Empty(t, r.userdata, "the drops belong to no Machine, so removing one leaves them")
-	}
-	assert.Equal(t, "mcadtest", forward[len(privateRanges)].userdata)
-}
-
-func TestConfigValidate_RefusesAnInvalidAllowedPrefix(t *testing.T) {
-	cfg := privateConfig()
-	cfg.AllowPrefixes = []netip.Prefix{{}}
-	assert.Error(t, cfg.Validate())
 }

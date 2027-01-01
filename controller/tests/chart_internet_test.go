@@ -4,7 +4,6 @@ package tests_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,76 +11,27 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-// internetValues is a release that serves internet egress: the installation's own ranges and a
-// gateway release with the TCP listener.
-const internetValues = "node.egressForbidden={10.0.0.0/8},gateway.image.tag=v0.1.0-dev.8"
+// internetValues is a release that serves internet egress: the installation's own ranges.
+const internetValues = "node.egressForbidden={10.0.0.0/8}"
 
-// TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed holds ADR 0231: internet-egress/v1 and the
-// TCP redirect need the installation's own ranges and a gateway release that serves the TCP listener. A gateway release before it is given no flag it does not know.
+// TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed holds ADR 0231: internet-egress/v1 needs the
+// installation's own ranges. The gateway's listener for a workspace's other TCP is there either way
+// (ADR 0262), at a release of the gateway that has it, which a digest after the tag's version does
+// not hide.
 func TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed(t *testing.T) {
+	digest := "@sha256:" + strings.Repeat("0123456789abcdef", 4)
 	for _, c := range []struct {
 		name      string
 		set       string
 		announced bool
-		tcp       bool
 	}{
-		{"both", internetValues, true, true},
-		{"a later gateway release", internetValues + ",gateway.image.tag=v0.1.0-dev.10", true, true},
-		{"no ranges of the installation's", "gateway.image.tag=v0.1.0-dev.8", false, true},
-		{"a gateway release before the listener", internetValues + ",gateway.image.tag=v0.1.0-dev.7", false, false},
-		{"a gateway tag that is no version", internetValues + ",gateway.image.tag=latest", false, false},
-		{"no TCP port", internetValues + ",gateway.transparent.tcpPort=0", false, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			objs := render(t, "--set", c.set)
-			caps, _, err := unstructured.NestedString(find(t, objs, "RuntimeClass", "mica-light").Object, "metadata", "annotations", "sandbox.garam.sh/capabilities")
-			require.NoError(t, err)
-			data, _, err := unstructured.NestedStringMap(find(t, objs, "ConfigMap", "micad-config").Object, "data")
-			require.NoError(t, err)
-			containers, _, err := unstructured.NestedSlice(find(t, objs, "DaemonSet", "sluice").Object, "spec", "template", "spec", "containers")
-			require.NoError(t, err)
-			args := containers[0].(map[string]any)["args"]
-
-			if c.announced {
-				assert.Contains(t, caps, "egress/v1,internet-egress/v1,")
-			} else {
-				assert.NotContains(t, caps, "internet-egress")
-			}
-			for name, doc := range data {
-				if c.tcp {
-					assert.Contains(t, doc, `"tcp_port": 3181`, name)
-				} else {
-					assert.NotContains(t, doc, "tcp_port", name)
-				}
-			}
-			if c.tcp {
-				assert.Contains(t, args, "--transparent-tcp-port=3181")
-			} else {
-				assert.NotContains(t, args, "--transparent-tcp-port=3181")
-			}
-		})
-	}
-}
-
-// TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest holds that a digest after
-// the tag's version does not hide the version, and that where the tag keeps internet egress off
-// the render and the install's notes say so while still succeeding.
-func TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest(t *testing.T) {
-	const warning = "WARNING: node.egressForbidden is set, but gateway.image.tag"
-	digest := "@sha256:" + strings.Repeat("0123456789abcdef", 4)
-	kubeconfig := bareClusterKubeconfig(t)
-	for _, c := range []struct {
-		name   string
-		set    string
-		served bool
-	}{
-		{"a version", internetValues, true},
+		{"the installation's ranges", internetValues, true},
+		{"the first gateway release with the listener", internetValues + ",gateway.image.tag=v0.1.0-dev.8", true},
+		{"a later one", internetValues + ",gateway.image.tag=v0.1.0-dev.10", true},
 		{"a version and a digest", internetValues + ",gateway.image.tag=v0.1.0-dev.8" + digest, true},
-		{"an old version and a digest", internetValues + ",gateway.image.tag=v0.1.0-dev.7" + digest, false},
-		{"a digest alone", internetValues + ",gateway.image.repository=registry.example.test/sluice@sha256,gateway.image.tag=" + strings.Repeat("0123456789abcdef", 4), false},
+		{"no ranges of the installation's", "gateway.image.tag=v0.1.0-dev.8", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			objs := render(t, "--set", c.set)
@@ -92,63 +42,52 @@ func TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest(t *testi
 			require.NotEmpty(t, data)
 			containers, _, err := unstructured.NestedSlice(find(t, objs, "DaemonSet", "sluice").Object, "spec", "template", "spec", "containers")
 			require.NoError(t, err)
-			args := containers[0].(map[string]any)["args"]
 
-			manifest, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", c.set)
-			require.NoError(t, err, manifest)
-			notes := installNotes(t, kubeconfig, c.set)
-
-			if c.served {
-				assert.Contains(t, caps, "internet-egress/v1")
-				assert.Contains(t, args, "--transparent-tcp-port=3181")
-				for name, doc := range data {
-					assert.Contains(t, doc, `"tcp_port": 3181`, name)
-				}
-				assert.NotContains(t, manifest, warning)
-				assert.NotContains(t, notes, warning)
+			if c.announced {
+				assert.Contains(t, caps, "egress/v1,internet-egress/v1,")
 			} else {
 				assert.NotContains(t, caps, "internet-egress")
-				assert.NotContains(t, args, "--transparent-tcp-port=3181")
-				for name, doc := range data {
-					assert.NotContains(t, doc, "tcp_port", name)
-				}
-				assert.Contains(t, manifest, "# "+warning)
-				assert.Contains(t, notes, warning)
 			}
+			for name, doc := range data {
+				assert.Contains(t, doc, `"tcp_port": 3181`, name)
+			}
+			assert.Contains(t, containers[0].(map[string]any)["args"], "--transparent-tcp-port=3181")
 		})
 	}
-
-	// The tag is not the reason where the ranges are not named.
-	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "gateway.image.tag=latest")
-	require.NoError(t, err, out)
-	assert.NotContains(t, out, warning)
 }
 
-// installNotes is what helm install prints for the chart with set, from a client dry run, which
-// installs nothing; helm 3 asks the cluster of kubeconfig for its version even so.
-func installNotes(t *testing.T, kubeconfig, set string) string {
-	t.Helper()
-	out, err := exec.Command("helm", "install", "mica", chartDir, "--namespace", releaseNamespace, "--dry-run=client", "--kubeconfig", kubeconfig, "--set", set).CombinedOutput()
-	require.NoError(t, err, "helm install --dry-run=client: %s", out)
-	_, notes, found := strings.Cut(string(out), "\nNOTES:\n")
-	require.True(t, found, "no NOTES in: %s", out)
-	return notes
+// TestChart_RefusesAGatewayThatDoesNotTakeAllOfAWorkspacesTCP holds ADR 0262: a workspace has no
+// other way out, so a gateway release without the listener, one the chart reads no version from, and
+// a listener turned off are refused, each with what to do.
+func TestChart_RefusesAGatewayThatDoesNotTakeAllOfAWorkspacesTCP(t *testing.T) {
+	digest := strings.Repeat("0123456789abcdef", 4)
+	for name, c := range map[string]struct{ set, reason, todo string }{
+		"a release before the listener": {"gateway.image.tag=v0.1.0-dev.7", `gateway.image.tag "v0.1.0-dev.7" is not read as v0.1.0-dev.8 or later`, "use such a tag"},
+		"the same with a digest":        {"gateway.image.tag=v0.1.0-dev.7@sha256:" + digest, "is not read as v0.1.0-dev.8 or later", "use such a tag"},
+		"a version of another build":    {"gateway.image.tag=v0.1.0-dev.9-amd64", "is not read as v0.1.0-dev.8 or later", "use such a tag"},
+		"a tag that is no version":      {"gateway.image.tag=latest", `gateway.image.tag "latest" is not read as`, "use such a tag"},
+		"a digest alone":                {"gateway.image.repository=registry.example.test/sluice@sha256,gateway.image.tag=" + digest, "is not read as", "use such a tag"},
+		"the listener turned off":       {"gateway.transparent.tcpPort=0", `gateway.transparent.tcpPort must be a port number, not "0"`, "take it out of your values"},
+		"the listener emptied":          {"gateway.transparent.tcpPort=null", "gateway.transparent.tcpPort must be a port number", "take it out of your values"},
+	} {
+		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", c.set)
+		require.Error(t, err, name)
+		assert.Contains(t, out, c.reason, name)
+		assert.Contains(t, out, c.todo, name)
+	}
 }
 
-// bareClusterKubeconfig starts an API server holding nothing and returns a kubeconfig of it.
-func bareClusterKubeconfig(t *testing.T) string {
-	t.Helper()
-	env := &envtest.Environment{}
-	_, err := env.Start()
-	require.NoError(t, err, "start envtest; KUBEBUILDER_ASSETS names its binaries")
-	t.Cleanup(func() { assert.NoError(t, env.Stop()) })
-	user, err := env.AddUser(envtest.User{Name: "helm", Groups: []string{"system:masters"}}, nil)
-	require.NoError(t, err)
-	kubeconfig, err := user.KubeConfig()
-	require.NoError(t, err)
-	file := filepath.Join(t.TempDir(), "kubeconfig")
-	require.NoError(t, os.WriteFile(file, kubeconfig, 0o600))
-	return file
+// The settings of micad that said how what a Machine opened left the node are refused where an
+// operator's values name them, before micad would refuse them on each node. An empty list sets
+// nothing.
+func TestChart_RefusesAHandlersSettingsOfTheDirectWayOut(t *testing.T) {
+	render(t, "--set", "node.handlers.mica-light.config.network.no_masquerade=null,node.handlers.mica-light.config.network.allow_prefixes=null")
+	for _, field := range []string{"no_masquerade", "allow_prefixes"} {
+		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "node.handlers.mica-light.config.network."+field+"={10.96.0.0/12}")
+		require.Error(t, err, field)
+		assert.Contains(t, out, "node.handlers.mica-light.config.network."+field+" is no setting any more")
+		assert.Contains(t, out, "node.egressInternal")
+	}
 }
 
 // TestChart_TheInternalDestinationsReachTheNodeAgent holds that node.egressInternal is what
@@ -225,7 +164,7 @@ func TestChart_RefusesValuesTheNodeWouldNotTake(t *testing.T) {
 		require.Error(t, err, set)
 		assert.Contains(t, out, reason, set)
 	}
-	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", internetValues, "--set-string", "gateway.transparent.tcpPort=0")
+	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", internetValues, "--set-string", "gateway.transparent.tcpPort=3181")
 	require.Error(t, err)
 	assert.Contains(t, out, tcp)
 }
@@ -268,5 +207,4 @@ func TestChart_RestartsTheNodeAgentWhenMicadsConfigurationChanges(t *testing.T) 
 	base := sum(internetValues)
 	assert.Equal(t, base, sum(internetValues), "the same values")
 	assert.NotEqual(t, base, sum(internetValues+",gateway.transparent.tcpPort=3190"), "another TCP port")
-	assert.NotEqual(t, base, sum(internetValues+",gateway.image.tag=v0.1.0-dev.7"), "a gateway release without the listener")
 }

@@ -38,6 +38,13 @@ or the render with the reason; none makes an object.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- range $h, $handler := .Values.node.handlers -}}
+{{- range $field := list "no_masquerade" "allow_prefixes" -}}
+{{- if get ((($handler | default dict).config | default dict).network | default dict) $field -}}
+{{- fail (printf "node.handlers.%s.config.network.%s is no setting any more: it said how what a workspace opened left the node past the gateway, and nothing does. Take it out of your values, and name the destination in node.egressInternal and the workspace's EgressPolicy" $h $field) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if hasKey .Values.gateway "enabled" -}}
 {{- fail "gateway.enabled is no value of the chart any more: the gateway is every workspace's one way out and is always installed. Take it out of your values; a workspace that is to reach nothing needs no EgressPolicy. See docs/operations/cluster-upgrade.md, Upgrade the chart" -}}
 {{- end -}}
@@ -88,16 +95,21 @@ one empty string.
 {{- fail (printf "gateway.limitedNames needs gateway.image.tag to be read as v0.1.0-dev.10 or later, and %q is not; a gateway before it does not start with --limited-name, so use such a tag, with or without @sha256:<digest> after it, or empty gateway.limitedNames" (toString .Values.gateway.image.tag)) -}}
 {{- end -}}
 {{- end -}}
-{{- with .Values.gateway.transparent -}}
-{{- if and (not (kindIs "invalid" .tcpPort)) (or (kindIs "string" .tcpPort) (lt (float64 .tcpPort) 0.0) (gt (float64 .tcpPort) 65535.0) (ne (float64 .tcpPort) (floor .tcpPort))) -}}
-{{- fail (printf "gateway.transparent.tcpPort must be a port number, or 0 for none, not %q" (toString .tcpPort)) -}}
+{{- /* A workspace has no way out but the gateway, so a gateway that cannot take all its TCP is none (ADR 0262). */ -}}
+{{- $version := include "mica.gatewayVersion" . -}}
+{{- $listens := false -}}
+{{- if $version -}}{{- $listens = semverCompare ">=0.1.0-dev.8" $version -}}{{- end -}}
+{{- if not $listens -}}
+{{- fail (printf "gateway.image.tag %q is not read as v0.1.0-dev.8 or later, and a gateway before it does not take a workspace's TCP to ports other than 80 and 443, which has no other way out; use such a tag, with or without @sha256:<digest> after it, or take it out of your values for the chart's own" (toString .Values.gateway.image.tag)) -}}
 {{- end -}}
-{{- if .tcpPort -}}
+{{- with .Values.gateway.transparent -}}
+{{- if or (kindIs "invalid" .tcpPort) (kindIs "string" .tcpPort) (lt (float64 .tcpPort) 1.0) (gt (float64 .tcpPort) 65535.0) (ne (float64 .tcpPort) (floor .tcpPort)) -}}
+{{- fail (printf "gateway.transparent.tcpPort must be a port number, not %q: a workspace's TCP to ports other than 80 and 443 has no way out but the gateway's listener there; take it out of your values for the chart's own" (toString .tcpPort)) -}}
+{{- end -}}
 {{- $tcp := toString (int64 .tcpPort) -}}
 {{- range $name, $other := dict "gateway.proxyPort" $.Values.gateway.proxyPort "gateway.llmPort" $.Values.gateway.llmPort "gateway.transparent.httpPort" .httpPort "gateway.transparent.tlsPort" .tlsPort "gateway.transparent.dnsPort" .dnsPort -}}
 {{- if eq (toString (int64 $other)) $tcp -}}
 {{- fail (printf "gateway.transparent.tcpPort is %s, which %s is too: each listener of the gateway has a port of its own" $tcp $name) -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if not (and .httpPort .tlsPort .dnsPort) -}}
@@ -143,9 +155,6 @@ its own, as garam's connector's, does not chain to. The install goes on, since a
 host trusts; the warning is in the rendered manifest and in the notes helm install prints.
 */ -}}
 {{- with include "mica.tokenBrokerCAWarning" . }}
-# WARNING: {{ . }}
-{{- end }}
-{{- with include "mica.gatewayTagWarning" . }}
 # WARNING: {{ . }}
 {{- end }}
 {{- /*

@@ -149,7 +149,7 @@ func TestDial_RefusesInvalidNetworkPolicy(t *testing.T) {
 		Resources:     &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1024},
 		RootDiskBytes: 1 << 30,
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
-			Egress: []*v1alpha2.NetworkRule{{Prefix: "fd00::/64", Protocol: v1alpha2.Protocol_PROTOCOL_ICMP}},
+			Ingress: []*v1alpha2.NetworkRule{{Prefix: "fd00::/64", Protocol: v1alpha2.Protocol_PROTOCOL_ICMP}},
 		},
 	})
 	require.Error(t, err)
@@ -163,7 +163,7 @@ func TestDial_RefusesInvalidNetworkPolicy(t *testing.T) {
 		Resources:     &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1024},
 		RootDiskBytes: 1 << 30,
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
-			Egress: []*v1alpha2.NetworkRule{{Prefix: "10.0.0.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP, Ports: []*v1alpha2.PortRange{{First: 80, Last: 80}}}},
+			Ingress: []*v1alpha2.NetworkRule{{Prefix: "10.0.0.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP, Ports: []*v1alpha2.PortRange{{First: 80, Last: 80}}}},
 		},
 	})
 	require.NoError(t, err)
