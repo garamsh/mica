@@ -1,5 +1,5 @@
 // Package store keeps the Sandboxes of one host without Kubernetes, each as
-// one file with what its keeper has recorded of its containers (ADR 0264 items
+// one file with what its keeper has recorded of its containers (ADR 0265 items
 // 3 and 4). It is where the node agent's packages read and write what they
 // read and write at a cluster's API server.
 package store

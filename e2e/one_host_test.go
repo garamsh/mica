@@ -172,7 +172,7 @@ func (h *oneHost) vms(t *testing.T, ctx context.Context) []string {
 }
 
 // A host with no Kubernetes runs the computer of a Sandbox that is put on mica-host's administration
-// socket (ADR 0264). The computer runs on while mica-host is killed, and is taken up by the next. One whose
+// socket (ADR 0265). The computer runs on while mica-host is killed, and is taken up by the next. One whose
 // VM ends starts again on its disk, mica-host there or not. A deleted one leaves no VM, disk or
 // Sandbox behind, though mica-host is killed in between.
 func TestE2E_OneHostRunsTheComputerOfASandboxWithoutKubernetes(t *testing.T) {

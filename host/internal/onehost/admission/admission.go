@@ -1,5 +1,5 @@
 // Package admission decides whether one host without Kubernetes serves a
-// Sandbox (ADR 0264 item 5). Every field of the object is either served or
+// Sandbox (ADR 0265 item 5). Every field of the object is either served or
 // refused by its path: nothing that is asked for is passed over in silence.
 package admission
 

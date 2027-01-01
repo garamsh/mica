@@ -1,6 +1,6 @@
 // Package hostapi is the contract of mica-host's administration socket,
 // version v1alpha1: the paths it serves, what each call takes and answers, and
-// its RFC 9457 problems (ADR 0264 item 9). The contract is HTTP with JSON.
+// its RFC 9457 problems (ADR 0265 item 9). The contract is HTTP with JSON.
 package hostapi
 
 import "encoding/json"

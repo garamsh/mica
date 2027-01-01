@@ -37,9 +37,19 @@ type fakeVMs struct {
 
 func newFakeVMs() *fakeVMs { return &fakeVMs{held: map[string]*thing{}, deaf: map[string]bool{}} }
 
+// hook sets before and after while a Keeper runs.
+func (f *fakeVMs) hook(before func(context.Context, string) error, after func(string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.before, f.after = before, after
+}
+
 func (f *fakeVMs) call(ctx context.Context, call string, do func() error) error {
-	if f.before != nil {
-		if err := f.before(ctx, call); err != nil {
+	f.mu.Lock()
+	before, after := f.before, f.after
+	f.mu.Unlock()
+	if before != nil {
+		if err := before(ctx, call); err != nil {
 			return err
 		}
 	}
@@ -52,8 +62,8 @@ func (f *fakeVMs) call(ctx context.Context, call string, do func() error) error 
 		f.calls = append(f.calls, call)
 	}
 	f.mu.Unlock()
-	if err == nil && f.after != nil {
-		f.after(call)
+	if err == nil && after != nil {
+		after(call)
 	}
 	return err
 }
