@@ -2,7 +2,7 @@
 //! found by a PCI rescan and released by removing it from the PCI bus, as a disk is (ADR 0214). While
 //! it is there it is `/dev/mica/memory`, in the guest and in each of its containers.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::PathBuf;
@@ -10,13 +10,15 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use nix::errno::Errno;
+
 use crate::disks::pci_address;
 use crate::system::{SharedMemory, SharedMemoryDevice};
 
 /// How long a rescan or a removal is given to show in `/sys`.
 const WAIT: Duration = Duration::from_secs(5);
-/// How often the devices are listed while waiting.
-const POLL: Duration = Duration::from_millis(50);
+/// How often the devices are listed while waiting. A computer's first picture after a wake waits for one.
+const POLL: Duration = Duration::from_millis(5);
 
 /// The directory below `/dev` that a container has the guest's of, and the name of the memory there.
 /// The kernel's own name of a device may be another each time.
@@ -78,14 +80,32 @@ impl LinuxSharedMemory {
         }
     }
 
-    /// The device once it is there, or `None` when the wait is over.
+    /// Whether the device of that name opens. The kernel makes the node a moment after the device, and
+    /// it is a node of no device until the kernel has mapped the memory.
+    fn opens(&self, name: &str) -> io::Result<bool> {
+        match File::open(self.dev.join(name)) {
+            Ok(_) => Ok(true),
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(Errno::ENXIO as i32) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The device once it opens, or `None` when the wait is over.
     fn wait_for_device(&self) -> io::Result<Option<String>> {
         let start = Instant::now();
         loop {
-            // The kernel makes the node a moment after the device.
-            let device = self.device()?.filter(|name| self.dev.join(name).exists());
-            if device.is_some() || start.elapsed() >= self.wait {
-                return Ok(device);
+            if let Some(name) = self.device()?
+                && self.opens(&name)?
+            {
+                return Ok(Some(name));
+            }
+            if start.elapsed() >= self.wait {
+                return Ok(None);
             }
             sleep(POLL);
         }
@@ -190,6 +210,7 @@ impl SharedMemory for LinuxSharedMemory {
 mod tests {
     use super::*;
     use std::os::unix::fs::{MetadataExt, symlink};
+    use std::os::unix::net::UnixListener;
     use std::path::Path;
     use std::thread::JoinHandle;
 
@@ -269,6 +290,37 @@ mod tests {
         assert_eq!(fs::read_to_string(&placed)?, "dax0.0");
         assert_eq!(placed.metadata()?.mode() & 0o7777, 0o660);
         kernel.join().unwrap()
+    }
+
+    #[test]
+    fn find_waits_for_a_device_whose_node_does_not_open_yet() -> io::Result<()> {
+        let dir = tree()?;
+        device(dir.path(), "dax0.0", "virtio4", "0000:00:06.0")?;
+        let node = dir.path().join("dev/dax0.0");
+        fs::remove_file(&node)?;
+        // Opening a socket fails as opening a node of no device does.
+        let none = UnixListener::bind(&node)?;
+        assert_eq!(
+            File::open(&node).unwrap_err().raw_os_error(),
+            Some(Errno::ENXIO as i32)
+        );
+        assert!(
+            memory(dir.path(), Duration::from_millis(100))
+                .find()
+                .is_err()
+        );
+
+        let kernel = std::thread::spawn(move || {
+            sleep(Duration::from_millis(120));
+            fs::remove_file(&node)?;
+            drop(none);
+            fs::write(&node, "dax0.0")
+        });
+        memory(dir.path(), SLOW_HOST).find()?;
+        kernel.join().unwrap()?;
+        let placed = dir.path().join("dev/mica/memory");
+        assert_eq!(fs::read_to_string(placed)?, "dax0.0");
+        Ok(())
     }
 
     #[test]
