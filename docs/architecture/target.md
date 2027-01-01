@@ -2,7 +2,19 @@
 
 The target of MICA v0.5.0: the Computer and Driver contracts, the computers MICA makes, their speed and the order of the work.
 
-**Nothing in this document is built, but the definitions of the two contracts** ([computer.md](./computer.md), [device-driver.md](./device-driver.md)). The owner accepted this design on 2026-12-22. Implementation starts after garam 0.1.0, codehub and the move to our own service. What MICA does today is in the other responsibility documents. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
+The owner accepted this design on 2026-12-22. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
+
+What `dev` has of it is in the other responsibility documents, which the left column names, and the right column is what is still missing. On a cluster the operator turns sessions and devices on ([computer-sessions.md](../operations/computer-sessions.md)).
+
+| Built | Missing |
+|---|---|
+| The Computer contract, its fake and its suite, and the session with its processes and six devices, from the node agent, on a Unix socket and over WebSocket ([computer.md](./computer.md)) | its names as `v1beta1`; `copy` and the capability specification in this repository |
+| The Driver contract and its suite, the drivers of the screen, the pointer and the keyboard on X and on a Wayland compositor, of sound and of the elements, on both VMMs, and the plugins `display`, `sound` and `elements` ([device-driver.md](./device-driver.md)) | a plugin with the Wayland compositor; `touch`, `camera` and `clipboard`, which MICA v0.5.0 does not have |
+| On a cluster: the whole way from a bare machine to a screen ([first-computer.md](../operations/first-computer.md)) | One host without Kubernetes ([#1086](https://github.com/garamsh/mica/issues/1086)) |
+| The gateway as each computer's only way out (§sluice, the door of each box) | sluice's settings in MICA's own configuration on one host; a write token for a place after a person's yes |
+| Restore by a later VMM version that the release names, and the upgrade from the release before ([cluster-upgrade.md](../operations/cluster-upgrade.md)) | an open-source licence (§Open questions) |
+| `display/v1` and `plugins/engines`, as before | their removal, after garam's screen page uses the session and Adam's images have the engines |
+| Measurements on CI's runner | those of a quiet machine and of the whole path with Adam ([#1358](https://github.com/garamsh/mica/issues/1358)) |
 
 ## Current decisions
 
