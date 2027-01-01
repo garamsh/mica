@@ -23,14 +23,28 @@ They ran on GitHub's runner (ubuntu-24.04) with Xvfb, so the numbers compare the
 
 ## The driver in a VM
 
-`make test-elements-plugin` starts the `elements` plugin beside the `display` plugin in a VM of 2 vCPUs and logs these, so they can be measured again. They are from the job [163886063662](https://github.com/garamsh/mica/actions/runs/52934686280/job/163886063662) on 2026-12-31, on GitHub's runner. The window has a button and a text field.
+`make test-elements-plugin` starts the `elements` plugin beside the `display` plugin in a VM of 2 vCPUs and logs these, so they can be measured again. They are from the job [164274629386](https://github.com/garamsh/mica/actions/runs/53051461948/job/164274629386) on 2026-12-31 at ab193be20493406e7c81425acae7479ecebfc9ac, on GitHub's runner (ubuntu-24.04). GTK 3 is on Debian 12 and GTK 4 on Ubuntu 24.04; FC is Firecracker and CH Cloud Hypervisor. The client is on the host and speaks the Driver contract over vsock. Times are p50 / p99 in ms.
 
-| | GTK 3, Debian 12 | GTK 4, Ubuntu 24.04 |
-|---|---|---|
-| From the host's new value for the field until it has the tree with it, 100 times | p50 14 and 16 ms, p99 26 and 20 ms | p50 61 ms, p99 79 and 70 ms |
-| The driver's reading, of these | p50 12 and 13 ms | p50 58 ms |
-| From the watch until its first tree, 20 times | p50 15 and 14 ms, p99 26 and 18 ms | p50 68 and 65 ms, p99 77 and 70 ms |
-| Processor time in 5 s in which only the field's cursor blinked | 40 and 0 ms | 10 and 0 ms |
-| Memory of the driver, the bus and AT-SPI's registry | 9.6 MiB | 9.4 and 9.5 MiB |
+A window with a button and a text field, whose tree has 24 nodes in 674 bytes (GTK 3) or 25 in 723 (GTK 4):
 
-Where there are two numbers the first is Firecracker's and the second Cloud Hypervisor's.
+| | GTK 3, FC | GTK 3, CH | GTK 4, FC | GTK 4, CH |
+|---|---|---|---|---|
+| From the host's new value for the field until it has the tree with it, 100 times | 12.0 / 16.3 | 13.2 / 17.6 | 43.0 / 61.5 | 47.9 / 66.7 |
+| The driver's reading, of these | 9.5 / 13.9 | 10.7 / 15.2 | 40.5 / 59.0 | 45.3 / 63.2 |
+| From the watch until its first tree, 20 times | 11.9 / 16.9 | 13.6 / 15.7 | 44.5 / 52.4 | 45.2 / 50.3 |
+| Processor time of the driver and its bus, and of the program, over 10 changes in 10 s, nobody watching | 20 and 10 ms | 20 and 10 ms | 10 and 30 ms | 10 and 20 ms |
+| The same, watched | 290 and 150 ms | 360 and 160 ms | 940 and 1090 ms | 900 and 1050 ms |
+| Processor time of the driver and its bus in 5 s in which only the field's cursor blinked, watched | 0 ms | 0 ms | 0 ms | 10 ms |
+| Memory of the driver, the bus and AT-SPI's registry | 9.5 MiB | 9.6 MiB | 9.4 MiB | 9.6 MiB |
+
+A window with more elements than one tree holds, so that the tree stops at 4096 nodes and says it is cut: 88,926 bytes (GTK 3) or 90,085 (GTK 4):
+
+| | GTK 3, FC | GTK 3, CH | GTK 4, FC | GTK 4, CH |
+|---|---|---|---|---|
+| From the watch until its first tree, 10 times | 609 / 634 | 648 / 701 | 1341 / 1364 | 1390 / 1442 |
+| The driver's reading, of these | 606 / 630 | 644 / 691 | 1337 / 1361 | 1387 / 1439 |
+| Processor time of the driver and its bus, and of the program, over 3 changes, watched | 2.03 and 0.96 s in 9 s | 2.08 and 0.99 s in 10 s | 3.20 and 3.95 s in 20 s | 3.24 and 4.01 s in 20 s |
+| The same, nobody watching, in 3 s | 0 and 0 ms | 0 and 0 ms | 0 and 20 ms | 0 and 30 ms |
+
+- After a reading, the driver leaves the programs four times as long as it took before it reads again (`REST` in `drivers/crates/device-driver/src/elements.rs`). Changes of the large window therefore reach the host seconds apart.
+- How long a reading takes differs between runners: an earlier run the same day read the large window's first tree in p50 2.0 s (GTK 4) and 0.82 s (GTK 3) on Firecracker ([164259190317](https://github.com/garamsh/mica/actions/runs/53046763441/job/164259190317), at a1fbb2ad4b22d196ea66044534756480da8ccf3b).

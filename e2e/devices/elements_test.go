@@ -30,14 +30,14 @@ const elements = computerapi.CapabilityElements
 
 // desktop is an X screen with an accessibility bus of the elements plugin.
 type desktop struct {
-	*screen
+	*xScreen
 	env []string
 	bus *exec.Cmd
 }
 
 func startDesktop(t *testing.T) *desktop {
 	t.Helper()
-	s := startScreen(t)
+	s := startXScreen(t)
 	// The programs have the screen to themselves.
 	require.NoError(t, xproto.UnmapWindowChecked(s.conn, s.window).Check())
 	// A socket's path is at most 107 bytes, and a test's own directory may be longer.
@@ -49,7 +49,7 @@ func startDesktop(t *testing.T) *desktop {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = lock.Close() })
 	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_SH))
-	d := &desktop{screen: s, env: []string{
+	d := &desktop{xScreen: s, env: []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "MICA_ELEMENTS_RUN=" + dir, "DISPLAY=" + s.display,
 		"AT_SPI_BUS_ADDRESS=unix:path=" + filepath.Join(dir, "bus"), "GNOME_ACCESSIBILITY=1", "GSK_RENDERER=cairo", "GTK_THEME=Adwaita",
 	}}
@@ -118,7 +118,7 @@ func (w *window) do(what string) {
 // watch opens the elements and turns the watch on.
 func (d *desktop) watch() *host {
 	d.t.Helper()
-	h := drive(d.t, elements, d.env...).open(d.t, elements)
+	h := drive(d.t, nil, elements, d.env...).open(d.t, elements)
 	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{
 		Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}},
 	}}})
@@ -238,7 +238,7 @@ func TestTheElementsPassTheSuite(t *testing.T) {
 	d := startDesktop(t)
 	w := d.show("3", 0, 0)
 	drivertest.Run(t, drivertest.Config{
-		Kind: elements, Dial: drive(t, elements, d.env...).dial,
+		Kind: elements, Dial: drive(t, nil, elements, d.env...).dial,
 		Change: func() { w.do("change") }, Fill: func() { w.do("fill") },
 	})
 }
@@ -400,7 +400,7 @@ func TestAProgramThatAnswersLateIsReadAgain(t *testing.T) {
 func TestTheElementsEndWithTheirBus(t *testing.T) {
 	t.Parallel()
 	d := startDesktop(t)
-	driver := drive(t, elements, d.env...)
+	driver := drive(t, nil, elements, d.env...)
 	h := driver.open(t, elements)
 	require.NoError(t, d.bus.Process.Signal(syscall.SIGTERM))
 	for {

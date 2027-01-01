@@ -668,11 +668,11 @@ device-driver:
 	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
 	for id in display sound elements; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
 
-# test-devices runs the drivers of a computer's devices (drivers/) on real X screens and sound
-# servers, and on the elements of real programs: the tests of e2e/devices/, the Driver contract's suite
-# among them. It needs Xvfb, PipeWire with WirePlumber 0.4, pacat, D-Bus's daemon, at-spi2-core, Python 3
-# with PyGObject, GTK 3 and GTK 4, Google Chrome and Firefox, and neither root nor a VM, and it is not
-# part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
+# test-devices runs the drivers of a computer's devices (drivers/) on real X screens, Wayland
+# compositors and sound servers, and on the elements of real programs: the tests of e2e/devices/, the
+# Driver contract's suite among them. It needs Xvfb, sway with Xwayland, PipeWire with WirePlumber 0.4,
+# pacat, D-Bus's daemon, at-spi2-core, Python 3 with PyGObject, GTK 3 and GTK 4, Google Chrome and
+# Firefox, and neither root nor a VM, and it is not part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
 .PHONY: test-devices
 test-devices:
 	cd drivers && cargo build --locked --bin mica-device-driver-unix
@@ -728,12 +728,16 @@ test-display-plugin:
 SOUND_TEST := $(CURDIR)/e2e/target/sound
 .PHONY: test-sound-plugin
 test-sound-plugin:
-	@set -e; mkdir -p $(SOUND_TEST); log=$(SOUND_TEST)/log; \
+	@set -e; mkdir -p $(SOUND_TEST)/reader; log=$(SOUND_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(SOUND_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(SOUND_TEST)/node.test ./internal/node); \
 	(cd e2e && CGO_ENABLED=0 go build -o $(SOUND_TEST)/sound ./plugins/sound); \
-	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) SOUND_LAYOUT=$(SOUND_LAYOUT) SOUND_PROGRAM=$(SOUND_TEST)/sound; \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) SOUND_LAYOUT=$(SOUND_LAYOUT) SOUND_PROGRAM=$(SOUND_TEST)/sound DEVICE_READER=$(SOUND_TEST)/reader/mica-device-reader; \
 	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 15m -run '^TestTheSoundPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd $(SOUND_TEST) && ./node.test -test.run '^TestSoundPlugin_' -test.v -test.timeout 10m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
 	cat $$log; \
-	grep -q "^--- PASS: TestTheSoundPluginServesItsSpeakerAndItsMicrophone " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
+	for test in TestTheSoundPluginServesItsSpeakerAndItsMicrophone TestSoundPlugin_SaysHowLongSoundTakesThroughASession; do \
+	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
+	done; \
 	echo "$@: the sound plugin passed its test and the Driver contract's"
 
 # test-elements-plugin starts the elements plugin of the image layout ELEMENTS_LAYOUT beside the display

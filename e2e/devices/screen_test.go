@@ -4,6 +4,7 @@ package devices
 
 import (
 	"bufio"
+	"image"
 	"os"
 	"os/exec"
 	"strconv"
@@ -17,6 +18,8 @@ import (
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
 	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mica/e2e/waylandwindow"
 )
 
 const (
@@ -27,22 +30,126 @@ const (
 	firstKey = 8
 )
 
-// screen is an Xvfb of a test's own, with one window that has the keyboard's focus and is seen at the
-// top left corner.
-type screen struct {
+// screen is what the drivers of a monitor, a pointer and a keyboard drive, with a program's window that
+// has the keyboard's focus and is seen at the top left corner.
+type screen interface {
+	// drive runs the driver of a device of the screen.
+	drive(kind string) *driver
+	// keys and buttons answer the evdev codes of the keys, and of the first three buttons, that are down.
+	keys() []uint32
+	buttons() []uint32
+	// redraw draws parts of the window in one redraw, and returns once the server has it.
+	redraw(colour uint32, parts ...image.Rectangle)
+
+	// seen answers what the program saw of its keys, buttons and wheel since it was told to forget, in
+	// their order, and text what the keys wrote.
+	seen() []any
+	text() string
+	forget()
+	// colour is what the bars were redrawn in last, and next another one for them.
+	colour() uint32
+	next() uint32
+}
+
+// record is what a program saw and drew.
+type record struct {
+	mu     sync.Mutex
+	events []any
+
+	changes uint32
+}
+
+// onEveryServer runs a test on a screen of X and on one of a Wayland compositor.
+func onEveryServer(t *testing.T, test func(t *testing.T, s screen)) {
+	t.Helper()
+	t.Parallel()
+	t.Run("x11", func(t *testing.T) {
+		t.Parallel()
+		test(t, startXScreen(t))
+	})
+	t.Run("wayland", func(t *testing.T) {
+		t.Parallel()
+		test(t, startWaylandScreen(t))
+	})
+}
+
+// key is a key press as a program reads it: which key, the character it writes and the modifiers it
+// comes with but for Shift and Lock, by the bits X and xkb have for them.
+type key struct {
+	code  uint32
+	write rune
+	with  uint32
+}
+
+// button is a button that was pressed or released, by its evdev code.
+type button struct {
+	code uint32
+	down bool
+	x, y int
+}
+
+// notch is one notch of the wheel.
+type notch struct {
+	way  waylandwindow.Way
+	x, y int
+}
+
+func (r *record) add(event any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+}
+
+func (r *record) seen() []any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]any(nil), r.events...)
+}
+
+func (r *record) forget() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = nil
+}
+
+func (r *record) text() string {
+	var b strings.Builder
+	for _, e := range r.seen() {
+		if k, ok := e.(key); ok && k.write != 0 {
+			b.WriteRune(k.write)
+		}
+	}
+	return b.String()
+}
+
+func (r *record) colour() uint32 { return r.changes*0x010305 | 0x400000 }
+
+func (r *record) next() uint32 {
+	r.changes++
+	return r.colour()
+}
+
+// bars are the parts of the window that a redraw changes.
+var bars = []image.Rectangle{image.Rect(10, 20, 40, 50), image.Rect(60, 20, 90, 50)}
+
+// change redraws the bars in a new colour, and returns once the next redraw is one of its own.
+func change(s screen) {
+	s.redraw(s.next(), bars...)
+	time.Sleep(20 * time.Millisecond)
+}
+
+// xScreen is an Xvfb of a test's own.
+type xScreen struct {
+	record
 	t       *testing.T
 	display string
 	conn    *xgb.Conn
 	root    xproto.Window
 	window  xproto.Window
 	paint   xproto.Gcontext
-	changes uint32
-
-	mu     sync.Mutex
-	events []any
 }
 
-func startScreen(t *testing.T) *screen {
+func startXScreen(t *testing.T) *xScreen {
 	t.Helper()
 	ready, says, err := os.Pipe()
 	require.NoError(t, err)
@@ -59,7 +166,15 @@ func startScreen(t *testing.T) *screen {
 	number, err := bufio.NewReader(ready).ReadString('\n')
 	require.NoError(t, err, "Xvfb names its display")
 
-	s := &screen{t: t, display: ":" + strings.TrimSpace(number)}
+	return openXWindow(t, ":"+strings.TrimSpace(number), true)
+}
+
+// openXWindow opens the window on a display. One that is above goes around the window manager, which
+// gives any other its place, its size and the focus.
+func openXWindow(t *testing.T, display string, above bool) *xScreen {
+	t.Helper()
+	s := &xScreen{t: t, display: display}
+	var err error
 	s.conn, err = xgb.NewConnDisplay(s.display)
 	require.NoError(t, err)
 	t.Cleanup(s.conn.Close)
@@ -67,11 +182,21 @@ func startScreen(t *testing.T) *screen {
 	s.root = info.Root
 	s.window, err = xproto.NewWindowId(s.conn)
 	require.NoError(t, err)
+	override := uint32(0)
+	if above {
+		override = 1
+	}
 	require.NoError(t, xproto.CreateWindowChecked(s.conn, info.RootDepth, s.window, s.root, 0, 0, windowSide, windowSide, 0,
 		xproto.WindowClassInputOutput, info.RootVisual, xproto.CwBackPixel|xproto.CwOverrideRedirect|xproto.CwEventMask,
-		[]uint32{0, 1, xproto.EventMaskKeyPress | xproto.EventMaskButtonPress | xproto.EventMaskButtonRelease}).Check())
+		[]uint32{0, override, xproto.EventMaskKeyPress | xproto.EventMaskButtonPress | xproto.EventMaskButtonRelease}).Check())
+	// Its hints say that it takes the keyboard's focus.
+	hints := make([]byte, 9*4)
+	hints[0], hints[4] = 1, 1
+	require.NoError(t, xproto.ChangePropertyChecked(s.conn, xproto.PropModeReplace, s.window, xproto.AtomWmHints, xproto.AtomWmHints, 32, 9, hints).Check())
 	require.NoError(t, xproto.MapWindowChecked(s.conn, s.window).Check())
-	require.NoError(t, xproto.SetInputFocusChecked(s.conn, xproto.InputFocusPointerRoot, s.window, xproto.TimeCurrentTime).Check())
+	if above {
+		require.NoError(t, xproto.SetInputFocusChecked(s.conn, xproto.InputFocusPointerRoot, s.window, xproto.TimeCurrentTime).Check())
+	}
 	s.paint, err = xproto.NewGcontextId(s.conn)
 	require.NoError(t, err)
 	require.NoError(t, xproto.CreateGCChecked(s.conn, s.paint, xproto.Drawable(s.window), 0, nil).Check())
@@ -82,21 +207,7 @@ func startScreen(t *testing.T) *screen {
 // lag is how long after an event came the program looks at it.
 const lag = 30 * time.Millisecond
 
-// key is a key press as a program reads it: which key, the character it writes and the modifiers it
-// comes with but for Shift and Lock.
-type key struct {
-	code  uint32
-	write rune
-	with  uint16
-}
-
-type button struct {
-	number byte
-	down   bool
-	x, y   int16
-}
-
-func (s *screen) listen() {
+func (s *xScreen) listen() {
 	type arrival struct {
 		event xgb.Event
 		at    time.Time
@@ -112,6 +223,7 @@ func (s *screen) listen() {
 			arrivals <- arrival{event, time.Now()}
 		}
 	}()
+	var turning xproto.Button
 	for a := range arrivals {
 		time.Sleep(time.Until(a.at.Add(lag)))
 		var seen any
@@ -120,23 +232,34 @@ func (s *screen) listen() {
 			// A program looks the character up when it reads the event, and not when the key was pressed.
 			seen = key{
 				code: uint32(e.Detail) - firstKey, write: s.writes(e.Detail, e.State),
-				with: e.State &^ (xproto.ModMaskShift | xproto.ModMaskLock),
+				with: uint32(e.State &^ (xproto.ModMaskShift | xproto.ModMaskLock)),
 			}
 		case xproto.ButtonPressEvent:
-			seen = button{number: byte(e.Detail), down: true, x: e.EventX, y: e.EventY}
+			seen = button{code: buttonsOfX[e.Detail], down: true, x: int(e.EventX), y: int(e.EventY)}
+			if _, ok := wheelOfX[e.Detail]; ok {
+				turning, seen = e.Detail, nil
+			}
 		case xproto.ButtonReleaseEvent:
-			seen = button{number: byte(e.Detail), x: e.EventX, y: e.EventY}
-		default:
-			continue
+			seen = button{code: buttonsOfX[e.Detail], x: int(e.EventX), y: int(e.EventY)}
+			// A notch is a press and a release of its button.
+			if way, ok := wheelOfX[e.Detail]; ok && turning == e.Detail {
+				turning, seen = 0, notch{way: way, x: int(e.EventX), y: int(e.EventY)}
+			}
 		}
-		s.mu.Lock()
-		s.events = append(s.events, seen)
-		s.mu.Unlock()
+		if seen != nil {
+			s.add(seen)
+		}
 	}
 }
 
+// buttonsOfX are the evdev codes of X's buttons, and the buttons that are a way of the wheel.
+var (
+	buttonsOfX = map[xproto.Button]uint32{1: left, 2: middle, 3: right, 8: side}
+	wheelOfX   = map[xproto.Button]waylandwindow.Way{4: waylandwindow.Up, 5: waylandwindow.Down, 6: waylandwindow.Left, 7: waylandwindow.Right}
+)
+
 // writes answers the character of a key by the core protocol's rules, or 0 for one that writes none.
-func (s *screen) writes(code xproto.Keycode, state uint16) rune {
+func (s *xScreen) writes(code xproto.Keycode, state uint16) rune {
 	got, err := xproto.GetKeyboardMapping(s.conn, code, 1).Reply()
 	if err != nil || got.KeysymsPerKeycode < 2 {
 		return 0
@@ -170,49 +293,16 @@ func character(symbol xproto.Keysym) rune {
 	return 0
 }
 
-func (s *screen) seen() []any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]any(nil), s.events...)
-}
-
-func (s *screen) forget() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = nil
-}
-
-// text is what the keys that were pressed wrote.
-func (s *screen) text() string {
-	var b strings.Builder
-	for _, e := range s.seen() {
-		if k, ok := e.(key); ok && k.write != 0 {
-			b.WriteRune(k.write)
-		}
-	}
-	return b.String()
-}
-
-// change is paintBars, and returns once the redraw is one of its own.
-func (s *screen) change() {
-	s.paintBars(func() {})
-	time.Sleep(20 * time.Millisecond)
-}
-
-// paintBars redraws a part of the window in two parts, and calls between them.
-func (s *screen) paintBars(between func()) {
-	s.changes++
-	colour := s.changes*0x010305 | 0x400000
+func (s *xScreen) redraw(colour uint32, parts ...image.Rectangle) {
 	xproto.ChangeGC(s.conn, s.paint, xproto.GcForeground, []uint32{colour})
-	for _, x := range []int16{10, 60} {
-		xproto.PolyFillRectangle(s.conn, xproto.Drawable(s.window), s.paint, []xproto.Rectangle{{X: x, Y: 20, Width: 30, Height: 30}})
-		between()
+	for _, r := range parts {
+		xproto.PolyFillRectangle(s.conn, xproto.Drawable(s.window), s.paint,
+			[]xproto.Rectangle{{X: int16(r.Min.X), Y: int16(r.Min.Y), Width: uint16(r.Dx()), Height: uint16(r.Dy())}})
 	}
 	s.conn.Sync()
 }
 
-// keys answers the evdev codes of the keys that are down.
-func (s *screen) keys() []uint32 {
+func (s *xScreen) keys() []uint32 {
 	got, err := xproto.QueryKeymap(s.conn).Reply()
 	if err != nil {
 		return []uint32{0}
@@ -226,8 +316,7 @@ func (s *screen) keys() []uint32 {
 	return down
 }
 
-// buttons answers the evdev codes of the first three buttons that are down.
-func (s *screen) buttons() []uint32 {
+func (s *xScreen) buttons() []uint32 {
 	got, err := xproto.QueryPointer(s.conn, s.root).Reply()
 	if err != nil {
 		return []uint32{0}
@@ -236,7 +325,7 @@ func (s *screen) buttons() []uint32 {
 	for _, b := range []struct {
 		mask uint16
 		code uint32
-	}{{xproto.ButtonMask1, 272}, {xproto.ButtonMask3, 273}, {xproto.ButtonMask2, 274}} {
+	}{{xproto.ButtonMask1, left}, {xproto.ButtonMask3, right}, {xproto.ButtonMask2, middle}} {
 		if got.Mask&b.mask != 0 {
 			down = append(down, b.code)
 		}
@@ -244,7 +333,7 @@ func (s *screen) buttons() []uint32 {
 	return down
 }
 
-func (s *screen) drive(kind string) *driver {
+func (s *xScreen) drive(kind string) *driver {
 	s.t.Helper()
-	return drive(s.t, kind, "DISPLAY="+s.display)
+	return drive(s.t, nil, kind, "DISPLAY="+s.display)
 }

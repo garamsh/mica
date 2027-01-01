@@ -1,11 +1,13 @@
 name: daily
 
 # Runs ci.yml and snapshot.yml on the head of dev once a day. ci.yml also runs on every push to dev;
-# the daily run finds what changed outside this repository on a day with no merge. A schedule fires only from the default
-# branch and runs on it, so this dispatches both on dev instead: each run takes its workflow file,
-# its code, its cache scope and its environment's branch rule from dev, whichever branch is the
-# default. This file has to be on the default branch for the schedule to fire. A run dispatched with
-# the workflow's own token starts, unlike its other events.
+# the daily run finds what changed outside this repository on a day with no merge. So ci.yml is not
+# dispatched where a push run of it on that head was made in the last 24 hours and is not cancelled:
+# it has checked the head, or is about to. A schedule fires only from the default branch and runs on
+# it, so this dispatches both on dev instead: each run takes its workflow file, its code, its cache
+# scope and its environment's branch rule from dev, whichever branch is the default. This file has
+# to be on the default branch for the schedule to fire. A run dispatched with the workflow's own
+# token starts, unlike its other events.
 on:
   schedule:
     # 18:17 UTC, 03:17 in Korea.
@@ -19,8 +21,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      # Starts the two workflows.
+      # Starts the two workflows, and reads the runs of ci.yml.
       actions: write
+      # Reads which commit is the head of dev.
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -31,4 +35,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           WORKFLOW: ${{ matrix.workflow }}
-        run: gh workflow run "$WORKFLOW" --ref dev
+        run: |
+          if [ "$WORKFLOW" = ci.yml ]; then
+            head=$(gh api "repos/$GH_REPO/commits/dev" --jq .sha)
+            since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            runs=$(gh run list --workflow ci.yml --branch dev --event push --commit "$head" --json createdAt,conclusion \
+              --jq "[.[] | select(.createdAt > \"$since\" and .conclusion != \"cancelled\")] | length")
+            if [ "$runs" -gt 0 ]; then
+              echo "ci.yml is not dispatched: $head has a push run of the last 24 hours that is not cancelled."
+              exit 0
+            fi
+          fi
+          gh workflow run "$WORKFLOW" --ref dev
