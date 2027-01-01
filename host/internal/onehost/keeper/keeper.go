@@ -1,6 +1,6 @@
 // Package keeper brings one host without Kubernetes to what its Sandboxes say:
 // it makes, starts again and deletes the VM and the containers of each, in
-// place of a cluster's kubelet, containerd and Sandbox controller (ADR 0264
+// place of a cluster's kubelet, containerd and Sandbox controller (ADR 0265
 // item 4).
 package keeper
 

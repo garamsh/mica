@@ -1,6 +1,6 @@
 # One host without Kubernetes
 
-How to run computers from `Sandbox` objects on a host that is no Kubernetes node: starting `mica-host`, asking it for a computer, and what a restart leaves. Why it works as it does is in [ADR 0264](../architecture/adr/0264-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md).
+How to run computers from `Sandbox` objects on a host that is no Kubernetes node: starting `mica-host`, asking it for a computer, and what a restart leaves. Why it works as it does is in [ADR 0265](../architecture/adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md).
 
 It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). Today a computer is made, listed, inspected and deleted. It serves no sessions, does not sleep, and has no way out to a network, and no package holds `mica-host` yet.
 
@@ -30,7 +30,7 @@ It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). Today 
 | `runtimes` | the socket of each micad, by the `runtimeClassName` that names it | refused |
 | `socket.path` | the administration socket | `/run/mica-host/host.sock` |
 | `socket.mode` | its permissions in octal | `0600` |
-| `state_dir` | where the Sandboxes are kept | `/var/lib/mica-host` |
+| `state_dir` | where the Sandboxes are kept; only `mica-host`'s user reads it | `/var/lib/mica-host` |
 | `trust_policy` | the signers of images, as the `spec` of a `TrustPolicy` has them ([cluster-install.md](./cluster-install.md)) | no signature is required |
 
 Whoever opens the administration socket may make and delete every computer of the host. Give it to another user only where that user may do so.

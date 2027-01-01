@@ -1,4 +1,4 @@
-// Command mica-host runs computers on one host without Kubernetes (ADR 0264).
+// Command mica-host runs computers on one host without Kubernetes (ADR 0265).
 // It keeps each as a Sandbox in its state directory, makes, keeps and deletes
 // the VM and containers of each on the host's micads, whose fencing deadline it
 // arms, serves the administration socket where programs put, read, list and
@@ -35,7 +35,7 @@ import (
 
 // fencingDeadline is what the micads' deadline is armed for, again at each
 // start and each quarter of it. No other host can run these computers, so it
-// guards nothing here (ADR 0264 item 8).
+// guards nothing here (ADR 0265 item 8).
 const fencingDeadline = 365 * 24 * time.Hour
 
 // stopGrace is how long the calls in progress have to end when mica-host stops.
@@ -58,6 +58,13 @@ func main() {
 func run(ctx context.Context, path string, log *slog.Logger) error {
 	cfg, err := config.Load(path)
 	if err != nil {
+		return err
+	}
+	// The objects hold what their containers' variables do.
+	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(cfg.StateDir, 0o700); err != nil {
 		return err
 	}
 	// Opened first: its lock keeps a second mica-host from everything below.

@@ -1,6 +1,6 @@
 // Package hostapi is the contract of mica-host's administration socket,
 // version v1alpha1: the paths it serves, what each call takes and answers, and
-// its RFC 9457 problems (ADR 0264 item 9). The contract is HTTP with JSON.
+// its RFC 9457 problems (ADR 0265 item 9). The contract is HTTP with JSON.
 package hostapi
 
 import "encoding/json"
@@ -72,7 +72,7 @@ func Calls() []Call {
 
 // Socket is a client socket: a Unix socket on which the computers it names
 // serve the Computer contract. Every connection on it is one caller, the
-// socket, which may take every action on those computers and no other (ADR 0264
+// socket, which may take every action on those computers and no other (ADR 0265
 // item 10).
 type Socket struct {
 	// Name is the path's, a DNS label.

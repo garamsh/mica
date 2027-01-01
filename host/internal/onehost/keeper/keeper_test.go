@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -38,10 +39,17 @@ type host struct {
 // oneHost answers a host that keeps the computer of pod.
 func oneHost(t *testing.T, pod corev1.PodSpec) *host {
 	t.Helper()
+	h := newHost(t, pod)
+	h.start()
+	return h
+}
+
+// newHost is oneHost before its Keeper is started.
+func newHost(t *testing.T, pod corev1.PodSpec) *host {
+	t.Helper()
 	h := &host{t: t, dir: filepath.Join(t.TempDir(), "sandboxes"), vms: newFakeVMs()}
 	h.open()
 	h.put(pod)
-	h.start()
 	return h
 }
 
@@ -67,14 +75,14 @@ func (h *host) put(pod corev1.PodSpec) {
 func (h *host) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		h.Run(ctx)
-	}()
 	h.stop = func() {
 		cancel()
 		<-done
 	}
+	go func() {
+		defer close(done)
+		h.Run(ctx)
+	}()
 }
 
 // restart ends mica-host and starts it on what it left.
@@ -254,8 +262,7 @@ func TestRun_AVMThatEndedGoesOnWithItsContainers(t *testing.T) {
 
 func TestRun_RestsBetweenTriesOfWhatKeepsEnding(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
-		defer func() { h.stop() }()
+		h := newHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
 		starts := 0
 		h.vms.after = func(call string) {
 			if call[:5] == "start" && call != "start vm" {
@@ -263,12 +270,14 @@ func TestRun_RestsBetweenTriesOfWhatKeepsEnding(t *testing.T) {
 				h.vms.end(call[6:], 1)
 			}
 		}
+		h.start()
+		defer func() { h.stop() }()
 		rest(12 * time.Hour)
 		assert.Greater(t, starts, 140, "it is tried for as long as it is wanted")
 		assert.Less(t, starts, 160)
 		assert.Equal(t, metav1.ConditionFalse, h.condition(v1beta1.SandboxConditionReady).Status)
 
-		h.vms.after = nil
+		h.vms.hook(nil, nil)
 		rest(time.Hour)
 		h.vms.taken()
 		for range 2 {
@@ -285,21 +294,25 @@ func TestRun_RestsBetweenTriesOfWhatKeepsEnding(t *testing.T) {
 
 func TestRun_SaysWhatStandsInTheWayAndGoesOnWithoutIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
-		defer func() { h.stop() }()
-		broken := map[string]bool{"make vm": true, "start vm": true, "start c0-0": true}
-		h.vms.before = func(_ context.Context, call string) error {
-			if broken[call] {
-				return refused("no %s now", call)
+		h := newHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
+		calls := []string{"make vm", "start vm", "start c0-0"}
+		refuse := func(broken []string) func(context.Context, string) error {
+			return func(_ context.Context, call string) error {
+				if slices.Contains(broken, call) {
+					return refused("no %s now", call)
+				}
+				return nil
 			}
-			return nil
 		}
-		for _, call := range []string{"make vm", "start vm", "start c0-0"} {
+		h.vms.before = refuse(calls)
+		h.start()
+		defer func() { h.stop() }()
+		for i, call := range calls {
 			rest(time.Hour)
 			ready := h.condition(v1beta1.SandboxConditionReady)
 			assert.Equal(t, metav1.ConditionFalse, ready.Status)
 			assert.Contains(t, ready.Message, "no "+call+" now")
-			delete(broken, call)
+			h.vms.hook(refuse(calls[i+1:]), nil)
 		}
 		rest(time.Hour)
 		assert.Equal(t, metav1.ConditionTrue, h.condition(v1beta1.SandboxConditionReady).Status)
@@ -309,14 +322,15 @@ func TestRun_SaysWhatStandsInTheWayAndGoesOnWithoutIt(t *testing.T) {
 
 func TestRun_MakesAnewWhatDidNotStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
-		defer func() { h.stop() }()
+		h := newHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
 		refusedOnce := map[string]error{"start vm": refused("no memory"), "start c0-0": status.Error(codes.NotFound, "the VM has no such container")}
 		h.vms.before = func(_ context.Context, call string) error {
 			err := refusedOnce[call]
 			delete(refusedOnce, call)
 			return err
 		}
+		h.start()
+		defer func() { h.stop() }()
 		rest(time.Minute)
 		assert.Equal(t, []string{
 			"make vm", "signal vm 9", "delete vm", "make vm", "start vm",
@@ -327,13 +341,14 @@ func TestRun_MakesAnewWhatDidNotStart(t *testing.T) {
 
 func TestRun_DeletesAComputerInItsGrace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := oneHost(t, corev1.PodSpec{
+		h := newHost(t, corev1.PodSpec{
 			TerminationGracePeriodSeconds: new(int64(20)),
 			InitContainers:                []corev1.Container{sidecar("beside")},
 			Containers:                    []corev1.Container{container("ws"), container("deaf")},
 		})
-		defer func() { h.stop() }()
 		h.vms.deaf["deaf"] = true
+		h.start()
+		defer func() { h.stop() }()
 		rest(time.Minute)
 		h.vms.taken()
 		h.delete()
@@ -351,9 +366,10 @@ func TestRun_DeletesAComputerInItsGrace(t *testing.T) {
 
 func TestRun_StopsWhatOutlastsTheGrace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("deaf")}})
-		defer func() { h.stop() }()
+		h := newHost(t, corev1.PodSpec{Containers: []corev1.Container{container("deaf")}})
 		h.vms.deaf["deaf"] = true
+		h.start()
+		defer func() { h.stop() }()
 		rest(time.Minute)
 		h.delete()
 		rest(defaultGrace - 2*time.Second)
@@ -366,8 +382,7 @@ func TestRun_StopsWhatOutlastsTheGrace(t *testing.T) {
 
 func TestRun_DeletesAComputerWhoseImageIsStillPulled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
-		defer func() { h.stop() }()
+		h := newHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
 		h.vms.before = func(ctx context.Context, call string) error {
 			if call == "make vm" {
 				<-ctx.Done()
@@ -375,6 +390,8 @@ func TestRun_DeletesAComputerWhoseImageIsStillPulled(t *testing.T) {
 			}
 			return nil
 		}
+		h.start()
+		defer func() { h.stop() }()
 		rest(time.Hour)
 		h.delete()
 		rest(time.Second)
@@ -388,16 +405,16 @@ func TestRun_KeepsTheSandboxUntilItsVMIsGone(t *testing.T) {
 		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
 		defer func() { h.stop() }()
 		rest(time.Minute)
-		h.vms.before = func(_ context.Context, call string) error {
+		h.vms.hook(func(_ context.Context, call string) error {
 			if call == "delete vm" {
 				return refused("not now")
 			}
 			return nil
-		}
+		}, nil)
 		h.delete()
 		rest(time.Hour)
 		assert.False(t, h.gone())
-		h.vms.before = nil
+		h.vms.hook(nil, nil)
 		h.restart()
 		rest(time.Second)
 		assert.True(t, h.gone())
@@ -433,9 +450,10 @@ func TestRun_DeletesWhatAHostThatEndedLeftHalfMade(t *testing.T) {
 	for _, done := range []bool{false, true} {
 		for n := 1; n <= 6; n++ {
 			synctest.Test(t, func(t *testing.T) {
-				h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws"), container("db")}})
-				defer func() { h.stop() }()
+				h := newHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws"), container("db")}})
 				ended := h.endAt(n, done)
+				h.start()
+				defer func() { h.stop() }()
 				rest(time.Minute)
 				require.True(t, ended())
 				h.stop()
@@ -458,9 +476,10 @@ func TestRun_EndedAtAnyCallGoesOn(t *testing.T) {
 		for n := 1; ; n++ {
 			reached := false
 			synctest.Test(t, func(t *testing.T) {
-				h := oneHost(t, pod)
-				defer func() { h.stop() }()
+				h := newHost(t, pod)
 				ended := h.endAt(n, done)
+				h.start()
+				defer func() { h.stop() }()
 				life := func(until time.Duration) {
 					rest(until)
 					if ended() && !reached {

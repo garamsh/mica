@@ -36,7 +36,7 @@ type Caller struct {
 }
 
 // SourceSocket is the Source of a caller whose credential is the Unix socket
-// it came on, and whose Name is the socket's (ADR 0264 item 10.3).
+// it came on, and whose Name is the socket's (ADR 0265 item 10.3).
 const SourceSocket = "socket"
 
 // Actor is the party that acts for a Caller: the issuer and subject of a

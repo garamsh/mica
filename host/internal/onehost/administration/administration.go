@@ -1,5 +1,5 @@
 // Package administration serves mica-host's administration socket, the calls
-// of lib/hostapi over the Sandboxes and the client sockets (ADR 0264 item 9).
+// of lib/hostapi over the Sandboxes and the client sockets (ADR 0265 item 9).
 package administration
 
 import (

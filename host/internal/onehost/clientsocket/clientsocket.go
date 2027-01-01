@@ -1,6 +1,6 @@
 // Package clientsocket keeps the client sockets of one host and serves each: a
 // Unix socket that opens the computers its object names, in the roles it names
-// (ADR 0264 item 10). The socket is its clients' credential, so this package is
+// (ADR 0265 item 10). The socket is its clients' credential, so this package is
 // both who they are and what they may do.
 package clientsocket
 

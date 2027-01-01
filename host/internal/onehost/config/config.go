@@ -1,4 +1,4 @@
-// Package config reads mica-host's configuration file (ADR 0264 item 11).
+// Package config reads mica-host's configuration file (ADR 0265 item 11).
 package config
 
 import (

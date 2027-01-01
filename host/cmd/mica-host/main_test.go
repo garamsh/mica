@@ -195,12 +195,17 @@ func (h *host) answers(code int, method, body string) *v1beta1.Sandbox {
 func TestRun_KeepsASandboxFromItsPutToItsDelete(t *testing.T) {
 	h := newHost(t)
 	h.serveMicad()
+	state := filepath.Join(h.dir, "state")
+	require.NoError(t, os.Mkdir(state, 0o755))
 	log, stop := h.start()
 
 	made := h.answers(http.StatusCreated, http.MethodPut, wanted)
 	info, err := os.Stat(h.socket())
 	require.NoError(t, err)
 	assert.Equal(t, fs.FileMode(0o660), info.Mode().Perm())
+	info, err = os.Stat(state)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o700), info.Mode().Perm(), "others read the Sandboxes")
 	assert.Equal(t, fencingDeadline, h.micad.length.AsDuration())
 	assert.Contains(t, log.String(), "machine=another-program-s")
 
