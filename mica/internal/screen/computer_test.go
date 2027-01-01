@@ -4,22 +4,39 @@ package screen_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-// picture is the screen as the page shows it, 160 by 100 cells of grey: small enough to compare, and
+// picture is the screen as the page shows it, across by down cells of grey: small enough to compare, and
 // coarse enough that two encodings of one screen are the same picture.
 type picture []int
 
-const look = `(() => {
-	const small = new OffscreenCanvas(160, 100).getContext("2d");
-	small.drawImage(canvas, 0, 0, 160, 100);
-	const c = small.getImageData(0, 0, 160, 100).data;
-	return Array.from({ length: 160 * 100 }, (_, i) => Math.round((c[4 * i] + c[4 * i + 1] + c[4 * i + 2]) / 3));
-})()`
+const across, down = 320, 200
+
+var look = fmt.Sprintf(`((across, down) => {
+	const small = new OffscreenCanvas(across, down).getContext("2d");
+	small.drawImage(canvas, 0, 0, across, down);
+	const c = small.getImageData(0, 0, across, down).data;
+	return Array.from({ length: across * down }, (_, i) => Math.round((c[4 * i] + c[4 * i + 1] + c[4 * i + 2]) / 3));
+})(%d, %d)`, across, down)
+
+// String draws the picture in letters, so that a log shows what the screen did.
+func (p picture) String() string {
+	const shades = " .:-=+*#%@"
+	var out strings.Builder
+	for y := 0; y < down; y += 4 {
+		for x := 0; x < across; x += 2 {
+			out.WriteByte(shades[p[y*across+x]*(len(shades)-1)/255])
+		}
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
 
 // differs answers how many cells of two pictures are plainly not alike.
 func (p picture) differs(from picture) int {
@@ -32,14 +49,20 @@ func (p picture) differs(from picture) int {
 	return n
 }
 
-// A line of Openbox's menu is more cells than apart, and the noise of an encoding fewer than alike.
-const apart, alike = 60, 10
+// A line of Openbox's menu, some 130 by 18 dots of 1280 by 800, is more cells than apart, and the noise of
+// an encoding fewer than alike.
+const apart, alike = 80, 20
 
 // shown waits until the page shows a picture that fits and stays, since a menu may be seen half drawn.
 func (b *browser) shown(what string, fits func(picture) bool) picture {
 	b.t.Helper()
 	b.until("show the computer's screen", func() (is bool) { b.eval("canvas.width > 0", &is); return is })
-	now, same := make(picture, 160*100), 0
+	now, same := make(picture, across*down), 0
+	defer func() {
+		if b.t.Failed() {
+			b.t.Logf("the screen, where %s was waited for:\n%s", what, now)
+		}
+	}()
 	b.until("show "+what, func() bool {
 		var next picture
 		b.eval(look, &next)
