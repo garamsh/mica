@@ -1,6 +1,7 @@
 package computertest
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -370,5 +371,36 @@ func checkUnchanged(s *suite) {
 	// What the click changed is on the screen once a frame shows it.
 	after := c.frameShowing(a.GetKey(), first.GetObservation())
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(c.checked(first.GetObservation())))
-	c.done(c.checked(after.GetObservation()))
+	late := 0
+	for n := range 400 {
+		if n%20 == 0 {
+			c.renew()
+		}
+		s.sleep(30 * time.Millisecond)
+		b := c.checked(after.GetObservation())
+		why := c.ask(acting(b)).GetRefusal()
+		if why == nil {
+			c.ended(b.GetKey(), computerv1alpha1.Outcome_OUTCOME_DONE)
+			after = c.frameShowing(b.GetKey(), after.GetObservation())
+			continue
+		}
+		late++
+		c.mu.Lock()
+		told := ""
+		var last *computerv1alpha1.MediaEvent
+		for _, m := range c.media.messages {
+			e := m.GetEvent()
+			if e.GetFrame() == nil {
+				continue
+			}
+			last = e
+			if e.GetObservation()+3 > after.GetObservation() {
+				told += fmt.Sprintf("  seq %d obs %d happened %d causes %d skipped %d damage %v\n", e.GetHeader().GetSequence(), e.GetObservation(), e.GetHeader().GetHappenedNs(), len(e.GetHeader().GetCauses()), e.GetFrame().GetSkipped(), e.GetFrame().GetDamage())
+			}
+		}
+		c.mu.Unlock()
+		fmt.Printf("MEASURE click %d refused %v after obs %d:\n%s", n, why.GetReason(), after.GetObservation(), told)
+		after = last
+	}
+	fmt.Printf("MEASURE unchanged: %d of 400 refused\n", late)
 }

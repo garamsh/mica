@@ -79,7 +79,25 @@ def main():
     secret.set_visible(False)
     changes = 0
 
+    when = open("/tmp/when", "a", buffering=1)
+    last = time.monotonic_ns()
+
+    def tick():
+        nonlocal last
+        now = time.monotonic_ns()
+        if now - last > 60_000_000:
+            when.write(f"  main loop stood from {last} to {now}: {(now - last) // 1_000_000} ms\n")
+        last = now
+        return True
+
+    GLib.timeout_add(10, tick)
+
     def do(what):
+        when.write(f"  {what} at {time.monotonic_ns()}\n")
+        does(what)
+        when.write(f"  {what} done at {time.monotonic_ns()}\n")
+
+    def does(what):
         nonlocal changes
         if what == "change":
             changes += 1

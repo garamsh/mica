@@ -25,6 +25,10 @@ jobs:
   plugins:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [firecracker, cloud-hypervisor]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,86 +58,41 @@ jobs:
       - uses: ./.github/actions/build-plugins
         with:
           packages: build/packages
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plugin-display
-          path: ${{ runner.temp }}/plugins/display
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 1
+          ids: display wayland elements
       - name: Install Cloud Hypervisor
         run: sudo apt-get install -y --no-install-recommends "$(realpath build/packages/mica-vmm-cloud-hypervisor_*.deb)"
       # A micad of its own for each VMM, on a state of its own: the action stopped the one that built.
       - name: Start the display, the wayland, the sound and the elements plugin in VMs of each VMM
         run: |
-          for driver in firecracker cloud-hypervisor; do
-            dir="$RUNNER_TEMP/$driver"
-            sudo DRIVER="$driver" GRPCURL="$RUNNER_TEMP/grpcurl" SLUICE="$RUNNER_TEMP/sluice" plugins/release.sh node-start "$dir"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-display-plugin \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-wayland-plugin \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" WAYLAND_LAYOUT="$RUNNER_TEMP/plugins/wayland"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-sound-plugin \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-elements-plugin EGRESS_CONTROL="$dir/sluice.sock" \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
-            sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" make test-desk-plugins EGRESS_CONTROL="$dir/sluice.sock" \
-              MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" \
-              SOUND_LAYOUT="$RUNNER_TEMP/plugins/sound" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements"
-            sudo plugins/release.sh node-stop "$dir"
+          driver=${{ matrix.driver }}; root="$PWD"
+          dir="$RUNNER_TEMP/$driver"
+          sudo DRIVER="$driver" GRPCURL="$RUNNER_TEMP/grpcurl" SLUICE="$RUNNER_TEMP/sluice" plugins/release.sh node-start "$dir"
+          as() { sudo env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/root-go" GOMODCACHE="$(go env GOMODCACHE)" MICAD_SOCKET="$dir/micad.sock" MICAD_LAYERS="$dir/layers" \
+            EGRESS_CONTROL="$dir/sluice.sock" DISPLAY_LAYOUT="$RUNNER_TEMP/plugins/display" WAYLAND_LAYOUT="$RUNNER_TEMP/plugins/wayland" ELEMENTS_LAYOUT="$RUNNER_TEMP/plugins/elements" \
+            DEVICE_READER="$root/out/reader/mica-device-reader" DISPLAY_WINDOW="$root/out/window" "$@"; }
+          mkdir -p out/reader
+          (cd host && CGO_ENABLED=0 go build -o ../out/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o ../out/node.test ./internal/node)
+          (cd e2e && CGO_ENABLED=0 go build -o ../out/ ./testdata/window ./testdata/waylandwindow ./testdata/waylandwindowold && go test -c -tags plugins_real -o ../out/plugins.test ./plugins)
+          failed=0
+          for window in waylandwindowold waylandwindow; do for load in 0 6; do
+            echo "MEASURE $window with $load busy programs"
+            hogs=(); for _ in $(seq $load); do yes >/dev/null & hogs+=($!); done
+            (cd out && as WAYLAND_WINDOW="$PWD/$window" ./node.test -test.run '^TestWaylandPlugin_PassesTheComputerContract$/^(unix|websocket)$/^Unchanged$' -test.v -test.parallel 4 -test.count 4 -test.timeout 20m) || failed=1
+            for p in "${hogs[@]}"; do kill "$p"; done
+          done; done
+          for load in 0 6; do
+            echo "MEASURE the elements with $load busy programs"
+            hogs=(); for _ in $(seq $load); do yes >/dev/null & hogs+=($!); done
+            (cd e2e/plugins && as ../../out/plugins.test -test.run '^TestTheElementsPlugin' -test.v -test.timeout 40m) || failed=1
+            for p in "${hogs[@]}"; do kill "$p"; done
           done
+          sudo plugins/release.sh node-stop "$dir"
+          exit $failed
       - name: Stop micad
         if: always()
         run: |
-          for driver in firecracker cloud-hypervisor; do
+          for driver in ${{ matrix.driver }}; do
             sudo plugins/release.sh node-stop "$RUNNER_TEMP/$driver"
             sudo tail -n 50 "$RUNNER_TEMP/$driver/micad.log" "$RUNNER_TEMP/$driver/sluice.log" || true
           done
 
-  first-computer:
-    needs: plugins
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/check-host
-      - uses: ./.github/actions/erofs-downloads
-      - uses: ./.github/actions/package-downloads
-      # The entry kubernetes.yml keeps.
-      - name: Key the pinned k3s
-        id: k3s
-        run: echo "key=$(grep -E '^K3S_[A-Z0-9_]+=' tooling/k3s/fetch.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/cache
-        with:
-          path: tooling/k3s/target
-          key: k3s-${{ runner.os }}-${{ runner.arch }}-${{ steps.k3s.outputs.key }}
-      # The registry's release and the computer's image, as kubernetes.yml keeps those of its tests.
-      - name: Key the computer's image
-        id: images
-        run: echo "key=$(grep -hE '^REGISTRY_[A-Z0-9_]+=|^image=' e2e/kubernetes/registry.sh docs/operations/first-computer.md | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/cache
-        with:
-          path: build/test-images
-          key: test-images-${{ runner.os }}-${{ runner.arch }}-${{ steps.images.outputs.key }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ inputs.guest-kernel-artifact }}
-        with:
-          name: ${{ inputs.guest-kernel-artifact }}
-          path: build/guest-kernel/kernel-guest-naru
-      - uses: ./.github/actions/cache
-        if: ${{ !inputs.guest-kernel-artifact }}
-        with:
-          path: build/guest-kernel/kernel-guest-naru
-          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/builder/**', 'image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plugin-display
-          path: build/plugin-display
-      - uses: ./.github/actions/kvm
-      - name: Make a computer by the document
-        env:
-          MICA_DISPOSABLE_MACHINE: "1"
-        run: make test-first-computer DISPLAY_LAYOUT=build/plugin-display

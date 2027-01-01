@@ -1,6 +1,7 @@
 package drivertest
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -219,7 +220,20 @@ func checkTree(s *suite) {
 	require.Positive(s, most)
 	h.message("a tree", 0, isTree)
 	s.Fill()
-	full := h.message("a tree that was cut", 0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree().GetCut() })
+	asked := time.Now()
+	isCut := func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree().GetCut() }
+	for len(h.all(0, isCut)) == 0 && time.Since(asked) < 40*time.Second {
+		s.sleep(2 * time.Millisecond)
+	}
+	took := time.Since(asked)
+	s.sleep(3 * time.Second)
+	told := ""
+	for _, m := range h.all(0, isTree) {
+		tree := m.GetEvent().GetTree()
+		told += fmt.Sprintf("  happened %d read %v nodes %d cut %t\n", m.GetEvent().GetHappenedNs(), time.Duration(tree.GetReadNs()), len(tree.GetNodes()), tree.GetCut())
+	}
+	fmt.Printf("MEASURE tree: cut after %v\n%s", took, told)
+	full := h.message("a tree that was cut", 0, isCut)
 	for _, m := range append(h.all(0, isTree), full) {
 		tree := m.GetEvent().GetTree()
 		assert.LessOrEqual(s, len(tree.GetNodes()), most)

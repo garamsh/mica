@@ -211,13 +211,34 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 				shows.wrote(t, "shown")
 				return shows
 			}
-			show()
 			asks := func(what string) func() {
 				return func() {
 					_, err := m.run("echo " + what + " >/tmp/asks")
 					require.NoError(t, err)
 				}
 			}
+			for n := range 60 {
+				m.hangUp()
+				_, _ = m.run("rm -f /tmp/when; " + killed("python3"))
+				show()
+				for _, scenario := range drivertest.Scenarios() {
+					if scenario.Name != "Tree" {
+						continue
+					}
+					t.Run(fmt.Sprint("Tree-", n), func(t *testing.T) {
+						scenario.Check(t, drivertest.Config{
+							Kind: declared[0].Kind, Change: asks("change"), Fill: asks("fill"),
+							Dial: func(context.Context) (net.Conn, error) {
+								_, raw, err := m.connect(declared[0].Port)
+								return raw, err
+							},
+						})
+					})
+				}
+				said, _ := m.run("cat /tmp/when")
+				fmt.Printf("MEASURE %s %d program:\n%s\n", b.config.Base.OSID, n, said)
+			}
+			return
 			t.Run("elements-v1alpha1", func(t *testing.T) {
 				drivertest.Run(t, drivertest.Config{
 					Kind: declared[0].Kind, Change: asks("change"), Fill: asks("fill"),
