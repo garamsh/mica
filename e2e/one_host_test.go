@@ -124,7 +124,7 @@ func (h *oneHost) waitReady(t *testing.T, ctx context.Context, name string, star
 			if condition.Status != "True" {
 				continue
 			}
-			lines, err := h.started(t, ctx, sandbox.Metadata.UID)
+			lines, err := h.started(ctx, sandbox.Metadata.UID)
 			if err == nil && lines == starts {
 				return sandbox.Metadata.UID
 			}
@@ -137,8 +137,7 @@ func (h *oneHost) waitReady(t *testing.T, ctx context.Context, name string, star
 
 // started answers how many lines the running container's entrypoint left in /started, on the disk of
 // its VM.
-func (h *oneHost) started(t *testing.T, ctx context.Context, machine string) (int, error) {
-	t.Helper()
+func (h *oneHost) started(ctx context.Context, machine string) (int, error) {
 	vm, err := h.n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: machine})
 	if err != nil {
 		return 0, err
@@ -147,14 +146,8 @@ func (h *oneHost) started(t *testing.T, ctx context.Context, machine string) (in
 		if container.GetState() != v1alpha2.ContainerState_CONTAINER_STATE_RUNNING {
 			continue
 		}
-		id := "read-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-		if _, err := h.n.client.Exec(ctx, &v1alpha2.ExecRequest{
-			ExecId: id, RequestId: id, MachineId: machine, Container: container.GetName(), Command: []string{"/bin/entry", "cat", "/started"},
-		}); err != nil {
-			return 0, err
-		}
-		out, _ := h.n.execEnd(t, ctx, machine, id)
-		return strings.Count(out, "\n"), nil
+		out, _, err := h.n.inContainer(ctx, machine, container.GetName(), "cat", "/started")
+		return strings.Count(out, "\n"), err
 	}
 	return 0, fmt.Errorf("no container of %d runs", len(vm.GetMachine().GetContainers()))
 }
