@@ -11,8 +11,8 @@ and the merge commit it tested has the commit's tree. That merge commit is read 
 referenced_workflows, which GitHub records and no step of the run writes. Anything missing, ambiguous
 or unanswered counts nothing, and the job runs.
 
-No action or tool covers this: the ones that skip a run compare the trees of runs of the same workflow
-and event, or trust a cache or an artifact the run itself writes, and choose for a whole workflow.
+fkirc/skip-duplicate-actions, the maintained action that skips a run, compares the tree of a run's
+head commit, which is not the merge commit a pull request's run tested, and decides for a whole run.
 
 ci.yml calls `select`, which reads the selection from the environment and writes it again, without what
 passed, to GITHUB_OUTPUT and the runs it passed in to GITHUB_STEP_SUMMARY. release-ci-run.py imports
