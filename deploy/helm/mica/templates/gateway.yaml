@@ -6,6 +6,7 @@ node at /run/sluice. It runs as root with no capability by default (gateway.podS
 gateway.securityContext), so it owns the node directories it writes and reads its keys at mode 0400.
 */ -}}
 {{- $gw := .Values.gateway -}}
+{{- include "mica.checkDestinationCAs" . -}}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -148,6 +149,9 @@ spec:
             - --token-broker-cert-file=/etc/sluice/token-broker-client/tls.crt
             - --token-broker-key-file=/etc/sluice/token-broker-client/tls.key
             {{- end }}
+            {{- range $i, $ca := $gw.destinationCAs }}
+            - {{ printf "--destination-ca-file=%s=/etc/sluice/destination-ca/%d/ca.crt" (join "," $ca.hosts) $i | quote }}
+            {{- end }}
           securityContext:
             {{- toYaml $gw.securityContext | nindent 12 }}
           {{- with $gw.resources }}
@@ -185,6 +189,12 @@ spec:
             {{- if .Values.tokenBroker.clientCertificate.secret }}
             - name: token-broker-client
               mountPath: /etc/sluice/token-broker-client
+              readOnly: true
+            {{- end }}
+            {{- /* The whole directory: a subPath mount is never updated. */}}
+            {{- range $i, $ca := $gw.destinationCAs }}
+            - name: destination-ca-{{ $i }}
+              mountPath: /etc/sluice/destination-ca/{{ $i }}
               readOnly: true
             {{- end }}
       volumes:
@@ -259,6 +269,16 @@ spec:
               - key: {{ required "tokenBroker.ca.key must name the CA's key in tokenBroker.ca.configMap" .key }}
                 path: ca.crt
         {{- end }}
+        {{- end }}
+        {{- /* The roots of the destinations' own CAs. Without its ConfigMap or key the gateway starts, and refuses those destinations alone. */}}
+        {{- range $i, $ca := $gw.destinationCAs }}
+        - name: destination-ca-{{ $i }}
+          configMap:
+            name: {{ $ca.configMap }}
+            optional: true
+            items:
+              - key: {{ $ca.key }}
+                path: ca.crt
         {{- end }}
         {{- with .Values.tokenBroker.clientCertificate }}
         {{- if .secret }}

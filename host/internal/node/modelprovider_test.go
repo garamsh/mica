@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -517,4 +518,27 @@ func TestProviderSecret_RefusesAnAddressAsTheHost(t *testing.T) {
 	p.Spec.Host = "10.0.0.5:7443"
 	_, err = providerSecret(&p)
 	assert.ErrorContains(t, err, "is an address")
+}
+
+// A value sealed by sluice's module at v0.1.0-dev.16, before a secret named a header or anywhere
+// (sluice ADR 0036), opens under the fields a provider's secret has now: one the gateway's table
+// holds stays readable over the upgrade.
+func TestProviderSecret_OpensAValueSealedBeforeTheUpgrade(t *testing.T) {
+	const sealedBefore = "n+Ea3BiY/07Ylq2vxzD1mt7wN6DntZaLaRg4qt3CO2o0qiLe8yDxTWSwrTwJTX8y/lex95/4PXO7tv+bRciic4XWKno="
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = byte(i + 1)
+	}
+	key, err := ecdh.X25519().NewPrivateKey(raw)
+	require.NoError(t, err)
+	p := anthropicProvider("anthropic", "key")
+	p.Spec.AllowedModels = []string{"claude-opus"}
+	s, err := providerSecret(&p)
+	require.NoError(t, err)
+	info, err := s.Fields().Info(sealed.ValueLabel)
+	require.NoError(t, err)
+
+	opened, err := sealed.Open(key, info, sealedBefore)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-sealed-before", string(opened))
 }

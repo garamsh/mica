@@ -134,31 +134,46 @@ func TestChart_TheGatewaysBoundsAreSetOnlyWhenNamed(t *testing.T) {
 // agent, micad and the gateway take: a range of the installation's own that is not one, --set's {}
 // among them, would announce internet-egress/v1 to a node that gives no workspace the internet.
 func TestChart_RefusesValuesTheNodeWouldNotTake(t *testing.T) {
-	render(t, "--set", internetValues+",node.egressForbidden={10.0.0.0/8,192.168.1.10/32,fd00::/8,::/0},node.egressInternal={git.example.test:443,db:65535}")
+	render(t, "--set", internetValues+",node.egressForbidden={10.0.0.0/8,192.168.1.10/32,fd00::/8,::/0},node.egressInternal={git.example.test:443,db:65535,10.0.0.1:443,[fd12::7]:7443,[2001:db8:0:1::]:7443}")
 	const forbidden, internal, tcp = "node.egressForbidden holds", "node.egressInternal", "gateway.transparent.tcpPort"
 	for set, reason := range map[string]string{
-		"node.egressForbidden={}":                         forbidden,
-		`node.egressForbidden={""}`:                       forbidden,
-		"node.egressForbidden={not-a-range}":              forbidden,
-		"node.egressForbidden={10.0.0.0}":                 forbidden,
-		"node.egressForbidden={10.0.0.256/8}":             forbidden,
-		"node.egressForbidden={10.0.0.0/33}":              forbidden,
-		"node.egressForbidden={fd00:::/8}":                forbidden,
-		"node.egressForbidden={::ffff:a00:0/104}":         forbidden,
-		"node.egressForbidden={0:0:0:0:0:FFFF:a00:0/104}": forbidden,
-		"node.egressInternal={}":                          internal,
-		"node.egressInternal={git.example.test}":          internal,
-		"node.egressInternal={git.example.test:0}":        internal,
-		"node.egressInternal={git.example.test:65536}":    internal,
-		"node.egressInternal={*.example.test:443}":        internal,
-		"node.egressInternal={10.0.0.1:443}":              internal,
-		"node.egressInternal={Git.example.test:443}":      internal,
-		"node.egressInternal={a.test:443,a.test:443}":     "names a destination twice",
-		"gateway.transparent.tcpPort=70000":               tcp,
-		"gateway.transparent.tcpPort=-1":                  tcp,
-		"gateway.transparent.tcpPort=3128":                "gateway.proxyPort is too",
-		"gateway.transparent.tcpPort=3180":                "gateway.transparent.httpPort is too",
-		"gateway.transparent.tcpPort=3181.5":              tcp,
+		"node.egressForbidden={}":                                             forbidden,
+		`node.egressForbidden={""}`:                                           forbidden,
+		"node.egressForbidden={not-a-range}":                                  forbidden,
+		"node.egressForbidden={10.0.0.0}":                                     forbidden,
+		"node.egressForbidden={10.0.0.256/8}":                                 forbidden,
+		"node.egressForbidden={10.0.0.0/33}":                                  forbidden,
+		"node.egressForbidden={fd00:::/8}":                                    forbidden,
+		"node.egressForbidden={::ffff:a00:0/104}":                             forbidden,
+		"node.egressForbidden={0:0:0:0:0:FFFF:a00:0/104}":                     forbidden,
+		"node.egressInternal={}":                                              internal,
+		"node.egressInternal={git.example.test}":                              internal,
+		"node.egressInternal={git.example.test:0}":                            internal,
+		"node.egressInternal={git.example.test:65536}":                        internal,
+		"node.egressInternal={*.example.test:443}":                            internal,
+		"node.egressInternal={10.0.0.1}":                                      internal,
+		"node.egressInternal={10.0.0.1:0}":                                    internal,
+		"node.egressInternal={10.0.0.256:443}":                                internal,
+		"node.egressInternal={010.0.0.1:443}":                                 internal,
+		"node.egressInternal={10.0.0.0/24:443}":                               internal,
+		"node.egressInternal={*.10.0.0.1:443}":                                internal,
+		"node.egressInternal={10.0.0.*:443}":                                  internal,
+		"node.egressInternal={fd12::7}":                                       internal,
+		"node.egressInternal={[fd12::7]}":                                     internal,
+		"node.egressInternal={fd12::7:7443}":                                  internal,
+		"node.egressInternal={[FD12::7]:7443}":                                internal,
+		"node.egressInternal={[fd12:0::7]:7443}":                              internal,
+		"node.egressInternal={[fd12::0:7]:7443}":                              internal,
+		"node.egressInternal={[fd12:0:0:1:2:3:4:7]:1,[fd12:0:0:0:0:0:0:7]:1}": internal,
+		"node.egressInternal={[::ffff:a00:1]:443}":                            internal,
+		"node.egressInternal={[fe80::1%eth0]:443}":                            internal,
+		"node.egressInternal={Git.example.test:443}":                          internal,
+		"node.egressInternal={a.test:443,a.test:443}":                         "names a destination twice",
+		"gateway.transparent.tcpPort=70000":                                   tcp,
+		"gateway.transparent.tcpPort=-1":                                      tcp,
+		"gateway.transparent.tcpPort=3128":                                    "gateway.proxyPort is too",
+		"gateway.transparent.tcpPort=3180":                                    "gateway.transparent.httpPort is too",
+		"gateway.transparent.tcpPort=3181.5":                                  tcp,
 	} {
 		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", internetValues+","+set)
 		require.Error(t, err, set)
@@ -207,4 +222,90 @@ func TestChart_RestartsTheNodeAgentWhenMicadsConfigurationChanges(t *testing.T) 
 	base := sum(internetValues)
 	assert.Equal(t, base, sum(internetValues), "the same values")
 	assert.NotEqual(t, base, sum(internetValues+",gateway.transparent.tcpPort=3190"), "another TCP port")
+}
+
+// gateway.destinationCAs is the gateway's flag, and a directory of each ConfigMap, which the Pod
+// starts without. No value of it leaves the DaemonSet as it is without one.
+func TestChart_TheGatewayTrustsTheCAsOfTheDestinationsNamed(t *testing.T) {
+	gateway := func(args ...string) (flags []string, mounts, volumes []any) {
+		ds := find(t, render(t, args...), "DaemonSet", "sluice")
+		containers, _, err := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		require.NoError(t, err)
+		all, _, err := unstructured.NestedStringSlice(containers[0].(map[string]any), "args")
+		require.NoError(t, err)
+		for _, a := range all {
+			if strings.HasPrefix(a, "--destination-ca-file=") {
+				flags = append(flags, a)
+			}
+		}
+		ms, _, err := unstructured.NestedSlice(containers[0].(map[string]any), "volumeMounts")
+		require.NoError(t, err)
+		for _, m := range ms {
+			if strings.HasPrefix(m.(map[string]any)["name"].(string), "destination-ca-") {
+				mounts = append(mounts, m)
+			}
+		}
+		vs, _, err := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		require.NoError(t, err)
+		for _, v := range vs {
+			if strings.HasPrefix(v.(map[string]any)["name"].(string), "destination-ca-") {
+				volumes = append(volumes, v)
+			}
+		}
+		return flags, mounts, volumes
+	}
+	volume := func(name, configMap, key string) map[string]any {
+		return map[string]any{"name": name, "configMap": map[string]any{
+			"name": configMap, "optional": true,
+			"items": []any{map[string]any{"key": key, "path": "ca.crt"}},
+		}}
+	}
+	mount := func(name, path string) map[string]any {
+		return map[string]any{"name": name, "mountPath": path, "readOnly": true}
+	}
+
+	flags, mounts, volumes := gateway("--set", "gateway.image.tag=v0.1.0-dev.18", "--set-json",
+		`gateway.destinationCAs=[{"hosts":["10.0.0.5:7443","[fd12::7]:7443"],"configMap":"node-api","key":"ca.crt"},{"hosts":["git.example.test:443"],"configMap":"git","key":"root.pem"}]`)
+	assert.Equal(t, []string{
+		"--destination-ca-file=10.0.0.5:7443,[fd12::7]:7443=/etc/sluice/destination-ca/0/ca.crt",
+		"--destination-ca-file=git.example.test:443=/etc/sluice/destination-ca/1/ca.crt",
+	}, flags)
+	assert.Equal(t, []any{mount("destination-ca-0", "/etc/sluice/destination-ca/0"), mount("destination-ca-1", "/etc/sluice/destination-ca/1")}, mounts)
+	assert.Equal(t, []any{volume("destination-ca-0", "node-api", "ca.crt"), volume("destination-ca-1", "git", "root.pem")}, volumes)
+
+	flags, mounts, volumes = gateway()
+	assert.Empty(t, flags)
+	assert.Empty(t, mounts)
+	assert.Empty(t, volumes)
+}
+
+func TestChart_RefusesDestinationCAsTheGatewayWouldNotStartWith(t *testing.T) {
+	const served = "gateway.image.tag=v0.1.0-dev.18"
+	ca := func(hosts string) string { return `{"hosts":[` + hosts + `],"configMap":"c","key":"ca.crt"}` }
+	render(t, "--set", served, "--set-json", "gateway.destinationCAs=["+ca(`"10.0.0.5:7443"`)+"]")
+	const destination = "gateway.destinationCAs[0].hosts holds"
+	const incomplete = "gateway.destinationCAs[0] must name hosts"
+	for value, reason := range map[string]string{
+		"[" + ca(`"10.0.0.0/24:443"`) + "]":                       destination,
+		"[" + ca(`"*.example.test:443"`) + "]":                    destination,
+		"[" + ca(`"*.10.0.0.5:443"`) + "]":                        destination,
+		"[" + ca(`"10.0.0.5"`) + "]":                              destination,
+		"[" + ca(`"example.test"`) + "]":                          destination,
+		"[" + ca(`"[fd12::7]"`) + "]":                             destination,
+		"[" + ca("") + "]":                                        incomplete,
+		`[{"configMap":"c","key":"ca.crt"}]`:                      incomplete,
+		`[{"hosts":["a.test:443"],"key":"k"}]`:                    incomplete,
+		`[{"hosts":["a.test:443"],"configMap":"c"}]`:              incomplete,
+		`[{"hosts":"a.test:443","configMap":"c","key":"k"}]`:      incomplete,
+		"[" + ca(`"a.test:443","a.test:443"`) + "]":               "names a destination twice",
+		"[" + ca(`"a.test:443"`) + "," + ca(`"a.test:443"`) + "]": "names a destination twice",
+		`{"hosts":["a.test:443"]}`:                                "gateway.destinationCAs must be a list",
+	} {
+		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", served, "--set-json", "gateway.destinationCAs="+value)
+		require.Error(t, err, value)
+		assert.Contains(t, out, reason, value)
+	}
+	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "gateway.image.tag=v0.1.0-dev.17", "--set-json", "gateway.destinationCAs=["+ca(`"a.test:443"`)+"]")
+	require.Error(t, err)
+	assert.Contains(t, out, "gateway.destinationCAs needs gateway.image.tag to be read as v0.1.0-dev.18 or later")
 }

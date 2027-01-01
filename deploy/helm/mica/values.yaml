@@ -162,8 +162,9 @@ node:
   # the gateway's may resolve into one. A workspace whose EgressPolicy sets internet reaches the
   # internet only when this is not empty.
   egressForbidden: []
-  # The destinations inside those ranges a workspace may still reach, each name:port; a workspace
-  # reaches one when its EgressPolicy's hosts name it, without a port standing for 443 (ADR 0231).
+  # The destinations inside those ranges a workspace may still reach, each name:port or
+  # address:port ([address]:port for IPv6); a workspace reaches one when its EgressPolicy's hosts
+  # name it, a name without a port standing for 443 (ADR 0231, ADR 0263).
   egressInternal: []
   # The address mica-node's metrics are served on, host:port; empty serves none.
   metricsAddress: ""
@@ -243,6 +244,11 @@ gateway:
   # interface has it. It is outside every handler's ipv4_prefix; where 10.77.255.1 is an address the
   # nodes have to reach elsewhere, name another.
   listenAddress: 10.77.255.1
+  # The CAs the gateway trusts for a destination beside the public ones, each {hosts, configMap,
+  # key}: the destinations, each name:port or address:port with no "*.", and the ConfigMap in the
+  # gateway's namespace whose key holds the CA's PEM certificates. Without the ConfigMap or the key,
+  # the gateway starts and refuses those destinations. It needs a gateway of v0.1.0-dev.18 or later.
+  destinationCAs: []
   proxyPort: 3128
   llmPort: 3129
   # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173), and
