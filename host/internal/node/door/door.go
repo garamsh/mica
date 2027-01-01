@@ -225,9 +225,9 @@ func (d *Driver) Unlock(id string) error {
 	return nil
 }
 
-// Trust puts the certificate into the door of id, where it is not there already. Its container sees
-// the old one or the new one and never a part. The gateway may write beside it, so no link is followed
-// out of the door.
+// Trust puts the certificate into the door of id, where it is not there already, and takes away the one
+// that is there where certificate is empty. Its container sees the old one or the new one and never a
+// part. The gateway may write beside it, so no link is followed out of the door.
 func (d *Driver) Trust(id, certificate string) error {
 	doors, err := os.OpenRoot(d.opts.Dir)
 	if err != nil {
@@ -239,6 +239,12 @@ func (d *Driver) Trust(id, certificate string) error {
 		return err
 	}
 	defer door.Close()
+	if certificate == "" {
+		if err := door.Remove(certificateName); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
 	if held, err := door.ReadFile(certificateName); err == nil && string(held) == certificate {
 		return nil
 	}

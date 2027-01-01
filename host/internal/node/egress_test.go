@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -50,11 +51,15 @@ func (g *fakeGateway) Authority(_ context.Context, id string) (string, error) {
 	if g.away != nil {
 		return "", g.away
 	}
-	certificate, ok := g.authorities[id]
-	if !ok {
-		return "", &egressapi.Error{Status: http.StatusNotFound, Message: "no CA"}
+	if certificate, ok := g.authorities[id]; ok {
+		return certificate, nil
 	}
-	return certificate, nil
+	for _, w := range g.held.Workspaces {
+		if w.ID == id && slices.ContainsFunc(w.Bindings, func(b egressapi.Binding) bool { return b.Secret.Caller == ConnectionCaller }) {
+			return "the CA of " + id, nil
+		}
+	}
+	return "", &egressapi.Error{Status: http.StatusNotFound, Message: "no CA"}
 }
 
 func (g *fakeGateway) SetTable(ctx context.Context, t egressapi.Table) error {

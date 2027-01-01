@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"net/http"
 	"slices"
 
 	"github.com/garamsh/sluice/egressapi"
@@ -56,7 +55,7 @@ type DoorKeeper interface {
 	// fs.ErrNotExist for a socket that is not there.
 	Unlock(id string) error
 	// Trust puts the certificate of the CA the gateway made for the door of id,
-	// in PEM, into the door.
+	// in PEM, into the door, and takes away what is there where it is empty.
 	Trust(id, certificate string) error
 }
 
@@ -145,24 +144,25 @@ func (e *Egress) addDoors(t *draft, specs map[string]workspaceapi.EgressPolicySp
 	return ids, nil
 }
 
-// trustDoors puts the certificate of the CA into each door the gateway made one
-// for. A door that lacks its certificate is not served, and is looked at again
-// at the next pass.
+// trustDoors puts the certificate of its CA into each door that binds a
+// connection, and leaves none in the others, whose CA the gateway keeps. A door
+// this fails for is not served, and is looked at again at the next pass.
 func (e *Egress) trustDoors(ctx context.Context) {
 	e.untrusted = false
 	for _, w := range e.set.Workspaces {
 		if w.Socket == "" {
 			continue
 		}
-		certificate, err := e.gateway.Authority(ctx, w.ID)
-		if refusal, ok := errors.AsType[*egressapi.Error](err); ok && refusal.Status == http.StatusNotFound {
-			continue
+		var certificate string
+		var err error
+		if slices.ContainsFunc(w.Bindings, func(b egressapi.Binding) bool { return b.Secret.Caller == ConnectionCaller }) {
+			certificate, err = e.gateway.Authority(ctx, w.ID)
 		}
 		if err == nil {
 			err = e.doors.Trust(w.ID, certificate)
 		}
 		if err != nil {
-			e.log.Warn("a door lacks the certificate of its CA", "door", w.ID, "error", err)
+			e.log.Warn("a door has not the certificate of its CA", "door", w.ID, "error", err)
 			e.unserved[w.ID] = fmt.Errorf("the certificate of the door's CA: %w", err)
 			e.untrusted = true
 		}

@@ -46,7 +46,9 @@ func (f *fakeDoors) Trust(id, certificate string) error {
 	if f.trusted == nil {
 		f.trusted = map[string]string{}
 	}
-	f.trusted[id] = certificate
+	if f.trusted[id] = certificate; certificate == "" {
+		delete(f.trusted, id)
+	}
 	return nil
 }
 
@@ -160,8 +162,10 @@ func TestEgress_ADoorHasTheModelAPIsOfItsPolicyWithAnyGateway(t *testing.T) {
 }
 
 func TestEgress_ADoorIsServedOnceItHoldsTheCertificateOfItsCA(t *testing.T) {
-	e, gw, _, _ := newEgress(t, "")
-	doors := &fakeDoors{doors: []Door{testDoor("c-1", "web"), testDoor("c-2", "web")}}
+	e, gw, policies, _ := newEgress(t, "")
+	gw.version = containersSince
+	policies.items = setPolicy(policies.items, "team-a", "app", workspaceapi.EgressPolicySpec{Connections: []workspaceapi.EgressConnection{appConnection}})
+	doors := &fakeDoors{doors: []Door{testDoor("c-1", "app"), testDoor("c-2", "web")}}
 	e.SetDoors(doors)
 	gw.authorities = map[string]string{"c-1": "first"}
 	gw.away = errors.New("the gateway went away")
@@ -179,6 +183,11 @@ func TestEgress_ADoorIsServedOnceItHoldsTheCertificateOfItsCA(t *testing.T) {
 	gw.authorities["c-1"] = "second"
 	require.NoError(t, e.Sync(t.Context()))
 	assert.Equal(t, "second", doors.trusted["c-1"])
+
+	// The gateway keeps the CA of a door whose policy names no connection any more.
+	policies.items = setPolicy(policies.items, "team-a", "app", workspaceapi.EgressPolicySpec{Hosts: []string{"example.com"}})
+	require.NoError(t, e.ServeDoor(t.Context(), "c-1"))
+	assert.Empty(t, doors.trusted)
 }
 
 func TestEgress_AnOpenDoorThatTheGatewayWouldRefuseKeepsItsPlaceWithNoRight(t *testing.T) {
@@ -282,8 +291,10 @@ func TestEgress_DoorsAreLeftOutWhereTheOthersFillTheTable(t *testing.T) {
 }
 
 func TestEgress_ASocketThatIsGoneIsMadeAnew(t *testing.T) {
-	e, gw, _, _ := newEgress(t, "web")
-	doors := &fakeDoors{doors: []Door{testDoor("c-1", "web"), testDoor("c-2", "web")}}
+	e, gw, policies, _ := newEgress(t, "web")
+	gw.version = containersSince
+	policies.items = setPolicy(policies.items, "team-a", "app", workspaceapi.EgressPolicySpec{Connections: []workspaceapi.EgressConnection{appConnection}})
+	doors := &fakeDoors{doors: []Door{testDoor("c-1", "app"), testDoor("c-2", "web")}}
 	e.SetDoors(doors)
 	require.NoError(t, e.ServeDoor(t.Context(), "c-1"))
 	var tables [][]string

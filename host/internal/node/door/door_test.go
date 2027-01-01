@@ -415,6 +415,11 @@ func TestDriver_TrustPutsTheCertificateInTheDoor(t *testing.T) {
 	left, err := os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
 	assert.Len(t, left, 3, "the two sockets and the certificate")
+	for range 2 {
+		require.NoError(t, f.driver.Trust(door.ID, ""))
+		assert.NoFileExists(t, path)
+	}
+	assert.FileExists(t, door.Socket)
 	require.NoError(t, f.unpublish(t))
 	f.requireNothingLeft(t)
 }

@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +40,9 @@ const (
 	gatewayBefore = "registry.garam.sh/sluice:v0.1.0-dev.12@sha256:3390dc7867542a15099af2b381ee1352aa0ca2dba09a1fda4f9da1d04782c3f1"
 	// gatewayShared is a directory of the node's that the gateway sees at the same path.
 	gatewayShared = "/run/sluice/e2e"
+	// modelHost is the app's too, which answers with the key it is given.
+	modelHost = "model.outside.svc.cluster.local"
+	noModel   = "the workspace binds no llm secret of that name"
 )
 
 // A container uses its policy's connections and model APIs by its door (ADR 0261 items 2 and 10 to
@@ -49,19 +53,23 @@ func TestContainerConnections(t *testing.T) {
 	makeNamespaces(t)
 	b := serveBroker(t)
 	serveApp(t)
-	registerModel(t)
+	registerModel(t, modelHost)
 	hosts := []string{appHost}
 	app := []object{{"name": "app", "hosts": hosts}}
+	givePolicy := func(namespace, name string, spec object) {
+		apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "EgressPolicy", "metadata": object{"name": name, "namespace": namespace}, "spec": spec})
+	}
+	whole := object{"hosts": hosts, "connections": app, "routes": []string{"a-model"}}
 	for _, p := range []struct {
 		namespace, name string
 		spec            object
 	}{
-		{bodies, "one", object{"hosts": hosts, "connections": app, "routes": []string{"a-model"}}},
+		{bodies, "one", whole},
 		{bodies, "two", object{"hosts": hosts, "connections": app}},
 		{bodies, "plain", object{"hosts": hosts}},
 		{"default", "app", object{"hosts": hosts, "connections": app}},
 	} {
-		apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "EgressPolicy", "metadata": object{"name": p.name, "namespace": p.namespace}, "spec": p.spec})
+		givePolicy(p.namespace, p.name, p.spec)
 	}
 	runGateway := takeGateway(t)
 	runGateway("")
@@ -73,7 +81,7 @@ func TestContainerConnections(t *testing.T) {
 			"metadata": object{"annotations": object{"sandbox.garam.sh/egress-policy": "app"}}, "spec": podSpec(busybox, 1000, ""),
 		}}})
 	t.Cleanup(func() {
-		must(t, "kubectl", "delete", "sandbox", "connected")
+		must(t, "kubectl", "delete", "sandbox", "connected", "--ignore-not-found")
 		must(t, "kubectl", "delete", "egresspolicy", "app")
 	})
 	ready(t, "connected")
@@ -113,16 +121,42 @@ func TestContainerConnections(t *testing.T) {
 	})
 
 	t.Run("a program trusts the gateway for the app by ca.pem", func(t *testing.T) {
-		ask := func(flags ...string) string {
-			return askWith(t, "body", "one", append(flags, "-header", appPlaceholder, "https://"+appHost+"/", doorPath+"/gateway.sock")...)
-		}
-		assert.Equal(t, given(boxToken(uid, "one")), ask("-ca", doorPath+"/ca.pem"))
-		assert.Contains(t, ask(), "certificate", "the control: without it the program trusts nobody")
+		requireTrust(t, uid)
+		assert.Contains(t, askWith(t, "body", "one", "-header", appPlaceholder, "https://"+appHost+"/", doorPath+"/gateway.sock"), "certificate", "the control: without it the program trusts nobody")
 	})
 
 	t.Run("a container has its policy's model API at llm.sock", func(t *testing.T) {
-		requireModel(t, "body", "one", modelAnswer)
-		requireModel(t, "body", "two", "the workspace binds no llm secret of that name")
+		requireModel(t, "body", "one", given("a-key-of-this-test"))
+		requireModel(t, "body", "two", noModel)
+	})
+
+	t.Run("what a policy no longer names is taken from a container that runs", func(t *testing.T) {
+		givePolicy(bodies, "one", object{"hosts": hosts, "routes": whole["routes"]})
+		requireNoCertificate(t, "body")
+		before := len(b.askedSince(0))
+		assert.NotContains(t, askApp(t, "body", "one"), "token.")
+		assert.Empty(t, b.askedSince(before), "the broker is not asked")
+		requireModel(t, "body", "one", given("a-key-of-this-test"))
+		requireToken(t, "body", "two", uid)
+
+		givePolicy(bodies, "one", object{"hosts": hosts, "connections": app})
+		requireModel(t, "body", "one", noModel)
+		requireToken(t, "body", "one", uid)
+		requireTrust(t, uid)
+
+		givePolicy(bodies, "one", whole)
+		requireModel(t, "body", "one", given("a-key-of-this-test"))
+	})
+
+	t.Run("a container that runs has the model's key as its Secret holds it", func(t *testing.T) {
+		giveModelKey(t, "another-key")
+		requireModel(t, "body", "one", given("another-key"))
+		must(t, "kubectl", "-n", "mica-gateway", "delete", "secret", "a-model")
+		requireModel(t, "body", "one", noModel)
+		requireToken(t, "body", "one", uid)
+		giveModelKey(t, "a-key-of-this-test")
+		requireModel(t, "body", "one", given("a-key-of-this-test"))
+		requireRestarts(t, "body", "0 0 0")
 	})
 
 	plain := bodySpec("plain")
@@ -131,7 +165,7 @@ func TestContainerConnections(t *testing.T) {
 		runGateway(gatewayBefore)
 		before := len(b.askedSince(0))
 		requireVMToken(t)
-		requireModel(t, "body", "one", modelAnswer)
+		requireModel(t, "body", "one", given("a-key-of-this-test"))
 		assert.NotContains(t, askApp(t, "body", "one"), "token.")
 		for _, r := range b.askedSince(before) {
 			assert.NotNil(t, r.GetWorkspace().GetSandbox(), "the broker is asked for the VM alone")
@@ -147,8 +181,7 @@ func TestContainerConnections(t *testing.T) {
 		})
 		assert.Equal(t, "Pending", must(t, "kubectl", "-n", bodies, "get", "pod", "waits", "-o", "jsonpath={.status.phase}"))
 		startBody(t, "plain", plain)
-		_, err := run("", "kubectl", "-n", bodies, "exec", "plain", "-c", "one", "--", "ls", doorPath+"/ca.pem")
-		assert.ErrorContains(t, err, "No such file or directory", "the gateway puts nothing in for it")
+		requireNoCertificate(t, "plain")
 	})
 
 	t.Run("the Pod that waited has its tokens once the gateway knows containers", func(t *testing.T) {
@@ -158,7 +191,33 @@ func TestContainerConnections(t *testing.T) {
 		requireToken(t, "waits", "one", must(t, "kubectl", "-n", bodies, "get", "pod", "waits", "-o", "jsonpath={.metadata.uid}"))
 		requireToken(t, "body", "one", uid)
 		requireVMToken(t)
+		requireTrust(t, uid)
 		requireRestarts(t, "body", "0 0 0")
+	})
+
+	// TestContainerSockets shows the same of a door that carries plain hosts.
+	t.Run("a container has its tokens, ca.pem and model API after each part starts again", func(t *testing.T) {
+		works := func(after string) {
+			t.Helper()
+			t.Log("after", after)
+			requireToken(t, "body", "one", uid)
+			requireToken(t, "body", "two", uid)
+			requireTrust(t, uid)
+			requireModel(t, "body", "one", given("a-key-of-this-test"))
+		}
+		restartGateway(t)
+		works("the gateway started again")
+		back := takeNodeAgentAway(t)
+		works("the node agent went away")
+		back()
+		works("the node agent came back")
+		requireRestarts(t, "body", "0 0 0")
+
+		// The node starts again with the Pod body alone.
+		must(t, "kubectl", "delete", "sandbox", "connected", "--timeout=100s")
+		must(t, "kubectl", "-n", bodies, "delete", "pod", "waits", "plain", "--timeout=100s")
+		restartNode(t)
+		works("the node started again")
 	})
 
 	t.Run("a Pod made again under the same name is another box", func(t *testing.T) {
@@ -247,16 +306,18 @@ func serveBroker(t *testing.T) *broker {
 	return b
 }
 
-// serveApp serves the program app in the namespace outside, with a certificate of a root that is put
-// where the gateway reads it.
+// serveApp serves the program app in the namespace outside at the names of the app and of the model API,
+// with a certificate of a root that is put where the gateway reads it.
 func serveApp(t *testing.T) {
 	t.Helper()
 	root, certificate, key := certificates(t)
 	require.NoError(t, os.WriteFile(filepath.Join(gatewayShared, "roots.pem"), []byte(root), 0o644))
 	apply(t, object{"apiVersion": "v1", "kind": "Secret", "metadata": object{"name": "app", "namespace": "outside"}, "stringData": object{"tls.crt": certificate, "tls.key": key}})
-	apply(t, object{"apiVersion": "v1", "kind": "Service", "metadata": object{"name": "app", "namespace": "outside"}, "spec": object{
-		"selector": object{"app": "app"}, "ports": []object{{"port": 443, "targetPort": 8443}},
-	}})
+	for _, name := range []string{"app", "model"} {
+		apply(t, object{"apiVersion": "v1", "kind": "Service", "metadata": object{"name": name, "namespace": "outside"}, "spec": object{
+			"selector": object{"app": "app"}, "ports": []object{{"port": 443, "targetPort": 8443}},
+		}})
+	}
 	apply(t, object{"apiVersion": "v1", "kind": "Pod", "metadata": object{"name": "app", "namespace": "outside", "labels": object{"app": "app"}}, "spec": object{
 		"terminationGracePeriodSeconds": 1,
 		"volumes":                       []object{{"name": "tools", "emptyDir": object{}}, {"name": "tls", "secret": object{"secretName": "app"}}},
@@ -287,7 +348,7 @@ func certificates(t *testing.T) (root, certificate, key string) {
 	from, until := time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour)
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "the test's root"}, NotBefore: from, NotAfter: until,
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: appHost}, DNSNames: []string{appHost}, NotBefore: from, NotAfter: until,
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: appHost}, DNSNames: []string{appHost, modelHost}, NotBefore: from, NotAfter: until,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	caKey, leafKey := newKey(), newKey()
 	der, err := x509.MarshalPKCS8PrivateKey(leafKey)
@@ -354,11 +415,37 @@ func requireToken(t *testing.T, pod, container, uid string) {
 	})
 }
 
-// requireModel requires the gateway's answer to the container's model request at its door.
+// requireTrust requires that the container one of the Pod body, of uid, is given its token over https://
+// by a program that trusts the door's ca.pem alone.
+func requireTrust(t *testing.T, uid string) {
+	t.Helper()
+	eventually(t, "a program trusts the gateway by ca.pem", func() error {
+		got := askWith(t, "body", "one", "-ca", doorPath+"/ca.pem", "-header", appPlaceholder, "https://"+appHost+"/", doorPath+"/gateway.sock")
+		if got != given(boxToken(uid, "one")) {
+			return fmt.Errorf("the answer is %q", got)
+		}
+		return nil
+	})
+}
+
+// requireNoCertificate requires that the door of the Pod's container one has its sockets and no ca.pem.
+func requireNoCertificate(t *testing.T, pod string) {
+	t.Helper()
+	eventually(t, "the door holds no certificate", func() error {
+		out, err := run("", "kubectl", "-n", bodies, "exec", pod, "-c", "one", "--", "ls", doorPath)
+		if held := strings.Fields(out); err != nil || !slices.Equal(held, []string{"gateway.sock", "llm.sock"}) {
+			return fmt.Errorf("the door holds %q: %v", held, err)
+		}
+		return nil
+	})
+}
+
+// requireModel requires the answer to the container's model request at its door, of the gateway or of
+// the model API.
 func requireModel(t *testing.T, pod, container, answer string) {
 	t.Helper()
 	eventually(t, "the gateway answers the model request of "+container, func() error {
-		got := askWith(t, pod, container, "-direct", "-header", modelKey, "-post", modelRequest, "http://gateway"+modelPath, doorPath+"/llm.sock")
+		got := askWith(t, pod, container, "-direct", "-header", modelKey, "-post", strings.Replace(modelRequest, "another", "allowed", 1), "http://gateway"+modelPath, doorPath+"/llm.sock")
 		if !strings.Contains(got, answer) {
 			return fmt.Errorf("the gateway answers %q", got)
 		}
