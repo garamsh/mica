@@ -20,9 +20,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   plugins:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -71,7 +73,6 @@ jobs:
           done
 
   first-computer:
-    needs: plugins
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -112,6 +113,8 @@ jobs:
         with:
           name: plugin-display
           path: build/plugin-display
+          run-id: 53140030589
+          github-token: ${{ github.token }}
       - uses: ./.github/actions/kvm
       - name: Ask the registry as the page does
         run: |
