@@ -105,9 +105,12 @@ func TestATreeIsAnObservation(t *testing.T) {
 		agent.must(watchesElements(roleAgent))
 		agent.must(watches(roleAgent))
 		m := agent.media()
+		// One watch has something at a time: the connection takes the watches in no order, and a
+		// helper that waits for one watch's event drops the other's.
 		id := d.trees.tree(1)
+		tree := m.tree().GetObservation()
 		d.watch.picture(t, 0, size(100, 50), nil)
-		tree, frame := m.tree().GetObservation(), m.picture().GetObservation()
+		frame := m.picture().GetObservation()
 		if tree == 0 {
 			t.Fatal("a tree has no observation")
 		}

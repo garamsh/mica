@@ -241,6 +241,7 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "daemonset/mica-node", "--timeout=230s")
 		u.requireAgent(t, u.to)
 		must(t, "apt-get", "install", "-y", u.to.deb(t, "mica-node"))
+		u.requirePodsKnown(t)
 		ready(t, kept["mica-computer"].name)
 		for _, b := range []*saved{kept["mica-computer"], dozing, running["mica-light"], running["mica-computer"]} {
 			u.requireKept(t, b)
@@ -443,6 +444,29 @@ func (u *upgrade) releaseRollout(t *testing.T) {
 			must(t, "kubectl", "-n", "mica-system", "patch", "pod", p.Metadata.Name, "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
 		}
 	}
+}
+
+// requirePodsKnown waits until the kubelet has every running Pod of the test. needrestart may restart
+// k3s as part of installing a package, and the kubelet that starts refuses an exec into a Pod with
+// "pod does not exist" until it has read its Pods again.
+func (u *upgrade) requirePodsKnown(t *testing.T) {
+	t.Helper()
+	eventually(t, "the kubelet has the running Pods", func() error {
+		running, err := run("", "kubectl", "get", "pods", "--field-selector", "status.phase=Running,spec.nodeName="+u.node, "-o", "jsonpath={.items[*].metadata.uid}")
+		if err != nil {
+			return err
+		}
+		known, err := run("", "kubectl", "get", "--raw", "/api/v1/nodes/"+u.node+"/proxy/pods")
+		if err != nil {
+			return err
+		}
+		for uid := range strings.FieldsSeq(running) {
+			if !strings.Contains(known, uid) {
+				return fmt.Errorf("it does not have the Pod %s", uid)
+			}
+		}
+		return nil
+	})
 }
 
 // requireWindow waits until the Node says that its programs are of the releases and in one window. The

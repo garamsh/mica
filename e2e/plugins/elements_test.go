@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
@@ -24,6 +25,9 @@ import (
 // ofElements are the processes of the elements plugin: each is started with a path of the plugin's, or is
 // the registry, which its bus starts by its name.
 const ofElements = `*/lib/mica-elements/* | "at-spi2-registryd "*`
+
+// ofWindow is the process of the program of e2e/testdata/elements.
+const ofWindow = `"python3 /tmp/window.py "*`
 
 // everywhere lets a VM install the base's packages.
 var everywhere = []*v1alpha2.NetworkRule{
@@ -85,7 +89,7 @@ func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEven
 		changes = append(changes, time.Since(begun))
 		reads = append(reads, time.Duration(shown.GetTree().GetReadNs()))
 	}
-	t.Logf("from the host's new value until its tree of %d nodes: %s", len(event.GetTree().GetNodes()), spread(changes))
+	t.Logf("from the host's new value until its tree of %d nodes, %d bytes: %s", len(event.GetTree().GetNodes()), proto.Size(event.GetTree()), spread(changes))
 	t.Logf("of which the driver read the elements for: %s", spread(reads))
 
 	var firsts []time.Duration
@@ -110,6 +114,62 @@ func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEven
 	assert.Zero(t, bus.root, "the bus and its registry are a user's that is not root")
 	t.Logf("with the device on and watched: %d KiB in %d processes, and %v of processor time in 5 s in which the cursor of a field blinked", after.kib, after.processes, after.busy-before.busy)
 }
+
+// whatAChangeCosts says what processor time the elements, and the program that shows them, take while the
+// program changes its text `times` times, at most once a second, with a host that watches and with none.
+func (m *machine) whatAChangeCosts(declared driverv1alpha1.Declaration, asks func(string) func(), nodes, times int) {
+	t := m.t
+	t.Helper()
+	for _, watched := range []bool{false, true} {
+		m.hangUp()
+		d := m.open(declared)
+		if watched {
+			d.watches(t, true)
+			d.until(t, tree)
+		}
+		driver, window := m.running(ofElements).busy, m.running(ofWindow).busy
+		begun := time.Now()
+		for n := range times {
+			asks("change")()
+			if watched {
+				d.until(t, tree)
+			}
+			time.Sleep(time.Until(begun.Add(time.Duration(n+1) * time.Second)))
+		}
+		t.Logf("with %d nodes, watched %t, %d changes in %v: %v of processor time of the driver and its bus, %v of the program", nodes, watched, times,
+			time.Since(begun).Round(time.Second), m.running(ofElements).busy-driver, m.running(ofWindow).busy-window)
+	}
+}
+
+// whatAFullTreeCosts says what a window with more elements than one tree holds costs.
+func (m *machine) whatAFullTreeCosts(declared driverv1alpha1.Declaration, asks func(string) func()) {
+	t := m.t
+	t.Helper()
+	asks("fill")()
+	time.Sleep(5 * time.Second)
+	var firsts, reads []time.Duration
+	var last *elementsv1alpha1.Tree
+	// Each reading has a connection of its own, which ends a minute after its start.
+	for range 10 {
+		m.hangUp()
+		d := m.open(declared)
+		begun := time.Now()
+		d.watches(t, true)
+		d.until(t, func(said *driverv1alpha1.DriverMessage) bool {
+			last = said.GetEvent().GetTree()
+			return last != nil
+		})
+		firsts = append(firsts, time.Since(begun))
+		reads = append(reads, time.Duration(last.GetReadNs()))
+	}
+	t.Logf("from the watch until its first tree of %d nodes, %d bytes, cut %t: %s", len(last.GetNodes()), proto.Size(last), last.GetCut(), spread(firsts))
+	t.Logf("of which the driver read the elements for: %s", spread(reads))
+	// The driver leaves the programs four times as long as a reading took before it reads again, so ten
+	// changes of this tree would outlast the connection.
+	m.whatAChangeCosts(declared, asks, len(last.GetNodes()), 3)
+}
+
+func tree(said *driverv1alpha1.DriverMessage) bool { return said.GetEvent().GetTree() != nil }
 
 func setting(node uint32, value string) *elementsv1alpha1.Action {
 	return &elementsv1alpha1.Action{Node: node, Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: value}}}
@@ -186,6 +246,8 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 			d.does(t, 2, event.GetSequence(), &elementsv1alpha1.Action{Node: node(event, "button").GetId(), Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}})
 			shows.wrote(t, "pressed")
 			m.whatTheElementsCost(d, event)
+			m.whatAChangeCosts(declared[0], asks, len(event.GetTree().GetNodes()), 10)
+			m.whatAFullTreeCosts(declared[0], asks)
 			m.hangUp()
 
 			m.wanted[1].Services = nil
