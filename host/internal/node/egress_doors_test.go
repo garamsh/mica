@@ -46,7 +46,9 @@ func (f *fakeDoors) Trust(id, certificate string) error {
 	if f.trusted == nil {
 		f.trusted = map[string]string{}
 	}
-	f.trusted[id] = certificate
+	if f.trusted[id] = certificate; certificate == "" {
+		delete(f.trusted, id)
+	}
 	return nil
 }
 
@@ -160,7 +162,7 @@ func TestEgress_ADoorHasTheModelAPIsOfItsPolicyWithAnyGateway(t *testing.T) {
 }
 
 func TestEgress_ADoorIsServedOnceItHoldsTheCertificateOfItsCA(t *testing.T) {
-	e, gw, _, _ := newEgress(t, "")
+	e, gw, policies, _ := newEgress(t, "")
 	doors := &fakeDoors{doors: []Door{testDoor("c-1", "web"), testDoor("c-2", "web")}}
 	e.SetDoors(doors)
 	gw.authorities = map[string]string{"c-1": "first"}
@@ -179,6 +181,12 @@ func TestEgress_ADoorIsServedOnceItHoldsTheCertificateOfItsCA(t *testing.T) {
 	gw.authorities["c-1"] = "second"
 	require.NoError(t, e.Sync(t.Context()))
 	assert.Equal(t, "second", doors.trusted["c-1"])
+
+	// The policy names no connection any more.
+	policies.items = setPolicy(policies.items, "team-a", "web", workspaceapi.EgressPolicySpec{Hosts: []string{"example.com"}})
+	delete(gw.authorities, "c-1")
+	require.NoError(t, e.ServeDoor(t.Context(), "c-1"))
+	assert.Empty(t, doors.trusted, "the certificate goes with the CA")
 }
 
 func TestEgress_AnOpenDoorThatTheGatewayWouldRefuseKeepsItsPlaceWithNoRight(t *testing.T) {

@@ -26,7 +26,7 @@ func TestGateway_ServesAWorkspaceWithNothingPrepared(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(must(t, "curl", "-fsS", "--unix-socket", "/run/sluice/control.sock", "http://gateway/v1/keys")), &held))
 	assert.Len(t, held.Keys, 1, "the key it made")
 
-	registerModel(t)
+	registerModel(t, "model.example.test")
 	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "EgressPolicy", "metadata": object{"name": "a-model"}, "spec": object{"routes": []string{"a-model"}}})
 	t.Cleanup(func() { must(t, "kubectl", "delete", "egresspolicy/a-model") })
 
@@ -61,18 +61,23 @@ const (
 	modelAnswer  = "the request names no model the secret allows"
 )
 
-// registerModel registers the ModelProvider a-model with a key until the test ends.
-func registerModel(t *testing.T) {
+// registerModel registers the ModelProvider a-model, of the API at host, with a key until the test ends.
+func registerModel(t *testing.T, host string) {
 	t.Helper()
-	const namespace = "mica-gateway"
-	apply(t, object{"apiVersion": "v1", "kind": "Secret", "metadata": object{"name": "a-model", "namespace": namespace}, "stringData": object{"api-key": "a-key-of-this-test"}})
+	giveModelKey(t, "a-key-of-this-test")
 	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "ModelProvider", "metadata": object{"name": "a-model"}, "spec": object{
-		"provider": "anthropic", "host": "model.example.test", "allowedModels": []string{"allowed"},
+		"provider": "anthropic", "host": host, "keyHeader": "authorization", "allowedModels": []string{"allowed"},
 		"secretRef": object{"name": "a-model", "key": "api-key"},
 	}})
 	t.Cleanup(func() {
 		must(t, "kubectl", "delete", "modelprovider/a-model")
-		must(t, "kubectl", "-n", namespace, "delete", "secret", "a-model")
+		must(t, "kubectl", "-n", "mica-gateway", "delete", "secret", "a-model", "--ignore-not-found")
 	})
 	must(t, "kubectl", "wait", "--for=condition=Ready=True", "modelprovider/a-model", "--timeout=120s")
+}
+
+// giveModelKey makes the Secret of the ModelProvider a-model, or changes it, to hold the key.
+func giveModelKey(t *testing.T, key string) {
+	t.Helper()
+	apply(t, object{"apiVersion": "v1", "kind": "Secret", "metadata": object{"name": "a-model", "namespace": "mica-gateway"}, "stringData": object{"api-key": key}})
 }

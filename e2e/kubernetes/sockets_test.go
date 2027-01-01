@@ -107,8 +107,7 @@ func TestContainerSockets(t *testing.T) {
 	})
 
 	t.Run("the gateway starts again", func(t *testing.T) {
-		must(t, "kubectl", "-n", "mica-gateway", "delete", "pod", "-l", "app.kubernetes.io/name=sluice", "--timeout=100s")
-		must(t, "kubectl", "-n", "mica-gateway", "rollout", "status", "daemonset/sluice", "--timeout=100s")
+		restartGateway(t)
 		works(t)
 		requireRestarts(t, "body", "0 0 0")
 	})
@@ -151,20 +150,8 @@ func TestContainerSockets(t *testing.T) {
 		requireDoorsOf(t, uid)
 	})
 
-	// Every container is ended, every mount of the kubelet's is taken away and /run is emptied of the
-	// gateway's part, as a reboot leaves them.
 	t.Run("the node starts again", func(t *testing.T) {
-		must(t, "k3s-killall.sh")
-		require.NoError(t, os.RemoveAll("/run/sluice"))
-		require.Empty(t, doorMounts(t), "the setup: no mount is left")
-		must(t, "systemctl", "start", "k3s")
-		nodeReady(t)
-		eventually(t, "the container has its door again", func() error {
-			if out, err := run("", "kubectl", "-n", bodies, "exec", "body", "-c", "one", "--", "/tools/ask", oneURL, doorPath+"/gateway.sock"); err != nil {
-				return fmt.Errorf("%w: %s", err, out)
-			}
-			return nil
-		})
+		restartNode(t)
 		works(t)
 		requireDoorsOf(t, uid)
 	})
@@ -375,6 +362,36 @@ func nodeReady(t *testing.T) {
 	eventually(t, "the node is ready", func() error {
 		_, err := run("", "kubectl", "wait", "--for=condition=Ready", "node", "--all", "--timeout=10s")
 		return err
+	})
+}
+
+func restartGateway(t *testing.T) {
+	t.Helper()
+	must(t, "kubectl", "-n", "mica-gateway", "delete", "pod", "-l", "app.kubernetes.io/name=sluice", "--timeout=100s")
+	must(t, "kubectl", "-n", "mica-gateway", "rollout", "status", "daemonset/sluice", "--timeout=100s")
+}
+
+// restartNode ends every container, takes away every mount of the kubelet's and empties /run of the
+// gateway's part, as a reboot leaves them, but for what the test itself serves there. It starts
+// Kubernetes then and waits until the Pod body runs.
+func restartNode(t *testing.T) {
+	t.Helper()
+	must(t, "k3s-killall.sh")
+	left, err := filepath.Glob("/run/sluice/*")
+	require.NoError(t, err)
+	for _, path := range left {
+		if path != gatewayShared {
+			require.NoError(t, os.RemoveAll(path))
+		}
+	}
+	require.Empty(t, doorMounts(t), "the setup: no mount is left")
+	must(t, "systemctl", "start", "k3s")
+	nodeReady(t)
+	eventually(t, "the container runs again", func() error {
+		if out, err := run("", "kubectl", "-n", bodies, "exec", "body", "-c", "one", "--", "ls", doorPath+"/gateway.sock"); err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
 	})
 }
 

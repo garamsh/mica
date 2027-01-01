@@ -56,7 +56,7 @@ type DoorKeeper interface {
 	// fs.ErrNotExist for a socket that is not there.
 	Unlock(id string) error
 	// Trust puts the certificate of the CA the gateway made for the door of id,
-	// in PEM, into the door.
+	// in PEM, into the door, and takes away what is there where it is empty.
 	Trust(id, certificate string) error
 }
 
@@ -146,8 +146,8 @@ func (e *Egress) addDoors(t *draft, specs map[string]workspaceapi.EgressPolicySp
 }
 
 // trustDoors puts the certificate of the CA into each door the gateway made one
-// for. A door that lacks its certificate is not served, and is looked at again
-// at the next pass.
+// for, and leaves none in the others. A door this fails for is not served, and
+// is looked at again at the next pass.
 func (e *Egress) trustDoors(ctx context.Context) {
 	e.untrusted = false
 	for _, w := range e.set.Workspaces {
@@ -156,13 +156,13 @@ func (e *Egress) trustDoors(ctx context.Context) {
 		}
 		certificate, err := e.gateway.Authority(ctx, w.ID)
 		if refusal, ok := errors.AsType[*egressapi.Error](err); ok && refusal.Status == http.StatusNotFound {
-			continue
+			certificate, err = "", nil
 		}
 		if err == nil {
 			err = e.doors.Trust(w.ID, certificate)
 		}
 		if err != nil {
-			e.log.Warn("a door lacks the certificate of its CA", "door", w.ID, "error", err)
+			e.log.Warn("a door has not the certificate of its CA", "door", w.ID, "error", err)
 			e.unserved[w.ID] = fmt.Errorf("the certificate of the door's CA: %w", err)
 			e.untrusted = true
 		}
