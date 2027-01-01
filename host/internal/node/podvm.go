@@ -190,6 +190,24 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	return s.save()
 }
 
+// StopVM stops the running VM id of a Pod and keeps its disk. Its end is
+// recorded as one that no Kill asked for, so StartAgain runs the VM and what
+// ran in it again on what they wrote.
+func (s *Shim) StopVM(ctx context.Context, id string) error {
+	s.mu.Lock()
+	c, _, err := s.find(id, "")
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	runtime, machineID := s.runtimes[c.Handler], c.MachineID
+	s.mu.Unlock()
+	if _, err := runtime.StopMachine(ctx, &v1alpha2.StopMachineRequest{MachineId: machineID, GracePeriod: durationpb.New(StopGrace)}); err != nil {
+		return runtimeError("stop machine "+machineID, err)
+	}
+	return nil
+}
+
 // startMachineAgain starts a Machine that ended. One that is faulted is
 // stopped first, which is the one call that leads it out of that state.
 func startMachineAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, machineID string) error {

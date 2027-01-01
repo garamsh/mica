@@ -122,6 +122,13 @@ func (f *fakeVMs) StartAgain(ctx context.Context, id string) error {
 	})
 }
 
+func (f *fakeVMs) StopVM(ctx context.Context, id string) error {
+	return f.call(ctx, "stop "+short(id), func() error {
+		f.endLocked(id, 255)
+		return nil
+	})
+}
+
 func (f *fakeVMs) Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.KillResponse, error) {
 	id := req.GetContainerId()
 	return nil, f.call(ctx, fmt.Sprintf("signal %s %d", short(id), req.GetSignal()), func() error {

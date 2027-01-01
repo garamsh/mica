@@ -109,7 +109,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	keep := keeper.New(sandboxes, shim, log)
+	keep := keeper.New(sandboxes, shim, checker, log)
 	srv := &http.Server{
 		Handler: administration.New(administration.Options{
 			Store: sandboxes, Runtimes: slices.Sorted(maps.Keys(runtimes)), Signatures: checker, Changed: keep.Nudge, Log: log,

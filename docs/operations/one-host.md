@@ -37,6 +37,8 @@ Whoever opens the administration socket may make and delete every computer of th
 
 With `requireSignature`, an image names its registry as well as its digest, and a Sandbox is refused while a registry does not answer.
 
+A kept computer follows the trust policy of now. Its images are checked when `mica-host` starts and before each start of its VM. One that the policy refuses does not run: its VM is stopped, its disk is kept, and its condition `Ready` names each image and why. It runs again on its disk once the policy allows it. While a registry does not answer, a VM that runs runs on, and nothing else of the computer is started.
+
 ## Making a computer
 
 ```json

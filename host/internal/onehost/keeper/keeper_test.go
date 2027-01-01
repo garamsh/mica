@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"sigs.k8s.io/agent-sandbox/api/v1beta1"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/host/internal/onehost/admission"
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
@@ -32,8 +34,29 @@ type host struct {
 	dir   string
 	vms   *fakeVMs
 	store *store.Store
+	trust *fakeTrust
 	*Keeper
 	stop func()
+}
+
+// fakeTrust is the host's trust policy, which allows every image but those it
+// is told of.
+type fakeTrust struct {
+	mu       sync.Mutex
+	refusals []admission.Refusal
+	err      error
+}
+
+func (f *fakeTrust) Check(context.Context, *v1beta1.Sandbox) ([]admission.Refusal, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refusals, f.err
+}
+
+func (f *fakeTrust) answers(err error, refusals ...admission.Refusal) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refusals, f.err = refusals, err
 }
 
 // oneHost answers a host that keeps the computer of pod.
@@ -47,7 +70,7 @@ func oneHost(t *testing.T, pod corev1.PodSpec) *host {
 // newHost is oneHost before its Keeper is started.
 func newHost(t *testing.T, pod corev1.PodSpec) *host {
 	t.Helper()
-	h := &host{t: t, dir: filepath.Join(t.TempDir(), "sandboxes"), vms: newFakeVMs()}
+	h := &host{t: t, dir: filepath.Join(t.TempDir(), "sandboxes"), vms: newFakeVMs(), trust: &fakeTrust{}}
 	h.open()
 	h.put(pod)
 	return h
@@ -60,7 +83,7 @@ func (h *host) open() {
 	}
 	held, err := store.Open(h.dir)
 	require.NoError(h.t, err)
-	h.store, h.Keeper = held, New(held, h.vms, slog.New(slog.DiscardHandler))
+	h.store, h.Keeper = held, New(held, h.vms, h.trust, slog.New(slog.DiscardHandler))
 }
 
 func (h *host) put(pod corev1.PodSpec) {
@@ -317,6 +340,85 @@ func TestRun_SaysWhatStandsInTheWayAndGoesOnWithoutIt(t *testing.T) {
 		rest(time.Hour)
 		assert.Equal(t, metav1.ConditionTrue, h.condition(v1beta1.SandboxConditionReady).Status)
 		assert.Equal(t, map[string]bool{"vm": true, "c0-0": true}, h.vms.running())
+	})
+}
+
+var unsigned = admission.Refusal{Field: "spec.podTemplate.spec.containers[0].image", Reason: "a signature is required, and the image has none"}
+
+// waits asserts that the Sandbox is kept, and not ready because of why.
+func (h *host) waits(why string) {
+	h.t.Helper()
+	ready := h.condition(v1beta1.SandboxConditionReady)
+	assert.Equal(h.t, metav1.ConditionFalse, ready.Status)
+	assert.Contains(h.t, ready.Message, why)
+}
+
+func TestRun_MakesNoComputerThatThePolicyRefuses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
+		h.trust.answers(nil, unsigned)
+		h.start()
+		defer func() { h.stop() }()
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken())
+		h.waits(unsigned.String())
+		h.trust.answers(errors.New("the registry is away"))
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken())
+		h.waits("the registry is away")
+		h.trust.answers(nil)
+		rest(time.Hour)
+		assert.Equal(t, []string{"make vm", "start vm", "make c0-0", "start c0-0"}, h.vms.taken())
+	})
+}
+
+func TestRun_HoldsAKeptComputerToThePolicyOfNow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
+		defer func() { h.stop() }()
+		rest(time.Minute)
+		h.vms.taken()
+
+		h.trust.answers(nil, unsigned)
+		h.restart()
+		rest(time.Hour)
+		assert.Equal(t, []string{"stop vm"}, h.vms.taken(), "it is stopped, and nothing of it is deleted")
+		h.waits(unsigned.String())
+
+		h.trust.answers(nil)
+		rest(time.Hour)
+		assert.Equal(t, []string{"start again vm", "start again c0-0"}, h.vms.taken(), "it goes on with what it wrote")
+
+		h.trust.answers(nil, unsigned)
+		h.vms.end("vm", 255)
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken())
+		h.waits(unsigned.String())
+		h.delete()
+		rest(time.Minute)
+		assert.True(t, h.gone(), "one that is refused can be deleted")
+	})
+}
+
+func TestRun_StartsNothingInARunningVMUntilTheSignaturesAreRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := oneHost(t, corev1.PodSpec{Containers: []corev1.Container{container("ws")}})
+		defer func() { h.stop() }()
+		rest(time.Minute)
+		h.vms.taken()
+		h.trust.answers(errors.New("the registry is away"))
+		h.restart()
+		rest(time.Minute)
+		ready := h.condition(v1beta1.SandboxConditionReady)
+		assert.Equal(t, metav1.ConditionTrue, ready.Status, "what runs runs on")
+		assert.Contains(t, ready.Message, "the registry is away")
+		h.vms.end("c0-0", 1)
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken())
+		h.waits("the registry is away")
+		h.trust.answers(nil)
+		rest(time.Hour)
+		assert.Equal(t, []string{"delete c0-0", "make c0-1", "start c0-1"}, h.vms.taken())
 	})
 }
 

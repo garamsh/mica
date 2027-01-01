@@ -46,6 +46,10 @@ type computer struct {
 	// told holds the containers told to end, and said what was last logged.
 	told map[string]bool
 	said string
+
+	// trusted says the trust policy allowed the images for the VM that runs,
+	// and refused that it refused them when it was last asked.
+	trusted, refused bool
 }
 
 func (c *computer) id() string { return string(c.uid) }
@@ -128,24 +132,74 @@ func (c *computer) vm(sandbox *v1beta1.Sandbox) node.PodVM {
 	return vm
 }
 
-// bring takes the computer one step towards its Sandbox: its VM first, then
-// each init container in turn, then the others.
+// signaturesRead names the try of allow for a VM that runs already. It is no
+// container's name.
+const signaturesRead = "the signatures"
+
+// allow asks the trust policy for the images of the computer, and answers an
+// error that names each it refuses, or says that a registry did not answer.
+func (c *computer) allow(ctx context.Context, sandbox *v1beta1.Sandbox) error {
+	c.trusted, c.refused = false, false
+	refusals, err := c.signatures.Check(ctx, sandbox)
+	if err != nil {
+		return err
+	}
+	c.trusted, c.refused = len(refusals) == 0, len(refusals) > 0
+	if c.refused {
+		return fmt.Errorf("the trust policy refuses it: %w", &store.RefusedError{Refusals: refusals})
+	}
+	return nil
+}
+
+// bring takes the computer one step towards its Sandbox: its VM first, which
+// the trust policy allows before each of its starts, then its containers. A VM
+// that an earlier mica-host left running is stopped on its disk where the
+// policy refuses it, and runs on while a registry does not answer.
 func (c *computer) bring(ctx context.Context, sandbox *v1beta1.Sandbox) standing {
+	run := func(message string, do func() error) standing {
+		return c.try("", message, func() error {
+			if err := c.allow(ctx, sandbox); err != nil {
+				return err
+			}
+			return do()
+		})
+	}
 	at, held := c.vms.Standing(c.id())
 	switch {
 	case !held:
-		return c.try("", "the VM is made", func() error {
+		return run("the VM is made", func() error {
 			if err := c.vms.CreateVM(ctx, c.vm(sandbox)); err != nil {
 				return err
 			}
 			return c.startVM(ctx)
 		})
 	case at.Phase == node.PhaseCreated:
-		return c.try("", "the VM is started", func() error { return c.startVM(ctx) })
+		return run("the VM is started", func() error { return c.startVM(ctx) })
 	case at.Phase == node.PhaseEnded:
-		return c.try("", "the VM ended and is started again on its disk", func() error { return c.vms.StartAgain(ctx, c.id()) })
+		return run("the VM ended and is started again on its disk", func() error { return c.vms.StartAgain(ctx, c.id()) })
+	case c.trusted:
+		return c.bringParts(ctx, sandbox)
 	}
+	asked := c.try(signaturesRead, "the signatures of the images are read", func() error {
+		err := c.allow(ctx, sandbox)
+		if c.refused {
+			return errors.Join(err, c.vms.StopVM(ctx, c.id()))
+		}
+		return err
+	})
+	if c.refused {
+		return asked
+	}
+	stands := c.bringParts(ctx, sandbox)
+	if asked.stuck && stands.message == "" {
+		stands.message, stands.stuck = asked.message, true
+	}
+	return stands
+}
 
+// bringParts takes the containers one step: each init container in turn, then
+// the others.
+func (c *computer) bringParts(ctx context.Context, sandbox *v1beta1.Sandbox) standing {
 	parts := c.parts(sandbox)
 	for i, p := range parts {
 		if p.regular {
@@ -281,22 +335,28 @@ const (
 // ended of itself and its policy says so.
 func (c *computer) bringPart(ctx context.Context, p part) (reached, standing) {
 	name, id := p.ctr.Name, c.containerID(p, p.record.Attempt)
+	try := func(message string, do func() error) standing {
+		if !c.trusted {
+			return standing{message: message + " once the signatures of the images are read" + c.paces[signaturesRead].problem, stuck: true}
+		}
+		return c.try(name, message, do)
+	}
 	switch {
 	case p.heldID != "" && p.heldID != id:
 		// The one before it, whose place was recorded and not yet taken.
-		return partComing, c.try(name, "the container "+name+" is made anew", func() error { return c.replace(ctx, p, id) })
+		return partComing, try("the container "+name+" is made anew", func() error { return c.replace(ctx, p, id) })
 	case p.heldID == "":
-		return partComing, c.try(name, "the container "+name+" is made", func() error { return c.makePart(ctx, p, id) })
+		return partComing, try("the container "+name+" is made", func() error { return c.makePart(ctx, p, id) })
 	case p.held.Phase == node.PhaseCreated:
-		return partComing, c.try(name, "the container "+name+" is started", func() error { return c.startPart(ctx, id) })
+		return partComing, try("the container "+name+" is started", func() error { return c.startPart(ctx, id) })
 	case p.held.Phase == node.PhaseRunning:
 		return partRuns, standing{}
 	case p.held.WithVM:
-		return partComing, c.try(name, "the container "+name+" ended with its VM and is started again", func() error { return c.vms.StartAgain(ctx, id) })
+		return partComing, try("the container "+name+" ended with its VM and is started again", func() error { return c.vms.StartAgain(ctx, id) })
 	case p.policy == corev1.RestartPolicyNever, p.policy == corev1.RestartPolicyOnFailure && p.held.Status == 0:
 		return partEnded, standing{message: p.ended()}
 	}
-	return partComing, c.try(name, p.ended()+" and is made anew", func() error {
+	return partComing, try(p.ended()+" and is made anew", func() error {
 		next := store.Container{Attempt: p.record.Attempt + 1}
 		if err := c.store.SetContainer(c.ref, c.uid, name, next); err != nil {
 			return err

@@ -157,6 +157,21 @@ func TestStartAgain_StopsAFaultedVMFirst(t *testing.T) {
 	assert.Equal(t, []string{"StopMachine vm-1", "StartMachine vm-1"}, calls[len(calls)-2:])
 }
 
+func TestStopVM_LeavesTheVMAndItsContainersToBeStartedAgain(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	require.NoError(t, shim.StopVM(t.Context(), "vm-1"))
+	reaches(t, shim, "vm-1", PhaseEnded)
+	assert.True(t, reaches(t, shim, "c-1", PhaseEnded).WithVM)
+	rt.mu.Lock()
+	assert.Equal(t, StopGrace, rt.graces["vm-1"], "the guest writes out what it holds")
+	rt.mu.Unlock()
+	require.NoError(t, shim.StartAgain(t.Context(), "vm-1"))
+	require.NoError(t, shim.StartAgain(t.Context(), "c-1"))
+	reaches(t, shim, "c-1", PhaseRunning)
+	assert.NotContains(t, rt.callsMade(), "DeleteContainer vm-1 c-1")
+	assert.Equal(t, codes.NotFound, status.Code(shim.StopVM(t.Context(), "vm-2")))
+}
+
 func TestStartAgain_LeavesAVMThatWasKilled(t *testing.T) {
 	_, shim := runningPodVM(t)
 	_, err := shim.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "vm-1", Signal: sigKill})

@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/agent-sandbox/api/v1beta1"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/host/internal/onehost/admission"
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
@@ -27,12 +28,19 @@ type VMs interface {
 	Standing(id string) (node.Standing, bool)
 	StandingOf(sandboxID string) map[string]node.Standing
 	StartAgain(ctx context.Context, id string) error
+	StopVM(ctx context.Context, id string) error
 	Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1.StartResponse, error)
 	Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.KillResponse, error)
 	Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alpha1.DeleteResponse, error)
 }
 
 var _ VMs = (*node.Shim)(nil)
+
+// Signatures answers the images of a Sandbox that the host's trust policy
+// refuses, or an error when a registry did not say. It may take seconds.
+type Signatures interface {
+	Check(ctx context.Context, sandbox *v1beta1.Sandbox) ([]admission.Refusal, error)
+}
 
 // How long a computer is left alone when nothing of it changed, and while it
 // is being deleted.
@@ -43,19 +51,20 @@ const (
 
 // Keeper keeps the computers of a Store, each apart from the others.
 type Keeper struct {
-	store  *store.Store
-	vms    VMs
-	log    *slog.Logger
-	now    func() time.Time
-	nudged chan struct{}
+	store      *store.Store
+	vms        VMs
+	signatures Signatures
+	log        *slog.Logger
+	now        func() time.Time
+	nudged     chan struct{}
 
 	mu   sync.Mutex
 	kept map[types.UID]*computer
 }
 
 // New answers a Keeper, which does nothing until Run.
-func New(held *store.Store, vms VMs, log *slog.Logger) *Keeper {
-	return &Keeper{store: held, vms: vms, log: log, now: time.Now, nudged: make(chan struct{}, 1), kept: map[types.UID]*computer{}}
+func New(held *store.Store, vms VMs, signatures Signatures, log *slog.Logger) *Keeper {
+	return &Keeper{store: held, vms: vms, signatures: signatures, log: log, now: time.Now, nudged: make(chan struct{}, 1), kept: map[types.UID]*computer{}}
 }
 
 // Nudge has every computer looked at now, after a change of the Store.
