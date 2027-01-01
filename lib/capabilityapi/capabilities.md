@@ -181,7 +181,7 @@ Another exception is a Sandbox marked as holding an engine, by the annotation [`
 
 **Enables.**
 - CRD `ModelProvider` (`sandbox.garam.sh/v1alpha1`, cluster-scoped): a model API's host, base path, key header, allowed models, whether it may run tools of its own, and the Secret that holds its key, written by the cluster's administrator. A caller needs only `get`, `list` and `watch` on it.
-- CRD `EgressPolicy` (`sandbox.garam.sh/v1alpha1`, namespaced), [internal](annotations.md#internal-kinds): `spec.hosts`, `spec.routes`, which names `ModelProvider`s, and `spec.connections`, each an app connection's name, hosts and path prefix. `spec.internet` needs [`internet-egress`](#internet-egress).
+- CRD `EgressPolicy` (`sandbox.garam.sh/v1alpha1`, namespaced), [internal](annotations.md#internal-kinds): `spec.hosts`, `spec.routes`, which names `ModelProvider`s, and `spec.connections`, each an app connection's name, hosts and path prefix. A host is a DNS name, or one IP address with its port (`192.0.2.7:7443`, `[2001:db8::7]:7443`). `spec.internet` needs [`internet-egress`](#internet-egress).
 - Pod annotation `sandbox.garam.sh/egress-policy`, naming the `EgressPolicy` of the Pod's namespace.
 - Sandbox annotation `sandbox.garam.sh/principal`, an opaque string the gateway passes on when it asks a caller's token broker for an app connection's token.
 - The placeholder `{sandbox-route:<name>}`, which the workload sends in place of a provider's key or a connection's token.
@@ -190,7 +190,7 @@ Naming a `ModelProvider` in `routes` opens the LLM listener for it and nothing e
 
 **Without it.** Egress control depends on the implementation; the caller cannot rely on any. The CRDs may not be installed and the annotations are ignored.
 
-**Known implementations.** MICA, which was mvmd, uses the sluice gateway. It passes TCP 80 and 443 and DNS through the gateway and drops other UDP, ICMP and IPv6. A Pod without a policy reaches no host. The operator configures the LLM listener's address. Reading `ModelProvider` and `connections` follows this version of the spec.
+**Known implementations.** MICA, which was mvmd, uses the sluice gateway. It passes TCP 80 and 443 and DNS through the gateway and drops other UDP, ICMP and IPv6. A Pod without a policy reaches no host. The operator configures the LLM listener's address. Reading `ModelProvider` and `connections` follows this version of the spec. Reading an address in `hosts` follows 1.0.0-rc.10.
 
 ### internet-egress
 
@@ -211,10 +211,10 @@ Naming a `ModelProvider` in `routes` opens the LLM listener for it and nothing e
 
 Two ways lead to such an address, both the operator's to open:
 
-- **A named destination.** The installation lists `<name>:<port>` destinations that may be internal. A Sandbox reaches one only where its policy's `hosts` names the same destination; a wildcard and `internet` do not name it. A host a policy names and the installation does not list stays refused where it resolves to such an address.
+- **A named destination.** The installation lists `<name>:<port>` or `<address>:<port>` destinations that may be internal. A Sandbox reaches one only where its policy's `hosts` names the same destination; a wildcard and `internet` do not name it. A host a policy names and the installation does not list stays refused where it resolves to such an address.
 - **A model provider's host**, at the LLM listener alone.
 
-Both ways open only the private ranges of the table and the ranges the installation names as its own. Neither opens an address of this host, link-local with the metadata services, multicast, broadcast and reserved, the node the gateway runs on, or another Sandbox, whatever name resolves to it.
+Both ways open only the private ranges of the table and the ranges the installation names as its own. Neither opens an address of this host, link-local with the metadata services, multicast, broadcast and reserved, the node the gateway runs on, or another Sandbox, whatever name resolves to it. The one exception: an implementation MAY let a named destination that is the address and port of its own node API, on the node the gateway runs on, be reached. The installation's list and the policy's `hosts` both name it, as any named destination, and no other address or port of that node is opened by it.
 
 UDP, ICMP and IPv6 out of the sandbox may be dropped whole, and DNS may be answered by the gateway. An implementation MAY open TCP 80 and 443 alone; its documentation then says so. It MUST NOT open a port on which it cannot hold the rule above, and MUST NOT announce the capability while the installation names no range of the cluster's own.
 

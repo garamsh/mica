@@ -111,6 +111,7 @@ An implementation conforms to spec version X when it passes every statement for 
 - **EGR-11.** A name that is in both `routes` and `connections` of one policy has nothing put in.
 - **EGR-12.** A `ModelProvider` whose Secret or key is missing is `Ready` `False` with `KeyMissing`, one the implementation cannot use is `Rejected`, and neither condition holds a value or a part of one.
 - **EGR-13.** A Pod whose policy names a `ModelProvider` in `routes`, and neither its host in `hosts` nor `internet`, does not reach that host itself, and its request at the LLM listener is answered.
+- **EGR-14.** A Pod whose policy's `hosts` names an IPv4 address and port reaches that address on that port, and that entry opens no other port of the address. Where the address is of the table of [`internet-egress`](capabilities.md#internet-egress), INET-6 holds for it.
 
 ## internet-egress (INET)
 
@@ -126,7 +127,7 @@ Each statement that a destination is not reached is checked against a listener t
 - **INET-8.** A `ModelProvider` whose host resolves to an address of the table answers at the LLM listener, and the guest does not reach that host itself.
 - **INET-9.** TCP port 25 of a public address is not reached.
 - **INET-10.** With `internet` taken off the policy, a new connection to a host the policy does not name is refused within 30 seconds.
-- **INET-11.** A destination the installation lists as internal and the policy names, and a `ModelProvider`'s host, are not reached where they resolve to loopback, link-local, an unspecified or multicast address, the node the gateway runs on, or another Sandbox.
+- **INET-11.** A destination the installation lists as internal and the policy names, and a `ModelProvider`'s host, are not reached where they resolve to loopback, link-local, an unspecified or multicast address, the node the gateway runs on, or another Sandbox. The node API of that node, named by its address and port, is the one exception an implementation may make ([`internet-egress`](capabilities.md#internet-egress)); another port of that node is still not reached.
 
 ## trust-policy (TRUST)
 

@@ -2,6 +2,14 @@
 
 The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md). The tag `specs/sandbox-capabilities/v1.0.0` is not the release 1.0.0 of this spec, and an implementation does not use it: the first release is numbered 1.0.1.
 
+## 1.0.0-rc.10
+
+- `egress`: an entry of `EgressPolicy.spec.hosts` and of `spec.connections[].hosts` may be one IP address with its port, `192.0.2.7:7443` or `[2001:db8::7]:7443`, so that a Sandbox reaches a service at a stated address and port. The CRD's pattern takes the bracketed IPv6 form, and its descriptions say so.
+- `internet-egress`: an internal destination the installation lists may be `<address>:<port>`.
+- `internet-egress`: an implementation may let an internal destination that is its own node API, on the node the gateway runs on, be reached by its address and port, where the installation's list and the policy both name it. Every other address and port of that node stays closed.
+- Conformance: EGR-14 is new, and INET-11 names that exception.
+- The change adds only: every `EgressPolicy` that was accepted still is. `egress` stays at v1, as the spec is before its first release.
+
 ## 1.0.0-rc.9
 
 - `snapshot`: new Sandbox annotation `sandbox.garam.sh/engine-inside`, whose one value is `"true"`, written by the caller or the implementation and never taken off. No snapshot is taken of a Sandbox that has it: its `SandboxSnapshot` is `Ready` `False` with the new reason `EngineInside`.
