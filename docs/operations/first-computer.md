@@ -36,7 +36,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 The plugin that gives a computer its screen, and the image the computer is made of, are named by their digests. The plugin is built for the image's distribution, here Debian 12:
 
 ```sh
-display=mica/plugins/display tagged=1.0.5-debian-12-amd64
+display=mica/plugins/display tagged=1.0.6-debian-12-amd64
 digest=$(curl -fsSI -H 'Accept: application/vnd.oci.image.manifest.v1+json' "https://registry.garam.sh/v2/$display/manifests/$tagged" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip')
 plugin=registry.garam.sh/$display@$digest
 image=docker.io/library/debian@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6

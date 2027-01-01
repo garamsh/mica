@@ -1,6 +1,6 @@
 {
   "id": "wayland",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Wayland display",
   "description": "A virtual screen of Wayland, the compositor sway, on which programs for X run too, and the drivers of the screen, its pointer and its keyboard. None of them runs as root. It takes the place of the plugin display.",
   "options": {

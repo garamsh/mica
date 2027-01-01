@@ -1,6 +1,6 @@
 {
   "id": "sound",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "Sound",
   "description": "A speaker and a microphone without hardware, of PipeWire, and their drivers, for a workspace that a client hears and speaks to. The sound server runs only while one of the two is on.",
   "containerEnv": {

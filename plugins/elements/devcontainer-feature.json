@@ -1,6 +1,6 @@
 {
   "id": "elements",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "Elements",
   "description": "The buttons and the text that the screen of the display plugin shows, read from its programs over an accessibility bus of its own, and their driver, for a workspace whose screen an agent uses. The bus runs only while the device is on.",
   "containerEnv": {
