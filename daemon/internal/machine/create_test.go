@@ -39,22 +39,22 @@ func TestCreate_Needs(t *testing.T) {
 			s.Disks = []machine.DiskAttachment{{Disk: "d", ReadOnly: true}}
 		}, machine.ErrPreconditionFailed},
 		{"policy with an unparseable prefix", invalid(func(s *machine.Spec) {
-			s.Policy.Egress = []machine.NetworkRule{{}}
+			s.Policy.Ingress = []machine.NetworkRule{{}}
 		}), machine.ErrInvalid},
 		{"ICMP with an IPv6 prefix", invalid(func(s *machine.Spec) {
 			s.Policy.Ingress = []machine.NetworkRule{{Prefix: netip.MustParsePrefix("fd00::/8"), Protocol: machine.ProtocolICMP}}
 		}), machine.ErrInvalid},
 		{"ICMPv6 with an IPv4 prefix", invalid(func(s *machine.Spec) {
-			s.Policy.Egress = []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: machine.ProtocolICMPv6}}
+			s.Policy.Ingress = []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: machine.ProtocolICMPv6}}
 		}), machine.ErrInvalid},
 		{"ports on an any-protocol rule", invalid(func(s *machine.Spec) {
-			s.Policy.Egress = []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Ports: []machine.PortRange{{First: 1, Last: 2}}}}
+			s.Policy.Ingress = []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Ports: []machine.PortRange{{First: 1, Last: 2}}}}
 		}), machine.ErrInvalid},
 		{"port zero", invalid(func(s *machine.Spec) {
-			s.Policy.Egress[0].Ports = []machine.PortRange{{First: 0, Last: 5}}
+			s.Policy.Ingress[0].Ports = []machine.PortRange{{First: 0, Last: 5}}
 		}), machine.ErrInvalid},
 		{"range with first above last", invalid(func(s *machine.Spec) {
-			s.Policy.Egress[0].Ports = []machine.PortRange{{First: 9, Last: 8}}
+			s.Policy.Ingress[0].Ports = []machine.PortRange{{First: 9, Last: 8}}
 		}), machine.ErrInvalid},
 	}
 	for _, tt := range tests {

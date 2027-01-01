@@ -26,7 +26,7 @@ func nodeConfig() Config {
 }
 
 func testGateway() Gateway {
-	return Gateway{Address: netip.MustParseAddr("10.77.0.1"), HTTPPort: 18080, TLSPort: 18443, DNSPort: 15353, Ports: []uint16{3128}}
+	return Gateway{Address: netip.MustParseAddr("10.77.0.1"), HTTPPort: 18080, TLSPort: 18443, DNSPort: 15353, TCPPort: 19000, Ports: []uint16{3128}}
 }
 
 func TestConfig_RefusesWhatNoNodeCanServe(t *testing.T) {
@@ -63,21 +63,6 @@ func TestConfig_RefusesWhatNoNodeCanServe(t *testing.T) {
 		}, false},
 		{"an IPv6 link-local prefix", func(c *Config) { c.IPv6Prefix = netip.MustParsePrefix("fe80::/64") }, false},
 		{"an IPv6 multicast prefix", func(c *Config) { c.IPv6Prefix = netip.MustParsePrefix("ff02::/64") }, false},
-		{"a no-masquerade prefix in each served family", func(c *Config) {
-			c.NoMasquerade = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8::/32")}
-		}, true},
-		{"an invalid no-masquerade prefix", func(c *Config) { c.NoMasquerade = []netip.Prefix{{}} }, false},
-		{"an IPv4 no-masquerade prefix on an IPv6-only node", func(c *Config) {
-			c.IPv4Prefix, c.IPv4Gateway = netip.Prefix{}, netip.Addr{}
-			c.NoMasquerade = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
-		}, false},
-		{"an IPv6 no-masquerade prefix on an IPv4-only node", func(c *Config) {
-			c.IPv6Prefix = netip.Prefix{}
-			c.NoMasquerade = []netip.Prefix{netip.MustParsePrefix("2001:db8::/32")}
-		}, false},
-		{"an IPv4-mapped no-masquerade prefix", func(c *Config) {
-			c.NoMasquerade = []netip.Prefix{netip.MustParsePrefix("::ffff:192.0.2.0/120")}
-		}, false},
 		{"an invalid resolver", func(c *Config) { c.Resolvers = []netip.Addr{{}} }, false},
 		{"an egress gateway", func(c *Config) { c.Gateway = testGateway() }, true},
 		{"an egress gateway at another address of the node", func(c *Config) {
@@ -95,6 +80,10 @@ func TestConfig_RefusesWhatNoNodeCanServe(t *testing.T) {
 		{"an egress gateway at a loopback address", func(c *Config) {
 			c.Gateway = testGateway()
 			c.Gateway.Address = netip.MustParseAddr("127.0.0.1")
+		}, false},
+		{"an egress gateway with no listener for other TCP", func(c *Config) {
+			c.Gateway = testGateway()
+			c.Gateway.TCPPort = 0
 		}, false},
 		{"an egress gateway port of 0", func(c *Config) {
 			c.Gateway = testGateway()
@@ -222,7 +211,7 @@ func TestConfig_MachineAddressesIsHowManyMachinesAllocateServes(t *testing.T) {
 		{"a /29 with the egress gateway's address inside it", func(c *Config) {
 			v4(c, "10.77.0.0/29", "10.77.0.1")
 			c.IPv6Prefix = netip.Prefix{}
-			c.Gateway = Gateway{Address: netip.MustParseAddr("10.77.0.5"), HTTPPort: 3180, TLSPort: 3443, DNSPort: 3053}
+			c.Gateway = Gateway{Address: netip.MustParseAddr("10.77.0.5"), HTTPPort: 3180, TLSPort: 3443, DNSPort: 3053, TCPPort: 3181}
 		}, 4},
 		{"an IPv6 prefix alone", func(c *Config) {
 			*c = Config{IPv6Prefix: netip.MustParsePrefix("fd77::/120"), VMMUIDRange: c.VMMUIDRange}
@@ -299,7 +288,7 @@ func TestAllocate_GivesTheAddressesAMachineAsksForAndChoosesTheRest(t *testing.T
 
 func TestAllocate_RefusesAnAddressItCannotGiveAndTakesNothing(t *testing.T) {
 	c := nodeConfig()
-	c.Gateway = Gateway{Address: netip.MustParseAddr("10.77.0.5"), HTTPPort: 3180, TLSPort: 3443, DNSPort: 3053}
+	c.Gateway = Gateway{Address: netip.MustParseAddr("10.77.0.5"), HTTPPort: 3180, TLSPort: 3443, DNSPort: 3053, TCPPort: 3181}
 	n, err := New(c)
 	require.NoError(t, err)
 	ctx := context.Background()

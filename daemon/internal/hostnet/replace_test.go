@@ -13,20 +13,20 @@ import (
 func TestReplace_TheTapPassesWhatTheNewPolicyAllowsAndNothingElse(t *testing.T) {
 	inNamespace(t, func(t *testing.T) {
 		l := newLab(t, dualStack())
-		g := l.start("m", egressTo(5000))
-		require.True(t, g.reaches(t, g.to4(outside4, 5000), outside4, 5000), "the setup: the first policy passes 5000")
-		require.False(t, g.reaches(t, g.to4(outside4, 5001), outside4, 5001), "the setup: and not 5001")
+		g := l.start("m", ingressOn(5000))
+		require.True(t, g.admits(t, outside4, 5000), "the setup: the first policy admits 5000")
+		require.False(t, g.admits(t, outside4, 5001), "the setup: and not 5001")
 
-		require.NoError(t, l.net.Replace(context.Background(), "m", egressTo(5001)))
+		require.NoError(t, l.net.Replace(context.Background(), "m", ingressOn(5001)))
 
-		assert.True(t, g.reaches(t, g.to4(outside4, 5001), outside4, 5001), "IPv4: the new policy's port")
-		assert.False(t, g.reaches(t, g.to4(outside4, 5000), outside4, 5000), "IPv4: the old policy's port")
-		assert.True(t, g.reaches(t, g.to6(outside6, 5001), outside6, 5001), "IPv6: the new policy's port")
-		assert.False(t, g.reaches(t, g.to6(outside6, 5000), outside6, 5000), "IPv6: the old policy's port")
+		assert.True(t, g.admits(t, outside4, 5001), "IPv4: the new policy's port")
+		assert.False(t, g.admits(t, outside4, 5000), "IPv4: the old policy's port")
+		assert.True(t, g.admits(t, outside6, 5001), "IPv6: the new policy's port")
+		assert.False(t, g.admits(t, outside6, 5000), "IPv6: the old policy's port")
 
 		// A repeat is the same rules again.
-		require.NoError(t, l.net.Replace(context.Background(), "m", egressTo(5001)))
-		assert.True(t, g.reaches(t, g.to4(outside4, 5001), outside4, 5001), "after a repeat")
+		require.NoError(t, l.net.Replace(context.Background(), "m", ingressOn(5001)))
+		assert.True(t, g.admits(t, outside4, 5001), "after a repeat")
 	})
 }
 
@@ -35,10 +35,10 @@ func TestReplace_TheTapPassesWhatTheNewPolicyAllowsAndNothingElse(t *testing.T) 
 func TestReplace_AMachineWithNoTapIsAnError(t *testing.T) {
 	inNamespace(t, func(t *testing.T) {
 		l := newLab(t, dualStack())
-		l.start("m", egressTo(5000))
+		l.start("m", ingressOn(5000))
 		require.NoError(t, l.net.Withdraw(context.Background(), "m"))
 
-		assert.ErrorContains(t, l.net.Replace(context.Background(), "m", egressTo(5001)), "no policy chains")
-		assert.ErrorContains(t, l.net.Replace(context.Background(), "nobody", egressTo(5001)), "holds no network identity")
+		assert.ErrorContains(t, l.net.Replace(context.Background(), "m", ingressOn(5001)), "no policy chain")
+		assert.ErrorContains(t, l.net.Replace(context.Background(), "nobody", ingressOn(5001)), "holds no network identity")
 	})
 }

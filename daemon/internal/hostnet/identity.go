@@ -311,13 +311,7 @@ type machineNet struct {
 	// 0061): the tap admits them as a source, the node routes them to the tap,
 	// and the policy treats them as the Machine's own address.
 	routed []netip.Prefix
-	// node4 and node6 are the node's Machine prefixes, which what leaves a
-	// routed prefix is masqueraded out of.
-	node4, node6 netip.Prefix
-	policy       machine.NetworkPolicy
-	// viaGateway is whether the node sends the Machine to an egress
-	// gateway (Config.Gateway).
-	viaGateway bool
+	policy machine.NetworkPolicy
 }
 
 func (n *Network) machineNet(id machine.MachineID, identity machine.NetworkIdentity, user machine.User, policy machine.NetworkPolicy) (machineNet, error) {
@@ -325,7 +319,7 @@ func (n *Network) machineNet(id machine.MachineID, identity machine.NetworkIdent
 	if err != nil || len(hw) != 6 {
 		return machineNet{}, fmt.Errorf("Machine %q holds the MAC %q", id, identity.MAC)
 	}
-	m := machineNet{id: id, tap: n.names.tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes), node4: n.cfg.IPv4Prefix, node6: n.cfg.IPv6Prefix, viaGateway: n.cfg.Gateway.On()}
+	m := machineNet{id: id, tap: n.names.tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes)}
 	for _, a := range identity.Addresses {
 		if a.Is4() {
 			m.ip4 = a

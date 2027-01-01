@@ -45,38 +45,30 @@ type Config struct {
 	// connections from the node to its Machines ahead of their ingress
 	// policy (ADR 0200). Zero admits none.
 	ClientMark uint32
-	// NoMasquerade are destination prefixes, each in a family the node serves,
-	// that a Machine's traffic reaches with its own source address (ADR 0049).
-	NoMasquerade []netip.Prefix
-	// AllowPrefixes are prefixes inside the private, shared or link-local
-	// ranges that a Machine's new connections may still reach (ADR 0114).
-	// Empty by default.
-	AllowPrefixes []netip.Prefix
 	// PoolSize is how many network slots the adapter keeps prepared for
 	// Machines that ask for no address (ADR 0118 item 2). Zero keeps none.
 	PoolSize int
-	// Gateway is the egress gateway every Machine of the node leaves
-	// through (ADR 0118 item 7). Its zero value sends none there.
+	// Gateway is the egress gateway, the only thing a Machine reaches by a
+	// connection of its own (ADR 0262). Without one a Machine reaches nothing.
 	Gateway Gateway
 }
 
-// Gateway is where the node sends what its Machines send out: TCP 80 and
-// 443 and port 53 to the gateway's listeners, at an IPv4 address of the node.
-// With TCPPort set the rest of a Machine's TCP goes to that listener too, but
-// port 25, which is dropped; without it the rest of its TCP follows its policy.
-// Every other protocol of IPv4 and all IPv6 are dropped.
+// Gateway is where the node sends what its Machines open: TCP 80 and 443, port
+// 53 and the rest of their TCP but port 25 to the gateway's listeners, at an
+// IPv4 address of the node. Every other protocol of IPv4 and all IPv6 are
+// dropped.
 type Gateway struct {
 	// Address is the IPv4 address of the node the gateway listens on.
 	Address netip.Addr
 	// HTTPPort, TLSPort and DNSPort are the gateway's listeners a Machine's
 	// TCP 80, TCP 443 and UDP and TCP 53 are sent to.
 	HTTPPort, TLSPort, DNSPort uint16
+	// TCPPort is the gateway's listener a Machine's TCP to any other port is
+	// sent to, which reads where the connection was going.
+	TCPPort uint16
 	// Ports are the gateway's other TCP ports a Machine reaches at Address
 	// itself: its proxy and its LLM listener.
 	Ports []uint16
-	// TCPPort is the gateway's listener a Machine's TCP to any other port is
-	// sent to, which reads where the connection was going; zero sends none.
-	TCPPort uint16
 }
 
 // On reports whether the node sends its Machines to a gateway.
@@ -84,11 +76,7 @@ func (g Gateway) On() bool { return g.Address.IsValid() }
 
 // tcpPorts are the gateway's TCP ports a Machine reaches.
 func (g Gateway) tcpPorts() []uint16 {
-	ports := append([]uint16{g.HTTPPort, g.TLSPort, g.DNSPort}, g.Ports...)
-	if g.TCPPort != 0 {
-		ports = append(ports, g.TCPPort)
-	}
-	return ports
+	return append([]uint16{g.HTTPPort, g.TLSPort, g.DNSPort, g.TCPPort}, g.Ports...)
 }
 
 func (g Gateway) validate(servesIPv4 bool) error {
@@ -106,6 +94,9 @@ func (g Gateway) validate(servesIPv4 bool) error {
 		return fmt.Errorf("gateway address %s is IPv4 and the node does not serve IPv4", a)
 	case a.IsLoopback(), a.IsUnspecified(), a.IsMulticast(), a == netip.AddrFrom4([4]byte{255, 255, 255, 255}):
 		return fmt.Errorf("gateway address %s is not one address of the node", a)
+	}
+	if g.TCPPort == 0 {
+		return errors.New("the gateway's listener for a Machine's other TCP is not set: name the port its --transparent-tcp-port gives, since no policy opens that TCP past the gateway")
 	}
 	seen := map[uint16]bool{}
 	for _, p := range g.tcpPorts() {
@@ -191,22 +182,6 @@ func (c Config) Validate() error {
 			return errors.New("a resolver address is invalid")
 		}
 	}
-	for _, p := range c.NoMasquerade {
-		a := p.Addr()
-		switch {
-		case !p.IsValid():
-			return errors.New("a no-masquerade prefix is invalid")
-		case a.Is4() && !v4:
-			return fmt.Errorf("no-masquerade prefix %s is IPv4 and the node does not serve IPv4", p)
-		case a.Is6() && (!v6 || a.Is4In6()):
-			return fmt.Errorf("no-masquerade prefix %s is IPv6 and the node does not serve IPv6", p)
-		}
-	}
-	for _, p := range c.AllowPrefixes {
-		if !p.IsValid() {
-			return errors.New("an allowed prefix is invalid")
-		}
-	}
 	if c.PoolSize < 0 || uint64(c.PoolSize) > uint64(c.MachineAddresses()) {
 		return fmt.Errorf("a pool of %d network slots does not fit the %d addresses the prefixes hold", c.PoolSize, c.MachineAddresses())
 	}
@@ -275,8 +250,8 @@ func (n *Network) Apply(ctx context.Context, id machine.MachineID, user machine.
 	return m.tap, nil
 }
 
-// Replace implements machine.Network: the Machine's egress and ingress chains
-// are flushed and given the policy's rules in one nftables transaction, so a
+// Replace implements machine.Network: the Machine's ingress chain is flushed
+// and given the policy's rules in one nftables transaction, so a
 // packet meets either the old policy or the new one, and a failed commit
 // leaves the old (ADR 0163). Its tap, its addresses and the connections the
 // old policy opened are left as they are.

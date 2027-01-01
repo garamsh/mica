@@ -26,22 +26,23 @@ type PortRange struct {
 	First, Last uint16
 }
 
-// NetworkRule allows packets to (egress) or from (ingress) a prefix.
+// NetworkRule allows a prefix to open connections to the Machine.
 type NetworkRule struct {
 	Prefix   netip.Prefix
 	Protocol Protocol
-	// Ports is empty for every port; only TCP and UDP rules may set it.
+	// Ports are the Machine's own, empty for every port; only TCP and UDP
+	// rules may set them.
 	Ports []PortRange
 }
 
-// NetworkPolicy is an allow-list. Both lists empty blocks all traffic.
+// NetworkPolicy is an allow-list of who may open a connection to the Machine;
+// empty, nobody may. It has no list of what the Machine may open: that goes to
+// the node's egress gateway or nowhere (ADR 0262).
 type NetworkPolicy struct {
-	Egress  []NetworkRule
 	Ingress []NetworkRule
 }
 
 func (p NetworkPolicy) clone() NetworkPolicy {
-	p.Egress = cloneRules(p.Egress)
 	p.Ingress = cloneRules(p.Ingress)
 	return p
 }
@@ -60,7 +61,7 @@ func samePolicy(a, b NetworkPolicy) bool {
 	sameRule := func(x, y NetworkRule) bool {
 		return x.Prefix == y.Prefix && x.Protocol == y.Protocol && slices.Equal(x.Ports, y.Ports)
 	}
-	return slices.EqualFunc(a.Egress, b.Egress, sameRule) && slices.EqualFunc(a.Ingress, b.Ingress, sameRule)
+	return slices.EqualFunc(a.Ingress, b.Ingress, sameRule)
 }
 
 // SetNetworkPolicy implements Service. The tap of a Machine that has one is
@@ -110,11 +111,9 @@ func (s *service) SetNetworkPolicy(ctx context.Context, id MachineID, policy Net
 
 // validate rejects a policy by the rules of runtime-api.md §Network policy.
 func (p NetworkPolicy) validate() error {
-	for _, rules := range [][]NetworkRule{p.Egress, p.Ingress} {
-		for _, r := range rules {
-			if err := r.validate(); err != nil {
-				return err
-			}
+	for _, r := range p.Ingress {
+		if err := r.validate(); err != nil {
+			return err
 		}
 	}
 	return nil

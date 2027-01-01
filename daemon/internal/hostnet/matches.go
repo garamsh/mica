@@ -43,13 +43,6 @@ func oifnameIs(name string) []expr.Any {
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpEq, ifname(name))}
 }
 
-// oifnameNotStarting matches an output interface whose name does not start
-// with prefix. Comparing only len(prefix) bytes of the register is how nft
-// writes a trailing wildcard.
-func oifnameNotStarting(prefix string) []expr.Any {
-	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpNeq, []byte(prefix))}
-}
-
 // oifnameStarting matches an output interface whose name starts with prefix.
 func oifnameStarting(prefix string) []expr.Any {
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpEq, []byte(prefix))}
@@ -125,17 +118,6 @@ func addrIn(p netip.Prefix, daddr bool) []expr.Any {
 func addrIs(a netip.Addr, daddr bool) []expr.Any {
 	offset, length := headerAddress(a, daddr)
 	return []expr.Any{payload(expr.PayloadBaseNetworkHeader, offset, length), cmp(expr.CmpOpEq, a.AsSlice())}
-}
-
-// addrOutside matches a header address that is not in the prefix.
-func addrOutside(p netip.Prefix, daddr bool) []expr.Any {
-	p = p.Masked()
-	offset, length := headerAddress(p.Addr(), daddr)
-	return []expr.Any{
-		payload(expr.PayloadBaseNetworkHeader, offset, length),
-		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: length, Mask: net.CIDRMask(p.Bits(), 8*int(length)), Xor: make([]byte, length)},
-		cmp(expr.CmpOpNeq, p.Addr().AsSlice()),
-	}
 }
 
 // headerAddress is where the source or destination address is in the IPv4 or

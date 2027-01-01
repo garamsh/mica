@@ -16,7 +16,7 @@ import (
 // from what a Machine is created with.
 func widened() machine.NetworkPolicy {
 	p := baseSpec().Policy
-	p.Egress = append(p.Egress, machine.NetworkRule{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Protocol: machine.ProtocolUDP, Ports: []machine.PortRange{{First: 53, Last: 53}}})
+	p.Ingress = append(p.Ingress, machine.NetworkRule{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Protocol: machine.ProtocolUDP, Ports: []machine.PortRange{{First: 53, Last: 53}}})
 	return p
 }
 
@@ -86,7 +86,7 @@ func TestSetNetworkPolicy_EmptyClosesTheMachine(t *testing.T) {
 	require.NoError(t, e.svc.SetNetworkPolicy(context.Background(), "m", machine.NetworkPolicy{}))
 	applied, ok := e.net.Applied("m")
 	require.True(t, ok)
-	assert.Empty(t, applied.Egress)
+	assert.Empty(t, applied.Ingress)
 	assert.Empty(t, applied.Ingress)
 }
 
@@ -97,7 +97,7 @@ func TestSetNetworkPolicy_RefusalsChangeNothing(t *testing.T) {
 	t.Run("an invalid policy is rejected", func(t *testing.T) {
 		e := newEnv()
 		e.inState(t, "m", machine.StateRunning)
-		bad := machine.NetworkPolicy{Egress: []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: machine.ProtocolICMP, Ports: []machine.PortRange{{First: 1, Last: 1}}}}}
+		bad := machine.NetworkPolicy{Ingress: []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: machine.ProtocolICMP, Ports: []machine.PortRange{{First: 1, Last: 1}}}}}
 		requireKind(t, e.svc.SetNetworkPolicy(ctx, "m", bad), machine.ErrInvalid)
 		assert.Equal(t, baseSpec().Policy, e.requireState(t, "m", machine.StateRunning).Policy)
 		assert.Zero(t, e.net.Calls("replace"))

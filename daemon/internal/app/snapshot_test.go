@@ -40,7 +40,7 @@ func TestAPI_SnapshotAndRestoreMachine(t *testing.T) {
 	_, err = c.SnapshotMachine(ctx, &v1alpha2.SnapshotMachineRequest{SnapshotId: "snap", RequestId: "other", MachineId: "src"})
 	requireKind(t, err, conflict)
 
-	policy := &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{
+	policy := &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{{
 		Prefix:   "192.168.0.0/16",
 		Protocol: v1alpha2.Protocol_PROTOCOL_TCP,
 		Ports:    []*v1alpha2.PortRange{{First: 22, Last: 22}},
@@ -50,7 +50,7 @@ func TestAPI_SnapshotAndRestoreMachine(t *testing.T) {
 	m := restored.GetMachine()
 	assert.Equal(t, "new", m.GetId())
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, m.GetState())
-	assert.Equal(t, "192.168.0.0/16", m.GetNetworkPolicy().GetEgress()[0].GetPrefix(), "the request's policy, not the source's")
+	assert.Equal(t, "192.168.0.0/16", m.GetNetworkPolicy().GetIngress()[0].GetPrefix(), "the request's policy, not the source's")
 	assert.NotEqual(t, got.GetMachine().GetAddresses(), m.GetAddresses(), "new addresses")
 
 	list, err := c.ListMachines(ctx, &v1alpha2.ListMachinesRequest{})

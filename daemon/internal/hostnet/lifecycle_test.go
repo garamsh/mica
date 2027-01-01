@@ -110,7 +110,7 @@ func TestApply_TheLinkComesUpOnlyAfterTheRulesAreCommitted(t *testing.T) {
 		up, chainsThen := w.wasUp(g.tap)
 		require.True(t, up, "the link came up")
 		assert.Contains(t, chainsThen, g.tap, "the tap's chain was committed when the link came up")
-		assert.Contains(t, chainsThen, "eg_"+g.tap)
+		assert.Contains(t, chainsThen, "in_"+g.tap)
 	})
 }
 
@@ -160,7 +160,7 @@ func TestApply_AFailureAtAnyStepLeavesNoTapAndNoRules(t *testing.T) {
 		ctx := context.Background()
 		// A Machine that stays, so the table exists and its rules can be shown
 		// to survive a neighbour's failure.
-		stays := l.start("stays", egressTo(5000))
+		stays := l.start("stays", ingressOn(5000))
 
 		try := func(id machine.MachineID, policy machine.NetworkPolicy) error {
 			_, err := l.net.Allocate(ctx, id, machine.Want{})
@@ -169,7 +169,7 @@ func TestApply_AFailureAtAnyStepLeavesNoTapAndNoRules(t *testing.T) {
 			return err
 		}
 		survives := func(t *testing.T) {
-			assert.True(t, stays.reaches(t, stays.to4(outside4, 5000), outside4, 5000), "the Machine that stayed is still filtered and still passes what it allows")
+			assert.True(t, stays.admits(t, outside4, 5000), "the Machine that stayed is still filtered and still admits what it allows")
 		}
 
 		t.Run("the commit fails", func(t *testing.T) {
@@ -227,11 +227,11 @@ func TestApply_AFailureAtAnyStepLeavesNoTapAndNoRules(t *testing.T) {
 			assert.Empty(t, slices.DeleteFunc(leftovers(t, tap), func(s string) bool { return s == "device "+tap }), "no rules were left")
 		})
 		t.Run("a policy that cannot be expressed", func(t *testing.T) {
-			bad := machine.NetworkPolicy{Egress: []machine.NetworkRule{allow("10.0.0.0/8", machine.ProtocolICMPv6)}}
+			bad := machine.NetworkPolicy{Ingress: []machine.NetworkRule{allow("10.0.0.0/8", machine.ProtocolICMPv6)}}
 			tap := tapOf(t, l, "badpolicy")
 			require.Error(t, try("badpolicy", bad))
 			assert.Empty(t, leftovers(t, tap))
-			good := machine.NetworkPolicy{Egress: []machine.NetworkRule{allow("10.0.0.0/8", machine.ProtocolICMP)}}
+			good := machine.NetworkPolicy{Ingress: []machine.NetworkRule{allow("10.0.0.0/8", machine.ProtocolICMP)}}
 			_, err := l.net.Apply(ctx, "badpolicy", vmmUser, good)
 			assert.NoError(t, err, "control: the same Machine with an expressible policy is applied")
 		})
@@ -242,15 +242,15 @@ func TestWithdrawAndRelease_RemoveTheMachinesRulesAndTap(t *testing.T) {
 	inNamespace(t, func(t *testing.T) {
 		l := newLab(t, dualStack())
 		ctx := context.Background()
-		gone := l.start("gone", egressTo(5000))
-		stays := l.start("stays", egressTo(5000))
+		gone := l.start("gone", ingressOn(5000))
+		stays := l.start("stays", ingressOn(5000))
 		require.Empty(t, leftovers(t, "none"))
 		require.NotEmpty(t, leftovers(t, gone.tap), "setup: the Machine has a tap and rules")
 
 		require.NoError(t, l.net.Withdraw(ctx, "gone"))
 		assert.Empty(t, leftovers(t, gone.tap))
 		assert.NotEmpty(t, leftovers(t, stays.tap), "control: another Machine's tap and rules stay")
-		assert.True(t, stays.reaches(t, stays.to4(outside4, 5000), outside4, 5000), "control: and it still passes what it allows")
+		assert.True(t, stays.admits(t, outside4, 5000), "control: and it still admits what it allows")
 		require.NoError(t, l.net.Withdraw(ctx, "gone"), "withdrawing a Machine with no tap succeeds")
 
 		// Withdraw keeps the addresses, so the Machine is applied again with the same ones.

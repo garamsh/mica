@@ -83,7 +83,7 @@ func baseSpec() machine.Spec {
 		Image:         image,
 		Resources:     machine.Resources{VCPUs: 2, MemoryBytes: 512 << 20},
 		RootDiskBytes: 1 << 30,
-		Policy: machine.NetworkPolicy{Egress: []machine.NetworkRule{{
+		Policy: machine.NetworkPolicy{Ingress: []machine.NetworkRule{{
 			Prefix:   netip.MustParsePrefix("10.1.0.0/16"),
 			Protocol: machine.ProtocolTCP,
 			Ports:    []machine.PortRange{{First: 443, Last: 443}},
