@@ -18,6 +18,7 @@ require (
 	github.com/garamsh/mica/lib/runtimeapi v0.0.0
 	github.com/garamsh/mica/lib/trust v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/workspaceapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/sluice/egressapi v0.1.0-dev.12
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/sigstore/protobuf-specs v0.5.2
@@ -38,6 +39,7 @@ require (
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7 // indirect
 	github.com/emicklei/go-restful/v3 v3.14.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
+	github.com/garamsh/sluice/sealed v0.1.0-dev.12 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/analysis v1.0.5 // indirect

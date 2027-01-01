@@ -30,15 +30,19 @@ const writeChunk = 1 << 20
 // node whose deadline is not armed rather than arm it.
 type Runtime struct {
 	Client v1alpha2.RuntimeServiceClient
+	// Gateway is what the builder VM reaches the internet through; nil, it reaches nothing.
+	Gateway *Gateway
 
 	mu     sync.Mutex
 	fences map[string]context.CancelFunc
 	execs  int
+	// prefixes are the node's Machine prefixes, which the gateway's table names.
+	prefixes []string
 }
 
 // Create pulls image, a repository@sha256 reference, creates the builder VM name on it fenced,
-// arms its fence and starts it; it returns once the VM runs, with the fence renewed every
-// FenceEvery until Delete.
+// gives it to the gateway, arms its fence and starts it; it returns once the VM runs, with the
+// fence renewed every FenceEvery until Delete.
 func (r *Runtime) Create(ctx context.Context, name string, spec Spec) error {
 	dl, err := r.Client.InspectDeadline(ctx, &v1alpha2.InspectDeadlineRequest{})
 	if err != nil {
@@ -47,6 +51,16 @@ func (r *Runtime) Create(ctx context.Context, name string, spec Spec) error {
 	if dl.GetStatus().GetPhase() != v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED {
 		return fmt.Errorf("the node's fencing deadline is %s, so it starts no VM; its client arms it (ADR 0162)", dl.GetStatus().GetPhase())
 	}
+	if r.Gateway != nil {
+		if err := r.Gateway.free(ctx); err != nil {
+			return err
+		}
+		info, err := r.Client.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+		if err != nil {
+			return fmt.Errorf("read the node's Machine prefixes: %w", err)
+		}
+		r.prefixes = info.GetMachinePrefixes()
+	}
 	repository, digest, ok := strings.Cut(spec.Image, "@")
 	if !ok {
 		return fmt.Errorf("the base %q is not repository@sha256:<digest>", spec.Image)
@@ -54,20 +68,23 @@ func (r *Runtime) Create(ctx context.Context, name string, spec Spec) error {
 	if _, err := r.Client.PullImage(ctx, &v1alpha2.PullImageRequest{Image: &v1alpha2.ImageRef{Repository: repository, Digest: digest}}); err != nil {
 		return fmt.Errorf("pull %s: %w", spec.Image, err)
 	}
-	if _, err := r.Client.CreateMachine(ctx, &v1alpha2.CreateMachineRequest{
+	created, err := r.Client.CreateMachine(ctx, &v1alpha2.CreateMachineRequest{
 		MachineId: name, RequestId: name + "-create", ImageDigest: digest,
 		Resources:     &v1alpha2.Resources{CpuCount: spec.CPU, MemoryBytes: spec.MemoryBytes},
 		RootDiskBytes: spec.RootDiskBytes,
 		Command:       []string{"/bin/sh", "-c", "exec sleep infinity"},
-		NetworkPolicy: &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{
-			{Prefix: "0.0.0.0/0", Protocol: v1alpha2.Protocol_PROTOCOL_ANY},
-			{Prefix: "::/0", Protocol: v1alpha2.Protocol_PROTOCOL_ANY},
-		}},
-		Fenced: true,
-	}); err != nil {
+		Fenced:        true,
+	})
+	if err != nil {
 		return fmt.Errorf("create the builder VM: %w", err)
 	}
-	if err := r.arm(ctx, name); err != nil {
+	if r.Gateway != nil {
+		err = r.Gateway.admit(ctx, created.GetMachine(), r.prefixes)
+	}
+	if err == nil {
+		err = r.arm(ctx, name)
+	}
+	if err != nil {
 		// The VM exists: it is deleted on a context of its own, as the build's may have ended.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
@@ -207,7 +224,7 @@ func (r *Runtime) WriteFile(ctx context.Context, name, guestPath string, content
 	return err
 }
 
-// Delete stops the VM, deletes it and stops renewing its fence.
+// Delete stops the VM, deletes it, takes it from the gateway and stops renewing its fence.
 func (r *Runtime) Delete(ctx context.Context, name string) error {
 	r.mu.Lock()
 	if cancel, ok := r.fences[name]; ok {
@@ -220,6 +237,9 @@ func (r *Runtime) Delete(ctx context.Context, name string) error {
 	}
 	if _, err := r.Client.DeleteMachine(ctx, &v1alpha2.DeleteMachineRequest{MachineId: name}); err != nil {
 		return fmt.Errorf("delete the builder VM: %w", err)
+	}
+	if r.Gateway != nil {
+		return r.Gateway.admit(ctx, nil, r.prefixes)
 	}
 	return nil
 }

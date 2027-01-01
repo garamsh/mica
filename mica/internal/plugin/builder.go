@@ -29,8 +29,8 @@ type Machines interface {
 	Delete(ctx context.Context, name string) error
 }
 
-// Spec is a builder VM's shape: its base, repository@sha256, and its resources. It reaches the
-// internet and runs sleep as its entrypoint, so the build's commands are its only work.
+// Spec is a builder VM's shape: its base, repository@sha256, and its resources. It runs sleep as
+// its entrypoint, so the build's commands are its only work.
 type Spec struct {
 	Image         string
 	CPU           uint32
