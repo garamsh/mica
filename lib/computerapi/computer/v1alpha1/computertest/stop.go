@@ -498,7 +498,27 @@ func checkSessionSleep(s *suite) {
 		c.message("the old pool to be closed", seen, func(m *computerv1alpha1.MediaMessage) bool { return m.GetPoolClosed().GetPool() == old.GetPool() })
 		assert.NotEqual(s, old.GetPool(), fresh.GetFrame().GetSlot().GetPool())
 	}
-	c.done(c.click(fresh.GetObservation()))
+	c.clickAwake(fresh)
+}
+
+// clickAwake clicks on a frame from after a wake. Each device that comes back raises the generation again,
+// so a click that is refused as stale or is cancelled is done on the next frame, and the generation has to
+// have gone up past the one it named.
+func (c *looking) clickAwake(seen *computerv1alpha1.MediaEvent) {
+	c.Helper()
+	for {
+		click := c.click(seen.GetObservation())
+		if why := c.ask(acting(click)).GetRefusal(); why != nil {
+			require.Equal(c, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE.String(), why.GetReason().String())
+		} else if end := c.event("the end of the click", 0, endOf(click.GetKey())).GetActionEnd(); end.GetOutcome() != computerv1alpha1.Outcome_OUTCOME_CANCELLED {
+			require.Equal(c, computerv1alpha1.Outcome_OUTCOME_DONE.String(), end.GetOutcome().String(), "%s", end.GetDetail())
+			return
+		}
+		raised := c.event("the generation to go up again", 0, state(func(st *computerv1alpha1.State) bool {
+			return st.GetGeneration() > seen.GetHeader().GetGeneration()
+		})).GetState().GetGeneration()
+		seen = c.frame(seen.GetObservation(), raised)
+	}
 }
 
 func checkProcessesSleep(s *suite) {
