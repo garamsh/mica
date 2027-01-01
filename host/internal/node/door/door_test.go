@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
+	"github.com/garamsh/sluice/egressapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -56,7 +57,7 @@ type fakeGateway struct {
 	err    error
 
 	mu    sync.Mutex
-	opens map[string]net.Listener
+	opens map[string][]net.Listener
 }
 
 func (g *fakeGateway) Sync(context.Context) error {
@@ -71,15 +72,16 @@ func (g *fakeGateway) Sync(context.Context) error {
 		if g.opens[d.ID] != nil {
 			continue
 		}
-		lis, err := net.Listen("unix", d.Socket)
-		require.NoError(g.t, err)
-		require.NoError(g.t, os.Chmod(d.Socket, 0o600))
-		g.opens[d.ID] = lis
+		for _, socket := range []string{d.Socket, d.LLMSocket} {
+			lis, err := net.Listen("unix", socket)
+			require.NoError(g.t, err)
+			require.NoError(g.t, os.Chmod(socket, 0o600))
+			g.opens[d.ID] = append(g.opens[d.ID], lis)
+		}
 	}
-	for id, lis := range g.opens {
+	for id := range g.opens {
 		if !doors[id] {
-			_ = lis.Close()
-			delete(g.opens, id)
+			g.end(id)
 		}
 	}
 	return nil
@@ -95,10 +97,16 @@ func (g *fakeGateway) ServeDoor(ctx context.Context, id string) error {
 func (g *fakeGateway) close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, lis := range g.opens {
+	for id := range g.opens {
+		g.end(id)
+	}
+}
+
+func (g *fakeGateway) end(id string) {
+	for _, lis := range g.opens[id] {
 		_ = lis.Close()
 	}
-	g.opens = map[string]net.Listener{}
+	delete(g.opens, id)
 }
 
 // fakeMounter keeps which door is mounted at which volume.
@@ -142,7 +150,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		opts:    Options{KubeletRoot: testRoot, Dir: filepath.Join(dir, "run"), StateDir: filepath.Join(dir, "state"), Node: "node-1", VMHandlers: []string{"mica-light"}},
 		api:     &fakeAPI{pod: &pod, handlers: map[string]string{"light": "mica-light", "plain": "runc"}},
-		gateway: &fakeGateway{t: t, opens: map[string]net.Listener{}},
+		gateway: &fakeGateway{t: t, opens: map[string][]net.Listener{}},
 		mounts:  &fakeMounter{at: map[volume]string{}},
 	}
 	t.Cleanup(f.gateway.close)
@@ -195,12 +203,18 @@ func TestDriver_OpensADoorForItsContainerAlone(t *testing.T) {
 	require.Len(t, doors, 1)
 	door := doors[0]
 	assert.Regexp(t, "^c-[0-9a-f]{40}$", door.ID)
-	assert.Equal(t, node.Door{ID: door.ID, Namespace: "team-a", Policy: "web", Socket: filepath.Join(f.opts.Dir, door.ID, "gateway.sock")}, door)
+	assert.Equal(t, node.Door{
+		ID: door.ID, Policy: "web",
+		Container: egressapi.Container{PodUID: testUID, Name: "app", Namespace: "team-a", Pod: "app-1"},
+		Socket:    filepath.Join(f.opts.Dir, door.ID, "gateway.sock"),
+		LLMSocket: filepath.Join(f.opts.Dir, door.ID, "llm.sock"),
+	}, door)
 	assert.Equal(t, map[volume]string{gatewayVolume: door.ID}, f.mounts.at)
 	for path, want := range map[string]fs.FileMode{
 		f.opts.Dir:                fs.ModeDir | 0o700,
 		filepath.Dir(door.Socket): fs.ModeDir | 0o755,
 		door.Socket:               fs.ModeSocket | 0o666,
+		door.LLMSocket:            fs.ModeSocket | 0o666,
 	} {
 		info, err := os.Lstat(path)
 		require.NoError(t, err)
@@ -361,19 +375,63 @@ func TestDriver_SweepTakesAwayTheDoorsOfPodsThatAreGone(t *testing.T) {
 }
 
 func TestDriver_UnlockLeavesWhatIsNoSocket(t *testing.T) {
+	for name, socket := range map[string]func(node.Door) string{
+		"the proxy's":     func(d node.Door) string { return d.Socket },
+		"the model APIs'": func(d node.Door) string { return d.LLMSocket },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(t)
+			path := socket(f.driver.Doors()[0])
+			outside := filepath.Join(filepath.Dir(f.opts.Dir), "outside")
+			require.NoError(t, os.WriteFile(outside, nil, 0o600))
+			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.Symlink(outside, path))
+
+			_, err := f.server.NodePublishVolume(t.Context(), publishRequest())
+			assert.ErrorContains(t, err, "is no socket")
+			info, err := os.Stat(outside)
+			require.NoError(t, err)
+			assert.Equal(t, fs.FileMode(0o600), info.Mode())
+		})
+	}
+}
+
+func TestDriver_TrustPutsTheCertificateInTheDoor(t *testing.T) {
+	f := newFixture(t)
+	f.publish(t)
+	door := f.driver.Doors()[0]
+	path := filepath.Join(filepath.Dir(door.Socket), "ca.pem")
+	assert.NoFileExists(t, path)
+	for _, certificate := range []string{"first", "second", "second"} {
+		require.NoError(t, f.driver.Trust(door.ID, certificate))
+		held, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, certificate, string(held))
+		info, err := os.Lstat(path)
+		require.NoError(t, err)
+		assert.Equal(t, fs.FileMode(0o644), info.Mode(), "the container's user may read it")
+	}
+	left, err := os.ReadDir(filepath.Dir(path))
+	require.NoError(t, err)
+	assert.Len(t, left, 3, "the two sockets and the certificate")
+	require.NoError(t, f.unpublish(t))
+	f.requireNothingLeft(t)
+}
+
+func TestDriver_TrustWritesNowhereButInADoor(t *testing.T) {
 	f := newFixture(t)
 	f.publish(t)
 	door := f.driver.Doors()[0]
 	outside := filepath.Join(filepath.Dir(f.opts.Dir), "outside")
-	require.NoError(t, os.WriteFile(outside, nil, 0o600))
-	require.NoError(t, os.Remove(door.Socket))
-	require.NoError(t, os.Symlink(outside, door.Socket))
-
-	_, err := f.server.NodePublishVolume(t.Context(), publishRequest())
-	assert.ErrorContains(t, err, "is no socket")
-	info, err := os.Stat(outside)
+	require.NoError(t, os.Mkdir(outside, 0o700))
+	dir := filepath.Dir(door.Socket)
+	require.NoError(t, os.Rename(dir, dir+"-was"))
+	require.NoError(t, os.Symlink(outside, dir))
+	assert.Error(t, f.driver.Trust(door.ID, "certificate"))
+	left, err := os.ReadDir(outside)
 	require.NoError(t, err)
-	assert.Equal(t, fs.FileMode(0o600), info.Mode())
+	assert.Empty(t, left)
 }
 
 func TestDriver_UnpublishRefusesAnotherPath(t *testing.T) {

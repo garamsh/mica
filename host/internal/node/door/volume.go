@@ -75,7 +75,8 @@ const (
 	attributeEphemeral = "csi.storage.k8s.io/ephemeral"
 )
 
-// attributes are all a volume of a door has.
+// attributes are all a volume of a door has, and a volume with another is refused. To look at when
+// Kubernetes is moved: a kubelet that adds a name for podInfoOnMount has every new door refused.
 var attributes = []string{attributePolicy, attributeNamespace, attributePod, attributeUID, attributeAccount, attributeEphemeral}
 
 // maxPodDoors is how many doors a Pod may have, so that a few Pods do not take all of a node's.
