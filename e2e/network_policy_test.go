@@ -134,7 +134,7 @@ func hostDial(address string) string {
 func (n *node) guestAsk(t *testing.T, ctx context.Context, machine, network, address string) string {
 	t.Helper()
 	command := map[string]string{"tcp": "ask", "udp": "ask-udp"}[network]
-	id := strings.NewReplacer(".", "-", ":", "-").Replace(command + "-" + address)
+	id := strings.NewReplacer(".", "-", ":", "-").Replace(command + "-" + machine + "-" + address)
 	out, code := n.exec(t, ctx, machine, id, "/bin/entry", command, address)
 	require.Zero(t, code, "the %s command ran", command)
 	return strings.TrimSpace(out)
@@ -206,7 +206,7 @@ func TestE2E_WithAGatewayAMachineReachesNoDestinationItsEntryDoesNotName(t *test
 	}))
 
 	tunnel := func(machine, to string) string {
-		out, code := n.exec(t, ctx, machine, "tunnel", "/bin/entry", "ask", fmt.Sprintf("%s:%d", gateway, egressProxy), "CONNECT "+to+" HTTP/1.1\r\nHost: "+to)
+		out, code := n.exec(t, ctx, machine, "tunnel-"+machine, "/bin/entry", "ask", fmt.Sprintf("%s:%d", gateway, egressProxy), "CONNECT "+to+" HTTP/1.1\r\nHost: "+to)
 		require.Zero(t, code, "the ask command ran")
 		return strings.TrimSpace(out)
 	}

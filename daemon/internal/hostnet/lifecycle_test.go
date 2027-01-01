@@ -181,10 +181,10 @@ func TestApply_AFailureAtAnyStepLeavesNoTapAndNoRules(t *testing.T) {
 			c, err := nftables.New()
 			require.NoError(t, err)
 			inet := &nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"}
-			c.AddChain(&nftables.Chain{Table: inet, Name: "eg_" + tap, Type: nftables.ChainTypeFilter,
+			c.AddChain(&nftables.Chain{Table: inet, Name: "in_" + tap, Type: nftables.ChainTypeFilter,
 				Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityFilter})
 			require.NoError(t, c.Flush())
-			require.Contains(t, allChains(), "eg_"+tap, "setup: the conflicting chain exists")
+			require.Contains(t, allChains(), "in_"+tap, "setup: the conflicting chain exists")
 
 			err = try("commit", machine.NetworkPolicy{})
 			require.ErrorContains(t, err, "commit the rules", "it failed at the commit")
