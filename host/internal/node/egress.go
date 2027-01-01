@@ -25,6 +25,10 @@ import (
 // the cluster's EgressPolicies and ModelProviders for the gateway's table.
 const DefaultEgressInterval = 5 * time.Second
 
+// passTimeout bounds making and setting one table, so that a gateway or a
+// micad that hangs holds up no other pass, nor a door that waits for its own.
+const passTimeout = 30 * time.Second
+
 // EgressPolicyReader lists the EgressPolicies of every namespace.
 type EgressPolicyReader interface {
 	EgressPolicies(ctx context.Context) ([]workspaceapi.EgressPolicy, error)
@@ -142,6 +146,8 @@ func (e *Egress) Run(ctx context.Context) {
 // another or none. A table that cannot be made leaves the one the gateway
 // holds.
 func (e *Egress) sync(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, passTimeout)
+	defer cancel()
 	t, err := e.table(ctx)
 	if err != nil {
 		return err
@@ -149,15 +155,20 @@ func (e *Egress) sync(ctx context.Context) error {
 	if e.set != nil && sameTable(*e.set, t) {
 		health, err := e.gateway.Health(ctx)
 		if err == nil && health.Table {
-			return nil
+			return e.unlockDoors(ctx)
 		}
 	}
+	if err := e.setTable(ctx, t); err != nil {
+		return err
+	}
+	return e.unlockDoors(ctx)
+}
+
+// setTable has the gateway take t.
+func (e *Egress) setTable(ctx context.Context, t egressapi.Table) error {
 	if err := e.gateway.SetTable(ctx, t); err != nil {
 		e.set = nil
 		return err
-	}
-	if e.doors != nil {
-		e.doors.Unlock()
 	}
 	e.set = &t
 	return nil
@@ -261,12 +272,14 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		maps.Copy(connected, secrets)
 		t.Workspaces = append(t.Workspaces, w)
 	}
-	e.addDoors(&t, specs)
 	for _, name := range slices.Sorted(maps.Keys(bound)) {
 		t.Secrets = append(t.Secrets, ready[name])
 	}
 	for _, name := range slices.Sorted(maps.Keys(connected)) {
 		t.Secrets = append(t.Secrets, connected[name])
+	}
+	if err := e.addDoors(&t, specs); err != nil {
+		return egressapi.Table{}, err
 	}
 	maps.DeleteFunc(e.facts, func(uid string, _ podFacts) bool { return !uids[uid] })
 	maps.DeleteFunc(e.sources, func(uid string, _ sourceRead) bool { return !uids[uid] })

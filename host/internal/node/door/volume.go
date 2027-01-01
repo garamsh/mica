@@ -67,9 +67,19 @@ type asked struct {
 // The attributes of a volume: the Pod's one, and those the kubelet adds for podInfoOnMount, which win
 // over the Pod's of the same name.
 const (
-	attributePolicy = "egressPolicy"
-	kubeletPrefix   = "csi.storage.k8s.io/"
+	attributePolicy    = "egressPolicy"
+	attributeNamespace = "csi.storage.k8s.io/pod.namespace"
+	attributePod       = "csi.storage.k8s.io/pod.name"
+	attributeUID       = "csi.storage.k8s.io/pod.uid"
+	attributeAccount   = "csi.storage.k8s.io/serviceAccount.name"
+	attributeEphemeral = "csi.storage.k8s.io/ephemeral"
 )
+
+// attributes are all a volume of a door has.
+var attributes = []string{attributePolicy, attributeNamespace, attributePod, attributeUID, attributeAccount, attributeEphemeral}
+
+// maxPodDoors is how many doors a Pod may have, so that a few Pods do not take all of a node's.
+const maxPodDoors = 16
 
 // parsePublish reads the kubelet's request for a door.
 func parsePublish(kubeletRoot string, r *csi.NodePublishVolumeRequest) (asked, error) {
@@ -79,20 +89,20 @@ func parsePublish(kubeletRoot string, r *csi.NodePublishVolumeRequest) (asked, e
 	}
 	said := r.GetVolumeContext()
 	for key := range said {
-		if key != attributePolicy && !strings.HasPrefix(key, kubeletPrefix) {
+		if !slices.Contains(attributes, key) {
 			return asked{}, fmt.Errorf("the volume %s has the attribute %q: it takes %s alone", v.Name, key, attributePolicy)
 		}
 	}
-	a := asked{volume: v, namespace: said[kubeletPrefix+"pod.namespace"], pod: said[kubeletPrefix+"pod.name"], policy: said[attributePolicy]}
+	a := asked{volume: v, namespace: said[attributeNamespace], pod: said[attributePod], policy: said[attributePolicy]}
 	switch {
 	case r.GetVolumeId() == "" || r.GetVolumeCapability() == nil:
 		return asked{}, fmt.Errorf("the request names no volume id or no capability")
 	case r.GetVolumeCapability().GetMount() == nil:
 		return asked{}, fmt.Errorf("the volume %s is asked for as a block device", v.Name)
-	case said[kubeletPrefix+"ephemeral"] != "true":
+	case said[attributeEphemeral] != "true":
 		return asked{}, fmt.Errorf("the volume %s is not an ephemeral one of a Pod", v.Name)
-	case said[kubeletPrefix+"pod.uid"] != v.PodUID:
-		return asked{}, fmt.Errorf("the target path is the Pod %s's and the request the Pod %q's", v.PodUID, said[kubeletPrefix+"pod.uid"])
+	case said[attributeUID] != v.PodUID:
+		return asked{}, fmt.Errorf("the target path is the Pod %s's and the request the Pod %q's", v.PodUID, said[attributeUID])
 	case len(validation.IsDNS1123Label(a.namespace)) > 0 || len(validation.IsDNS1123Subdomain(a.pod)) > 0:
 		return asked{}, fmt.Errorf("the request names no Pod: namespace %q, name %q", a.namespace, a.pod)
 	case len(validation.IsDNS1123Subdomain(a.policy)) > 0:
@@ -121,6 +131,9 @@ func containerOf(a asked, pod node.Pod, nodeName string) (string, error) {
 	}
 	if !doors[a.volume.Name] {
 		return "", fmt.Errorf("the Pod %s/%s has no volume %s of %s", a.namespace, a.pod, a.volume.Name, DriverName)
+	}
+	if len(doors) > maxPodDoors {
+		return "", fmt.Errorf("the Pod %s/%s has %d volumes of %s, and a Pod may have %d", a.namespace, a.pod, len(doors), DriverName, maxPodDoors)
 	}
 	container := ""
 	for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {

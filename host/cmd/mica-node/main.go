@@ -412,7 +412,9 @@ func run() error {
 }
 
 // containerSockets gives egress the doors of containers that are no VM, and
-// answers what serves their CSI driver on socket until its context ends.
+// answers what serves their CSI driver on socket until its context ends. Where
+// it fails the node agent does not start: a Pod that waits for a driver nobody
+// serves would not say why.
 func containerSockets(socket string, opts door.Options, api *nodeauth.APIServer, egress *node.Egress, log *slog.Logger) (func(context.Context) error, error) {
 	driver, err := door.New(opts, api, api, egress, log)
 	if err != nil {

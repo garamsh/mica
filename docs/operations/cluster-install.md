@@ -329,7 +329,9 @@ spec:
 
 - `/run/sandbox/gateway/gateway.sock` is an HTTP proxy on a Unix socket: the program connects to it and asks with `CONNECT`, or with the whole URL for plain HTTP. It takes no DNS and no UDP.
 - The `nodeSelector` is the chart's own, where only some nodes have MICA: the scheduler does not know which do, and a Pod elsewhere waits.
-- A Pod that waits says why in its events (`kubectl describe pod`). A policy with `connections` or `routes` is not carried yet, and its Pod waits. A policy the namespace does not hold opens a socket that reaches nothing.
+- A Pod that waits says why in its events (`kubectl describe pod`). A policy with `connections` or `routes` is not carried yet, and its Pod waits. A container that runs keeps its socket when its policy is given either, and its Pod waits once the kubelet asks for the volume again, as after the node or the kubelet started again: give neither to a policy that VMs share with such containers. A policy the namespace does not hold opens a socket that reaches nothing.
+- A node has 100 containers with such a socket at most and a Pod 16. Each may take 1/100 of 8 MiB of the gateway's table, in which a policy of 256 `hosts` of the longest names fits; one whose policy takes more reaches nothing until the policy is smaller.
+- The node needs Linux 5.12 or later, which says what is mounted at a place. A node where SELinux enforces was not tried: whether its policy lets a container connect to the gateway's socket is not known.
 - The socket closes nothing else: the Pod's own network stays as the cluster's network policies have it.
 - Delete the Pods with such a volume before you turn the value off or uninstall MICA. Without the driver the kubelet cannot give their volumes back, and they stay `Terminating`.
 
