@@ -190,7 +190,7 @@ func bodySpec(policy string) object {
 	}
 	return object{
 		"hostUsers": false, "automountServiceAccountToken": false, "terminationGracePeriodSeconds": 1,
-		"securityContext": object{"runAsNonRoot": true, "runAsGroup": 1000, "seccompProfile": object{"type": "RuntimeDefault"}},
+		"securityContext": object{"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000, "seccompProfile": object{"type": "RuntimeDefault"}},
 		"volumes":         []object{{"name": "tools", "emptyDir": object{}}, door("one", policy), door("two", "two")},
 		"containers": []object{
 			container("one", 1001, object{"name": "one", "mountPath": doorPath}),
