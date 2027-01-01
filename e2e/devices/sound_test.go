@@ -65,7 +65,7 @@ func startSoundServer(t *testing.T) *soundServer {
 
 func (s *soundServer) drive(kind string) *driver {
 	s.t.Helper()
-	return drive(s.t, kind, s.env...)
+	return drive(s.t, nil, kind, s.env...)
 }
 
 // play has a program play as many frames: the first is 1, each is one more than the one before, and

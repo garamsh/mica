@@ -1,5 +1,5 @@
-//! Memory another program maps too: the screen's, which the X server fills, and the slots, which the
-//! host reads.
+//! Memory another program maps too: the screen's, which its server fills, and the slots, which the host
+//! reads.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -8,6 +8,8 @@ use std::ops::Range;
 use memmap2::{MmapOptions, MmapRaw};
 
 use crate::messages::driver::SharedMemory;
+use crate::messages::monitor::Rect;
+use crate::monitor::PIXEL;
 
 /// A DAX device is mapped only in whole pages of this size. A file may be mapped beyond its end.
 const DAX_PAGE: u64 = 2 << 20;
@@ -24,6 +26,60 @@ impl Memory {
     pub fn map(file: &File, length: usize) -> io::Result<Self> {
         let map = MmapOptions::new().len(length).map_raw(file)?;
         Ok(Self { map })
+    }
+
+    /// What of `part` differs in `other`, a picture of the same size, as the one rectangle that holds it.
+    pub fn changed(&self, other: &Self, size: (u32, u32), part: &Rect) -> Option<Rect> {
+        let mut rows = Comparison {
+            one: self,
+            other,
+            stride: size.0 as usize * PIXEL,
+            rows: [Vec::new(), Vec::new()],
+        };
+        let columns = part.x.min(size.0)..(part.x + part.width).min(size.0);
+        let mut lines = part.y.min(size.1)..(part.y + part.height).min(size.1);
+        let (top, mut found) = lines.find_map(|y| Some((y, rows.row(y, columns.clone())?)))?;
+        let below = lines
+            .rev()
+            .find_map(|y| Some((y, rows.row(y, columns.clone())?)));
+        let bottom = below.as_ref().map_or(top, |(y, _)| *y);
+        if let Some((_, last)) = below {
+            found = found.start.min(last.start)..found.end.max(last.end);
+        }
+        // Between them only what is beside the columns found so far can add to them.
+        for y in top + 1..bottom {
+            if let Some(left) = rows.row(y, columns.start..found.start) {
+                found.start = left.start;
+            }
+            if let Some(right) = rows.row(y, found.end..columns.end) {
+                found.end = right.end;
+            }
+        }
+        Some(Rect {
+            x: found.start,
+            y: top,
+            width: found.end - found.start,
+            height: bottom + 1 - top,
+        })
+    }
+
+    /// Copies a part to `to`, in place of what that held.
+    #[expect(
+        unsafe_code,
+        reason = "no safe wrapper copies from memory other programs map"
+    )]
+    fn read(&self, part: Range<usize>, to: &mut Vec<u8>) {
+        assert!(part.start <= part.end && part.end <= self.map.len());
+        to.resize(part.len(), 0);
+        // SAFETY: the part is inside the map, as asserted, and `to` is as long and this program's own.
+        // Another program may write to the map meanwhile, so it is never borrowed as a slice.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                self.map.as_ptr().add(part.start),
+                to.as_mut_ptr(),
+                part.len(),
+            );
+        }
     }
 
     /// Copies a part of `from` to `at`.
@@ -43,6 +99,37 @@ impl Memory {
                 part.len(),
             );
         }
+    }
+}
+
+/// What of a part of a picture another picture of the same size shows otherwise, as the one rectangle
+/// that holds it. Both are read by the row, so that neither is borrowed.
+struct Comparison<'a> {
+    one: &'a Memory,
+    other: &'a Memory,
+    stride: usize,
+    rows: [Vec<u8>; 2],
+}
+
+impl Comparison<'_> {
+    /// The pixels of a row where the two differ, from the first to the last.
+    fn row(&mut self, y: u32, pixels: Range<u32>) -> Option<Range<u32>> {
+        let at = y as usize * self.stride + pixels.start as usize * PIXEL;
+        let part = at..at + pixels.len() * PIXEL;
+        for (row, memory) in self.rows.iter_mut().zip([self.one, self.other]) {
+            memory.read(part.clone(), row);
+        }
+        let [one, other] = &self.rows;
+        if one == other {
+            return None;
+        }
+        let pairs = || {
+            let (one, other) = (one.as_chunks::<PIXEL>().0, other.as_chunks::<PIXEL>().0);
+            one.iter().zip(other)
+        };
+        let first = pairs().position(|(a, b)| a != b)? as u32;
+        let last = pairs().rposition(|(a, b)| a != b)? as u32;
+        Some(pixels.start + first..pixels.start + last + 1)
     }
 }
 
@@ -141,6 +228,40 @@ mod tests {
         let file = OpenOptions::new().read(true).write(true).open(&path);
         std::fs::remove_file(path)?;
         file
+    }
+
+    #[test]
+    fn what_changed_is_the_least_part_that_holds_it() -> io::Result<()> {
+        const SIZE: (u32, u32) = (16, 12);
+        let blank = vec![0; 16 * 12 * PIXEL];
+        let before = Memory::map(&file("mica-before", &blank)?, blank.len())?;
+        let after = |pixels: &[(usize, usize)]| {
+            let mut picture = blank.clone();
+            for (x, y) in pixels {
+                picture[(y * 16 + x) * PIXEL + 1] = 1;
+            }
+            Memory::map(&file("mica-after", &picture)?, blank.len())
+        };
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let all = rect(0, 0, 16, 12);
+        let differs = |pixels: &[(usize, usize)], part: &Rect| {
+            after(pixels).map(|after| after.changed(&before, SIZE, part))
+        };
+        assert_eq!(differs(&[], &all)?, None);
+        assert_eq!(differs(&[(3, 4)], &all)?, Some(rect(3, 4, 1, 1)));
+        assert_eq!(differs(&[(15, 11), (0, 0)], &all)?, Some(all));
+        // The widest rows are neither the first nor the last.
+        let wide = [(7, 1), (2, 5), (12, 6), (8, 9)];
+        assert_eq!(differs(&wide, &all)?, Some(rect(2, 1, 11, 9)));
+        // What is outside the part, or a part outside the picture, says nothing.
+        assert_eq!(differs(&wide, &rect(5, 0, 5, 6))?, Some(rect(7, 1, 1, 1)));
+        assert_eq!(differs(&wide, &rect(14, 10, 9, 9))?, None);
+        Ok(())
     }
 
     #[test]

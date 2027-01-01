@@ -8,7 +8,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::time::{ClockId, clock_gettime};
 use x11rb::protocol::Event as ScreenEvent;
 
 use crate::device::{Device, Kind, Lost, Step};
@@ -615,16 +614,11 @@ impl Driver {
         self.device.told(pair.sequence);
         let event = DriverEvent {
             sequence: pair.sequence,
-            happened_ns: monotonic_ns(),
+            happened_ns: observed.happened_ns,
             after: std::mem::take(&mut pair.after).into(),
             answers: observed.answers,
             event: Some(observed.event),
         };
         self.say(driver_message::Message::Event(event))
     }
-}
-
-fn monotonic_ns() -> u64 {
-    let now = clock_gettime(ClockId::Monotonic);
-    now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64
 }

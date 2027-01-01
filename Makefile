@@ -668,11 +668,11 @@ device-driver:
 	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
 	for id in display sound elements; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
 
-# test-devices runs the drivers of a computer's devices (drivers/) on real X screens and sound
-# servers, and on the elements of real programs: the tests of e2e/devices/, the Driver contract's suite
-# among them. It needs Xvfb, PipeWire with WirePlumber 0.4, pacat, D-Bus's daemon, at-spi2-core, Python 3
-# with PyGObject, GTK 3 and GTK 4, Google Chrome and Firefox, and neither root nor a VM, and it is not
-# part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
+# test-devices runs the drivers of a computer's devices (drivers/) on real X screens, Wayland
+# compositors and sound servers, and on the elements of real programs: the tests of e2e/devices/, the
+# Driver contract's suite among them. It needs Xvfb, sway with Xwayland, PipeWire with WirePlumber 0.4,
+# pacat, D-Bus's daemon, at-spi2-core, Python 3 with PyGObject, GTK 3 and GTK 4, Google Chrome and
+# Firefox, and neither root nor a VM, and it is not part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
 .PHONY: test-devices
 test-devices:
 	cd drivers && cargo build --locked --bin mica-device-driver-unix

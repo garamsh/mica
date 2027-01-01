@@ -1,7 +1,8 @@
 //! `mica-device-driver monitor|pointer|keyboard|speaker|microphone|elements --port <vsock port>`: the
 //! driver of one device of the X screen that `DISPLAY` names or the sound server that `PULSE_SERVER`
 //! names, for the host of the virtual machine it runs in. The elements also need the accessibility bus
-//! that `AT_SPI_BUS_ADDRESS` names.
+//! that `AT_SPI_BUS_ADDRESS` names. `mica-device-driver wayland monitor|pointer|keyboard --port <vsock
+//! port>` drives the screen of the compositor that `WAYLAND_DISPLAY` names.
 
 use std::process::ExitCode;
 
