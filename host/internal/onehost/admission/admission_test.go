@@ -142,6 +142,7 @@ func TestCheck_RefusesWhatOneHostDoesNotDoByItsPath(t *testing.T) {
 		"a volume of two":                  {`{"name": "fast", "emptyDir": {"medium": "Memory"}}`, `{"name": "fast", "emptyDir": {}, "image": {"reference": "a` + digest + `"}}`, spec + "volumes[1]", "more than one source"},
 		"two volumes of a name":            {`"name": "fast"`, `"name": "work"`, spec + "volumes[1].name", "another has the name"},
 		"an image volume by tag":           {`registry.test/tools` + digest, `registry.test/tools:1`, spec + "volumes[2].image.reference", "not pinned"},
+		"an image volume of no image":      {`"reference": "registry.test/tools` + digest + `", `, ``, spec + "volumes[2].image.reference", "names no image"},
 		"an image by tag":                  {`registry.test/ws` + digest, `registry.test/ws:1`, container + "image", "not pinned"},
 		"an image nobody pulls":            {`"imagePullPolicy": "Always"`, `"imagePullPolicy": "Never"`, container + "imagePullPolicy", "is pulled"},
 		"an init container that fails":     {`"restartPolicy": "Always"}`, `"restartPolicy": "OnFailure"}`, spec + "initContainers[1].restartPolicy", "only as a sidecar"},

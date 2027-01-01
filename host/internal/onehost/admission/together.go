@@ -80,6 +80,9 @@ func volumes(r *refusals, pod corev1.PodSpec) {
 	for i, v := range pod.Volumes {
 		at := podSpec + ".volumes" + index(i)
 		name(r, at+".name", v.Name, names)
+		if v.Image != nil && v.Image.Reference == "" {
+			r.add(at+".image.reference", "the volume names no image")
+		}
 		switch v.VolumeSource {
 		case corev1.VolumeSource{}:
 			r.add(at, "the volume names no source")
