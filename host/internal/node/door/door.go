@@ -313,8 +313,6 @@ func (d *Driver) sweep(ctx context.Context) {
 }
 
 func (d *Driver) sweepOne(ctx context.Context, r record) error {
-	d.changing.Lock()
-	defer d.changing.Unlock()
 	pod, err := d.pods.Pod(ctx, r.Namespace, r.Pod)
 	if err != nil && !errors.Is(err, node.ErrPodNotFound) {
 		return err
@@ -322,6 +320,9 @@ func (d *Driver) sweepOne(ctx context.Context, r record) error {
 	if err == nil && pod.UID == r.Volume.PodUID {
 		return nil
 	}
+	// A uid is never used again, so what was read holds while another door is being changed.
+	d.changing.Lock()
+	defer d.changing.Unlock()
 	d.log.Info("a door's Pod is gone: the door is taken away", "namespace", r.Namespace, "pod", r.Pod, "door", r.id())
 	return d.shut(ctx, r.Volume)
 }
