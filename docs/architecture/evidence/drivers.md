@@ -16,7 +16,7 @@ Marks: **[M]** measured here, **[R]** read in the source or documents of this re
 - [4. Input](#4-input)
 - [5. Whole loop](#5-whole-loop)
 - [6. Accessibility tree: not measured](#6-accessibility-tree-not-measured)
-- [7. Sound: one short check](#7-sound-one-short-check)
+- [7. Sound](#7-sound)
 - [8. Suspend, wake and copy](#8-suspend-wake-and-copy)
 - [9. The driver contract](#9-the-driver-contract)
 - [10. Targets for v0.5.0](#10-targets-for-v050)
@@ -168,7 +168,9 @@ The test is written (a saved Wikipedia article in Chromium, first tree and updat
 - It sends one full tree, then changes, each node with a stable id and its rectangle on the screen, so an AI can click what it names.
 - CDP for the browser, AT-SPI for other apps. Opening CDP lets its user control the whole browser, so the driver holds that connection and passes on the tree only.
 
-## 7. Sound: one short check
+## 7. Sound
+
+### The spike's short check
 
 One round of 4 seconds on Firecracker, 14 to 16 marks. [M, weak]
 
@@ -178,6 +180,28 @@ One round of 4 seconds on Firecracker, 14 to 16 marks. [M, weak]
 | 256 frames (5.3 ms) | 5.4 / 5.4 |
 
 About one period, as expected. The microphone path was connected but its latency was not read. No kernel sound driver is needed for PipeWire's virtual devices [M].
+
+### The sound plugin in CI
+
+Measured [M] on 2026-12-31 at ab193be20493406e7c81425acae7479ecebfc9ac, in the job [164274629386](https://github.com/garamsh/mica/actions/runs/53051461948/job/164274629386) on GitHub's runner (ubuntu-24.04, image 20261129.29.1), by `make test-sound-plugin`, which logs them again. Each value is of 500 marked samples in one run; FC is Firecracker and CH Cloud Hypervisor. The program in the VM is one of PulseAudio's, served by PipeWire. Times are p50 / p99 in ms.
+
+From the program in a VM of 2 vCPUs to a client on the host that speaks the Driver contract over vsock, and back (`e2e/plugins/sound_test.go`):
+
+| | Debian 12, FC | Debian 12, CH | Ubuntu 24.04, FC | Ubuntu 24.04, CH |
+|---|---|---|---|---|
+| The program plays until the host has it | 13.4 / 13.5 | 10.9 / 13.6 | 10.8 / 13.5 | 10.9 / 13.5 |
+| The host speaks until the program has it | 5.7 / 7.3 | 5.6 / 7.2 | 6.0 / 7.3 | 6.4 / 7.3 |
+
+In each of the four, 8.0 ms of the first row is what the sound server keeps for the program.
+
+From the program to the client of a session that the node agent serves, and back, in a Debian 12 VM of 1 vCPU and 1 GiB (`host/internal/node/sound_e2e_test.go`). The client is on the same machine, by the node's Unix socket or by a WebSocket:
+
+| | socket, FC | socket, CH | WebSocket, FC | WebSocket, CH |
+|---|---|---|---|---|
+| The program plays until the client has it | 11.0 / 13.7 | 11.1 / 13.9 | 13.3 / 13.7 | 13.2 / 14.0 |
+| The client speaks until the program has it | 6.3 / 9.4 | 5.5 / 6.6 | 5.3 / 6.4 | 5.7 / 7.4 |
+
+No network lies between, and the runner is itself a virtual machine; a quiet machine's numbers are garamsh/mica#1358's.
 
 ## 8. Suspend, wake and copy
 
@@ -264,8 +288,6 @@ These are targets for the driver alone. A node API or a network in between adds 
 | Missing | Section |
 |---|---|
 | 1, 4 and 8 copies; first frame after a wake, per VMM | 8 |
-| Accessibility tree, both ways | 6 |
-| Microphone; speaker with enough samples, on both VMMs | 7 |
 | Quiet-machine repeat of transport, screen, input and loop | 2 to 5 |
 | Xorg's clicks with the changed device; takeover on Xvfb, and on Xorg on Cloud Hypervisor | 4, 5 |
 | Camera; libei; keyboard timing | not written |

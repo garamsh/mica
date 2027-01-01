@@ -3,6 +3,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::time::{ClockId, clock_gettime};
 use x11rb::protocol::Event as ScreenEvent;
 
 use crate::messages::driver::{Open, applied, driver_event, perform, ready};
@@ -32,6 +33,13 @@ pub fn connect<T, E>(mut now: impl FnMut() -> Result<T, E>) -> Result<T, E> {
             result => return result,
         }
     }
+}
+
+/// What a screen is drawn by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Server {
+    X,
+    Wayland,
 }
 
 /// The devices this program drives.
@@ -71,6 +79,15 @@ impl Kind {
         }
     }
 
+    /// Whether there is a driver of it for the server. A sound server is not asked what draws the
+    /// screen.
+    pub fn is_of(self, server: Server) -> bool {
+        match server {
+            Server::X => true,
+            Server::Wayland => matches!(self, Self::Monitor | Self::Pointer | Self::Keyboard),
+        }
+    }
+
     /// Whether something can be left down in it.
     pub fn holds(self) -> bool {
         matches!(self, Self::Pointer | Self::Keyboard)
@@ -91,6 +108,25 @@ pub struct Observed {
     pub event: driver_event::Event,
     /// The `SendWhole` it answers, or 0.
     pub answers: u64,
+    /// When it happened, by the monotonic clock.
+    pub happened_ns: u64,
+}
+
+impl Observed {
+    /// What happened now, and answers nothing.
+    pub fn now(event: driver_event::Event) -> Self {
+        Self {
+            event,
+            answers: 0,
+            happened_ns: monotonic_ns(),
+        }
+    }
+}
+
+/// The time of the monotonic clock.
+pub fn monotonic_ns() -> u64 {
+    let now = clock_gettime(ClockId::Monotonic);
+    now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64
 }
 
 /// One device. An error ends the program.

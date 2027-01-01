@@ -640,15 +640,15 @@ jobs:
         env:
           WS: ${{ matrix.ws }}
         run: make audit "RUST_WORKSPACES=$WS"
-      # The drivers of a computer's devices on real X screens and sound servers, and on the elements of
-      # real programs, which come from the runner's archive; Chrome and Firefox are on the runner. In
-      # this job, so that they build on what it has built.
+      # The drivers of a computer's devices on real X screens, compositors and sound servers, and on
+      # the elements of real programs, which come from the runner's archive; Chrome and Firefox are on
+      # the runner. In this job, so that they build on what it has built.
       - name: Install what the devices' tests run
         if: ${{ matrix.name == 'drivers' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb pipewire wireplumber pulseaudio-utils \
-            dbus at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0
+          sudo apt-get install -y --no-install-recommends xvfb sway xwayland \
+            pipewire wireplumber pulseaudio-utils dbus at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0
       - name: Test the device drivers
         if: ${{ matrix.name == 'drivers' }}
         run: make test-devices

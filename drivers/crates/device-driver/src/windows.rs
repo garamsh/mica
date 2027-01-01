@@ -4,7 +4,7 @@
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, MapState, Window as Id, WindowClass};
 
 use crate::device::Lost;
-use crate::screen::Screen;
+use crate::x11::screen::Screen;
 
 /// How deep in the windows of a window manager's frame a program's own is looked for.
 const FRAME_DEPTH: u32 = 3;

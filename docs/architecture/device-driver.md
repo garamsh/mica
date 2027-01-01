@@ -2,7 +2,7 @@
 
 What the host of a computer may ask of the program that drives one device in the guest, and how a workspace plugin declares that device: version `v1alpha1` ([ADR 0233](./adr/0233-the-driver-contracts-v1alpha1-is-one-program-for-each-device-on-a-vsock-port-with-a-stop-connection-of-its-own-declared-under-drivers-in-the-plugins-config.md), after [ADR 0214](./adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)). The encoding is `lib/computerapi/proto/mica/driver/`, and a device's own messages are those of the [Computer contract](./computer.md). A `[DC-<n>]` tag names a requirement, and each scenario of the conformance suite, `lib/computerapi/driver/v1alpha1/drivertest/`, names those it covers. The VMM Driver port is another thing: [driver.md](./driver.md).
 
-**A node turns devices on only where its operator gave `mica-node` the program that reads them**, `--device-reader`; the install bundle does with `node.devices.enabled`, off by default ([cluster-install.md](../operations/cluster-install.md) §Values). `drivers/` has the drivers of an X screen, the monitor, the pointer and the keyboard, the speaker and the microphone of a sound server, and the elements of what the screen shows. A fake driver of any of the devices, `lib/computerapi/driver/v1alpha1/driverfake/`, stands in for one in a host's tests. The sessions of a computer use every one of them ([computer.md](./computer.md)).
+**A node turns devices on only where its operator gave `mica-node` the program that reads them**, `--device-reader`; the install bundle does with `node.devices.enabled`, off by default ([cluster-install.md](../operations/cluster-install.md) §Values). `drivers/` has the drivers of a screen, the monitor, the pointer and the keyboard, for X and for a Wayland compositor, the speaker and the microphone of a sound server, and the elements of what the screen shows. A fake driver of any of the devices, `lib/computerapi/driver/v1alpha1/driverfake/`, stands in for one in a host's tests. The sessions of a computer use every one of them ([computer.md](./computer.md)).
 
 ## The declaration
 
@@ -70,6 +70,7 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - **[DC-14]** The parts of one redraw are gathered into one frame, and a frame lists what changed.
 - **[DC-15]** `SendWhole` is answered by a frame or tree marked whole, changed or not, that names it in `answers`. One answer may stand for several: it names the latest.
 - After a wake the host gives new, empty memory with a new `pool` in a new `Open`.
+- The memory is a file of root's that the group 61101 opens too ([guest.md](./guest.md)), so a driver of a monitor runs as root or in that group.
 
 ## Who reads the guest's messages
 
