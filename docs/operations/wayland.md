@@ -22,7 +22,21 @@ The base must be Debian 12 or Ubuntu 24.04: the Feature installs their `sway` an
 - **VNC:** there is no VNC server and nothing listens on a TCP port. A client sees the screen in a session.
 - **Depth:** the picture has 24 bits of colour, and there is no option for another.
 - **Elements:** the driver of the `elements` plugin ([elements.md](./elements.md)) reads the screen of `display`, and not this one.
-- **Delay and memory:** to be measured in a VM of each VMM.
+
+## Delay and memory
+
+A click takes as long to show as on `display`, and about one in a hundred takes a refresh of the screen more. The screen takes less memory, until a program of X runs on it. Measured by `make test-display-plugin` and `make test-wayland-plugin` in one run on a shared runner, in a VM of Firecracker and one of Cloud Hypervisor, from the lowest to the highest:
+
+| | `display` | `wayland` |
+|---|---|---|
+| From a click until the client has the picture, the median of 200 | 17.2 to 17.3 ms | 16.8 to 17.2 ms |
+| The same, 99 of 100 | 17.9 to 19.0 ms | 18.7 to 34.6 ms |
+| From a wake until the client has the first picture, the median of 10 | 127 to 163 ms | 149 to 165 ms |
+| Memory of the screen and its drivers on Debian 12 | 80 to 86 MiB, and 44 to 45 MiB for VNC | 20 to 21 MiB |
+| On Ubuntu 24.04 | 35 to 36 MiB, and 45 to 46 MiB for VNC | 21 to 22 MiB |
+| With a program of X on the screen, without the program | the same | 99 to 106 MiB |
+| Processor in 10 s with no client | none | 0 to 20 ms |
+| From the end of the screen's server until the screen is back | at most 1.08 s | at most 0.82 s |
 
 ## Programs that do not run
 
