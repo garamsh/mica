@@ -1,0 +1,197 @@
+package node
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+)
+
+// PodVM is the VM of a Pod to make where no containerd asks for it. ID names
+// the sandbox, and the Machine too.
+type PodVM struct {
+	ID, Handler          string
+	Namespace, Name, UID string
+}
+
+// CreateVM makes the VM of a Pod, which the PodReader is asked for, as Create
+// does for containerd, and Start starts it. The containers of the Pod are made
+// by CreateContainer once it runs, and Kill, Wait and Delete are theirs and
+// its own as they are containerd's.
+func (s *Shim) CreateVM(ctx context.Context, vm PodVM) error {
+	runtime, ok := s.runtimes[vm.Handler]
+	if !ok {
+		return status.Errorf(codes.FailedPrecondition, "this host has no micad %q", vm.Handler)
+	}
+	if s.pods == nil {
+		return status.Error(codes.FailedPrecondition, "no Pods are read")
+	}
+	p := pod{Namespace: vm.Namespace, Name: vm.Name, UID: vm.UID}
+	read, err := s.pods.Pod(ctx, vm.Namespace, vm.Name)
+	if err != nil {
+		return planError(fmt.Errorf("%w: %s/%s: %v", errSizeNotRead, vm.Namespace, vm.Name, err))
+	}
+	c := &container{ID: vm.ID, Kind: kindSandbox, SandboxID: vm.ID, MachineID: vm.ID, Handler: vm.Handler, Pod: p, Proc: &process{Status: statusCreated}}
+	_, err = s.createSandbox(ctx, runtime, c, read.Annotations, func() (*podPlan, error) { return s.planOf(ctx, p, nil) })
+	return err
+}
+
+// CreateContainer makes the container id of the running VM sandboxID, which
+// Start starts.
+func (s *Shim) CreateContainer(ctx context.Context, sandboxID, id string, run ContainerRun) error {
+	s.mu.Lock()
+	sandbox, _, err := s.find(sandboxID, "")
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	c := &container{ID: id, Kind: kindContainer, SandboxID: sandboxID, Handler: sandbox.Handler, Proc: &process{Status: statusCreated}}
+	_, err = s.createContainer(ctx, s.runtimes[sandbox.Handler], c, run)
+	return err
+}
+
+// Phase is where a VM or a container of a Pod stands.
+type Phase string
+
+const (
+	PhaseCreated Phase = "created"
+	PhaseRunning Phase = "running"
+	PhaseEnded   Phase = "ended"
+)
+
+// Standing is what the records say of a VM or a container. Status and EndedAt
+// are its end's, and WithVM says the container ended because its VM did.
+type Standing struct {
+	Phase   Phase
+	Status  uint32
+	EndedAt time.Time
+	WithVM  bool
+	// Name is a container's in its Pod.
+	Name string
+}
+
+// Standing answers how the VM or the container id stands, and false for one
+// that is not held.
+func (s *Shim) Standing(id string) (Standing, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[id]
+	if !ok {
+		return Standing{}, false
+	}
+	return c.standing(), true
+}
+
+// StandingOf answers how each container of the VM sandboxID stands, by id.
+func (s *Shim) StandingOf(sandboxID string) map[string]Standing {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := map[string]Standing{}
+	for _, c := range s.recs.containersOf(sandboxID) {
+		held[c.ID] = c.standing()
+	}
+	return held
+}
+
+func (c *container) standing() Standing {
+	at := Standing{Phase: PhaseCreated, Name: c.KubernetesName}
+	switch {
+	case c.Proc.Status == statusRunning:
+		at.Phase = PhaseRunning
+	case c.Proc.Status == statusStopped:
+		at.Phase = PhaseEnded
+		if end := c.Proc.Exit; end != nil {
+			at.Status, at.EndedAt, at.WithVM = end.Status, end.ExitedAt, end.WithVM
+		}
+	}
+	return at
+}
+
+// StartAgain runs again what ended with no call asking for it: a VM, which
+// starts on the disk it had, or a container that ended because its VM did,
+// which starts on what it wrote (RA-196). It is refused for anything else. A
+// call that was cut off is repeated: what it had started is then found
+// running.
+func (s *Shim) StartAgain(ctx context.Context, id string) error {
+	key, isContainer := s.vmKey(id)
+	if isContainer {
+		defer s.sleep.use(key)()
+		if err := s.wakeFor(ctx, key); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, p, err := s.find(id, "")
+	if err != nil {
+		return err
+	}
+	k := procKey{id, ""}
+	if what := s.busy[k]; what != "" {
+		return status.Errorf(codes.FailedPrecondition, "process is %s", what)
+	}
+	if p.Status != statusStopped || p.Exit == nil || p.Signalled != 0 || c.Kind == kindContainer && !p.Exit.WithVM {
+		return status.Errorf(codes.FailedPrecondition, "%q is not one that ended with no call asking for it", id)
+	}
+	sandbox := s.recs.Containers[c.SandboxID]
+	if c.Kind == kindContainer && (sandbox == nil || sandbox.Proc.Status != statusRunning) {
+		return status.Errorf(codes.FailedPrecondition, "the VM of sandbox %q is not running", c.SandboxID)
+	}
+	runtime, machineID, name := s.runtimes[c.Handler], sandbox.MachineID, c.Name
+	s.busy[k] = "starting"
+	s.mu.Unlock()
+	if c.Kind == kindSandbox {
+		err = startMachineAgain(ctx, runtime, machineID)
+	} else {
+		err = startContainerAgain(ctx, runtime, machineID, name)
+	}
+	s.mu.Lock()
+	delete(s.busy, k)
+	if err != nil {
+		return err
+	}
+	// What was read of the Machine before this start is of the run that ended.
+	s.restarts[machineID] += 2
+	p.Status, p.Exit, p.Relayed = statusRunning, nil, 0
+	s.done[k] = make(chan struct{})
+	if c.Kind == kindSandbox {
+		s.watch(id)
+	} else {
+		s.relayEntrypoint(id)
+	}
+	return s.save()
+}
+
+// startMachineAgain starts a Machine that ended. One that is faulted is
+// stopped first, which is the one call that leads it out of that state.
+func startMachineAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, machineID string) error {
+	resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID})
+	if err != nil {
+		return runtimeError("inspect machine "+machineID, err)
+	}
+	if resp.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_FAULTED {
+		if _, err := runtime.StopMachine(ctx, &v1alpha2.StopMachineRequest{MachineId: machineID, GracePeriod: durationpb.New(0)}); err != nil {
+			return runtimeError("stop machine "+machineID, err)
+		}
+	}
+	if _, err := runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: machineID}); err != nil {
+		return runtimeError("start machine "+machineID, err)
+	}
+	return nil
+}
+
+// startContainerAgain starts a container that its VM's end cut short. One that
+// ran again and has ended of itself meanwhile is refused by micad and counts as
+// started: the watch then finds the end it had.
+func startContainerAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, machineID, name string) error {
+	_, err := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: machineID, Name: name})
+	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
+		return runtimeError("start container "+name+" in machine "+machineID, err)
+	}
+	return nil
+}

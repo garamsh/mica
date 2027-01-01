@@ -3,6 +3,7 @@ package hostapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 // ProblemContentType is the media type of every error (RFC 9457).
@@ -104,14 +105,15 @@ func (p Problem) Name() ProblemName {
 
 // Error says the problem as an error, for a client that returns it as one.
 func (p Problem) Error() string {
-	said := p.Title
+	var said strings.Builder
+	said.WriteString(p.Title)
 	if p.Detail != "" {
-		said += ": " + p.Detail
+		said.WriteString(": " + p.Detail)
 	}
 	for _, r := range p.Refusals {
-		said += "; " + r.Field + ": " + r.Reason
+		said.WriteString("; " + r.Field + ": " + r.Reason)
 	}
-	return said
+	return said.String()
 }
 
 // WriteProblem answers the problem with its status, and with Retry-After where

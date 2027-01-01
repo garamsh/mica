@@ -1,0 +1,214 @@
+package node
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+)
+
+var oneHostVM = PodVM{ID: "vm-1", Handler: testHandler, Namespace: "team-a", Name: "ws-1", UID: "uid-1"}
+
+// oneHostShim serves no socket: the calls are made in the process, as one host
+// makes them, over the state file at path.
+func oneHostShim(t *testing.T, path string, client v1alpha2.RuntimeServiceClient) *Shim {
+	t.Helper()
+	shim, err := NewShim(path, Runtimes{testHandler: client}, testLog(), 10*time.Millisecond)
+	require.NoError(t, err)
+	t.Cleanup(shim.Close)
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, newFakeCluster(map[string]*Pod{"team-a/ws-1": fourContainerPod()})))
+	return shim
+}
+
+func startOf(t *testing.T, shim *Shim, id string) {
+	t.Helper()
+	_, err := shim.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: id})
+	require.NoError(t, err)
+}
+
+// runningPodVM answers a Shim whose vm-1 runs the container c-1 named ws.
+func runningPodVM(t *testing.T) (*fakeRuntime, *Shim) {
+	t.Helper()
+	rt := newFakeRuntime()
+	shim := oneHostShim(t, filepath.Join(t.TempDir(), "state.json"), rt.serve(t))
+	require.NoError(t, shim.CreateVM(t.Context(), oneHostVM))
+	startOf(t, shim, "vm-1")
+	require.NoError(t, shim.CreateContainer(t.Context(), "vm-1", "c-1", ContainerRun{Name: "ws", Image: podImage}))
+	startOf(t, shim, "c-1")
+	return rt, shim
+}
+
+func reaches(t *testing.T, shim *Shim, id string, phase Phase) Standing {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		at, held := shim.Standing(id)
+		return held && at.Phase == phase
+	}, 10*time.Second, 5*time.Millisecond, "%s is %s", id, phase)
+	at, _ := shim.Standing(id)
+	return at
+}
+
+func TestCreateContainer_AsksWhatTheRunSaysAndNothingOfAnImageItLeavesOut(t *testing.T) {
+	rt := newFakeRuntime()
+	shim := oneHostShim(t, filepath.Join(t.TempDir(), "state.json"), rt.serve(t))
+	require.NoError(t, shim.CreateVM(t.Context(), oneHostVM))
+	startOf(t, shim, "vm-1")
+	require.NoError(t, shim.CreateContainer(t.Context(), "vm-1", "c-1", ContainerRun{Name: "ws", Image: podImage}))
+	require.NoError(t, shim.CreateContainer(t.Context(), "vm-1", "c-2", ContainerRun{
+		Name: "worker", Image: podImage, Command: []string{"sh"}, Args: []string{"-c", "true"}, Env: map[string]string{"B": "2", "A": "1"},
+		User: "1000", AdditionalGids: []uint32{7}, WorkingDir: "/w", Capabilities: []string{"CAP_KILL"}, NoNewPrivileges: true, ReadOnlyRoot: true,
+		CPULimitMillis: 500, MemoryLimitBytes: 1 << 30,
+	}))
+
+	require.NotNil(t, rt.container("vm-1", "c-1"))
+	bare := rt.container("vm-1", "c-1").req
+	assert.Empty(t, bare.GetCommand(), "the image's own command runs")
+	assert.Empty(t, bare.GetUser(), "the image's own user runs it")
+	assert.Empty(t, bare.GetWorkingDir())
+	assert.True(t, bare.GetCapabilitiesSet(), "no capability is the set, not the guest's default")
+	full := rt.container("vm-1", "c-2").req
+	assert.Equal(t, []string{"sh"}, full.GetCommand())
+	assert.Equal(t, []string{"-c", "true"}, full.GetArgs())
+	require.Len(t, full.GetEnv(), 2)
+	assert.Equal(t, "A", full.GetEnv()[0].GetName(), "sorted, so the same run is the same request")
+	assert.Equal(t, "1000", full.GetUser())
+	assert.Equal(t, []uint32{7}, full.GetAdditionalGids())
+	assert.Equal(t, "/w", full.GetWorkingDir())
+	assert.Equal(t, []string{"CAP_KILL"}, full.GetCapabilities())
+	assert.True(t, full.GetNoNewPrivileges())
+	assert.True(t, full.GetReadOnlyRoot())
+	assert.Equal(t, uint64(500), full.GetCpuLimitMillis())
+	assert.Equal(t, uint64(1<<30), full.GetMemoryLimitBytes())
+}
+
+func TestCreateVM_RefusesAMicadTheHostLacksAndAPodNobodyHas(t *testing.T) {
+	rt := newFakeRuntime()
+	shim := oneHostShim(t, filepath.Join(t.TempDir(), "state.json"), rt.serve(t))
+	other := oneHostVM
+	other.Handler = "another"
+	assert.Equal(t, codes.FailedPrecondition, status.Code(shim.CreateVM(t.Context(), other)))
+	other = oneHostVM
+	other.Name = "nobody"
+	assert.Equal(t, codes.Unavailable, status.Code(shim.CreateVM(t.Context(), other)))
+	_, held := shim.Standing("vm-1")
+	assert.False(t, held)
+
+	require.NoError(t, shim.CreateVM(t.Context(), oneHostVM), "the control")
+}
+
+func TestStartAgain_RunsTheVMAndWhatItsEndCutShortOnWhatTheyWrote(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	require.NoError(t, shim.CreateContainer(t.Context(), "vm-1", "c-2", ContainerRun{Name: "worker", Image: podImage}))
+	startOf(t, shim, "c-2")
+	rt.endContainer("vm-1", "c-2", "", &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 3})
+	own := reaches(t, shim, "c-2", PhaseEnded)
+	assert.Equal(t, Standing{Phase: PhaseEnded, Status: 3, EndedAt: own.EndedAt, Name: "worker"}, own)
+
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	reaches(t, shim, "vm-1", PhaseEnded)
+	cut := reaches(t, shim, "c-1", PhaseEnded)
+	assert.True(t, cut.WithVM)
+	assert.Equal(t, uint32(exitVMFaulted), cut.Status)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(shim.StartAgain(t.Context(), "c-1")), "its VM does not run")
+
+	require.NoError(t, shim.StartAgain(t.Context(), "vm-1"))
+	require.NoError(t, shim.StartAgain(t.Context(), "c-1"))
+	assert.Equal(t, Standing{Phase: PhaseRunning, Name: "ws"}, reaches(t, shim, "c-1", PhaseRunning))
+	assert.Equal(t, codes.FailedPrecondition, status.Code(shim.StartAgain(t.Context(), "c-2")), "it ended of itself")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(shim.StartAgain(t.Context(), "c-1")), "it runs")
+	calls := rt.callsMade()
+	assert.NotContains(t, calls, "DeleteMachine vm-1")
+	assert.NotContains(t, calls, "DeleteContainer vm-1 c-1")
+
+	// The VM and the container are watched as at their first start.
+	rt.endContainer("vm-1", "c-1", "", &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 4})
+	assert.Equal(t, uint32(4), reaches(t, shim, "c-1", PhaseEnded).Status)
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	reaches(t, shim, "vm-1", PhaseEnded)
+}
+
+func TestStartAgain_StopsAFaultedVMFirst(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_FAULTED)
+	reaches(t, shim, "vm-1", PhaseEnded)
+	require.NoError(t, shim.StartAgain(t.Context(), "vm-1"))
+	calls := rt.callsMade()
+	assert.Equal(t, []string{"StopMachine vm-1", "StartMachine vm-1"}, calls[len(calls)-2:])
+}
+
+func TestStartAgain_LeavesAVMThatWasKilled(t *testing.T) {
+	_, shim := runningPodVM(t)
+	_, err := shim.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "vm-1", Signal: sigKill})
+	require.NoError(t, err)
+	reaches(t, shim, "vm-1", PhaseEnded)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(shim.StartAgain(t.Context(), "vm-1")))
+}
+
+func TestStartAgain_TakesAContainerThatRanAgainAndEndedAsStarted(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	reaches(t, shim, "c-1", PhaseEnded)
+	reaches(t, shim, "vm-1", PhaseEnded)
+	require.NoError(t, shim.StartAgain(t.Context(), "vm-1"))
+	// An earlier call had started it, and was cut off before it was recorded.
+	_, err := rt.StartContainer(t.Context(), &v1alpha2.StartContainerRequest{MachineId: "vm-1", Name: "c-1"})
+	require.NoError(t, err)
+	rt.endContainer("vm-1", "c-1", "", &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 5})
+	require.NoError(t, shim.StartAgain(t.Context(), "c-1"))
+	require.Eventually(t, func() bool {
+		at, _ := shim.Standing("c-1")
+		return at.Phase == PhaseEnded && at.Status == 5 && !at.WithVM
+	}, 10*time.Second, 5*time.Millisecond)
+}
+
+// What was read of the Machine before the container ran again says that it
+// ended, and is not its end.
+func TestSettle_LeavesAnEndReadBeforeTheContainerRanAgain(t *testing.T) {
+	_, shim := runningPodVM(t)
+	before := &v1alpha2.Machine{Containers: []*v1alpha2.Container{{Name: "c-1", State: v1alpha2.ContainerState_CONTAINER_STATE_EXITED, Exit: &v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT}}}}
+	shim.mu.Lock()
+	shim.restarts["vm-1"] += 2
+	now := shim.restarts["vm-1"]
+	shim.relayed["c-1"] = nil
+	shim.mu.Unlock()
+	shim.settle("vm-1", "vm-1", now-2, before)
+	at, _ := shim.Standing("c-1")
+	assert.Equal(t, PhaseRunning, at.Phase)
+	shim.settle("vm-1", "vm-1", now, before)
+	at, _ = shim.Standing("c-1")
+	assert.Equal(t, PhaseEnded, at.Phase, "the control: a read of now is its end")
+}
+
+func TestStart_OfAContainerAnEarlierRunStartedFindsItRunning(t *testing.T) {
+	rt := newFakeRuntime()
+	path, client := filepath.Join(t.TempDir(), "state.json"), rt.serve(t)
+	first := oneHostShim(t, path, client)
+	require.NoError(t, first.CreateVM(t.Context(), oneHostVM))
+	startOf(t, first, "vm-1")
+	for id, name := range map[string]string{"c-1": "ws", "c-2": "worker", "c-3": "proxy"} {
+		require.NoError(t, first.CreateContainer(t.Context(), "vm-1", id, ContainerRun{Name: name, Image: podImage}))
+	}
+	first.Close()
+	// c-1 was started and has ended, c-3 is gone from the Machine, and neither was recorded.
+	_, err := rt.StartContainer(context.Background(), &v1alpha2.StartContainerRequest{MachineId: "vm-1", Name: "c-1"})
+	require.NoError(t, err)
+	rt.endContainer("vm-1", "c-1", "", &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 6})
+	_, err = rt.DeleteContainer(context.Background(), &v1alpha2.DeleteContainerRequest{MachineId: "vm-1", Name: "c-3"})
+	require.NoError(t, err)
+
+	second := oneHostShim(t, path, client)
+	startOf(t, second, "c-1")
+	assert.Equal(t, uint32(6), reaches(t, second, "c-1", PhaseEnded).Status, "it is not run a second time")
+	startOf(t, second, "c-2")
+	reaches(t, second, "c-2", PhaseRunning)
+	_, err = second.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "c-3"})
+	assert.Equal(t, codes.NotFound, status.Code(err))
+}
