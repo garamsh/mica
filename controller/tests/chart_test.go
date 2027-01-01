@@ -987,23 +987,32 @@ func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
 // the gateway makes a key of its own in a memory volume it alone mounts, waits for nothing the
 // operator makes, and no object of the release holds a private key.
 func TestChart_AGatewayWithNoKeySecretMakesItsKeyInMemory(t *testing.T) {
-	objs := render(t)
-	spec, _, _ := unstructured.NestedMap(find(t, objs, "DaemonSet", "sluice").Object, "spec", "template", "spec")
-	assert.NotContains(t, spec, "initContainers", "there is no Secret to copy a key from")
-	sluice := spec["containers"].([]any)[0].(map[string]any)
-	assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
-	assert.Contains(t, sluice["args"], "--create-key")
-	assert.Contains(t, sluice["volumeMounts"], map[string]any{"name": "keys", "mountPath": "/etc/sluice/keys", "readOnly": false})
-	assert.Contains(t, spec["volumes"], map[string]any{"name": "keys", "emptyDir": map[string]any{"medium": "Memory"}})
-	for _, v := range spec["volumes"].([]any) {
-		assert.NotContains(t, v, "secret", "the Pod starts with no Secret made")
-	}
-	for _, o := range objs {
-		text, err := yaml.Marshal(o.Object)
-		require.NoError(t, err)
-		if o.GetName() != "mica-controller-tls" {
-			assert.NotContains(t, string(text), "PRIVATE KEY", "%s %s", o.GetKind(), o.GetName())
-		}
+	emptied := filepath.Join(t.TempDir(), "values.yaml")
+	require.NoError(t, os.WriteFile(emptied, []byte("gateway:\n  keySecretName:\n"), 0o600))
+	for name, args := range map[string][]string{
+		"the chart's own values":           nil,
+		"a values file with the name bare": {"-f", emptied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objs := render(t, args...)
+			spec, _, _ := unstructured.NestedMap(find(t, objs, "DaemonSet", "sluice").Object, "spec", "template", "spec")
+			assert.NotContains(t, spec, "initContainers", "there is no Secret to copy a key from")
+			sluice := spec["containers"].([]any)[0].(map[string]any)
+			assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
+			assert.Contains(t, sluice["args"], "--create-key")
+			assert.Contains(t, sluice["volumeMounts"], map[string]any{"name": "keys", "mountPath": "/etc/sluice/keys", "readOnly": false})
+			assert.Contains(t, spec["volumes"], map[string]any{"name": "keys", "emptyDir": map[string]any{"medium": "Memory"}})
+			for _, v := range spec["volumes"].([]any) {
+				assert.NotContains(t, v, "secret", "the Pod starts with no Secret made")
+			}
+			for _, o := range objs {
+				text, err := yaml.Marshal(o.Object)
+				require.NoError(t, err)
+				if o.GetName() != "mica-controller-tls" {
+					assert.NotContains(t, string(text), "PRIVATE KEY", "%s %s", o.GetKind(), o.GetName())
+				}
+			}
+		})
 	}
 }
 

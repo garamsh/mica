@@ -163,7 +163,7 @@ spec:
               mountPath: /var/lib/sluice/state
             - name: keys
               mountPath: /etc/sluice/keys
-              readOnly: {{ ne $gw.keySecretName "" }}
+              readOnly: {{ if $gw.keySecretName }}true{{ else }}false{{ end }}
             {{- if or $gw.events.tokenSecretName $gw.events.audience }}
             - name: events-token
               mountPath: /etc/sluice/events
