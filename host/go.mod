@@ -150,6 +150,7 @@ require (
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
 	oras.land/oras-go/v2 v2.7.1
+	sigs.k8s.io/agent-sandbox v1.0.1
 )
 
 require (
