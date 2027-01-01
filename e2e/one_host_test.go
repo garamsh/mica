@@ -99,6 +99,10 @@ func (h *oneHost) call(t *testing.T, ctx context.Context, method, name string, b
 	answer, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	var sandbox hostSandbox
+	if resp.StatusCode >= http.StatusBadRequest {
+		t.Logf("%s %s: %d %s", method, name, resp.StatusCode, answer)
+		return resp.StatusCode, sandbox
+	}
 	require.NoError(t, json.Unmarshal(answer, &sandbox), "%s %s: %d %s", method, name, resp.StatusCode, answer)
 	return resp.StatusCode, sandbox
 }
