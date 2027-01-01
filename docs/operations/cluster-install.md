@@ -335,8 +335,6 @@ A container calls `https://<node IP>:7443` through its door, with the gateway's 
 - `mica-node` takes the node's IP when it starts. After the address changes, restart the node agent.
 - The gateway reads a CA file again at each new connection, and keeps the CA it last read while the file is gone or holds no certificate. To withdraw a CA, take its entry out of `gateway.destinationCAs` and apply the chart, which restarts the gateway. A deleted ConfigMap alone takes effect only once the gateway restarts (`kubectl -n mica-gateway rollout restart daemonset/sluice`).
 
-The API server refuses a bracketed IPv6 address in an `EgressPolicy` until its CRD follows sandbox-capabilities 1.0.0-rc.10.
-
 ## The gateway's socket in a container
 
 A container of a Pod that is no VM reaches what an `EgressPolicy` of its namespace allows through a socket of the gateway on its node ([ADR 0261](../architecture/adr/0261-a-container-of-a-pod-that-is-not-a-vm-gets-its-gateway-socket-through-an-ephemeral-csi-volume-that-names-its-egresspolicy-amending-adr-0174-items-2-and-7.md)). Set `gateway.containerSockets.enabled=true`, and have the Pod name the policy in a volume that one container mounts:
