@@ -98,7 +98,7 @@ func run() error {
 		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which micad's network.gateway.address names; required with --egress-control")
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, such as the cluster's Service, Pod and node ranges, beside the Machine prefixes each handler's micad reports; empty, no VM is given the internet")
-		internal   = flag.String("egress-internal", "", "comma-separated <name>:<port> destinations that may be at an internal address for a VM whose EgressPolicy's hosts name the same one")
+		internal   = flag.String("egress-internal", "", "comma-separated <name>:<port> or <address>:<port> destinations that may be at an internal address for a VM whose EgressPolicy's hosts name the same one")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the keys of the ModelProviders, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no provider")
 		doorSocket = flag.String("container-sockets", "", "the Unix socket the CSI driver "+door.DriverName+" is served on, reachable by root alone, which gives a container that is no VM a socket of the egress gateway; needs --egress-control; empty serves none")
 		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
@@ -344,6 +344,9 @@ func run() error {
 	case api == nil:
 		log.Warn("the node agent reaches no API server: it reads no EgressPolicy, and the egress gateway gets no table from it")
 	default:
+		if egressOpts.NodeAPI, err = node.NodeAPIService(apiEndpoint, *apiAddress, os.Getenv("NODE_IP"), egressOpts.Listen); err != nil {
+			log.Warn("no workspace reaches this node's node API through the egress gateway", "error", err)
+		}
 		egress := node.NewEgress(shim, api, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log)
 		if *doorSocket != "" {
 			serve, err := containerSockets(*doorSocket, door.Options{
@@ -550,11 +553,11 @@ func egressOptions(control, listen, forbidden, internal, secretNamespace string)
 		if s = strings.TrimSpace(s); s == "" {
 			continue
 		}
-		if _, err := egressapi.ParseDestination(s); err != nil {
+		if _, err := egressapi.ParseHost(s); err != nil {
 			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %w", err)
 		}
 		if strings.HasPrefix(s, "*.") || !strings.Contains(s, ":") {
-			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is not <name>:<port> with no \"*.\"", s)
+			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is not <name>:<port> or <address>:<port> with no \"*.\"", s)
 		}
 		// A workspace is given each entry its hosts name, and the gateway
 		// takes a bounded number of them, which a repeated one would fill.

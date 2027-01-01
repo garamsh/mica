@@ -1,5 +1,5 @@
-name: Build the default plugins
-description: Installs MICA from the .deb files in packages, starts it and the egress gateway its VMs reach the internet through with plugins/release.sh node-start, builds the plugins ids names (all when empty) into $RUNNER_TEMP/plugins with plugins/release.sh build, owned by the runner's user, and stops both whatever happened. It pushes nothing. Run it after the setup action, whose Rust toolchain builds the device driver of display, sound and elements, and the kvm action.
+name: Build the plugins
+description: Installs MICA from the .deb files in packages, starts it and the egress gateway its VMs reach the internet through with plugins/release.sh node-start, builds the plugins ids names (all when empty) into $RUNNER_TEMP/plugins with plugins/release.sh build, owned by the runner's user, and stops both whatever happened. It pushes nothing. Run it after the setup action, whose Rust toolchain builds the device driver of display, sound, elements and wayland, and the kvm action.
 
 inputs:
   packages:

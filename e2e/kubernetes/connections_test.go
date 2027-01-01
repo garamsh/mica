@@ -239,6 +239,9 @@ type broker struct {
 	// refuses it.
 	containers bool
 	asked      []*tokenv1.IssueTokenRequest
+	// answers are what a container is given for the connections they are of, in place of a token that
+	// names it.
+	answers map[string]*tokenv1.IssueTokenResponse
 }
 
 func (b *broker) IssueToken(_ context.Context, r *tokenv1.IssueTokenRequest) (*tokenv1.IssueTokenResponse, error) {
@@ -246,6 +249,10 @@ func (b *broker) IssueToken(_ context.Context, r *tokenv1.IssueTokenRequest) (*t
 	defer b.mu.Unlock()
 	b.asked = append(b.asked, r)
 	sandbox, container := r.GetWorkspace().GetSandbox(), r.GetWorkspace().GetContainer()
+	if a, ok := b.answers[r.GetConnection()]; ok && container != nil {
+		return &tokenv1.IssueTokenResponse{AccessToken: a.GetAccessToken(), Hosts: a.GetHosts(), Header: a.GetHeader(),
+			ExpiresAt: timestamppb.New(time.Now().Add(50 * time.Millisecond))}, nil
+	}
 	var token string
 	switch {
 	case sandbox != nil:
@@ -266,6 +273,13 @@ func (b *broker) learnContainers() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.containers = true
+}
+
+// answer has the broker give a container a for the connection.
+func (b *broker) answer(connection string, a *tokenv1.IssueTokenResponse) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.answers = map[string]*tokenv1.IssueTokenResponse{connection: a}
 }
 
 // askedSince answers what the broker was asked after its first n requests.

@@ -19,9 +19,9 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
 # test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes,
-# test-kubernetes-upgrade, test-host-upgrade, test-controller, test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
+# test-kubernetes-upgrade, test-host-upgrade, test-first-computer, test-controller, test-display-plugin, test-wayland-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,host_upgrade,plugins_real,ffmpeg_real,chrome_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,host_upgrade,plugins_real,ffmpeg_real,chrome_real,computer_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -248,6 +248,7 @@ test-scripts:
 	packaging/bundle/talos-image-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
+	plugins/wayland/install-test.sh
 	plugins/sound/install-test.sh
 	plugins/elements/install-test.sh
 	plugins/git-trailer/install-test.sh
@@ -257,6 +258,7 @@ test-scripts:
 	plugins/rust/install-test.sh
 	plugins/docker/install-test.sh
 	plugins/release-test.sh
+	e2e/kubernetes/first-computer.sh check
 
 channel-binaries:
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
@@ -274,8 +276,8 @@ test-go:
 test-display: device-driver
 	plugins/display/display-test.sh
 
-# test-plugins installs the Features of the default plugins node, python, go, rust, docker, sound, elements
-# and git-trailer for real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
+# test-plugins installs the Features of the plugins node, python, go, rust, docker, sound, elements,
+# git-trailer and wayland for real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
 # checks that each wrote nothing a plugin build refuses and runs what it installed as a user
 # (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
 .PHONY: test-plugins
@@ -668,12 +670,12 @@ REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
-# device-driver builds the device driver and leaves it in the Features display, sound and elements, whose
+# device-driver builds the device driver and leaves it in the Features display, sound, elements and wayland, whose
 # install.sh installs it: mica plugin build takes nothing but a Feature's directory. Git ignores it there.
 .PHONY: device-driver
 device-driver:
 	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
-	for id in display sound elements; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
+	for id in display sound elements wayland; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
 
 # test-devices runs the drivers of a computer's devices (drivers/) on real X screens, Wayland
 # compositors and sound servers, and on the elements of real programs: the tests of e2e/devices/, the
@@ -726,6 +728,25 @@ test-display-plugin:
 	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
 	done; \
 	echo "$@: the display plugin passed its test and the Computer contract's"
+
+# test-wayland-plugin starts the wayland plugin of the image layout WAYLAND_LAYOUT as test-display-plugin
+# starts the display plugin, with the same scenarios, and turns both on in one computer, where the drivers
+# of the later one stay off. The log says what test-display-plugin's says of the display plugin.
+WAYLAND_TEST := $(CURDIR)/e2e/target/wayland
+.PHONY: test-wayland-plugin
+test-wayland-plugin:
+	@set -e; mkdir -p $(WAYLAND_TEST)/reader; log=$(WAYLAND_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(WAYLAND_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(WAYLAND_TEST)/node.test ./internal/node); \
+	(cd e2e && CGO_ENABLED=0 go build -o $(WAYLAND_TEST)/ ./testdata/window ./testdata/waylandwindow); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) WAYLAND_LAYOUT=$(WAYLAND_LAYOUT); \
+	export DEVICE_READER=$(WAYLAND_TEST)/reader/mica-device-reader DISPLAY_WINDOW=$(WAYLAND_TEST)/window WAYLAND_WINDOW=$(WAYLAND_TEST)/waylandwindow; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m -run '^TestTheWaylandPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd $(WAYLAND_TEST) && ./node.test -test.run '^TestWaylandPlugin_' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	for test in TestTheWaylandPluginServesItsScreenAndItsDrivers TestWaylandPlugin_PassesTheComputerContract TestWaylandPlugin_AndTheDisplayPluginShareNoComputer TestWaylandPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen; do \
+	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
+	done; \
+	echo "$@: the wayland plugin passed its test and the Computer contract's"
 
 # test-sound-plugin starts the sound plugin of the image layout SOUND_LAYOUT, which mica plugin build made,
 # in VMs of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: its drivers pass the
@@ -828,7 +849,7 @@ endef
 test-kubernetes:
 	$(require_disposable_machine)
 	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
-	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),30m,)
+	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),30m,MICA_CHART=$(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz)
 
 # test-kubernetes-upgrade makes this machine a node of the release before this tree's
 # (tooling/previous-release/fetch.sh) as test-kubernetes makes one of the tree, and upgrades it to the
@@ -860,6 +881,20 @@ test-host-upgrade:
 	image=$$(grep -oE 'registry\.test:5443/library/busybox@sha256:[0-9a-f]{64}' e2e/kubernetes/cluster_test.go); \
 	sudo MICA_DISPOSABLE_MACHINE=1 UPGRADE_IMAGE="$$image" UPGRADE_FROM="$(PREVIOUS_RELEASE) $(PREVIOUS_RELEASE_DIR)" \
 	  UPGRADE_TO="$(UPGRADE_VERSION) $(PACKAGES_DIR)" $(BUILD)/host/host.test -test.v -test.timeout 30m
+
+# test-first-computer runs the commands of docs/operations/first-computer.md on this machine, from nothing
+# of Kubernetes to a computer whose screen Chrome clicks and types in, before and after its sleep
+# (e2e/kubernetes/first-computer.sh). DISPLAY_LAYOUT is the plugin display as mica plugin build leaves it.
+# It needs what test-kubernetes needs, skopeo and Chrome, and runs in .github/workflows/plugins.yml.
+.PHONY: test-first-computer
+test-first-computer:
+	$(require_disposable_machine)
+	@test -d "$(DISPLAY_LAYOUT)" || { echo "$@: DISPLAY_LAYOUT names no image layout" >&2; exit 1; }
+	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
+	tooling/k3s/fetch.sh tooling/k3s/target
+	cd mica && go test -c -tags computer_real -o $(KUBERNETES_OUT)/screen.test ./internal/screen
+	e2e/kubernetes/first-computer.sh $(call kubernetes_tree,$(KUBERNETES_VERSION)) $(CURDIR)/tooling/k3s/target $(CURDIR)/build/test-images \
+	  $(abspath $(DISPLAY_LAYOUT)) $(KUBERNETES_OUT)/screen.test || { $(KUBERNETES_NODE) logs; exit 1; }
 
 # bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
 # assets, into $(BUNDLE_DIR) for VERSION: the chart as mica-chart-<VERSION>.tgz, the same objects

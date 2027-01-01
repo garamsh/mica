@@ -168,6 +168,10 @@ func providerSecret(p *workspaceapi.ModelProvider) (egressapi.Secret, error) {
 	if spec.SecretRef.Name == "" || spec.SecretRef.Key == "" {
 		return egressapi.Secret{}, errors.New("the secretRef names no Secret or no key")
 	}
+	// The gateway takes an address here; a ModelProvider's host is a name.
+	if isAddress(spec.Host) {
+		return egressapi.Secret{}, errors.New("the host is an address, and a provider names its host by a DNS name")
+	}
 	s := egressapi.Secret{
 		SecretRef: egressapi.SecretRef{Caller: RouteCaller, Name: p.Name},
 		Hosts:     []string{spec.Host},

@@ -8,6 +8,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica,
 
 | File | Covers |
 |---|---|
+| [first-computer.md](./first-computer.md) | The whole way once, by copying commands: from one bare machine to a computer with a screen on a cluster of that machine, used, put to sleep, woken and removed |
 | [install.md](./install.md) | The packages, or what to place where by hand, the configuration, the unit and its permissions, boot sets, the first start |
 | [upgrade.md](./upgrade.md) | Replacing micad while Machines run: what survives a restart, the order, a package upgrade, a rollback |
 | [recovery.md](./recovery.md) | After a micad crash, after a host reboot, and when the state directory is damaged or lost |
@@ -18,6 +19,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica,
 | [cluster-upgrade.md](./cluster-upgrade.md) | Upgrading MICA on a cluster: the order and the window, `mica cluster upgrade-check`, the chart, each node's shim, `suspend-node` and `resume-node` around a reboot, and going back |
 | [move-from-v0-1.md](./move-from-v0-1.md) | Moving a host or a cluster from v0.1.x, whose names were `mvmd`, `mvmctl` and `mvm-*`: what is lost, the steps for a cluster, a k3s node, a Talos node and a single host, and what callers change |
 | [display.md](./display.md) | A workspace with a screen: the `display` plugin's services, building it, and a template that prebakes it, reached through the node API's port proxy |
+| [wayland.md](./wayland.md) | A workspace with a screen of Wayland: the `wayland` plugin, what differs from `display`, the programs that do not run on it, and building it |
 | [sound.md](./sound.md) | A workspace that plays and records sound: the `sound` plugin's drivers and sound server, what programs find, and building it |
 | [elements.md](./elements.md) | A workspace whose screen a client reads as buttons and text: the `elements` plugin's driver and accessibility bus, which programs are in the tree, and building it |
 | [computer-sessions.md](./computer-sessions.md) | Sessions with a workspace's computer over the node API: turning them on, the rights to grant by RBAC or a decision server, seeing the screen from your own machine, and what a halt and a process outlive |

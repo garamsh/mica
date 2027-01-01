@@ -96,7 +96,7 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 	snapshots := map[string]*saved{}
 
 	step("the release before serves Sandboxes", func(t *testing.T) {
-		u.serveNodeAPI(t)
+		u.certificate = serveNodeAPI(t, nodeAddress(t, u.node))
 		makeGatewayKey(t)
 		u.helmUpgrade(t, u.from)
 		u.revision = strings.TrimSpace(must(t, "kubectl", "-n", "mica-system", "get", "secrets", "-l", "owner=helm,status=deployed", "-o", "jsonpath={.items[*].metadata.labels.version}"))
@@ -325,22 +325,6 @@ func (u *upgrade) snapshot(t *testing.T, name string) {
 	t.Helper()
 	apply(t, object{"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "SandboxSnapshot", "metadata": object{"name": name}, "spec": object{"sandboxName": name}})
 	must(t, "kubectl", "wait", "--for=condition=Ready", "sandboxsnapshot/"+name, "--timeout=200s")
-}
-
-// serveNodeAPI makes what the node API needs of an operator: its serving pair, and the right to call
-// it, which the ServiceAccount default gets.
-func (u *upgrade) serveNodeAPI(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	key, certificate := filepath.Join(dir, "tls.key"), filepath.Join(dir, "tls.crt")
-	address := strings.TrimSpace(must(t, "kubectl", "get", "node", u.node, "-o", `jsonpath={.status.addresses[?(@.type=="InternalIP")].address}`))
-	must(t, "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
-		"-subj", "/CN=node-api", "-addext", "subjectAltName=IP:"+address, "-keyout", key, "-out", certificate)
-	must(t, "kubectl", "-n", "mica-system", "create", "secret", "tls", "node-api", "--cert="+certificate, "--key="+key)
-	must(t, "kubectl", "create", "rolebinding", "node-api", "--clusterrole=sandbox-node-api", "--serviceaccount=default:default")
-	pem, err := os.ReadFile(certificate)
-	require.NoError(t, err)
-	u.certificate = string(pem)
 }
 
 // sleepOnDisk has the node API pause the Sandbox and waits until its VM is on the node's disk.

@@ -17,6 +17,7 @@ Checked by reading `deploy/helm/mica/`, `.github/workflows/release.yml` and `lib
 - Connecting the cluster to garam
 - Moving from EgressRoute to ModelProvider
 - Turning on internet egress
+- Reaching a node's API
 - What the gateway holds open
 - Plain manifests
 - Uninstall
@@ -110,7 +111,7 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `nodeSelector`, `tolerations` | the nodes micad runs on, and a taint the operator keeps them for workspaces with |
 | `node.stateDir`, `node.imageStore` | the state directory on the node, mounted at the same path in the Pod, and the image cache's integrity mode |
 | `node.registryMirrors` | the mirrors each handler's micad asks for an image before its registry, by registry host, such as `{"registry.example.com": ["http://mirror.example.svc:5000"]}`; each is `http://host[:port]` or `https://host[:port]`, tried in order, with the registry as the `ns` query containerd sends. The registry still says whether a pull may read the image and whether its repository holds each blob, and serves what no mirror does. A mirror gets no Pod's pull secret, and an `http://` one no credential at all. An HTTPS mirror with a private authority needs it in the handler's `registry.ca_file` |
-| `node.containerdContentDir`, `node.containerdContentRegistries` | containerd's content store on each node, such as `/var/lib/containerd/io.containerd.content.v1.content`, mounted read-only into each handler's micad, and the registry hosts whose images' layers are read from it: micad reads a layer containerd holds after the image's registry says its repository holds it. With either empty, the default, none is read. A listed registry's answer is trusted, so list none that someone who may create Pods controls. The directory must exist on every node the DaemonSet runs on, or its Pod does not start |
+| `node.containerdContentDir`, `node.containerdContentRegistries` | containerd's content store on each node, such as `/var/lib/containerd/io.containerd.content.v1.content`, mounted read-only into each handler's micad, and the registry hosts whose images' layers are read from it: micad reads a layer containerd holds after the image's registry says its repository holds it. With either empty, the default, none is read. A listed registry's answer is trusted, so list none that someone who may create Pods controls. The directory must exist on every node the DaemonSet runs on, or its Pod does not start. Where containerd's CRI setting `discard_unpacked_layers` is on, Talos's default, it keeps no layer and these values gain nothing: set it to `false` on each node, on Talos in `/etc/cri/conf.d/20-customization.part` |
 | `node.handlers.<handler>.config` | each handler's micad configuration over the chart's defaults: the defaults name the image's VMM, kernel and initrds, whose paths and digests the handler's init container reads from the image's `guest.json` and `vmm.json` at each start of the Pod, so a value here only overrides; `vmm_uid_range` and `network` are each handler's own |
 | `node.devices.enabled`, `node.devices.sharedMemoryBytes` | let a Sandbox's list of plugins turn on the devices a plugin has drivers of, such as a screen ([device-driver.md](../architecture/device-driver.md)), off by default. `sharedMemoryBytes` is the most memory the VMs of one handler share with the node for them, and the memory the handler reports for the node is less by it. To turn devices off, set `enabled` to `false` and leave `sharedMemoryBytes` until no VM has shared memory: without it micad does not start while one has, and names it |
 | `node.devices.memoryLimit`, `node.devices.users` | the most shared memory the devices of one VM take (`64Mi`), and the user numbers of the processes that read what the VMs' drivers send, which nothing else on the node runs as; `users.count` is the most VMs with devices on at once |
@@ -118,7 +119,8 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `node.nodeAPI` | the node API's serving pair, authentication, authorization (an AuthZEN decision server in `authorization.authzen.url`, optional), preview URL template and `sessions`, off by default ([computer-sessions.md](./computer-sessions.md)) |
 | `gateway.listenAddress` (`10.77.255.1`) | the address on each node the gateway listens on, which the node agent gives the gateway's table and each handler's micad sends its workspaces to, at the ports of `gateway.transparent`. micad puts it on the node's loopback interface unless another interface has it ([ADR 0260](../architecture/adr/0260-the-chart-always-installs-the-egress-gateway-which-makes-a-key-of-its-own-in-memory-where-the-operator-names-none-and-micad-holds-its-address-on-the-node-amending-adr-0120-item-2-and-adr-0173-item-1.md)). Name another where the nodes have to reach that address elsewhere, outside each handler's `network.ipv4_prefix` |
 | `node.egressForbidden` | the installation's own ranges, such as its service, Pod and node networks, as CIDRs; no workspace reaches into one, and without any no workspace reaches the internet |
-| `node.egressInternal` | the destinations inside those ranges a workspace may reach, each `name:port`; its `EgressPolicy`'s `hosts` must name one too, without a port standing for 443 |
+| `node.egressInternal` | the destinations inside those ranges a workspace may reach, each `name:port` or `address:port`; its `EgressPolicy`'s `hosts` must name one too, a name without a port standing for 443 |
+| `gateway.destinationCAs` | the certificate authorities the gateway trusts for a destination beside the public ones, each `hosts`, `configMap` and `key` (§Reaching a node's API) |
 | `gateway.transparent.tcpPort` (3181) | the gateway's listener for a workspace's TCP to other ports than 80, 443 and 53. It is not turned off: the gateway is a workspace's only way out ([ADR 0262](../architecture/adr/0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md)), so the chart refuses 0 here and a `gateway.image.tag` it cannot read as `v0.1.0-dev.8` or later ([ADR 0231](../architecture/adr/0231-a-workspace-reaches-the-internet-and-its-app-connections-through-the-gateway-which-takes-its-other-tcp-amending-adr-0173-items-2-3-and-6.md)) |
 | `gateway.maxConnections`, `gateway.idleTimeout`, `gateway.maxLLMBodiesMiB` | the connections one workspace may hold at the gateway at once (1024), how long a silent one is kept (2h4m), and the MiB of model requests' bodies the gateway holds for one workspace at once (128); §What the gateway holds open |
 | `gateway.containerSockets.enabled` | give a container of a Pod that is no VM a socket of the gateway, off by default; it needs a gateway that runs as user 0 (§The gateway's socket in a container) |
@@ -276,7 +278,7 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
 
 A workspace's program that knows no proxy also reaches the names and ports its policy's `hosts` list, directly, with no internet egress.
 
-Set `node.egressForbidden` to every range of the installation's own, and `node.egressInternal` to what a workspace may still reach inside them. The chart refuses a value that is not a range or a `name:port`, and a destination named twice. A name in `node.egressInternal`, and the `host` of every `ModelProvider`, must not resolve to a Sandbox's Pod or to a Service in front of one: the addresses the gateway refuses as another workspace's are the Machines', and a Pod's address, where a Sandbox's wake ports are served, is not among them.
+Set `node.egressForbidden` to every range of the installation's own, and `node.egressInternal` to what a workspace may still reach inside them. The chart refuses a value that is not a range, a `name:port` or an `address:port`, and a destination named twice. A name in `node.egressInternal`, and the `host` of every `ModelProvider`, must not resolve to a Sandbox's Pod or to a Service in front of one: the addresses the gateway refuses as another workspace's are the Machines', and a Pod's address, where a Sandbox's wake ports are served, is not among them.
 
 A digest may follow the version in `gateway.image.tag`, as `<version>@sha256:<digest>`; with `node.egressForbidden` set, a tag that keeps internet egress off, a digest alone among them, is named in a `WARNING` of the render and of the install notes.
 
@@ -309,6 +311,29 @@ How sluice v0.1.0-dev.12 applies the list is in its ADR 0026 (garamsh/sluice):
 - A new address of a name is open on every port until a lookup finds it, so keep the record's TTL short.
 
 **Going back** with a list that is not empty, empty it and apply that first. A chart without this value passes no flag, so the limit ends and every port of those addresses is open to a workspace again; a gateway before v0.1.0-dev.10 does not start with the flag.
+
+## Reaching a node's API
+
+A Pod that goes through the gateway calls the node API of its node with a connection's token. It takes a gateway of v0.1.0-dev.18 or later, and each of these:
+
+- `node.nodeAPI.endpoint` empty, or naming the node's own IP at the node API's port.
+- The node's `<node IP>:7443` in `node.egressInternal`, for each node. The list is the installation's, so with every node in it an `EgressPolicy` may name the node API of another node as well.
+- The same in the `EgressPolicy`'s `hosts` and in the `hosts` of the connection.
+- The authority of the node API's certificate, which holds the node's IP, in a ConfigMap of the gateway's namespace that `gateway.destinationCAs` names:
+
+```
+gateway:
+  destinationCAs:
+    - hosts: ["192.0.2.7:7443"]
+      configMap: node-api-ca
+      key: ca.crt
+```
+
+A container calls `https://<node IP>:7443` through its door, with the gateway's CA. A VM is given no CA of the gateway's, so it calls `http://<node IP>:7443` through the gateway's proxy, and the gateway goes on over TLS with the token put in.
+
+- The node API sees such a call come from the node's IP, which a decision server reads as `remote_address`. Write no rule of it that trusts the nodes' addresses.
+- `mica-node` takes the node's IP when it starts. After the address changes, restart the node agent.
+- The gateway reads a CA file again at each new connection, and keeps the CA it last read while the file is gone or holds no certificate. To withdraw a CA, take its entry out of `gateway.destinationCAs` and apply the chart, which restarts the gateway. A deleted ConfigMap alone takes effect only once the gateway restarts (`kubectl -n mica-gateway rollout restart daemonset/sluice`).
 
 ## The gateway's socket in a container
 
