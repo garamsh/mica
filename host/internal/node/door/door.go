@@ -32,6 +32,9 @@ const socketName = "gateway.sock"
 // SweepInterval is how often the driver looks for doors whose Pod is gone.
 const SweepInterval = time.Minute
 
+// syncTimeout is how long a door that is taken away waits for a gateway that hangs.
+const syncTimeout = 10 * time.Second
+
 // Gateway serves the doors its DoorKeeper holds; *node.Egress is one.
 type Gateway interface {
 	// Sync has the gateway take the doors as they are now.
@@ -243,7 +246,10 @@ func (d *Driver) shut(ctx context.Context, v volume) error {
 		r.closing = true
 		d.hold(r)
 		// A gateway that does not answer now gets its table at the node agent's next pass.
-		if err := d.gateway.Sync(ctx); err != nil {
+		syncing, cancel := context.WithTimeout(ctx, syncTimeout)
+		err := d.gateway.Sync(syncing)
+		cancel()
+		if err != nil {
 			d.log.Warn("the gateway still holds a door that is taken away", "door", r.id(), "error", err)
 		}
 		if err := d.removeDir(r.id()); err != nil {

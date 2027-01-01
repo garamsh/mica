@@ -55,7 +55,7 @@ func TestChart_ContainerSocketsOffRendersWhatAChartWithoutThemDoes(t *testing.T)
 			// Not assert.Equal: a difference of two whole renders is no message to read.
 			assert.True(t, render(without) == got, "the renders differ")
 			for _, name := range []string{socketDriver, "socket-driver", "plugins_registry", "--container-sockets"} {
-				assert.NotContains(t, got, name)
+				assert.False(t, strings.Contains(got, name), name)
 			}
 			assert.Equal(t, 3, strings.Count(got, "- name: kubelet-pods"), "the mounts of the two handlers' micad and the volume, and none of mica-node's")
 		})

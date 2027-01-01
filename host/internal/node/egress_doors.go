@@ -54,9 +54,12 @@ func (e *Egress) ServeDoor(ctx context.Context, id string) error {
 	if err := e.sync(ctx); err != nil {
 		return err
 	}
+	if err := e.unserved[id]; err != nil {
+		return err
+	}
 	for _, w := range e.set.Workspaces {
 		if w.ID == id {
-			return e.unserved[id]
+			return nil
 		}
 	}
 	return fmt.Errorf("the door %s is not in the gateway's table", id)
@@ -73,7 +76,8 @@ func (e *Egress) takeTurn(ctx context.Context) (func(), error) {
 	}
 }
 
-// addDoors puts each door into t with the destinations of its policy of specs.
+// addDoors puts each door into t with the destinations of its policy of specs,
+// but for one the gateway would refuse, and the whole table for it.
 func (e *Egress) addDoors(t *egressapi.Table, specs map[string]workspaceapi.EgressPolicySpec) {
 	e.unserved = map[string]error{}
 	if e.doors == nil {
@@ -85,6 +89,11 @@ func (e *Egress) addDoors(t *egressapi.Table, specs map[string]workspaceapi.Egre
 		if len(spec.Connections)+len(spec.Routes) > 0 {
 			e.unserved[d.ID] = fmt.Errorf("the EgressPolicy %s names connections or routes, which a container's socket does not carry yet", policy)
 		}
-		t.Workspaces = append(t.Workspaces, e.reachOf(egressapi.Workspace{ID: d.ID, Socket: d.Socket, Hosts: []string{}}, spec))
+		w := e.reachOf(egressapi.Workspace{ID: d.ID, Socket: d.Socket, Hosts: []string{}}, spec)
+		if err := checkAlone(*t, w, nil, nil, nil); err != nil {
+			e.unserved[d.ID] = fmt.Errorf("the gateway would refuse the door %s: %w", d.ID, err)
+			continue
+		}
+		t.Workspaces = append(t.Workspaces, w)
 	}
 }

@@ -71,6 +71,17 @@ func TestEgress_ADoorWaitsForAPolicyItsSocketDoesNotCarryYet(t *testing.T) {
 	}
 }
 
+func TestEgress_ADoorTheGatewayWouldRefuseKeepsNoOtherOut(t *testing.T) {
+	e, gw, _, _ := newEgress(t, "")
+	e.SetDoors(&fakeDoors{doors: []Door{
+		{ID: "Not a label", Namespace: "team-a", Policy: "web", Socket: "/run/sluice/doors/x/gateway.sock"},
+		{ID: "c-2", Namespace: "team-a", Policy: "web", Socket: "/run/sluice/doors/c-2/gateway.sock"},
+	}})
+	require.NoError(t, e.ServeDoor(t.Context(), "c-2"))
+	doorOf(t, gw, "c-2")
+	assert.ErrorContains(t, e.ServeDoor(t.Context(), "Not a label"), "would refuse the door")
+}
+
 func TestEgress_ServeDoorWaitsItsTurnNoLongerThanItsContext(t *testing.T) {
 	e, _, _, _ := newEgress(t, "")
 	done, err := e.takeTurn(t.Context())
