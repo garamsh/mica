@@ -56,8 +56,8 @@ rc=0
 apt_install sway xwayland
 
 mkdir -p "$prefix/bin" "$prefix/lib/mica-wayland"
-cp -R "$here/mica-wayland/." "$prefix/lib/mica-wayland/"
 sed "s/@RESOLUTION@/$resolution/" "$here/mica-wayland/sway.conf" >"$prefix/lib/mica-wayland/sway.conf"
-install -m 0755 "$driver" "$prefix/lib/mica-wayland/"
+# sway starts one of them, and is a user that a build's modes do not let run it.
+(cd "$here/mica-wayland" && install -m 0755 "$driver" as-user driver screen xwayland "$prefix/lib/mica-wayland/")
 install -m 0755 "$here"/services/* "$prefix/bin/"
 echo "wayland: a $resolution screen of $(sway --version)"

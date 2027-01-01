@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # real-install-test.sh installs the Feature of each plugin that this script names (node, python,
 # go, rust, docker, sound, elements, git-trailer and wayland) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
-# default or the images given as arguments, with the network, as root as mica plugin build runs
-# it. For each it checks that the install wrote nothing outside /usr, /opt and /etc but the trees a
+# default or the images given as arguments, with the network, as root and with the modes that mica plugin
+# build gives a Feature's files. For each it checks that the install wrote nothing outside /usr, /opt and /etc but the trees a
 # build drops, compared as the build compares them (ADR 0152 item 3), so a build would not refuse
 # it, and that what it installed runs, for a user other than root where a workspace's user runs it.
 # The servers of sound, elements and wayland, which the Guest Agent starts as root, it starts as root too,
@@ -84,7 +84,9 @@ entries() {
 }
 
 entries >/tmp/before
-(cd /feature && ./install.sh) >/tmp/install.log 2>&1 || { tail -30 /tmp/install.log; fail "install.sh failed"; }
+# A build sends the files without their modes, and only root may run the programs among them.
+cp -R --no-preserve=mode /feature /tmp/feature && chmod -R u+x /tmp/feature
+(cd /tmp/feature && ./install.sh) >/tmp/install.log 2>&1 || { tail -30 /tmp/install.log; fail "install.sh failed"; }
 entries >/tmp/after
 diff /tmp/before /tmp/after || fail "the install wrote outside /usr, /opt and /etc and the trees a build drops"
 printf '%s\n' "$ENV_SH" >/tmp/env.sh

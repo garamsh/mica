@@ -11,19 +11,23 @@ feature=$(cd "$(dirname "$0")" && pwd)
 . "$feature/../install-test-lib.sh"
 
 check_feature resolution
-for tool in cp install; do ln -s "$(command -v "$tool")" "$work/tools/$tool"; done
+for tool in install; do ln -s "$(command -v "$tool")" "$work/tools/$tool"; done
 own=$feature
 cp -r "$own" "$work/wayland"
 feature=$work/wayland
 mkdir -p "$feature/bin"
 printf '#!/bin/sh\nexit 2\n' >"$feature/bin/mica-device-driver"
-chmod +x "$feature/bin/mica-device-driver"
+# With the modes that a build gives them, which let root alone run a program.
+find "$feature" -type f -exec chmod 0644 {} + && chmod -R u+x "$feature"
 script "$work/bin/sway" "sway version 1.9"
 
 p=$(run)
 [ "$(cat "$work/log.apt")" = $'update\ninstall -y --no-install-recommends sway xwayland' ] || fail "apt-get was run as $(cat "$work/log.apt")"
 grep -qx 'output HEADLESS-1 mode --custom 1280x800@[0-9]*Hz' "$p/lib/mica-wayland/sway.conf" || fail "the default screen is $(cat "$p/lib/mica-wayland/sway.conf")"
 diff -r --exclude mica-device-driver --exclude sway.conf "$own/mica-wayland" "$p/lib/mica-wayland" || fail "the screen's programs were not installed"
+for program in as-user driver mica-device-driver screen xwayland; do
+  [ "$(stat -c %a "$p/lib/mica-wayland/$program")" = 755 ] || fail "$program does not run for the screen's user"
+done
 other=$(run RESOLUTION=1920x1080)
 grep -q 'custom 1920x1080@' "$other/lib/mica-wayland/sway.conf" || fail "the screen of 1920x1080 is $(cat "$other/lib/mica-wayland/sway.conf")"
 must_fail "a resolution that is not <width>x<height>" RESOLUTION='1280x800;rm'
