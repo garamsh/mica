@@ -90,8 +90,17 @@ type Window struct {
 	wanted        [2]int
 	sized         chan struct{}
 	placed        sync.Once // closes sized once the window has the output's size
-	picture       []byte
-	buffer        object
+	// shown is the buffer that was given last, and buffers are all of the window's size.
+	shown   *buffer
+	buffers []*buffer
+}
+
+// buffer holds one picture of the window. A compositor may show it from the memory itself, so nobody
+// writes to one until the compositor gave it back.
+type buffer struct {
+	id      object
+	picture []byte
+	given   bool
 }
 
 type global struct {
@@ -233,20 +242,76 @@ func (w *Window) Size() (width, height int) {
 func (w *Window) Draw(colour uint32, rectangles ...image.Rectangle) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.picture == nil {
+	if w.shown == nil {
 		return nil
 	}
-	err := w.send(w.surface, 1, w.buffer, 0, 0)
+	next, err := w.free()
+	if err != nil {
+		return err
+	}
+	copy(next.picture, w.shown.picture)
 	for _, r := range rectangles {
 		r = r.Intersect(image.Rect(0, 0, w.width, w.height))
 		for y := r.Min.Y; y < r.Max.Y; y++ {
 			for x := r.Min.X; x < r.Max.X; x++ {
-				copy(w.picture[(y*w.width+x)*pixel:], []byte{byte(colour), byte(colour >> 8), byte(colour >> 16), 0xff})
+				copy(next.picture[(y*w.width+x)*pixel:], []byte{byte(colour), byte(colour >> 8), byte(colour >> 16), 0xff})
 			}
 		}
 		err = errors.Join(err, w.send(w.surface, 9, r.Min.X, r.Min.Y, r.Dx(), r.Dy()))
 	}
-	return errors.Join(err, w.send(w.surface, 6))
+	return errors.Join(err, w.give(next))
+}
+
+// give has the window show a buffer, with what was said to have changed in it.
+func (w *Window) give(b *buffer) error {
+	w.shown, b.given = b, true
+	return errors.Join(w.send(w.surface, 1, b.id, 0, 0), w.send(w.surface, 6))
+}
+
+// free is a buffer that the compositor does not have, a new one when it has them all.
+func (w *Window) free() (*buffer, error) {
+	for _, b := range w.buffers {
+		if !b.given {
+			return b, nil
+		}
+	}
+	length := w.width * w.height * pixel
+	fd, err := unix.MemfdCreate("window", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), "window")
+	defer file.Close()
+	if err := file.Truncate(int64(length)); err != nil {
+		return nil, err
+	}
+	picture, err := unix.Mmap(fd, 0, length, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := file.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	pool, id := w.new(), w.new()
+	const xrgb8888 = 1
+	b := &buffer{id: id, picture: picture}
+	w.buffers = append(w.buffers, b)
+	return b, errors.Join(
+		w.send(w.shm, 0, pool, raw, length),
+		w.send(pool, 0, id, 0, w.width, w.height, w.width*pixel, xrgb8888),
+		w.send(pool, 1),
+	)
+}
+
+// drop gives up the memory of every buffer.
+func (w *Window) drop() error {
+	var err error
+	for _, b := range w.buffers {
+		err = errors.Join(err, unix.Munmap(b.picture))
+	}
+	w.shown, w.buffers = nil, nil
+	return err
 }
 
 // Focused says whether the window has the keyboard and the pointer.
@@ -283,10 +348,8 @@ func (w *Window) read() {
 	close(w.ended)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.picture != nil {
-		_ = unix.Munmap(w.picture)
-		w.picture, w.width, w.height = nil, 0, 0
-	}
+	_ = w.drop()
+	w.width, w.height = 0, 0
 }
 
 // take does what one event asks for, and tells of it.
@@ -304,6 +367,10 @@ func (w *Window) event(m *message) ([]any, error) {
 	if done, ok := w.waiting[m.object]; ok {
 		delete(w.waiting, m.object)
 		close(done)
+		return nil, nil
+	}
+	if at := slices.IndexFunc(w.buffers, func(b *buffer) bool { return b.id == m.object }); at >= 0 {
+		w.buffers[at].given = false // release, its one event
 		return nil, nil
 	}
 	switch m.object {
@@ -355,39 +422,17 @@ func (w *Window) configure(serial uint32) error {
 	if width == w.width && height == w.height {
 		return nil
 	}
-	length := width * height * pixel
-	fd, err := unix.MemfdCreate("window", unix.MFD_CLOEXEC)
-	if err != nil {
+	var err error
+	for _, b := range w.buffers {
+		err = errors.Join(err, w.send(b.id, 0))
+	}
+	err = errors.Join(err, w.drop())
+	w.width, w.height = width, height
+	first, made := w.free()
+	if err = errors.Join(err, made); err != nil {
 		return err
 	}
-	file := os.NewFile(uintptr(fd), "window")
-	defer file.Close()
-	if err := file.Truncate(int64(length)); err != nil {
-		return err
-	}
-	picture, err := unix.Mmap(fd, 0, length, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
-	if err != nil {
-		return err
-	}
-	raw, err := file.SyscallConn()
-	if err != nil {
-		return err
-	}
-	before, pool, buffer := w.buffer, w.new(), w.new()
-	const xrgb8888 = 1
-	err = errors.Join(
-		w.send(w.shm, 0, pool, raw, length),
-		w.send(pool, 0, buffer, 0, width, height, width*pixel, xrgb8888),
-		w.send(pool, 1),
-		w.send(w.surface, 1, buffer, 0, 0),
-		w.send(w.surface, 9, 0, 0, width, height),
-		w.send(w.surface, 6),
-	)
-	if before != 0 {
-		err = errors.Join(err, w.send(before, 0), unix.Munmap(w.picture))
-	}
-	w.width, w.height, w.picture, w.buffer = width, height, picture, buffer
-	return err
+	return errors.Join(w.send(w.surface, 9, 0, 0, width, height), w.give(first))
 }
 
 // has takes and gives back the seat's pointer and keyboard as it gets and loses them.
