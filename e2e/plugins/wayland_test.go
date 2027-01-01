@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,7 +50,8 @@ func TestTheWaylandPluginServesItsScreenAndItsDrivers(t *testing.T) {
 				m.listens(d)
 			}
 
-			rest := m.atRest(ofWayland)
+			// Debian 12's sway wakes at each refresh, 60 times a second, with nothing to draw.
+			rest := m.atRest(50*time.Millisecond, ofWayland)
 			assert.Equal(t, 6, rest.processes, "sway, one of the monitor, and two of each device that can hold")
 			assert.Zero(t, rest.root, "none of them runs as root")
 

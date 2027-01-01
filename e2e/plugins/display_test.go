@@ -186,9 +186,10 @@ func (m *machine) comesBack(declared []driverv1alpha1.Declaration, screen seen, 
 	m.hangUp()
 }
 
-// atRest finds that the plugin's processes, whose command lines the patterns name, do nothing while no host
-// is there, and says what they take. The screen and its drivers are the first of the patterns.
-func (m *machine) atRest(screen string, rest ...string) load {
+// atRest finds that the plugin's processes, whose command lines the patterns name, take no more processor time
+// than most in 10 s while no host is there, and says what they take. The screen and its drivers are the first
+// of the patterns.
+func (m *machine) atRest(most time.Duration, screen string, rest ...string) load {
 	t := m.t
 	t.Helper()
 	before := m.running(screen)
@@ -201,7 +202,7 @@ func (m *machine) atRest(screen string, rest ...string) load {
 	time.Sleep(10 * time.Second)
 	after := m.running(screen)
 	t.Logf("with no host: %v of processor time in 10 s and %d KiB in %d processes of the screen and its drivers", after.busy-before.busy, after.kib, after.processes)
-	assert.LessOrEqual(t, after.busy-before.busy, 10*time.Millisecond)
+	assert.LessOrEqual(t, after.busy-before.busy, most)
 	for _, r := range rest {
 		l := m.running(r)
 		t.Logf("beside them: %d KiB in %d processes of %s", l.kib, l.processes, r)
@@ -232,7 +233,7 @@ func TestTheDisplayPluginServesItsScreenAndItsDrivers(t *testing.T) {
 				assert.Equal(c, "RFB 003", out)
 			}, ready, 500*time.Millisecond)
 
-			rest := m.atRest(`"Xvfb "* | "openbox"* | */mica-device-driver*`, `"x11vnc "* | *websockify*`)
+			rest := m.atRest(10*time.Millisecond, `"Xvfb "* | "openbox"* | */mica-device-driver*`, `"x11vnc "* | *websockify*`)
 			assert.Equal(t, 7, rest.processes, "Xvfb, Openbox, one of the monitor, and two of each device that can hold")
 
 			m.openAll(declared, false)
