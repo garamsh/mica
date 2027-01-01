@@ -728,12 +728,16 @@ test-display-plugin:
 SOUND_TEST := $(CURDIR)/e2e/target/sound
 .PHONY: test-sound-plugin
 test-sound-plugin:
-	@set -e; mkdir -p $(SOUND_TEST); log=$(SOUND_TEST)/log; \
+	@set -e; mkdir -p $(SOUND_TEST)/reader; log=$(SOUND_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(SOUND_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(SOUND_TEST)/node.test ./internal/node); \
 	(cd e2e && CGO_ENABLED=0 go build -o $(SOUND_TEST)/sound ./plugins/sound); \
-	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) SOUND_LAYOUT=$(SOUND_LAYOUT) SOUND_PROGRAM=$(SOUND_TEST)/sound; \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) SOUND_LAYOUT=$(SOUND_LAYOUT) SOUND_PROGRAM=$(SOUND_TEST)/sound DEVICE_READER=$(SOUND_TEST)/reader/mica-device-reader; \
 	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 15m -run '^TestTheSoundPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd $(SOUND_TEST) && ./node.test -test.run '^TestSoundPlugin_' -test.v -test.timeout 10m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
 	cat $$log; \
-	grep -q "^--- PASS: TestTheSoundPluginServesItsSpeakerAndItsMicrophone " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
+	for test in TestTheSoundPluginServesItsSpeakerAndItsMicrophone TestSoundPlugin_SaysHowLongSoundTakesThroughASession; do \
+	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
+	done; \
 	echo "$@: the sound plugin passed its test and the Driver contract's"
 
 # test-elements-plugin starts the elements plugin of the image layout ELEMENTS_LAYOUT beside the display
