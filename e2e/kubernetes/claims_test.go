@@ -24,8 +24,9 @@ func TestClaim_ARunningPodOutlivesTheNodeAgentAndMicad(t *testing.T) {
 
 	must(t, "pkill", "-KILL", "-x", "micad")
 	must(t, "pkill", "-KILL", "-x", "mica-node")
+	// The registrar beside them is not killed, so it does not start again.
 	eventually(t, "the killed programs run again", func() error {
-		out, err := run("", "kubectl", "-n", "mica-system", "get", "pods", "-l", "app.kubernetes.io/name=mica-node", "-o", "jsonpath={.items[*].status.containerStatuses[*].restartCount}/{.items[*].status.containerStatuses[*].ready}")
+		out, err := run("", "kubectl", "-n", "mica-system", "get", "pods", "-l", "app.kubernetes.io/name=mica-node", "-o", `jsonpath={.items[*].status.containerStatuses[?(@.name!="socket-driver-registrar")].restartCount}/{.items[*].status.containerStatuses[*].ready}`)
 		if err == nil && (strings.Contains(" "+out, " 0") || strings.Contains(out, "false")) {
 			err = fmt.Errorf("the restarts and readiness are %s", out)
 		}
