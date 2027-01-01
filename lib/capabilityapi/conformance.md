@@ -64,13 +64,19 @@ An implementation conforms to spec version X when it passes every statement for 
 - **SNAP-2.** A new Sandbox with `sandbox.garam.sh/from-snapshot: <name>` starts with the snapshot's memory and files.
 - **SNAP-3.** `from-snapshot` naming no ready snapshot, or changed after create, is refused at admission.
 - **SNAP-4.** Changing a `SandboxSnapshot`'s spec is refused; deleting it removes it once the stored snapshot is gone.
+- **SNAP-5.** A Sandbox create or update giving `sandbox.garam.sh/engine-inside` a value other than `"true"` is refused at admission.
+- **SNAP-6.** Once a Sandbox has `sandbox.garam.sh/engine-inside: "true"`, given at create or by a later update, an update that removes it or changes it is refused, and an update of something else that keeps it is accepted.
+- **SNAP-7.** A `SandboxSnapshot` of a running Sandbox that has the mark and no other reason to fail reaches `Ready` `False` with `EngineInside`.
+- **SNAP-8.** A `SandboxSnapshot` that was `Ready` `True` before its Sandbox got the mark stays so, and a new Sandbox can be made from it.
+- **SNAP-9.** With `plugins` also announced, and a plugin the implementation documents as an engine: once it is `Applied`, the Sandbox has the mark, and keeps it after the entry is set to `enabled: false`.
 
 ## template-restore (TMPL)
 
 - **TMPL-1.** With `sandbox.garam.sh/template-snapshot: "true"`, a later Sandbox of the template starts from the template's snapshot (it does not boot), with its own hostname.
 - **TMPL-2.** Two Sandboxes restored from the same template have different hostnames and machine IDs.
 - **TMPL-3.** Without the annotation every Sandbox boots.
-- **TMPL-4.** With `plugins` also announced, a plugin set listed in `sandbox.garam.sh/prebake` is snapshotted with those plugins applied, and a Sandbox of that set starts from it with the plugins already `Applied`.
+- **TMPL-4.** Retired in 1.0.0-rc.9. TMPL-5 took its place.
+- **TMPL-5.** With `plugins` also announced, a plugin set listed in `sandbox.garam.sh/prebake` is snapshotted with those of its plugins that are no [engine](annotations.md#sandboxgaramshengine-inside-snapshot) applied, and a Sandbox of that set starts from it with them already `Applied`. An engine of the set reaches `Applied` after the restore, on a Sandbox that has the mark.
 
 ## plugins (PLUG)
 

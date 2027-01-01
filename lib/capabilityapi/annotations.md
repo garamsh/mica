@@ -8,7 +8,7 @@ General rules:
 - A Pod annotation is set in the Sandbox's `spec.podTemplate.metadata.annotations` (or the SandboxTemplate's), so every Pod of the Sandbox carries it.
 - A caller MUST NOT write an annotation this page says the implementation writes, and the implementation MUST NOT change one the caller writes.
 - The implementation writes by a merge patch against the version it read, so it does not drop another writer's annotation or condition.
-- Where an implementation writes something on a Sandbox for a Pod, it takes it off when the Pod leaves the node, unless the Pod is already running elsewhere.
+- Where an implementation writes something on a Sandbox for a Pod, it takes it off when the Pod leaves the node, unless the Pod is already running elsewhere. [`engine-inside`](#sandboxgaramshengine-inside-snapshot) is the exception: it is never taken off.
 
 ## Annotations
 
@@ -54,6 +54,18 @@ General rules:
 - **On:** Sandbox, at create. **Writes:** caller. **Reads:** implementation.
 - **Value:** the name of a ready `SandboxSnapshot` in the Sandbox's own namespace, never a namespace and name. A value that names none, or a change after create, is refused at admission.
 
+### `sandbox.garam.sh/engine-inside` (snapshot)
+
+An *engine* is an agent program that a person signs in to. The login stays in the sandbox's disk and memory, also after the engine is removed, and this mark keeps it from being copied by a snapshot ([snapshot](capabilities.md#snapshot)).
+
+- **On:** Sandbox, in its own `metadata.annotations`. **Writes:** caller or implementation. **Reads:** implementation; a caller may read it.
+- **Value:** `"true"`, its one value. A create or update that gives it any other value is refused at admission.
+- **When:** at create or on any later update.
+- **Never taken off.** An update that removes it, or changes its value, on a Sandbox that has `"true"` is refused at admission.
+- **A caller that writes a whole Sandbox** (an update that replaces it) MUST keep the annotation as it read it, also when it did not write it: leaving it out is refused. A patch that does not name it leaves it. A caller that owns it by server-side apply keeps naming it.
+- **Who sets it.** A caller MUST set it on a Sandbox whose image holds an engine, and SHOULD do so at create. An implementation that puts an engine into a sandbox, such as by a plugin it knows to be one, MUST set it first, and MUST NOT put the engine in while it cannot set it.
+- It says what the caller and the implementation know. An engine that a person installs inside the sandbox by themselves does not mark it, and a snapshot then holds its login.
+
 ### `sandbox.garam.sh/template-snapshot` (template-restore)
 
 - **On:** SandboxTemplate. **Writes:** caller or operator. **Reads:** implementation.
@@ -62,7 +74,7 @@ General rules:
 ### `sandbox.garam.sh/prebake` (template-restore with plugins)
 
 - **On:** SandboxTemplate. **Writes:** caller or operator. **Reads:** implementation.
-- **Value:** a JSON array of at most 16 arrays, each a set of names from the template's `plugins` list, such as `[["docker"],["docker","display"]]`. Each set is snapshotted ahead with those plugins applied.
+- **Value:** a JSON array of at most 16 arrays, each a set of names from the template's `plugins` list, such as `[["docker"],["docker","display"]]`. Each set is snapshotted ahead with those plugins applied, but for a plugin that is an [engine](#sandboxgaramshengine-inside-snapshot), which is applied after a restore.
 
 ### `sandbox.garam.sh/plugins` (plugins)
 

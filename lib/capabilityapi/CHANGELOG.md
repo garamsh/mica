@@ -2,6 +2,14 @@
 
 The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md). The tag `specs/sandbox-capabilities/v1.0.0` is not the release 1.0.0 of this spec, and an implementation does not use it: the first release is numbered 1.0.1.
 
+## 1.0.0-rc.9
+
+- `snapshot`: new Sandbox annotation `sandbox.garam.sh/engine-inside`, whose one value is `"true"`, written by the caller or the implementation and never taken off. No snapshot is taken of a Sandbox that has it: its `SandboxSnapshot` is `Ready` `False` with the new reason `EngineInside`.
+- A template's snapshot holds no engine that a plugin brings.
+- `snapshot`: the reason `ClaimMounted`, for a Sandbox whose Pod mounts a PersistentVolumeClaim, of which no snapshot is taken.
+- Conformance: SNAP-5 to SNAP-9 are new. TMPL-4 is retired and TMPL-5 takes its place, which leaves an engine out of a prebaked snapshot.
+- `snapshot` stays at v1, as the spec is before its first release. A caller that does not know `EngineInside` still reads that the snapshot is not `Ready`, and one that does not know the annotation meets it only on a Sandbox with an engine. Such a caller, if it replaces a whole Sandbox without the annotation, is refused.
+
 ## 1.0.0-rc.8
 
 - `internet-egress`, the refused addresses: of IPv6, every address outside `2000::/3` but those of `::ffff:0:0/96` and `64:ff9b::/96`, which are still decided by the IPv4 address they carry. `64:ff9b:1::/48` is refused whole. In `2000::/3`, `3fff::/20` is added, and `2001::/23` takes the place of the four ranges of it that were listed. Of IPv4, `168.63.129.16/32` is added. INET-4 follows. No capability's version changes, as none announces it yet.

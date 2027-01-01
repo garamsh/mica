@@ -111,18 +111,28 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 **Guarantees.** A caller can take a named snapshot of a running Sandbox (memory and disk), list and delete it, and create a new Sandbox from it. With `multi-container` a snapshot holds all of the sandbox's containers together, and a Sandbox made from it resumes all of them.
 
+A Sandbox whose Pod mounts a PersistentVolumeClaim, where the implementation mounts one, has no snapshot, since a Sandbox made from it would write to the same claim beside the first: its `SandboxSnapshot` is `Ready` `False` with reason `ClaimMounted`.
+
+Another exception is a Sandbox marked as holding an engine, by the annotation [`sandbox.garam.sh/engine-inside: "true"`](annotations.md#sandboxgaramshengine-inside-snapshot), whose sandbox may hold a login that is not to be copied:
+
+- A `SandboxSnapshot` of it is accepted at create. The implementation takes no snapshot for it and sets `Ready` `False` with reason `EngineInside`, so it never becomes `Ready` `True`. Where another reason to fail holds too, such as `DeviceAttached`, `ClaimMounted` or `VMNotRunning`, it may name that one.
+- The mark counts when the snapshot is taken, not when the `SandboxSnapshot` is created: one whose taking has not begun when the mark is set fails the same way.
+- A snapshot that was `Ready` `True` before the mark stays as it is, and a Sandbox can be made from it. One already being taken when the mark is set may still become `Ready` `True`.
+- The mark changes nothing else: the Sandbox's own sleep and suspend go on as before.
+
 **Enables.**
-- CRD `SandboxSnapshot` (`sandbox.garam.sh/v1alpha1`, namespaced). `spec.sandboxName` names a Sandbox of the same namespace and does not change. The implementation writes the status, with condition `Ready` and reasons `Taken`, `SnapshotFailed`, `DeviceAttached` or `VMNotRunning`. A failed snapshot is not tried again. The status's `node`, `handler`, `snapshotID` and digests are opaque to a caller.
+- CRD `SandboxSnapshot` (`sandbox.garam.sh/v1alpha1`, namespaced). `spec.sandboxName` names a Sandbox of the same namespace and does not change. The implementation writes the status, with condition `Ready` and reasons `Taken`, `SnapshotFailed`, `DeviceAttached`, `ClaimMounted`, `EngineInside` or `VMNotRunning`. A failed snapshot is not tried again. The status's `node`, `handler`, `snapshotID` and digests are opaque to a caller.
 - Finalizer `sandbox.garam.sh/snapshot`, held until the stored snapshot is deleted.
 - Annotation `sandbox.garam.sh/from-snapshot` on a new Sandbox, naming a ready SandboxSnapshot of its namespace. It cannot change after create.
+- Annotation `sandbox.garam.sh/engine-inside` on the Sandbox, written by the caller or the implementation.
 
-**Without it.** The CRD may not be installed. A caller does not create a `SandboxSnapshot` and does not set `from-snapshot`.
+**Without it.** The CRD may not be installed. A caller does not create a `SandboxSnapshot` and does not set `from-snapshot`. The `engine-inside` annotation is ignored.
 
-**Known implementations.** mvmd stores a snapshot on the node that ran the Sandbox, and a Sandbox made from it runs on that node, under the same handler and image. A Pod with a device has no snapshot (`DeviceAttached`). Moving snapshots between nodes is not built.
+**Known implementations.** mvmd stores a snapshot on the node that ran the Sandbox, and a Sandbox made from it runs on that node, under the same handler and image. A Pod with a device has no snapshot (`DeviceAttached`), and MICA takes none of a Pod that mounts a claim (`ClaimMounted`). Moving snapshots between nodes is not built. MICA, which was mvmd, has `engine-inside` and `EngineInside` from commit `20b85af2d143294e72a7f8bcaba56a7fca48054d` of its development branch, which no release after v0.4.2 holds yet: its node agent marks a Sandbox before it merges a plugin that is an engine.
 
 ### template-restore
 
-**Guarantees.** New Sandboxes of a marked `SandboxTemplate` start from a ready snapshot of the template rather than a boot. The snapshot is keyed by all the images of the template's Pod (every regular, init and sidecar container); a Sandbox whose images differ in any one boots instead. The guest gets a new hostname and machine identity. A warm pool's Sandboxes wait without running and start fast when claimed.
+**Guarantees.** New Sandboxes of a marked `SandboxTemplate` start from a ready snapshot of the template rather than a boot. The snapshot is keyed by all the images of the template's Pod (every regular, init and sidecar container); a Sandbox whose images differ in any one boots instead. The guest gets a new hostname and machine identity. A warm pool's Sandboxes wait without running and start fast when claimed. A template's snapshot holds no engine that a plugin brings, so that none is in a sandbox before its [mark](annotations.md#sandboxgaramshengine-inside-snapshot).
 
 **Enables.**
 - Annotation `sandbox.garam.sh/template-snapshot: "true"` on a `SandboxTemplate`.
