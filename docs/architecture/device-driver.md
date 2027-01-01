@@ -70,6 +70,7 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - **[DC-14]** The parts of one redraw are gathered into one frame, and a frame lists what changed.
 - **[DC-15]** `SendWhole` is answered by a frame or tree marked whole, changed or not, that names it in `answers`. One answer may stand for several: it names the latest.
 - After a wake the host gives new, empty memory with a new `pool` in a new `Open`.
+- The memory is a file of root's that the group 61101 opens too ([guest.md](./guest.md)), so a driver of a monitor runs as root or in that group.
 
 ## Who reads the guest's messages
 
