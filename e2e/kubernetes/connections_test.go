@@ -434,7 +434,7 @@ func requireNoCertificate(t *testing.T, pod string) {
 	eventually(t, "the door holds no certificate", func() error {
 		out, err := run("", "kubectl", "-n", bodies, "exec", pod, "-c", "one", "--", "ls", doorPath)
 		if held := strings.Fields(out); err != nil || !slices.Equal(held, []string{"gateway.sock", "llm.sock"}) {
-			return fmt.Errorf("the door holds %q: %w", held, err)
+			return fmt.Errorf("the door holds %q: %v", held, err)
 		}
 		return nil
 	})
