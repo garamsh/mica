@@ -25,6 +25,9 @@ const DefaultPath = "/etc/mica/host.json"
 type Config struct {
 	// Socket is the administration socket.
 	Socket Socket `json:"socket,omitzero"`
+	// SocketDir is the directory each client socket is served in, in one of its
+	// own; DefaultSocketDir when empty.
+	SocketDir string `json:"socket_dir,omitempty"`
 	// StateDir is the directory mica-host keeps its state in, made when there
 	// is none; DefaultStateDir when empty.
 	StateDir string `json:"state_dir,omitempty"`
@@ -47,9 +50,10 @@ type Socket struct {
 
 // What a file that leaves a field out gets.
 const (
-	DefaultSocket   = "/run/mica-host/host.sock"
-	DefaultMode     = "0600"
-	DefaultStateDir = "/var/lib/mica-host"
+	DefaultSocket    = "/run/mica-host/host.sock"
+	DefaultMode      = "0600"
+	DefaultSocketDir = "/run/mica-host/clients"
+	DefaultStateDir  = "/var/lib/mica-host"
 )
 
 // permissions are those of a socket in octal. Every one is open to its owner,
@@ -79,12 +83,15 @@ func parse(raw []byte) (*Config, error) {
 	for _, field := range []struct {
 		value *string
 		unset string
-	}{{&cfg.Socket.Path, DefaultSocket}, {&cfg.Socket.Mode, DefaultMode}, {&cfg.StateDir, DefaultStateDir}} {
+	}{
+		{&cfg.Socket.Path, DefaultSocket}, {&cfg.Socket.Mode, DefaultMode},
+		{&cfg.SocketDir, DefaultSocketDir}, {&cfg.StateDir, DefaultStateDir},
+	} {
 		if *field.value == "" {
 			*field.value = field.unset
 		}
 	}
-	paths := map[string]string{"socket.path": cfg.Socket.Path, "state_dir": cfg.StateDir}
+	paths := map[string]string{"socket.path": cfg.Socket.Path, "socket_dir": cfg.SocketDir, "state_dir": cfg.StateDir}
 	for name, socket := range cfg.Runtimes {
 		if name == "" {
 			return nil, errors.New("runtimes: a micad has no name")

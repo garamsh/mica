@@ -43,9 +43,59 @@ var (
 
 const pathSandbox = "/" + Version + "/namespaces/{namespace}/sandboxes/{name}"
 
+// The calls on client sockets, each a Socket in JSON.
+//
+//   - CallPutSocket makes the Socket of the path, or changes the one that is
+//     there to what the body says. It answers the Socket as it is kept: 201
+//     for one made, 200 otherwise. A change of its user or group ends the
+//     connections it has.
+//   - CallGetSocket answers the Socket, and CallListSockets every one, as a
+//     List.
+//   - CallDeleteSocket takes the socket off the host, ends its connections and
+//     answers 204.
+var (
+	CallPutSocket    = Call{Method: "PUT", Pattern: pathSocket}
+	CallGetSocket    = Call{Method: "GET", Pattern: pathSocket}
+	CallDeleteSocket = Call{Method: "DELETE", Pattern: pathSocket}
+	CallListSockets  = Call{Method: "GET", Pattern: "/" + Version + "/sockets"}
+)
+
+const pathSocket = "/" + Version + "/sockets/{name}"
+
 // Calls answers every call this version serves.
 func Calls() []Call {
-	return []Call{CallPutSandbox, CallGetSandbox, CallDeleteSandbox, CallListNamespace, CallListSandboxes}
+	return []Call{
+		CallPutSandbox, CallGetSandbox, CallDeleteSandbox, CallListNamespace, CallListSandboxes,
+		CallPutSocket, CallGetSocket, CallDeleteSocket, CallListSockets,
+	}
+}
+
+// Socket is a client socket: a Unix socket on which the computers it names
+// serve the Computer contract. Every connection on it is one caller, the
+// socket, which may take every action on those computers and no other (ADR 0264
+// item 10).
+type Socket struct {
+	// Name is the path's, a DNS label.
+	Name string `json:"name,omitempty"`
+	// Computers are those it opens, at least one. One may be named before it is
+	// made.
+	Computers []Computer `json:"computers"`
+	// Roles are those its sessions may take, of computerapi.RoleAgent and
+	// RolePerson.
+	Roles []string `json:"roles,omitempty"`
+	// User is who may open it, mica-host's own user when nil.
+	User *uint32 `json:"user,omitempty"`
+	// Group is a group whose members may open it too.
+	Group *uint32 `json:"group,omitempty"`
+	// Path is where it is served. The host answers it, and does not read it in
+	// a put.
+	Path string `json:"path,omitempty"`
+}
+
+// Computer names a computer by its Sandbox.
+type Computer struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
 }
 
 // List answers a listing: its objects by their namespace and name.

@@ -23,6 +23,7 @@ import (
 
 // SessionOptions is what the Sessions are served with.
 type SessionOptions struct {
+	// Credentials may be nil where each caller's credential is the socket it came on.
 	Credentials CredentialVerifier
 	Authz       Authorizer
 	// Pods reads a Sandbox's Pod for the check a call that runs in the guest gets too, which a session

@@ -129,7 +129,8 @@ func (a *sessionAuthority) mayEnter(ctx context.Context) session.Decision {
 }
 
 // Renew implements session.Authority. A certificate is the connection's and is not given again, so the
-// one it was opened with is verified again, by what is trusted now.
+// one it was opened with is verified again, by what is trusted now. A socket is the connection's too, and
+// whether it still opens the computer is the policy's to answer, which the session asks next.
 func (a *sessionAuthority) Renew(ctx context.Context, p session.Principal, r session.Renewal) (session.Principal, error) {
 	c, ok := p.Credential.(credential)
 	if !ok {
@@ -138,7 +139,9 @@ func (a *sessionAuthority) Renew(ctx context.Context, p session.Principal, r ses
 	var caller Caller
 	var err error
 	switch {
-	case len(c.certificate) == 0:
+	case c.caller.Source == SourceSocket && r.Token == "":
+		caller = c.caller
+	case len(c.certificate) == 0 && c.caller.Source != SourceSocket:
 		request := c.upgrade
 		request.Token, request.Nonce = r.Token, r.Nonce
 		caller, err = a.credentials.VerifyToken(ctx, r.Proof, request)

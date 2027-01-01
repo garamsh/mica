@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"sigs.k8s.io/agent-sandbox/api/v1beta1"
 
+	"github.com/garamsh/mica/lib/computerapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -106,22 +107,29 @@ func newHost(t *testing.T) *host {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	h := &host{t: t, micad: &micad{}, dir: dir, config: filepath.Join(dir, "host.json")}
 	raw, err := json.Marshal(map[string]any{
-		"socket":    map[string]string{"path": h.socket(), "mode": "0660"},
-		"state_dir": filepath.Join(dir, "state"),
-		"runtimes":  map[string]string{"mica-computer": filepath.Join(dir, "micad.sock")},
+		"socket":     map[string]string{"path": h.socket(), "mode": "0660"},
+		"socket_dir": h.clients(),
+		"state_dir":  filepath.Join(dir, "state"),
+		"runtimes":   map[string]string{"mica-computer": filepath.Join(dir, "micad.sock")},
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(h.config, raw, 0o600))
-	h.client = &http.Client{Transport: &http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", h.socket())
-		},
-	}}
+	h.client = clientOf(h.socket())
 	return h
 }
 
-func (h *host) socket() string { return filepath.Join(h.dir, "run", "host.sock") }
+// clientOf answers a client whose every call goes to a Unix socket.
+func clientOf(socket string) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}}
+}
+
+func (h *host) socket() string  { return filepath.Join(h.dir, "run", "host.sock") }
+func (h *host) clients() string { return filepath.Join(h.dir, "run", "clients") }
 
 func (h *host) serveMicad() {
 	h.t.Helper()
@@ -157,9 +165,13 @@ func (h *host) start() (log *lines, stop func()) {
 // call answers the status and body of an answer, and zero while nothing
 // answers.
 func (h *host) call(method, body string) (int, []byte) {
-	req, err := http.NewRequestWithContext(h.t.Context(), method, ws, strings.NewReader(body))
+	return h.callOf(h.client, method, ws, body)
+}
+
+func (h *host) callOf(client *http.Client, method, url, body string) (int, []byte) {
+	req, err := http.NewRequestWithContext(h.t.Context(), method, url, strings.NewReader(body))
 	require.NoError(h.t, err)
-	resp, err := h.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil
 	}
@@ -210,6 +222,33 @@ func TestRun_KeepsASandboxFromItsPutToItsDelete(t *testing.T) {
 		status, _ := h.call(http.MethodGet, "")
 		return status == http.StatusNotFound
 	}, 20*time.Second, 20*time.Millisecond, "the Sandbox was never deleted")
+}
+
+// A client socket opens the computer it names and no other, and is there again
+// after a restart.
+func TestRun_ServesTheComputersOfAClientSocket(t *testing.T) {
+	h := newHost(t)
+	h.serveMicad()
+	_, stop := h.start()
+	h.answers(http.StatusCreated, http.MethodPut, wanted)
+	status, _ := h.callOf(h.client, http.MethodPut, "http://mica/v1alpha1/sockets/box", `{"computers": [{"namespace": "team-a", "name": "ws-1"}]}`)
+	require.Equal(t, http.StatusCreated, status)
+	client := clientOf(filepath.Join(h.clients(), "box", "computer.sock"))
+	says := func(sandbox string, want int, problem string) {
+		t.Helper()
+		status, got := h.callOf(client, http.MethodGet, "http://mica/v1alpha1/namespaces/team-a/sandboxes/"+sandbox+"/"+computerapi.PathDescribe, "")
+		assert.Equal(t, want, status, string(got))
+		assert.Contains(t, string(got), problem)
+	}
+	// The micad makes no VM, so the computer that it may call does not run.
+	says("ws-1", http.StatusConflict, "sandbox-not-running")
+	says("ws-2", http.StatusForbidden, "forbidden")
+
+	stop()
+	h.start()
+	h.answers(http.StatusOK, http.MethodGet, "")
+	says("ws-1", http.StatusConflict, "sandbox-not-running")
+	says("ws-2", http.StatusForbidden, "forbidden")
 }
 
 func TestRun_LeavesTheHostToTheOneThatRuns(t *testing.T) {

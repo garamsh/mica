@@ -34,12 +34,14 @@ const (
 	// ProblemSandboxDeleting: a put of a Sandbox whose delete has begun. It
 	// can be put again once it is gone.
 	ProblemSandboxDeleting ProblemName = "sandbox-deleting"
+	// ProblemSocketNotFound: no client socket has the path's name.
+	ProblemSocketNotFound ProblemName = "socket-not-found"
 	// ProblemSignaturesUnavailable: the host's trust policy requires a
 	// signature, and a registry did not say whether an image has one. Nothing
 	// was made.
 	ProblemSignaturesUnavailable ProblemName = "signatures-unavailable"
 	// ProblemStateUnavailable: the host could not read or write its state
-	// directory.
+	// directory, or serve a client socket.
 	ProblemStateUnavailable ProblemName = "state-unavailable"
 )
 
@@ -56,6 +58,7 @@ var known = map[ProblemName]struct {
 	ProblemSandboxNotFound:       {http.StatusNotFound, "The host keeps no Sandbox of this name"},
 	ProblemSandboxConflict:       {http.StatusConflict, "The kept Sandbox is another than the put states"},
 	ProblemSandboxDeleting:       {http.StatusConflict, "The Sandbox is being deleted"},
+	ProblemSocketNotFound:        {http.StatusNotFound, "The host keeps no client socket of this name"},
 	ProblemStateUnavailable:      {http.StatusServiceUnavailable, "The host's state could not be read or written"},
 }
 

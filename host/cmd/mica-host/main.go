@@ -1,8 +1,9 @@
 // Command mica-host runs computers on one host without Kubernetes (ADR 0264).
 // It keeps each as a Sandbox in its state directory, makes, keeps and deletes
 // the VM and containers of each on the host's micads, whose fencing deadline it
-// arms, and serves the administration socket where programs put, read, list
-// and delete the Sandboxes.
+// arms, serves the administration socket where programs put, read, list and
+// delete the Sandboxes and the client sockets, and serves the computers on the
+// latter.
 package main
 
 import (
@@ -23,6 +24,7 @@ import (
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/host/internal/node/oci"
 	"github.com/garamsh/mica/host/internal/onehost/administration"
+	"github.com/garamsh/mica/host/internal/onehost/clientsocket"
 	"github.com/garamsh/mica/host/internal/onehost/config"
 	"github.com/garamsh/mica/host/internal/onehost/keeper"
 	"github.com/garamsh/mica/host/internal/onehost/signatures"
@@ -98,6 +100,23 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	}
 	sayUnkept(ctx, runtimes, sandboxes, log)
 
+	sockets, err := clientsocket.Open(filepath.Join(cfg.StateDir, "sockets"), cfg.SocketDir, log)
+	if err != nil {
+		return err
+	}
+	sessions, err := node.NewSessions(shim, node.SessionOptions{Authz: sockets, Pods: sandboxes, Dir: filepath.Join(cfg.StateDir, "sessions")}, log)
+	if err != nil {
+		return err
+	}
+	// The sessions end before the connections that tell their clients so.
+	defer sockets.Close()
+	defer sessions.Close()
+	computers := node.NewNodeAPI(shim, sockets, sockets, sandboxes, node.PortOptions{Book: node.NewPortBook(sandboxes)}, log)
+	// The directory of these is made first: others pass through it, and it may
+	// be below the administration socket's, which is made for its user alone.
+	if err := sockets.Serve(computers); err != nil {
+		return err
+	}
 	lis, err := unixsocket.Listen(cfg.Socket.Path, cfg.Socket.Permissions())
 	if err != nil {
 		return err
@@ -105,7 +124,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	keep := keeper.New(sandboxes, shim, log)
 	srv := &http.Server{
 		Handler: administration.New(administration.Options{
-			Store: sandboxes, Runtimes: slices.Sorted(maps.Keys(runtimes)), Signatures: checker, Changed: keep.Nudge, Log: log,
+			Store: sandboxes, Sockets: sockets, Runtimes: slices.Sorted(maps.Keys(runtimes)), Signatures: checker, Changed: keep.Nudge, Log: log,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),

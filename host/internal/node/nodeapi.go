@@ -23,7 +23,7 @@ import (
 // (ADR 0125 item 2). Authorization reads only this.
 type Caller struct {
 	Name string
-	// Source is "oidc", "x509" or "spiffe".
+	// Source is "oidc", "x509", "spiffe" or SourceSocket.
 	Source     string
 	Issuer     string
 	Groups     []string
@@ -34,6 +34,10 @@ type Caller struct {
 	// Expires is when the credential stops being accepted; zero is never.
 	Expires time.Time
 }
+
+// SourceSocket is the Source of a caller whose credential is the Unix socket
+// it came on, and whose Name is the socket's (ADR 0264 item 10.3).
+const SourceSocket = "socket"
 
 // Actor is the party that acts for a Caller: the issuer and subject of a
 // token's outermost act claim, opaque to the node API. Nothing in the
