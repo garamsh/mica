@@ -5,9 +5,13 @@ name: ci
 # of them runs before the merge where the change touches what only it can check and a mistake would
 # be one of security or data; the vm- filters below name those paths. A pull request runs every job
 # when it carries the full-ci label or changes a path no filter classifies. A push to dev or main and
-# a workflow_dispatch run every job. The changes job decides; ci-ok is the one check a branch
+# a workflow_dispatch select every job. The changes job decides; ci-ok is the one check a branch
 # protection requires, and it passes when every job that was selected passed and the others were
 # skipped.
+#
+# A push to dev leaves out each job that a run of the merged pull request passed on the same tree
+# (.github/scripts/ci-passed.py says which runs count), and its changes job names the run each one
+# passed in. A release takes such a run where every job it left out is accounted for that way.
 #
 # The runs of dev share one concurrency group that cancels nothing: the run in progress finishes and
 # GitHub keeps only the newest waiting one, so the merges that land meanwhile are checked together.
@@ -51,22 +55,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
       full: ${{ steps.select.outputs.full }}
-      go: ${{ steps.select.outputs.go }}
-      rust: ${{ steps.select.outputs.rust }}
-      initrd: ${{ steps.select.outputs.initrd }}
-      repo: ${{ steps.select.outputs.repo }}
-      scripts: ${{ steps.select.outputs.scripts }}
-      envtest: ${{ steps.select.outputs.envtest }}
-      builder: ${{ steps.select.outputs.builder }}
-      firecracker: ${{ steps.select.outputs.firecracker }}
-      cloud-hypervisor: ${{ steps.select.outputs.cloud-hypervisor }}
-      e2e: ${{ steps.select.outputs.e2e }}
-      kubernetes: ${{ steps.select.outputs.kubernetes }}
-      plugins: ${{ steps.select.outputs.plugins }}
+      go: ${{ steps.same.outputs.go || steps.select.outputs.go }}
+      rust: ${{ steps.same.outputs.rust || steps.select.outputs.rust }}
+      initrd: ${{ steps.same.outputs.initrd || steps.select.outputs.initrd }}
+      repo: ${{ steps.same.outputs.repo || steps.select.outputs.repo }}
+      scripts: ${{ steps.same.outputs.scripts || steps.select.outputs.scripts }}
+      envtest: ${{ steps.same.outputs.envtest || steps.select.outputs.envtest }}
+      builder: ${{ steps.same.outputs.builder || steps.select.outputs.builder }}
+      firecracker: ${{ steps.same.outputs.firecracker || steps.select.outputs.firecracker }}
+      cloud-hypervisor: ${{ steps.same.outputs.cloud-hypervisor || steps.select.outputs.cloud-hypervisor }}
+      e2e: ${{ steps.same.outputs.e2e || steps.select.outputs.e2e }}
+      kubernetes: ${{ steps.same.outputs.kubernetes || steps.select.outputs.kubernetes }}
+      kubernetes-tests: ${{ steps.same.outputs.kubernetes-tests || steps.select.outputs.kubernetes-tests }}
+      plugins: ${{ steps.same.outputs.plugins || steps.select.outputs.plugins }}
+      guest-kernel: ${{ steps.select.outputs.guest-kernel }}
       deferred: ${{ steps.select.outputs.deferred }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
@@ -234,6 +241,7 @@ jobs:
               - tooling/nfpm/**
             scripts:
               - .github/scripts/**
+              - .github/workflows/kubernetes.yml
               - packaging/**
               - plugins/**
               - *check-host
@@ -421,6 +429,11 @@ jobs:
           vm e2e vm-isolation vm-data vm-auth vm-ci
           vm kubernetes vm-cluster vm-ci vm-ci-kubernetes
           vm plugins vm-plugins
+          # The jobs that boot a VM boot the guest kernel, whose entry a run of dev fills.
+          guest_kernel=false
+          if [ "${#deferred[@]}" -lt 5 ]; then guest_kernel=true; fi
+          kubernetes_tests='["kubernetes"]'
+          if [ "$full" = true ]; then kubernetes_tests='["kubernetes","kubernetes-upgrade","host-upgrade"]'; fi
           # The e2e shards boot the initrds the initrd job builds, so a run of them needs both.
           if [[ " ${deferred[*]} " != *" e2e "* ]]; then
             initrd=$(jq -c '[.[] | select(.initrd != "")]' <<<"$rust_groups")
@@ -438,7 +451,35 @@ jobs:
             echo "envtest=$(on envtest)"
             echo "builder=$(on builder)"
             echo "deferred=${deferred[*]}"
+            echo "guest-kernel=$guest_kernel"
+            echo "kubernetes-tests=$kubernetes_tests"
           } | tee -a "$GITHUB_OUTPUT"
+      # A push to dev leaves out what the merged pull request's run passed on the same tree. The step
+      # writes the selection again; where it writes nothing, the one above stands.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Leave out what passed on the same tree
+        id: same
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GO: ${{ steps.select.outputs.go }}
+          RUST: ${{ steps.select.outputs.rust }}
+          INITRD: ${{ steps.select.outputs.initrd }}
+          REPO: ${{ steps.select.outputs.repo }}
+          SCRIPTS: ${{ steps.select.outputs.scripts }}
+          ENVTEST: ${{ steps.select.outputs.envtest }}
+          BUILDER: ${{ steps.select.outputs.builder }}
+          FIRECRACKER: ${{ steps.select.outputs.firecracker }}
+          CLOUD_HYPERVISOR: ${{ steps.select.outputs.cloud-hypervisor }}
+          E2E: ${{ steps.select.outputs.e2e }}
+          KUBERNETES: ${{ steps.select.outputs.kubernetes }}
+          PLUGINS: ${{ steps.select.outputs.plugins }}
+        run: python3 -I .github/scripts/ci-passed.py select "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 
   # Fills the module cache and the build cache that .github/actions/setup restores, one of each for
   # every job, when go.sum or the toolchain moved. It saves them in a run of dev alone; a dispatch on
@@ -492,7 +533,7 @@ jobs:
   # kept under a key over the files the kernel is built from, the builder it starts from among them.
   guest-kernel:
     needs: changes
-    if: ${{ needs.changes.outputs.firecracker == 'true' || needs.changes.outputs.cloud-hypervisor == 'true' || needs.changes.outputs.e2e == 'true' || needs.changes.outputs.kubernetes == 'true' || needs.changes.outputs.plugins == 'true' }}
+    if: ${{ needs.changes.outputs.guest-kernel == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -897,7 +938,7 @@ jobs:
     uses: ./.github/workflows/kubernetes.yml
     with:
       guest-kernel-artifact: guest-kernel
-      upgrade: ${{ needs.changes.outputs.full == 'true' }}
+      tests: ${{ needs.changes.outputs.kubernetes-tests }}
 
   # The default plugins, built on a micad of this tree.
   plugins:
