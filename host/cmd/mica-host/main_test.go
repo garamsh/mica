@@ -241,18 +241,18 @@ func TestRun_ServesTheComputersOfAClientSocket(t *testing.T) {
 	client := clientOf(filepath.Join(h.clients(), "box", "computer.sock"))
 	says := func(sandbox string, want int, problem string) {
 		t.Helper()
-		status, got := h.callOf(client, http.MethodGet, "http://mica/v1alpha1/namespaces/team-a/sandboxes/"+sandbox+"/"+computerapi.PathDescribe, "")
+		status, got := h.callOf(client, http.MethodGet, "http://mica/v1/namespaces/team-a/sandboxes/"+sandbox+"/"+computerapi.PathDescribe, "")
 		assert.Equal(t, want, status, string(got))
 		assert.Contains(t, string(got), problem)
 	}
-	// The micad makes no VM, so the computer that it may call does not run.
-	says("ws-1", http.StatusConflict, "sandbox-not-running")
+	// The micad makes no VM, so the computer that it may call has none.
+	says("ws-1", http.StatusNotFound, "sandbox-not-found")
 	says("ws-2", http.StatusForbidden, "forbidden")
 
 	stop()
 	h.start()
 	h.answers(http.StatusOK, http.MethodGet, "")
-	says("ws-1", http.StatusConflict, "sandbox-not-running")
+	says("ws-1", http.StatusNotFound, "sandbox-not-found")
 	says("ws-2", http.StatusForbidden, "forbidden")
 }
 
