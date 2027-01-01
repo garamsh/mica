@@ -3,4 +3,8 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 own=${MICA_WAYLAND_RUN:-/run/mica-wayland}/screen.d
+if [ "$1" = monitor ]; then
+	export WAYLAND_DEBUG=1
+	exec 2>>"${own%/*}/trace"
+fi
 XDG_RUNTIME_DIR=$own WAYLAND_DISPLAY=$own/wayland-1 exec "$here/as-user" "$here/mica-device-driver" wayland "$@"

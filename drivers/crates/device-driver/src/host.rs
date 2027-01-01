@@ -252,6 +252,7 @@ impl Driver {
         joined: SyncSender<()>,
         now: Instant,
     ) -> Result<(), Lost> {
+        eprintln!("[{}] {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis()).unwrap_or(0), format_args!("PAIR {number} joined by {channel:?}"));
         if number == 0 || channel == Channel::Unspecified || self.ended.contains(&number) {
             stream.end();
             return Ok(());
@@ -406,6 +407,7 @@ impl Driver {
     /// Does what one message of the host asks.
     fn asked(&mut self, message: HostMessage, unknown: bool, now: Instant) -> Result<(), Lost> {
         use host_message::Message;
+        eprintln!("[{}] {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis()).unwrap_or(0), format_args!("ASKED {message:?}"));
         let open = self.pair.as_ref().is_some_and(|pair| pair.open);
         match message.message {
             Some(Message::Open(open_now)) if !open => self.open(&open_now),

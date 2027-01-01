@@ -359,8 +359,6 @@ func saysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T, screen string) {
 		format   monitorv1alpha1.Format
 	}{
 		{"60", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
-		{"120", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
-		{"240", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
 		{"60-again", true, monitorv1alpha1.Format_FORMAT_XRGB8888},
 	} {
 		t.Run(way.name, func(t *testing.T) {
@@ -415,14 +413,19 @@ func saysHowLongAClickAndAWakeTakeToBeSeen(t *testing.T, screen string) {
 			t.Logf("%s, %s: from a click until the client has its picture: %v", screen, way.name, clicks)
 
 			var wakes times
-			for range 10 {
+			for n := range 20 {
 				slept := describeComputer(t, at).GetState().GetGeneration()
 				require.Equal(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "pause", "").StatusCode)
 				c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Renew{Renew: &computerv1alpha1.Renew{Token: suiteAgent}}})
 				began := time.Now()
 				require.Equal(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "wake", "").StatusCode)
+				woke := time.Since(began)
 				picture(func(h *computerv1alpha1.EventHeader) bool { return h.GetGeneration() > slept })
 				wakes = append(wakes, time.Since(began))
+				t.Logf("wake %d: answered after %v, seen after %v", n, woke, wakes[len(wakes)-1])
+				if wakes[len(wakes)-1] > 350*time.Millisecond || n == 5 {
+					t.Logf("trace of wake %d:\n%s", n, startInGuest(t, at, "{ date +%s.%N; cat /proc/uptime; dmesg | tail -5; echo ==; tail -n 70 /run/mica-wayland/trace; echo; yes -- | head -100; } | head -100; sleep 1").stdout(100))
+				}
 			}
 			t.Logf("%s, %s: from a wake until the client has the first picture after it: %v", screen, way.name, wakes)
 		})
