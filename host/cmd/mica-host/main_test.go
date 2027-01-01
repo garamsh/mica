@@ -105,13 +105,7 @@ func newHost(t *testing.T) *host {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	h := &host{t: t, micad: &micad{}, dir: dir, config: filepath.Join(dir, "host.json")}
-	raw, err := json.Marshal(map[string]any{
-		"socket":    map[string]string{"path": h.socket(), "mode": "0660"},
-		"state_dir": filepath.Join(dir, "state"),
-		"runtimes":  map[string]string{"mica-computer": filepath.Join(dir, "micad.sock")},
-	})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(h.config, raw, 0o600))
+	h.configure("mica-computer")
 	h.client = &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -119,6 +113,18 @@ func newHost(t *testing.T) *host {
 		},
 	}}
 	return h
+}
+
+// configure writes the configuration, in which runtime names the micad.
+func (h *host) configure(runtime string) {
+	h.t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"socket":    map[string]string{"path": h.socket(), "mode": "0660"},
+		"state_dir": filepath.Join(h.dir, "state"),
+		"runtimes":  map[string]string{runtime: filepath.Join(h.dir, "micad.sock")},
+	})
+	require.NoError(h.t, err)
+	require.NoError(h.t, os.WriteFile(h.config, raw, 0o600))
 }
 
 func (h *host) socket() string { return filepath.Join(h.dir, "run", "host.sock") }
@@ -225,6 +231,22 @@ func TestRun_LeavesTheHostToTheOneThatRuns(t *testing.T) {
 
 	err := run(t.Context(), h.config, slog.New(slog.DiscardHandler))
 	require.ErrorContains(t, err, "another program keeps its Sandboxes here")
+	h.answers(http.StatusOK, http.MethodGet, "")
+}
+
+func TestRun_RefusesAConfigurationWithoutTheMicadOfAKeptSandbox(t *testing.T) {
+	h := newHost(t)
+	h.serveMicad()
+	_, stop := h.start()
+	h.answers(http.StatusCreated, http.MethodPut, wanted)
+	stop()
+
+	h.configure("mica-other")
+	err := run(t.Context(), h.config, slog.New(slog.DiscardHandler))
+	require.ErrorContains(t, err, `no "mica-computer", which the Sandbox team-a/ws-1 names`)
+
+	h.configure("mica-computer")
+	h.start()
 	h.answers(http.StatusOK, http.MethodGet, "")
 }
 

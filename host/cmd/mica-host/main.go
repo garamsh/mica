@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"sigs.k8s.io/agent-sandbox/api/v1beta1"
 
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/host/internal/node/oci"
@@ -71,6 +74,9 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		return err
 	}
 	defer sandboxes.Close()
+	if err := runtimesNamed(sandboxes.List(""), cfg.Runtimes); err != nil {
+		return err
+	}
 	checker, err := signatures.NewChecker(cfg.TrustPolicy, oci.New(&http.Client{}))
 	if err != nil {
 		return err
@@ -140,6 +146,22 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		_ = srv.Close()
 	}
 	return nil
+}
+
+// runtimesNamed refuses a configuration that lacks the micad of a kept
+// Sandbox, naming both: nothing could run or delete that computer.
+func runtimesNamed(sandboxes []*v1beta1.Sandbox, runtimes map[string]string) error {
+	var missing []error
+	for _, sandbox := range sandboxes {
+		name := ""
+		if class := sandbox.Spec.PodTemplate.Spec.RuntimeClassName; class != nil {
+			name = *class
+		}
+		if _, ok := runtimes[name]; !ok {
+			missing = append(missing, fmt.Errorf("the configuration's runtimes have no %q, which the Sandbox %s/%s names", name, sandbox.Namespace, sandbox.Name))
+		}
+	}
+	return errors.Join(missing...)
 }
 
 // sayUnkept logs each Machine of the micads that no Sandbox names. It is left

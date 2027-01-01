@@ -27,7 +27,7 @@ It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). Today 
 
 | Field | What it is | Without it |
 |---|---|---|
-| `runtimes` | the socket of each micad, by the `runtimeClassName` that names it | refused |
+| `runtimes` | the socket of each micad, by the `runtimeClassName` that names it | refused, and so is a file that lacks the one a kept Sandbox names |
 | `socket.path` | the administration socket | `/run/mica-host/host.sock` |
 | `socket.mode` | its permissions in octal | `0600` |
 | `state_dir` | where the Sandboxes are kept; only `mica-host`'s user reads it | `/var/lib/mica-host` |
