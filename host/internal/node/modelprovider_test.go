@@ -508,3 +508,13 @@ func TestProviderSecret_NamesNoRemoteToolsForARouteWithoutIt(t *testing.T) {
 	assert.Contains(t, denySecret, "remoteTools", "control")
 	assert.Contains(t, denyInfo, "remoteTools", "control")
 }
+
+// The gateway takes an address in a secret's hosts; a ModelProvider does not.
+func TestProviderSecret_RefusesAnAddressAsTheHost(t *testing.T) {
+	p := anthropicProvider("a", "key")
+	_, err := providerSecret(&p)
+	require.NoError(t, err, "control")
+	p.Spec.Host = "10.0.0.5:7443"
+	_, err = providerSecret(&p)
+	assert.ErrorContains(t, err, "is an address")
+}

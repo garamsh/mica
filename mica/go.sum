@@ -102,8 +102,12 @@ github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6
 github.com/fxamacker/cbor/v2 v2.10.0/go.mod h1:uSwlToFuT9BZAKRxxVm3qQC8DR4tlWl7D6pf20iRYH4=
 github.com/garamsh/sluice/egressapi v0.1.0-dev.16 h1:PjbjFMI1I6v/wsu+uAKLFoePLjJzDjg3TBBqKPh1TcU=
 github.com/garamsh/sluice/egressapi v0.1.0-dev.16/go.mod h1:iLzxAR+tk7JhfpP1gXHB214qN0j6YCZVMuHulz4LyNM=
+github.com/garamsh/sluice/egressapi v0.1.0-dev.17.0.20270101132117-431c4426aafa h1:CRW/MI6z+fORUsxECABo9fl4vW+sJK6NkWs6iRXI6iU=
+github.com/garamsh/sluice/egressapi v0.1.0-dev.17.0.20270101132117-431c4426aafa/go.mod h1:FiU1eBbo/xLjDnJ4LKgB9DUlocqssv7cO2INOi1AQ7o=
 github.com/garamsh/sluice/sealed v0.1.0-dev.16 h1:2rqEKpI/4j1RMq4Pv7yibqzu6C+5CqdJn41tOuSny0I=
 github.com/garamsh/sluice/sealed v0.1.0-dev.16/go.mod h1:4lkuaOVRmfpfLMgl8Wy9XsIJDXGP1YtP5el9+sGpunQ=
+github.com/garamsh/sluice/sealed v0.1.0-dev.17 h1:TyN5afIZAgzVu9JlW3XTEZmF++F2fasUeed8vwK3XDw=
+github.com/garamsh/sluice/sealed v0.1.0-dev.17/go.mod h1:4lkuaOVRmfpfLMgl8Wy9XsIJDXGP1YtP5el9+sGpunQ=
 github.com/go-chi/chi/v5 v5.3.1 h1:3j4HZLGZQ3JpMCrPJF/Jl3mYJfWLKBfNJ6quurUGCf8=
 github.com/go-chi/chi/v5 v5.3.1/go.mod h1:R+tYY2hNuVUUjxoPtqUdgBqevM9s9njzkTLutVsOCto=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=
