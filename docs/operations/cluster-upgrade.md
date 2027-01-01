@@ -86,6 +86,8 @@ helm upgrade mica oci://registry.garam.sh/mica/charts/mica --version <version> \
 
 Run in CI from the release before, with the Secret named.
 
+**From v0.5.0-dev.1 or earlier:** an `EgressPolicy` whose `hosts` hold an IPv4 address with its port reached no host. From the upgrade on, its `hosts` take effect, each of them.
+
 **From a release without `node.nodeAPI.sessions`:** the DaemonSet's Pods get a new annotation, `checksum/sessions`, so its rollout runs once at this upgrade also where sessions stay off ([computer-sessions.md](./computer-sessions.md)).
 
 The CRDs are templates of the chart, so Helm applies them before the controller, and an uninstall keeps them. The node agent's DaemonSet replaces one node's agent at a time (`maxUnavailable: 1`); a node agent's restart keeps the VMs of its node (run in CI: each runs on with its memory and its files). Each node then writes its window condition, and `upgrade-check --to <tag>` run again shows each step at the new release.

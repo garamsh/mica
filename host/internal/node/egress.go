@@ -70,6 +70,9 @@ type EgressOptions struct {
 	// SecretNamespace is the gateway's namespace, which holds the Secrets
 	// the ModelProviders name; empty, no provider is read or bound.
 	SecretNamespace string
+	// NodeAPI is the node API's address and port on this node, as
+	// NodeAPIService answers it; the zero value opens none.
+	NodeAPI netip.AddrPort
 }
 
 // Egress gives the egress gateway the node's workspaces (ADR 0118 items 6
@@ -117,6 +120,9 @@ type Egress struct {
 	// unserved holds, by door, why the last table does not carry all its
 	// policy names.
 	unserved map[string]error
+	// addressed is whether the gateway takes an address in a secret's hosts
+	// and the table's hostServices; it is what the last health said.
+	addressed bool
 	// untrusted is set while a door may lack the certificate of the CA the
 	// gateway made for it.
 	untrusted bool
@@ -154,6 +160,11 @@ func (e *Egress) Run(ctx context.Context) {
 // one before it refuses the whole table for it (sluice ADR 0035).
 const containersSince = "v0.1.0-dev.16"
 
+// addressesSince is the gateway's first release that takes an address in a
+// secret's hosts and the table's hostServices; one before it refuses the whole
+// table for either (sluice ADR 0037).
+const addressesSince = "v0.1.0-dev.18"
+
 // sync sets the table the node's VMs and doors call for, when the gateway holds
 // another or none. A table that cannot be made leaves the one the gateway
 // holds.
@@ -162,6 +173,7 @@ func (e *Egress) sync(ctx context.Context) error {
 	defer cancel()
 	// The gateway may have been replaced by one of another release.
 	health, unwell := e.gateway.Health(ctx)
+	e.addressed = semver.Compare(health.Version, addressesSince) >= 0
 	t, err := e.table(ctx, semver.Compare(health.Version, containersSince) >= 0)
 	if err != nil {
 		return err
@@ -218,7 +230,15 @@ func (e *Egress) table(ctx context.Context, containers bool) (egressapi.Table, e
 			}
 			continue
 		}
-		delete(e.refused, key)
+		if !e.addressed && slices.ContainsFunc(hosts, isAddress) {
+			if e.refused[key] != p.ResourceVersion {
+				e.log.Warn("an EgressPolicy names an address, which the gateway on this node takes from release "+addressesSince+": it is left out", "namespace", p.Namespace, "name", p.Name)
+				e.refused[key] = p.ResourceVersion
+			}
+			hosts = slices.DeleteFunc(hosts, isAddress)
+		} else {
+			delete(e.refused, key)
+		}
 		spec := p.Spec
 		spec.Hosts = hosts
 		specs[key] = spec
@@ -226,6 +246,9 @@ func (e *Egress) table(ctx context.Context, containers bool) (egressapi.Table, e
 
 	t := draft{ready: ready, bound: map[string]bool{}, connected: map[string]egressapi.Secret{},
 		Table: egressapi.Table{Listen: e.opts.Listen, Forbidden: slices.Clone(e.opts.Forbidden), Workspaces: []egressapi.Workspace{}}}
+	if e.addressed && e.opts.NodeAPI.IsValid() {
+		t.HostServices = []string{e.opts.NodeAPI.String()}
+	}
 	if t.WorkspacePrefixes, err = e.machinePrefixes(ctx); err != nil {
 		return egressapi.Table{}, err
 	}
@@ -410,7 +433,7 @@ func checkHosts(hosts []string) ([]string, error) {
 		return nil, fmt.Errorf("names more than %d hosts", egressapi.MaxHosts)
 	}
 	for _, h := range hosts {
-		if _, err := egressapi.ParseDestination(h); err != nil {
+		if _, err := egressapi.ParseHost(h); err != nil {
 			return nil, err
 		}
 	}

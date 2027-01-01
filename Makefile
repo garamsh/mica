@@ -828,7 +828,7 @@ endef
 test-kubernetes:
 	$(require_disposable_machine)
 	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
-	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),30m,)
+	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),30m,MICA_CHART=$(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz)
 
 # test-kubernetes-upgrade makes this machine a node of the release before this tree's
 # (tooling/previous-release/fetch.sh) as test-kubernetes makes one of the tree, and upgrades it to the

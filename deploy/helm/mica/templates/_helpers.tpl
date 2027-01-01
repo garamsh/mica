@@ -82,6 +82,22 @@ text, after every number.
 {{- end -}}
 
 {{/*
+mica.checkDestinationCAs fails for a gateway.destinationCAs that is not a list of entries with their
+hosts, configMap and key, before a template reads one.
+*/}}
+{{- define "mica.checkDestinationCAs" -}}
+{{- $cas := .Values.gateway.destinationCAs -}}
+{{- if not (or (kindIs "invalid" $cas) (kindIs "slice" $cas)) -}}
+{{- fail "gateway.destinationCAs must be a list" -}}
+{{- end -}}
+{{- range $i, $ca := $cas -}}
+{{- if not (and (kindIs "map" $ca) (kindIs "slice" $ca.hosts) $ca.hosts $ca.configMap $ca.key) -}}
+{{- fail (printf "gateway.destinationCAs[%d] must name hosts, a list that is not empty, and the configMap and key that hold the CA" $i) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 mica.capabilities is the value of the annotation sandbox.garam.sh/capabilities on the RuntimeClass named
 by the context's "class" (ADR 0194 item 6): runtimeClassCapabilities.<class> when the operator sets it,
 empty for none, and otherwise what every node of the class serves. node-api and node-wake need the node

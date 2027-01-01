@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -43,6 +44,12 @@ func withPort(host string) string {
 	return host + ":443"
 }
 
+// isAddress reports whether host is an IP address with its port.
+func isAddress(host string) bool {
+	_, err := netip.ParseAddrPort(host)
+	return err == nil
+}
+
 // connectionSecret answers c as a secret of the gateway's table, or why the gateway does not take
 // it. Its name is made of all it says, so two policies that declare one connection alike share
 // the secret and two that declare it with different hosts or paths never do.
@@ -77,7 +84,7 @@ func (e *Egress) bindConnections(w *egressapi.Workspace, spec workspaceapi.Egres
 		}
 		hosts := slices.Clone(w.Hosts)
 		for _, h := range s.Hosts {
-			if !slices.Contains(hosts, h) {
+			if !slices.Contains(hosts, h) && (e.addressed || !isAddress(h)) {
 				hosts = append(hosts, h)
 			}
 		}
@@ -86,6 +93,10 @@ func (e *Egress) bindConnections(w *egressapi.Workspace, spec workspaceapi.Egres
 			continue
 		}
 		w.Hosts = hosts
+		if !e.addressed && slices.ContainsFunc(s.Hosts, isAddress) {
+			e.log.Warn("a connection names an address, which the gateway on this node takes from release "+addressesSince+": it is not bound", "workspace", w.ID, "connection", c.Name)
+			continue
+		}
 		known := w.Container != nil || w.Sandbox != nil && w.Principal != ""
 		if slices.Contains(spec.Routes, c.Name) || !known {
 			continue
