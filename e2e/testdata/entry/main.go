@@ -6,7 +6,10 @@
 // "head FILE N" prints its first N bytes, "noise N" prints N bytes that math/rand/v2's ChaCha8 makes
 // of a seed of zeros, "now" prints the guest's wall clock in nanoseconds since the epoch, "console WORDS..." writes them to the guest's console, "dial HOST:PORT" opens a TCP
 // connection and prints connected, refused or timeout, and "listen PORT..." accepts TCP connections
-// on each port, prints "listening PORT" once each is bound, and stays running, "serve PORT" answers
+// on each port, prints "listening PORT" once each is bound, and stays running, "greet PORT..." and
+// "greet-udp HOST:PORT..." greet whoever connects or sends a datagram, print "greeting" and what they
+// were given once it is bound, and stay running, "ask HOST:PORT WORDS..." and "ask-udp HOST:PORT" print
+// what the address answers over TCP and UDP, "serve PORT" answers
 // HTTP on the port, 200 to GET /ok, 500 to GET /broken and 404 to any other path, prints "serving
 // PORT" once it is bound, and stays running, "monitor PORT" is a driver of a monitor whose picture
 // changes five times a second, on the vsock port, prints "monitor PORT" once it is bound, and stays running, "uname" prints the
@@ -263,6 +266,10 @@ func command(name string, args []string) {
 		greet(args)
 	case "ask":
 		ask(args[0], strings.Join(args[1:], " "))
+	case "greet-udp":
+		greetUDP(args)
+	case "ask-udp":
+		askUDP(args[0])
 	case "serve":
 		serve(args[0])
 	case "monitor":
@@ -467,7 +474,6 @@ func dial(address string) {
 	}
 }
 
-// serve answers HTTP on the port for good: 200 to /ok, 500 to /broken and 404 to any other path.
 // ask connects to address, sends line and the empty line after it when line is not empty, and
 // prints the first line of the answer, or how the connection ended without one.
 func ask(address, line string) {
@@ -519,6 +525,55 @@ func greet(ports []string) {
 	wg.Wait()
 }
 
+// greetUDP answers each datagram to the addresses with one line, from the address it came to.
+func greetUDP(addresses []string) {
+	var wg sync.WaitGroup
+	for _, address := range addresses {
+		conn, err := net.ListenPacket("udp", address)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println("greeting", address)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, 64)
+			for {
+				_, from, err := conn.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				_, _ = conn.WriteTo([]byte("hello from "+address+"\n"), from)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// askUDP sends the address a datagram and prints the answer's first line, or how it ended without one.
+func askUDP(address string) {
+	conn, err := net.DialTimeout("udp", address, 4*time.Second)
+	if err == nil {
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+		if _, err = conn.Write([]byte("hello?\n")); err == nil {
+			var answer string
+			if answer, err = bufio.NewReader(conn).ReadString('\n'); err == nil {
+				fmt.Println("got", strings.TrimSpace(answer))
+				return
+			}
+		}
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		fmt.Println("timeout")
+		return
+	}
+	fmt.Println("closed", err)
+}
+
+// serve answers HTTP on the port for good: 200 to /ok, 500 to /broken and 404 to any other path.
 func serve(port string) {
 	listener, err := net.Listen("tcp", ":"+port)
 	if err != nil {

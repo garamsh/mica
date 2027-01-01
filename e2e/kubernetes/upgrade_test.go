@@ -31,10 +31,13 @@ var classes = []string{"mica-light", "mica-computer"}
 var installValues string
 
 // upgradeValues are what the upgrade's tests set beside values.yaml: the node API, by which a client
-// puts a Sandbox to sleep, and the time after which one that sleeps goes to the node's disk.
+// puts a Sandbox to sleep, the time after which one that sleeps goes to the node's disk, and the
+// operator's own key of the gateway, by the name that was the default before MICA v0.5.0.
 const upgradeValues = `node:
   diskAfter: 5s
   nodeAPI: {tlsSecretName: node-api}
+gateway:
+  keySecretName: sluice-keys
 `
 
 // release is one version of MICA, by the arguments node.sh takes.
@@ -94,9 +97,11 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 
 	step("the release before serves Sandboxes", func(t *testing.T) {
 		u.serveNodeAPI(t)
+		makeGatewayKey(t)
 		u.helmUpgrade(t, u.from)
 		u.revision = strings.TrimSpace(must(t, "kubectl", "-n", "mica-system", "get", "secrets", "-l", "owner=helm,status=deployed", "-o", "jsonpath={.items[*].metadata.labels.version}"))
 		u.requireAgent(t, u.from)
+		u.requireGateway(t, u.from)
 		for _, class := range classes {
 			running[class] = u.start(t, "running", class, true)
 			suspended[class] = u.start(t, "suspended", class, true)
@@ -142,6 +147,7 @@ func TestUpgrade_FromTheReleaseBefore(t *testing.T) {
 		u.releaseRollout(t)
 		must(t, "kubectl", "-n", "mica-system", "rollout", "status", "daemonset/mica-node", "--timeout=230s")
 		u.requireAgent(t, u.to)
+		u.requireGateway(t, u.to)
 		for _, class := range classes {
 			u.requireKept(t, running[class])
 
@@ -372,6 +378,22 @@ func onDisk(t *testing.T, name string) bool {
 	return sleepReason(t, name) == "NodeSnapshot"
 }
 
+// makeGatewayKey makes the gateway's key as cluster-keys.md does, in the namespace the chart made.
+func makeGatewayKey(t *testing.T) {
+	t.Helper()
+	key := filepath.Join(t.TempDir(), "gateway.pem")
+	must(t, "openssl", "genpkey", "-algorithm", "X25519", "-out", key)
+	must(t, "kubectl", "-n", "mica-gateway", "create", "secret", "generic", "sluice-keys", "--from-file=gateway.pem="+key)
+}
+
+// requireGateway requires that the gateway of the release runs on the node.
+func (u *upgrade) requireGateway(t *testing.T, r release) {
+	t.Helper()
+	must(t, "kubectl", "-n", "mica-gateway", "rollout", "status", "daemonset/sluice", "--timeout=200s")
+	assert.Equal(t, r.tag, must(t, "kubectl", "-n", "mica-gateway", "get", "pods", "-l", "app.kubernetes.io/name=sluice",
+		"-o", `jsonpath={.items[*].metadata.labels.app\.kubernetes\.io/version}`))
+}
+
 // helmUpgrade upgrades the chart as cluster-upgrade.md does, from the release's file.
 func (u *upgrade) helmUpgrade(t *testing.T, r release) {
 	t.Helper()
@@ -428,7 +450,9 @@ func (u *upgrade) holdRollout(t *testing.T) {
 	})
 }
 
-// releaseRollout takes the second Node away, and its Pod with it.
+// releaseRollout takes the second Node away, and its Pods with it. The DaemonSets hear of no Node
+// that is deleted, so each goes on waiting for that Node's Pod until something happens to one of its
+// own.
 func (u *upgrade) releaseRollout(t *testing.T) {
 	t.Helper()
 	must(t, "kubectl", "delete", "node", heldNode)
@@ -444,6 +468,15 @@ func (u *upgrade) releaseRollout(t *testing.T) {
 			must(t, "kubectl", "-n", "mica-system", "patch", "pod", p.Metadata.Name, "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
 		}
 	}
+	eventually(t, "the gateway's Pod of the second Node is gone", func() error {
+		out := must(t, "kubectl", "-n", "mica-gateway", "get", "pods", "-l", "app.kubernetes.io/name=sluice", "-o",
+			`jsonpath={.items[?(@.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].values[0]=="`+heldNode+`")].metadata.name}`)
+		if out = strings.TrimSpace(out); out == "" {
+			return nil
+		}
+		must(t, "kubectl", "-n", "mica-gateway", "delete", "pod", out, "--ignore-not-found", "--wait=false")
+		return fmt.Errorf("the Pod %s is there", out)
+	})
 }
 
 // requirePodsKnown waits until the kubelet has every running Pod of the test. needrestart may restart

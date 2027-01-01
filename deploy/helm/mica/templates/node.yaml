@@ -4,7 +4,6 @@ holds the digest of.
 */}}
 {{- define "mica.micadConfigData" -}}
 {{- $state := clean .Values.node.stateDir -}}
-{{- $egress := include "mica.egressControl" . -}}
   {{- range $h, $handler := .Values.node.handlers }}
   {{- $vmm := $handler.driver | replace "-" "_" }}
   {{- $defaults := dict
@@ -44,13 +43,8 @@ holds the digest of.
   {{- $_ := set $set "registry" . }}
   {{- end }}
   {{- $t := $.Values.gateway.transparent }}
-  {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
-  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
-  {{- if include "mica.gatewayTCP" $ }}
-  {{- $_ := set $gateway "tcp_port" $t.tcpPort }}
-  {{- end }}
+  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "tcp_port" $t.tcpPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
   {{- $_ := set $set "network" (dict "gateway" $gateway) }}
-  {{- end }}
   {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
   {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}
   {{- $doc = $doc | replace "{{" "{{\"{{\"}}" }}
@@ -80,7 +74,6 @@ reaches mica-node at /run/mica/node/shim.sock.
 */ -}}
 {{- $ns := .Release.Namespace -}}
 {{- $state := clean .Values.node.stateDir -}}
-{{- $egress := include "mica.egressControl" . -}}
 {{- $nodeConfig := and .Values.node.nodeAPI.tlsSecretName true -}}
 {{- if and .Values.node.metricsAddress (not $nodeConfig) -}}
 {{- fail "node.metricsAddress is set in mica-node's configuration file, which needs node.nodeAPI.tlsSecretName" -}}
@@ -205,7 +198,6 @@ subjects:
   - kind: ServiceAccount
     name: mica-node
     namespace: {{ $ns }}
-{{- if .Values.gateway.enabled }}
 ---
 {{- /* The ModelProviders' keys, which mica-node alone reads and seals to the gateway's key (ADR 0229). */}}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -235,7 +227,6 @@ subjects:
   - kind: ServiceAccount
     name: mica-node
     namespace: {{ $ns }}
-{{- end }}
 ---
 {{- /*
 Each handler's micad configuration template: the image's files by default, under the handler's own
@@ -407,7 +398,6 @@ spec:
             - --device-readers-memory-limit={{ .readersMemoryLimit }}
             {{- end }}
             {{- end }}
-            {{- if $egress }}
             - --egress-control={{ include "mica.gatewayRunDir" . }}/control.sock
             - --egress-listen={{ .Values.gateway.listenAddress }}
             - --egress-secret-namespace={{ .Values.gateway.namespace }}
@@ -417,6 +407,8 @@ spec:
             {{- with .Values.node.egressInternal }}
             - --egress-internal={{ join "," . }}
             {{- end }}
+            {{- if .Values.gateway.containerSockets.enabled }}
+            - --container-sockets={{ include "mica.socketDriverDir" . }}/csi.sock
             {{- end }}
           env:
             - name: NODE_NAME
@@ -466,10 +458,8 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
-            {{- if $egress }}
             - name: run-gateway
               mountPath: {{ include "mica.gatewayRunDir" . }}
-            {{- end }}
             {{- if $nodeConfig }}
             - name: node-config
               mountPath: /etc/mica-node/config
@@ -478,6 +468,38 @@ spec:
               mountPath: /etc/mica-node/tls
               readOnly: true
             {{- end }}
+            {{- /* The kubelet sees the mounts mica-node makes below a Pod's directory. */}}
+            {{- if .Values.gateway.containerSockets.enabled }}
+            - name: kubelet-pods
+              mountPath: {{ clean .Values.node.kubelet.rootDir }}/pods
+              mountPropagation: Bidirectional
+            - name: socket-driver
+              mountPath: {{ include "mica.socketDriverDir" . }}
+            {{- end }}
+        {{- /* It names the driver's socket to the kubelet, and runs as root for the two directories alone. */}}
+        {{- if .Values.gateway.containerSockets.enabled }}
+        - name: socket-driver-registrar
+          {{- with .Values.gateway.containerSockets.registrar.image }}
+          image: {{ printf "%s:%s" .repository .tag }}
+          imagePullPolicy: {{ .pullPolicy }}
+          {{- end }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path={{ include "mica.socketDriverDir" . }}/csi.sock
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: socket-driver
+              mountPath: /csi
+            - name: kubelet-plugins-registry
+              mountPath: /registration
+        {{- end }}
         {{- range $h, $_ := .Values.node.handlers }}
         - name: {{ $h }}
           image: {{ include "mica.image" (dict "image" $.Values.node.image "root" $) }}
@@ -580,11 +602,19 @@ spec:
             type: Directory
         {{- end }}
         {{- end }}
-        {{- if $egress }}
         - name: run-gateway
           hostPath:
             path: {{ include "mica.gatewayRunDir" . }}
             type: DirectoryOrCreate
+        {{- if .Values.gateway.containerSockets.enabled }}
+        - name: socket-driver
+          hostPath:
+            path: {{ include "mica.socketDriverDir" . }}
+            type: DirectoryOrCreate
+        - name: kubelet-plugins-registry
+          hostPath:
+            path: {{ clean .Values.node.kubelet.rootDir }}/plugins_registry
+            type: Directory
         {{- end }}
         {{- if $nodeConfig }}
         - name: node-config

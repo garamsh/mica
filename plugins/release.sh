@@ -6,16 +6,17 @@
 #
 #   release.sh node-start <dir>   starts micad as root on this KVM host from the release's installed
 #                                 packages, its state and socket under <dir>, and arms its fencing
-#                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162). A VM
+#                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162), and
+#                                 the egress gateway at $SLUICE, which make sluice builds and through
+#                                 which alone its VMs reach the internet (ADR 0262). A VM
 #                                 attaches the plugin layers of <dir>/layers. $DRIVER is firecracker,
 #                                 the default, or cloud-hypervisor, whose package the host then has.
-#   release.sh node-config <dir> <resolver>...
-#                                 writes <dir>/config.json from <dir>/template.json, the part of
+#   release.sh node-config <dir>  writes <dir>/config.json from <dir>/template.json, the part of
 #                                 node-start that needs neither root nor KVM.
-#   release.sh node-stop <dir>    stops that micad.
+#   release.sh node-stop <dir>    stops that micad and its gateway.
 #   release.sh build <socket> <layouts>
 #                                 builds each plugin on every base through the runtime API at
-#                                 <socket> into the OCI image layout <layouts>/<id> (mica plugin
+#                                 <socket>, and the egress gateway beside it, into the OCI image layout <layouts>/<id> (mica plugin
 #                                 build), the EROFS made with $MKFS_EROFS, the converter's pinned
 #                                 mkfs.erofs that make erofs-utils builds. It builds the resolve
 #                                 check of plugins/resolve-check into <layouts>/resolve-check first,
@@ -89,52 +90,56 @@ node_template() {
   esac
 }
 
+# The egress gateway of the node, which is what its VMs reach the internet through (ADR 0262): the
+# address and the listeners of the chart's values. The address is outside the node's Machine prefix.
+gateway=10.77.255.1
+http_port=3180 tls_port=3443 dns_port=3053 tcp_port=3181 proxy_port=3128 llm_port=3129
+
 # node_config writes <dir>/config.json from <dir>/template.json with the socket and state under <dir>
-# and the given resolvers. jq reads the template on stdin: after --args every argument is a
-# positional string, a file named there is not read.
+# and the node's egress gateway.
 node_config() {
   local dir=$1
-  shift
   # The image cache is on the runner's disk, whose file system takes no fs-verity.
-  jq --arg socket "$dir/micad.sock" --arg state "$dir/state" --arg layers "$dir/layers" --arg memory "$dir/shared-memory" --args \
+  jq --arg socket "$dir/micad.sock" --arg state "$dir/state" --arg layers "$dir/layers" --arg memory "$dir/shared-memory" \
+    --arg gateway "$gateway" --argjson http "$http_port" --argjson tls "$tls_port" --argjson dns "$dns_port" --argjson tcp "$tcp_port" \
+    --argjson proxy "$proxy_port" --argjson llm "$llm_port" \
     '.socket.path = $socket | .state_dir = $state | .layers.directory = $layers | .image_store.integrity = "digest-at-pull"
      | .shared_memory = {directory: $memory, max_bytes: 536870912}
-     | .network.resolvers = $ARGS.positional' "$@" <"$dir/template.json" >"$dir/config.json"
+     | .network.gateway = {address: $gateway, http_port: $http, tls_port: $tls, dns_port: $dns, tcp_port: $tcp, ports: [$proxy, $llm]}' \
+    <"$dir/template.json" >"$dir/config.json"
   [ -s "$dir/config.json" ] || fail "the micad configuration at $dir/config.json is empty"
 }
 
-# forward_taps inserts (-I) or deletes (-D) the iptables rules that accept what the builder VMs'
-# taps, mcad<suffix> (daemon/internal/hostnet), forward. Docker sets the FORWARD chain's policy to
-# drop, as on a GitHub runner, and a packet is forwarded only when every table's forward hook accepts
-# it: a VM's packet micad's own nftables rules let through is dropped there. Those rules still decide
-# what a VM reaches.
-forward_taps() {
-  local op=$1 way
-  command -v iptables >/dev/null || return 0
-  for way in -i -o; do
-    if [ "$op" = -I ]; then
-      iptables -C FORWARD "$way" 'mcad+' -j ACCEPT 2>/dev/null || iptables -I FORWARD "$way" 'mcad+' -j ACCEPT
-    else
-      iptables -D FORWARD "$way" 'mcad+' -j ACCEPT 2>/dev/null || true
-    fi
+# gateway_start runs the sluice at $SLUICE with its control socket at <dir>/sluice.sock. It reaches
+# nothing for anyone until it is given a table, which mica plugin build and the plugins' tests do.
+gateway_start() {
+  local dir=$1
+  mkdir -p "$dir/sluice-keys" "$dir/sluice-state"
+  chmod 0700 "$dir/sluice-keys" "$dir/sluice-state"
+  "$SLUICE" --control="$dir/sluice.sock" --keys="$dir/sluice-keys" --create-key --state="$dir/sluice-state" \
+    --proxy-port="$proxy_port" --llm-port="$llm_port" --transparent-http-port="$http_port" --transparent-tls-port="$tls_port" \
+    --transparent-dns-port="$dns_port" --transparent-tcp-port="$tcp_port" >"$dir/sluice.log" 2>&1 &
+  echo $! >"$dir/sluice.pid"
+  for _ in $(seq 30); do
+    [ -S "$dir/sluice.sock" ] && return 0
+    kill -0 "$(cat "$dir/sluice.pid")" 2>/dev/null || { cat "$dir/sluice.log" >&2; fail "the egress gateway ended at its start"; }
+    sleep 1
   done
+  cat "$dir/sluice.log" >&2
+  fail "the egress gateway made no socket in 30 seconds"
 }
 
 node_start() {
-  local dir=$1 driver=${DRIVER:-firecracker} upstream=()
+  local dir=$1 driver=${DRIVER:-firecracker}
   [ -n "${GRPCURL:-}" ] || fail "GRPCURL names no grpcurl"
+  [ -x "${SLUICE:-}" ] || fail "SLUICE names no sluice, which make sluice builds"
   mkdir -p "$dir/state" "$dir/layers" /sys/fs/cgroup/mica-supervisors
   sysctl -qw net.ipv4.ip_forward=1
-  forward_taps -I
-  # The guest's resolvers are the host's upstream ones: systemd-resolved's stub on the loopback is
-  # not reachable from a VM.
-  mapfile -t upstream < <(awk '$1 == "nameserver" && $2 !~ /^127\./ { print $2 }' \
-    /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null | sort -u)
-  [ ${#upstream[@]} -gt 0 ] || fail "the host has no upstream resolver for the builder VMs"
+  gateway_start "$dir"
   node_template "$driver" </usr/share/mica/micad.json.tmpl >"$dir/micad.json.tmpl"
   mica gen micad-config --template "$dir/micad.json.tmpl" --guest /usr/lib/mica/guest/guest.json \
     --vmm-dir /usr/lib/mica/vmm --out "$dir/template.json"
-  node_config "$dir" "${upstream[@]}"
+  node_config "$dir"
   [ "$(jq -r .driver "$dir/config.json")" = "$driver" ] || fail "the configuration at $dir/config.json is not of $driver"
   micad -config "$dir/config.json" >"$dir/micad.log" 2>&1 &
   echo $! >"$dir/micad.pid"
@@ -153,15 +158,17 @@ node_start() {
 
 node_stop() {
   local dir=$1
-  [ -f "$dir/micad.pid" ] || return 0
-  kill "$(cat "$dir/micad.pid")" 2>/dev/null || true
-  forward_taps -D
+  local pid
+  for pid in "$dir/micad.pid" "$dir/sluice.pid"; do
+    [ ! -f "$pid" ] || kill "$(cat "$pid")" 2>/dev/null || true
+  done
 }
 
 build() {
   local socket=$1 layouts=$2 id base on=() ids
   read -r -a ids <<<"${IDS:-${all[*]} ${unpublished[*]}}"
   for base in "${bases[@]}"; do on+=(--base "$base"); done
+  on+=(--egress-control "$(dirname "$socket")/sluice.sock" --egress-listen "$gateway")
   # The resolve check, a Feature of its own, fails in seconds on each base when a builder VM cannot
   # resolve the names the Features download from, where a Feature would fail minutes later.
   mica plugin build "$here/resolve-check" "${on[@]}" --runtime "$socket" --output "$layouts/resolve-check" \
@@ -205,7 +212,7 @@ push() {
 
 case ${1:-} in
   node-start) [ $# -eq 2 ] || fail "usage: release.sh node-start <dir>"; node_start "$2" ;;
-  node-config) [ $# -ge 3 ] || fail "usage: release.sh node-config <dir> <resolver>..."; node_config "${@:2}" ;;
+  node-config) [ $# -eq 2 ] || fail "usage: release.sh node-config <dir>"; node_config "$2" ;;
   node-stop) [ $# -eq 2 ] || fail "usage: release.sh node-stop <dir>"; node_stop "$2" ;;
   build) [ $# -eq 3 ] || fail "usage: release.sh build <socket> <layouts>"; build "$2" "$3" ;;
   tags) [ $# -eq 2 ] || fail "usage: release.sh tags <prefix>"; tags "$2" ;;

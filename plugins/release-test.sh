@@ -25,7 +25,7 @@ while read -r line; do
   bases=$(grep -oE -- '--base [^ ]+' <<<"$line" | cut -d' ' -f2 | tr '\n' ' ')
   [[ $bases =~ ^docker\.io/library/debian@sha256:[0-9a-f]{64}\ docker\.io/library/ubuntu@sha256:[0-9a-f]{64}\ $ ]] \
     || fail "$id is built on $bases, not debian and ubuntu by digest"
-  for want in "--runtime /run/n.sock" "--output /out/$id" "--mkfs-erofs /m/mkfs.erofs"; do
+  for want in "--runtime /run/n.sock" "--egress-control /run/sluice.sock" "--egress-listen 10.77.255.1" "--output /out/$id" "--mkfs-erofs /m/mkfs.erofs"; do
     [[ " $line " == *" $want "* ]] || fail "$id's build lacks $want: $line"
   done
   { grep -oE -- '--option [^= ]+' <<<"$line" || true; } | cut -d' ' -f2 | while read -r option; do
@@ -78,16 +78,16 @@ if PATH="$work/bin:$PATH" PUSHED='' "$here/release.sh" push "$work/layouts" r >/
   fail "push took a layout that pushed nothing"
 fi
 
-# node-config sets the socket, the state directory and the resolvers in the template, and fails on a
+# node-config sets the socket, the state directory and the egress gateway in the template, and fails on a
 # template that makes no configuration.
 mkdir -p "$work/node"
 echo '{"socket": {"mode": "0600"}, "image_store": {}, "network": {}}' >"$work/node/template.json"
-"$here/release.sh" node-config "$work/node" 192.0.2.1 192.0.2.2
+"$here/release.sh" node-config "$work/node"
 jq -e --arg d "$work/node" '.socket.path == $d + "/micad.sock" and .state_dir == $d + "/state" and .layers.directory == $d + "/layers"
-  and .shared_memory.directory == $d + "/shared-memory" and .network.resolvers == ["192.0.2.1", "192.0.2.2"] and .socket.mode == "0600"' "$work/node/config.json" >/dev/null \
+  and .shared_memory.directory == $d + "/shared-memory" and .network.gateway == {address: "10.77.255.1", http_port: 3180, tls_port: 3443, dns_port: 3053, tcp_port: 3181, ports: [3128, 3129]} and .socket.mode == "0600"' "$work/node/config.json" >/dev/null \
   || fail "node-config wrote $(cat "$work/node/config.json")"
 : >"$work/node/template.json"
-if "$here/release.sh" node-config "$work/node" 192.0.2.1 >/dev/null 2>&1; then
+if "$here/release.sh" node-config "$work/node" >/dev/null 2>&1; then
   fail "node-config took an empty template"
 fi
 

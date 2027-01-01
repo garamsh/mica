@@ -59,7 +59,6 @@ func TestApply_MakesATapOwnedByTheMachinesUserWithRulesAndTheLinkUp(t *testing.T
 
 		netdev, inet := chainsOf(t)
 		assert.Contains(t, netdev, g.tap)
-		assert.Contains(t, inet, "eg_"+g.tap)
 		assert.Contains(t, inet, "in_"+g.tap)
 
 		again, err := l.net.Apply(context.Background(), g.id, vmmUser, machine.NetworkPolicy{})

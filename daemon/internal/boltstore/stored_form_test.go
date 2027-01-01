@@ -53,7 +53,7 @@ func pausedMachine() *machine.Machine {
 // explicit name. These bytes are the format; a change to them is a change to
 // what every database holds, and has to be made on purpose.
 const (
-	storedMachineJSON = `{"ID":"m","Machine":{"ID":"m","State":"paused","Image":"sha256:abc","Resources":{"VCPUs":2,"MemoryBytes":1073741824},"Ceiling":{"VCPUs":2,"MemoryBytes":1073741824},"RootDiskBytes":2147483648,"Disks":[{"Disk":"data","ReadOnly":true}],"Policy":{"Egress":[{"Prefix":"10.0.0.0/8","Protocol":"tcp","Ports":[{"First":80,"Last":443}]}],"Ingress":[{"Prefix":"fd00::/8","Protocol":"icmpv6","Ports":null}]},"Kernel":"","RootDisk":"m-root","RootDiskUUID":"uuid-1","User":{"UID":1001,"GID":1001},"Network":{"MAC":"02:00:00:00:00:01","Addresses":["10.0.0.5","fd00::5"],"Gateways":["10.0.0.1"],"Resolvers":["10.0.0.2"]},"FailureReason":"boot failed: boom","BootMemoryBytes":1073741824,"KernelDigest":""},"Request":{"ID":"r1","Snapshot":"snap","Spec":{"Image":"sha256:abc","Resources":{"VCPUs":2,"MemoryBytes":1073741824},"Ceiling":{"VCPUs":0,"MemoryBytes":0},"RootDiskBytes":2147483648,"Disks":[{"Disk":"data","ReadOnly":true}],"Policy":{"Egress":[{"Prefix":"10.0.0.0/8","Protocol":"tcp","Ports":[{"First":80,"Last":443}]}],"Ingress":[{"Prefix":"fd00::/8","Protocol":"icmpv6","Ports":null}]},"Kernel":""},"Failure":null}}`
+	storedMachineJSON = `{"ID":"m","Machine":{"ID":"m","State":"paused","Image":"sha256:abc","Resources":{"VCPUs":2,"MemoryBytes":1073741824},"Ceiling":{"VCPUs":2,"MemoryBytes":1073741824},"RootDiskBytes":2147483648,"Disks":[{"Disk":"data","ReadOnly":true}],"Policy":{"Ingress":[{"Prefix":"fd00::/8","Protocol":"icmpv6","Ports":null}]},"Kernel":"","RootDisk":"m-root","RootDiskUUID":"uuid-1","User":{"UID":1001,"GID":1001},"Network":{"MAC":"02:00:00:00:00:01","Addresses":["10.0.0.5","fd00::5"],"Gateways":["10.0.0.1"],"Resolvers":["10.0.0.2"]},"FailureReason":"boot failed: boom","BootMemoryBytes":1073741824,"KernelDigest":""},"Request":{"ID":"r1","Snapshot":"snap","Spec":{"Image":"sha256:abc","Resources":{"VCPUs":2,"MemoryBytes":1073741824},"Ceiling":{"VCPUs":0,"MemoryBytes":0},"RootDiskBytes":2147483648,"Disks":[{"Disk":"data","ReadOnly":true}],"Policy":{"Ingress":[{"Prefix":"fd00::/8","Protocol":"icmpv6","Ports":null}]},"Kernel":""},"Failure":null}}`
 	storedExecJSON    = `{"Machine":"m","ID":"a","Request":"r","Spec":{"Command":["echo","hi"],"Env":{"K":"v"},"WorkingDir":"/tmp","User":"app"},"Record":{"ID":"a","Status":"exited","Reason":"","ExitCode":3,"TermSignal":9},"Answered":true}`
 )
 
@@ -115,7 +115,7 @@ func TestStore_EachEnumIsStoredByItsName(t *testing.T) {
 	for protocol := range protocols {
 		m := pausedMachine()
 		m.ID = machine.MachineID("p-" + protocols[protocol])
-		m.Policy.Egress = []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: protocol}}
+		m.Policy.Ingress = []machine.NetworkRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: protocol}}
 		require.NoError(t, db.Machines().Save(ctx, machine.Record{ID: m.ID, Machine: m}))
 	}
 	for status, name := range statuses {
@@ -148,7 +148,7 @@ func TestStore_EachEnumIsStoredByItsName(t *testing.T) {
 		assert.Equal(t, state, byID[machine.MachineID(name)].Machine.State, name)
 	}
 	for protocol, name := range protocols {
-		assert.Equal(t, protocol, byID[machine.MachineID("p-"+name)].Machine.Policy.Egress[0].Protocol, name)
+		assert.Equal(t, protocol, byID[machine.MachineID("p-"+name)].Machine.Policy.Ingress[0].Protocol, name)
 	}
 	read := map[machine.ExecID]machine.ExecStatus{}
 	for _, e := range byID["created"].Execs {
@@ -185,13 +185,13 @@ func TestStore_TheNumbersOfTheEarlierFormatKeepTheirMeaning(t *testing.T) {
 		"3": machine.ProtocolICMP, "4": machine.ProtocolICMPv6,
 	} {
 		t.Run("protocol "+number, func(t *testing.T) {
-			raw := strings.Replace(legacyMachine, `"Protocol":1,`, `"Protocol":`+number+`,`, 1)
+			raw := strings.Replace(legacyMachine, `"Protocol":4,`, `"Protocol":`+number+`,`, 1)
 			db := open(t, writeLegacy(t, map[string]string{"m": raw}, nil))
 			defer db.Close()
 			got, err := db.Machines().Load(ctx)
 			require.NoError(t, err)
 			require.Empty(t, got[0].Unreadable)
-			assert.Equal(t, want, got[0].Machine.Policy.Egress[0].Protocol)
+			assert.Equal(t, want, got[0].Machine.Policy.Ingress[0].Protocol)
 		})
 	}
 	for number, want := range map[string]machine.ExecStatus{
@@ -221,8 +221,8 @@ func TestStore_AnUnknownEnumMakesWhatHoldsItUnreadable(t *testing.T) {
 		{"an unknown state name", `"State":2`, `"State":"asleep"`},
 		{"a state number the earlier format never wrote", `"State":2`, `"State":9`},
 		{"no state", `"State":2,`, ``},
-		{"an unknown protocol name", `"Protocol":1,`, `"Protocol":"sctp",`},
-		{"a protocol number the earlier format never wrote", `"Protocol":1,`, `"Protocol":7,`},
+		{"an unknown protocol name", `"Protocol":4,`, `"Protocol":"sctp",`},
+		{"a protocol number the earlier format never wrote", `"Protocol":4,`, `"Protocol":7,`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			raw := strings.Replace(legacyMachine, tt.from, tt.to, 1)

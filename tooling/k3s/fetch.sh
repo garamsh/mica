@@ -8,7 +8,8 @@
 # containerd is 2.3. The GitHub Advisory Database lists no advisory for the version.
 #
 # Moved by: the PM, with tooling/firecracker/fetch.sh's monthly review, and when make
-# test-controller's Kubernetes moves. No bot proposes it.
+# test-controller's Kubernetes moves. No bot proposes it. To look at then: the volume attributes a
+# kubelet adds for podInfoOnMount, which host/internal/node/door/volume.go lists.
 #
 # Usage: fetch.sh <output-dir>
 # <output-dir> receives k3s, k3s-airgap-images-amd64.tar.zst and install.sh. Files already there

@@ -6,7 +6,8 @@
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
 // its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7) and
-// the ModelProviders those name (ADR 0229), reclaims from each handler's micad
+// the ModelProviders those name (ADR 0229), serves the gateway's sockets of
+// containers that are no VM as a CSI driver (ADR 0261), reclaims from each handler's micad
 // what nothing owns any more after a grace (ADR 0176), and serves its metrics
 // and exports its spans as ADR 0161 says.
 package main
@@ -37,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node/door"
 	"github.com/garamsh/mica/host/internal/node/nodeauth"
 	"github.com/garamsh/mica/host/internal/node/oci"
 	"github.com/garamsh/mica/host/internal/nodecheck"
@@ -98,6 +100,7 @@ func run() error {
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, such as the cluster's Service, Pod and node ranges, beside the Machine prefixes each handler's micad reports; empty, no VM is given the internet")
 		internal   = flag.String("egress-internal", "", "comma-separated <name>:<port> destinations that may be at an internal address for a VM whose EgressPolicy's hosts name the same one")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the keys of the ModelProviders, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no provider")
+		doorSocket = flag.String("container-sockets", "", "the Unix socket the CSI driver "+door.DriverName+" is served on, reachable by root alone, which gives a container that is no VM a socket of the egress gateway; needs --egress-control; empty serves none")
 		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's micad; above zero")
 		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
@@ -126,6 +129,9 @@ func run() error {
 	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *internal, *secretsNS)
 	if err != nil {
 		return err
+	}
+	if *doorSocket != "" && (*egressCtl == "" || !filepath.IsAbs(*doorSocket)) {
+		return fmt.Errorf("--container-sockets %q is not an absolute path beside --egress-control", *doorSocket)
 	}
 	if *keepGrace <= 0 {
 		return fmt.Errorf("--suspend-keep-grace %s is not above zero", *keepGrace)
@@ -306,7 +312,7 @@ func run() error {
 	v1alpha1.RegisterShimServiceServer(srv, shim)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errs := make(chan error, 3)
+	errs := make(chan error, 4)
 	go func() {
 		<-ctx.Done()
 		stopWithin(srv, shimStopGrace)
@@ -330,12 +336,30 @@ func run() error {
 		go wake.Run(ctx)
 		go plugins.Run(ctx)
 	}
+	servers := 1
 	switch {
 	case *egressCtl == "":
+	case api == nil && *doorSocket != "":
+		return fmt.Errorf("--container-sockets needs the API server: %w", apiErr)
 	case api == nil:
 		log.Warn("the node agent reaches no API server: it reads no EgressPolicy, and the egress gateway gets no table from it")
 	default:
-		go node.NewEgress(shim, api, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
+		egress := node.NewEgress(shim, api, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log)
+		if *doorSocket != "" {
+			serve, err := containerSockets(*doorSocket, door.Options{
+				KubeletRoot: *kubeletDir,
+				Dir:         filepath.Join(filepath.Dir(*egressCtl), "doors"),
+				StateDir:    filepath.Join(filepath.Dir(*statePath), "doors"),
+				Node:        *nodeName,
+				VMHandlers:  slices.Sorted(maps.Keys(clients)),
+			}, api, egress, log)
+			if err != nil {
+				return fmt.Errorf("--container-sockets: %w", err)
+			}
+			servers++
+			go func() { errs <- serve(ctx) }()
+		}
+		go egress.Run(ctx)
 	}
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
@@ -363,7 +387,6 @@ func run() error {
 	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
 		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)
 	}
-	servers := 1
 	if nodeAPI != nil {
 		servers++
 		go func() { errs <- nodeAPI.Serve(ctx) }()
@@ -386,6 +409,36 @@ func run() error {
 		cancel()
 	}
 	return first
+}
+
+// containerSockets gives egress the doors of containers that are no VM, and
+// answers what serves their CSI driver on socket until its context ends. Where
+// it fails the node agent does not start: a Pod that waits for a driver nobody
+// serves would not say why.
+func containerSockets(socket string, opts door.Options, api *nodeauth.APIServer, egress *node.Egress, log *slog.Logger) (func(context.Context) error, error) {
+	driver, err := door.New(opts, api, api, egress, log)
+	if err != nil {
+		return nil, err
+	}
+	egress.SetDoors(driver)
+	lis, err := listenRootOnly(socket)
+	if err != nil {
+		return nil, err
+	}
+	srv := grpc.NewServer()
+	driver.Register(srv)
+	return func(ctx context.Context) error {
+		go driver.Run(ctx, door.SweepInterval)
+		go func() {
+			<-ctx.Done()
+			stopWithin(srv, shimStopGrace)
+		}()
+		log.Info("serving the containers' gateway sockets", "socket", socket, "driver", door.DriverName)
+		if err := srv.Serve(lis); err != nil {
+			return fmt.Errorf("serve the containers' gateway sockets: %w", err)
+		}
+		return nil
+	}, nil
 }
 
 // newFencer answers the fencer of the handlers' deadlines (ADR 0195) and, with
@@ -587,14 +640,14 @@ func nodeAPIEndpoint(given, address, nodeIP string) (string, error) {
 }
 
 // listenRootOnly listens on a Unix socket at path that only its owner, root,
-// reaches: the socket's permissions are the shim API's authentication (ADR
-// 0126 item 2). A socket left by an earlier run is removed first.
+// reaches: the socket's permissions are the authentication of the shim API (ADR
+// 0126 item 2) and of the CSI driver (ADR 0261). A socket left by an earlier run is removed first.
 func listenRootOnly(path string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("shim socket directory: %w", err)
+		return nil, fmt.Errorf("socket directory: %w", err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("remove the old shim socket: %w", err)
+		return nil, fmt.Errorf("remove the old socket: %w", err)
 	}
 	old := syscall.Umask(0o177)
 	lis, err := net.Listen("unix", path)

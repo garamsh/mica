@@ -223,17 +223,12 @@ func (s *Server) SetNetworkPolicy(ctx context.Context, req *v1alpha2.SetNetworkP
 	return &v1alpha2.SetNetworkPolicyResponse{Machine: m}, err
 }
 
-// policyOf is the wire policy as the inside holds it; a nil one is closed.
+// policyOf is the wire policy as the inside holds it; a nil one is closed. One
+// with an egress rule never comes this far: the message's own check refuses it
+// (RA-213), as the server makes for every call.
 func policyOf(p *v1alpha2.NetworkPolicy) (machine.NetworkPolicy, error) {
-	var policy machine.NetworkPolicy
-	var err error
-	if policy.Egress, err = rulesOf(p.GetEgress()); err != nil {
-		return machine.NetworkPolicy{}, err
-	}
-	if policy.Ingress, err = rulesOf(p.GetIngress()); err != nil {
-		return machine.NetworkPolicy{}, err
-	}
-	return policy, nil
+	ingress, err := rulesOf(p.GetIngress())
+	return machine.NetworkPolicy{Ingress: ingress}, err
 }
 
 func (s *Server) InspectMachine(ctx context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {

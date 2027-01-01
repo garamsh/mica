@@ -218,7 +218,6 @@ controller:
 # The egress gateway, sluice (ADR 0151), a DaemonSet in a namespace of its own, which also holds
 # its key Secret and the ModelProviders' Secrets (ADR 0229).
 gateway:
-  enabled: true
   namespace: mica-gateway
   # The Pod Security Admission labels of the gateway's namespace. sluice runs on the host's network
   # (hostNetwork) with hostPath volumes, which the level baseline refuses, so the lowest level that
@@ -230,33 +229,34 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release MICA pins (host/go.mod's sluice egressapi), with its image's digest; the
-    # chart test holds the release and go.mod's version equal.
-    tag: v0.1.0-dev.12@sha256:3390dc7867542a15099af2b381ee1352aa0ca2dba09a1fda4f9da1d04782c3f1
+    # chart test holds the release and go.mod's version equal. Another tag must be a version of
+    # v0.1.0-dev.8 or later, with or without a digest, since an earlier one has no listener for a
+    # workspace's other TCP.
+    tag: v0.1.0-dev.16@sha256:0fddd79d1be92e1534857e25cf03f32802f7eaca01c3f522d7348f6581ea3397
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
-  # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
-  keySecretName: sluice-keys
+  # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it. Empty,
+  # each node's gateway makes a key of its own in memory at each start (ADR 0260).
+  keySecretName: ""
   # The IPv4 address on each node the gateway listens on, which mica-node gives the gateway's table
-  # and each handler's micad sends a workspace's traffic to. Empty starts no egress control: the
-  # node agent sets no table.
-  listenAddress: ""
+  # and each handler's micad sends a workspace's traffic to. micad puts it on the node where no
+  # interface has it. It is outside every handler's ipv4_prefix; where 10.77.255.1 is an address the
+  # nodes have to reach elsewhere, name another.
+  listenAddress: 10.77.255.1
   proxyPort: 3128
   llmPort: 3129
-  # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173),
-  # 0 for none. With listenAddress set all three are needed: they turn on each handler's
-  # network.gateway, without which no workspace reaches the gateway.
+  # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173), and
+  # its TCP to every other port but 25 (ADR 0231). All four are needed: a workspace has no other way
+  # out (ADR 0262).
   transparent:
     httpPort: 3180
     tlsPort: 3443
     dnsPort: 3053
-    # Where micad sends a workspace's TCP to every other port but 25 (ADR 0231); 0 sends none.
-    # It is used only with a gateway release that serves it, v0.1.0-dev.8 or later.
     tcpPort: 3181
   # What one workspace may hold open at the gateway at once, and how long a connection that carries
   # nothing is kept, such as 1h; empty leaves the gateway's defaults, 1024 and 2h4m.
   # maxLLMBodiesMiB is the MiB of model requests' bodies one workspace may have the gateway hold at
-  # once, beside one that came alone; empty leaves 128. All three need a gateway release of
-  # v0.1.0-dev.8 or later.
+  # once, beside one that came alone; empty leaves 128.
   maxConnections: ""
   idleTimeout: ""
   maxLLMBodiesMiB: ""
@@ -268,6 +268,18 @@ gateway:
   # of it, the listed ones too. While the gateway finds no public address for a name, a workspace
   # reaches no public destination its EgressPolicy's hosts do not name.
   limitedNames: []
+  # The gateway's socket for a container of a Pod that is no VM (ADR 0261). Enabled, mica-node is the
+  # CSI driver gateway-socket.sandbox.garam.sh on each node, and an ephemeral volume of it gives the
+  # one container that mounts it the destinations of the EgressPolicy the volume names. It needs
+  # a gateway that runs as user 0.
+  containerSockets:
+    enabled: false
+    # The program that names the driver to the kubelet, beside mica-node. Its pin is moved by the PM.
+    registrar:
+      image:
+        repository: registry.k8s.io/sig-storage/csi-node-driver-registrar
+        tag: v2.18.1@sha256:f847fb218cdf1d0f0fa79772ca6f46e11d25635eb49c06efb5dccd00b5245ef5
+        pullPolicy: IfNotPresent
   # The CloudEvents sink, an http or https URL, the gateway sends usage and limits to (ADR 0118
   # item 6); empty sends none, and the other values here then stay empty. One sink per gateway
   # (sluice ADR 0006). The bearer token sent with the events is one of two, or none: the key token

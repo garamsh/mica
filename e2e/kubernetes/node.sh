@@ -28,6 +28,8 @@ if [ "${1:-}" = logs ]; then
     kubectl -n mica-system logs "$pod" --all-containers --prefix --tail=400
     kubectl -n mica-system logs "$pod" --all-containers --prefix --tail=200 --previous
   done
+  kubectl -n mica-gateway describe pods
+  kubectl -n mica-gateway logs daemonset/sluice --tail=200
   # micad's report of a VMM that ended, from the whole log, which the tails above may have passed.
   for pod in $(kubectl -n mica-system get pods -o name); do
     kubectl -n mica-system logs "$pod" --all-containers --prefix | grep 'VMM ended\|VMM exited'

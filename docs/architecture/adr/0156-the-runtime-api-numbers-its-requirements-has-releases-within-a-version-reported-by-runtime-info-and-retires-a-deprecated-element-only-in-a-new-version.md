@@ -1,6 +1,6 @@
 # ADR 0156: The runtime API numbers its requirements, has releases within a version reported by runtime info, and retires a deprecated element only in a new version
 
-> Status: proposed
+> Status: proposed; item 4 amended for one element by [ADR 0262](./0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md)
 > Date: 2026-12-17
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

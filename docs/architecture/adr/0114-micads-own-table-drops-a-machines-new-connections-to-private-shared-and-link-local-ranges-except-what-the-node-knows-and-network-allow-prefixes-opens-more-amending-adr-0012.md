@@ -1,6 +1,6 @@
 # ADR 0114: micad's own table drops a Machine's new connections to private, shared and link-local ranges except what the node knows, and `network.allow_prefixes` opens more, amending ADR 0012
 
-> Status: accepted
+> Status: superseded by [ADR 0262](./0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md); it was accepted
 > Date: 2026-12-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

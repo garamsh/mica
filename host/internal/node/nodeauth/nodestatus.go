@@ -170,4 +170,15 @@ func (a *APIServer) ControllerRelease(ctx context.Context, runtimeClass string) 
 	return obj.Metadata.Annotations[release.AnnotationControllerRelease], nil
 }
 
+// RuntimeHandler reads the handler a RuntimeClass names.
+func (a *APIServer) RuntimeHandler(ctx context.Context, runtimeClass string) (string, error) {
+	var obj struct {
+		Handler string `json:"handler"`
+	}
+	if err := a.call(ctx, http.MethodGet, "/apis/node.k8s.io/v1/runtimeclasses/"+url.PathEscape(runtimeClass), "", nil, &obj); err != nil {
+		return "", err
+	}
+	return obj.Handler, nil
+}
+
 var errRuntimeClassNotFound = errors.New("runtime class not found")

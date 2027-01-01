@@ -321,11 +321,11 @@ func TestWaylandPlugin_AndTheDisplayPluginShareNoComputer(t *testing.T) {
 				kind, _, _ := strings.Cut(device, "/")
 				assert.Contains(t, said[later].Message, fmt.Sprintf("the plugins %s and %s both have a driver of the %s", first, later, kind))
 			}
-			// The first plugin's drivers are the ones that run.
+			// The first plugin's drivers are the ones that run. The command reads their arguments, which every user
+			// may, and leaves out the process that guards a driver, which has --guarded before the driver's own.
 			drives := map[string]string{"display": "", "wayland": "wayland "}[first]
-			ran := startInGuest(t, r.guest, `for p in /proc/[0-9]*; do
-  case $(readlink $p/exe) in */mica-device-driver) tr '\0' ' ' <$p/cmdline; echo; esac
-done 2>/dev/null | sed 's/.*mica-device-driver //' | sort -u`).stdout(3)
+			ran := startInGuest(t, r.guest, `for p in /proc/[0-9]*; do tr '\0' ' ' <$p/cmdline; echo; done 2>/dev/null |
+  sed -n 's/^[^ ]*\/mica-device-driver //p' | grep -v '^--guarded ' | sort -u`).stdout(3)
 			assert.Equal(t, fmt.Sprintf("%[1]skeyboard --port 1103 \n%[1]smonitor --port 1101 \n%[1]spointer --port 1102 \n", drives), ran)
 		})
 	}

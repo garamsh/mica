@@ -31,7 +31,6 @@ CONFIG_NF_CONNTRACK=m
 CONFIG_NFT_CT=m
 CONFIG_NF_NAT=m
 CONFIG_NFT_NAT=m
-CONFIG_NFT_MASQ=m
 CONFIG_TUN=m
 CONFIG_WIREGUARD=m
 CONFIG_SECURITY_LANDLOCK=y
@@ -43,7 +42,6 @@ kernel/net/netfilter/nf_conntrack.ko.xz: kernel/lib/libcrc32c.ko.xz
 kernel/net/netfilter/nft_ct.ko.xz: kernel/net/netfilter/nf_tables.ko.xz
 kernel/net/netfilter/nf_nat.ko.xz: kernel/net/netfilter/nf_conntrack.ko.xz
 kernel/net/netfilter/nft_nat.ko.xz: kernel/net/netfilter/nf_nat.ko.xz
-kernel/net/netfilter/nft_masq.ko.xz: kernel/net/netfilter/nf_nat.ko.xz
 kernel/drivers/net/tun.ko.xz:
 kernel/drivers/net/wireguard/wireguard.ko.xz: kernel/net/ipv4/udp_tunnel.ko.xz
 `
@@ -189,8 +187,8 @@ func TestCheck_NamesTheOneConditionAHostMisses(t *testing.T) {
 		{"a conntrack module that is not installed", func(f fixture) {
 			f.root["lib/modules/"+release+"/modules.dep"] = &fstest.MapFile{Data: []byte(strings.Replace(fitModulesDep, "nft_ct.ko.xz", "nft_ct_gone.ko.xz", 1))}
 		}, "connection tracking", "CONFIG_NFT_CT=m, and the module nft_ct is neither loaded nor installed"},
-		{"no masquerade", func(f fixture) { setConfig(f, "CONFIG_NFT_MASQ", "") },
-			"NAT", "built without CONFIG_NFT_MASQ"},
+		{"no address translation", func(f fixture) { setConfig(f, "CONFIG_NFT_NAT", "") },
+			"NAT", "built without CONFIG_NFT_NAT"},
 		{"no /dev/kvm on a VT-x CPU", func(f fixture) { delete(f.root, "dev/kvm") },
 			"/dev/kvm (KVM with VT-x or AMD-V)", "load kvm_intel"},
 		{"no /dev/kvm on an AMD-V CPU", func(f fixture) {

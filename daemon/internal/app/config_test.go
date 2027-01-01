@@ -59,9 +59,8 @@ func TestConfig_Parses(t *testing.T) {
 		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","ipv6_prefix":"fd77::/64","resolvers":["10.77.0.2"]}`,
 		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1"}`,
 		`{"ipv6_prefix":"fd77::/64"}`,
-		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","ipv6_prefix":"fd77::/64","no_masquerade":["10.78.0.0/16","fd78::/48"]}`,
-		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","allow_prefixes":["192.168.0.0/24","fd00::/16"]}`,
-		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"10.77.0.1","http_port":8080,"tls_port":8443,"dns_port":5353,"ports":[3128,8090]}}`,
+		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","ipv6_prefix":"fd77::/64","no_masquerade":[],"allow_prefixes":[]}`,
+		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"10.77.0.1","http_port":8080,"tls_port":8443,"dns_port":5353,"tcp_port":3181,"ports":[3128,8090]}}`,
 	} {
 		withNetwork, err := app.ParseConfig([]byte(networkConfig(section)))
 		require.NoError(t, err, section)
@@ -124,12 +123,11 @@ func TestConfig_Refuses(t *testing.T) {
 		{"a gateway outside the prefix", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"192.0.2.1"}`), "not inside"},
 		{"an IPv6 prefix that does not parse", networkConfig(`{"ipv6_prefix":"fd77::"}`), "network.ipv6_prefix"},
 		{"a resolver that does not parse", networkConfig(`{"ipv6_prefix":"fd77::/64","resolvers":["dns"]}`), "network.resolvers"},
-		{"an allowed prefix that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","allow_prefixes":["192.168.0.0"]}`), `network.allow_prefixes: netip.ParsePrefix("192.168.0.0")`},
+		{"prefixes opened to what a Machine opened itself", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","allow_prefixes":["192.168.0.0/24"]}`), "network.allow_prefixes is no setting any more: a Machine reaches nothing but the egress gateway of network.gateway; take it out and allow the destination in the gateway's table"},
 		{"a gateway address that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"gw","http_port":8080,"tls_port":8443,"dns_port":5353}}`), "network.gateway.address"},
-		{"a gateway without its DNS port", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"10.77.0.1","http_port":8080,"tls_port":8443}}`), "a gateway port is 0"},
-		{"a no-masquerade entry that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","no_masquerade":["10.78.0.0"]}`), `network.no_masquerade: netip.ParsePrefix("10.78.0.0")`},
-		{"a no-masquerade entry of a family the node does not serve", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","no_masquerade":["fd78::/64"]}`), "no-masquerade prefix fd78::/64"},
-		{"a no-masquerade IPv4 entry on an IPv6-only node", networkConfig(`{"ipv6_prefix":"fd77::/64","no_masquerade":["10.78.0.0/16"]}`), "no-masquerade prefix 10.78.0.0/16"},
+		{"a gateway without its DNS port", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"10.77.0.1","http_port":8080,"tls_port":8443,"tcp_port":3181}}`), "a gateway port is 0"},
+		{"a gateway without its listener for a Machine's other TCP", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"10.77.0.1","http_port":8080,"tls_port":8443,"dns_port":5353}}`), "the gateway's listener for a Machine's other TCP is not set"},
+		{"a source kept for what a Machine opened itself", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","no_masquerade":["10.78.0.0/16"]}`), "network.no_masquerade is no setting any more"},
 		{"a boot timeout that is not a duration", bootTimeoutConfig("soon"), "boot_timeout"},
 		{"a boot timeout without a unit", bootTimeoutConfig("90"), "boot_timeout"},
 		{"a boot timeout of zero", bootTimeoutConfig("0s"), "boot_timeout"},
