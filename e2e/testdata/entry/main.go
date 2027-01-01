@@ -645,7 +645,8 @@ func appendLine(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if err := file.Close(); err != nil {
+	// The line is there after the VM was killed.
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
