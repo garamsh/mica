@@ -128,7 +128,8 @@ func New(opts Options, pods node.PodReader, classes RuntimeHandlerReader, gatewa
 		}
 		r, err := readRecord(filepath.Join(opts.StateDir, f.Name()))
 		if err != nil {
-			// The other doors are not held up by it. Its container reaches nothing until its Pod is made anew.
+			// The other doors are not held up by it. Its container has to be started again to
+			// get its socket: one that runs sees the directory that is removed.
 			log.Error("a door's record is not read: its container reaches nothing", "error", err)
 			continue
 		}

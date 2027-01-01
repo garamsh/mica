@@ -367,7 +367,7 @@ func (e *Egress) noteUnfit(id, namespace, name string, err error) {
 		return
 	}
 	if e.unfit[id] != err.Error() {
-		e.log.Warn("the gateway would refuse what a workspace is given: it is given no right", "namespace", namespace, "name", name, "error", err)
+		e.log.Warn("the gateway would refuse what a workspace is given: it is given no right", "id", id, "namespace", namespace, "name", name, "error", err)
 		e.unfit[id] = err.Error()
 	}
 }

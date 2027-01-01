@@ -1,11 +1,13 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -190,6 +192,31 @@ func TestEgress_AnOpenDoorThatTheGatewayWouldRefuseKeepsItsPlaceWithNoRight(t *t
 	assert.Empty(t, doorOf(t, gw, "c-1").Hosts)
 }
 
+func TestEgress_ADoorThatLosesItsRightsIsLoggedOnceForEachReason(t *testing.T) {
+	var logged bytes.Buffer
+	e, gw, policies, _ := newEgressWith(t, "", nil, slog.New(slog.NewTextHandler(&logged, nil)))
+	gw.version = containersSince
+	e.SetDoors(&fakeDoors{doors: []Door{testDoor("c-1", "web")}})
+	lost := func(spec workspaceapi.EgressPolicySpec) int {
+		logged.Reset()
+		policies.items = setPolicy(policies.items, "team-a", "web", spec)
+		for range 3 {
+			require.NoError(t, e.Sync(t.Context()))
+		}
+		return strings.Count(logged.String(), "it is given no right\" id=c-1 ")
+	}
+	twice := workspaceapi.EgressPolicySpec{Connections: []workspaceapi.EgressConnection{appConnection, {Name: "app", Hosts: []string{"other.example.com"}}}}
+	// Each host is in the table twice where it is internal too.
+	large := workspaceapi.EgressPolicySpec{Hosts: longHosts()}
+	e.opts.Internal = large.Hosts
+	assert.Zero(t, lost(workspaceapi.EgressPolicySpec{Hosts: []string{"example.com"}}))
+	assert.Equal(t, 1, lost(twice), "the gateway would refuse its policy")
+	assert.Equal(t, 1, lost(large), "it is past its share")
+	assert.Contains(t, logged.String(), "bytes of the gateway's table")
+	assert.Zero(t, lost(workspaceapi.EgressPolicySpec{Hosts: []string{"example.com"}}))
+	assert.Equal(t, 1, lost(twice), "it is lost again")
+}
+
 func TestEgress_ADoorTheGatewayWouldRefuseKeepsNoOtherOut(t *testing.T) {
 	e, gw, _, _ := newEgress(t, "")
 	e.SetDoors(&fakeDoors{doors: []Door{
@@ -213,18 +240,12 @@ func TestEgress_ServeDoorWaitsItsTurnNoLongerThanItsContext(t *testing.T) {
 
 func TestEgress_ADoorPastItsShareOfTheTableLosesItsRightsAlone(t *testing.T) {
 	e, gw, policies, _ := newEgress(t, "web")
-	long := func(n int) (hosts []string) {
-		for i := range n {
-			hosts = append(hosts, fmt.Sprintf("h%03d.%s.%s.%s.example:65535", i, strings.Repeat("a", 63), strings.Repeat("b", 63), strings.Repeat("c", 63)))
-		}
-		return hosts
-	}
 	doors := &fakeDoors{}
 	for i := range MaxDoors {
 		doors.doors = append(doors.doors, testDoor(fmt.Sprintf("c-%03d", i), "largest"))
 	}
 	e.SetDoors(doors)
-	policies.items = setPolicy(policies.items, "team-a", "largest", workspaceapi.EgressPolicySpec{Hosts: long(egressapi.MaxHosts)})
+	policies.items = setPolicy(policies.items, "team-a", "largest", workspaceapi.EgressPolicySpec{Hosts: longHosts()})
 	require.NoError(t, e.ServeDoor(t.Context(), "c-000"), "the largest policy fits in the share")
 	require.NoError(t, e.ServeDoor(t.Context(), fmt.Sprintf("c-%03d", MaxDoors-1)))
 	table, err := json.Marshal(gw.held)
@@ -234,8 +255,8 @@ func TestEgress_ADoorPastItsShareOfTheTableLosesItsRightsAlone(t *testing.T) {
 
 	// Each host is in the table twice where it is internal too.
 	doors.doors[0].Policy = "twice"
-	policies.items = setPolicy(policies.items, "team-a", "twice", workspaceapi.EgressPolicySpec{Hosts: long(egressapi.MaxHosts)})
-	e.opts.Internal = long(egressapi.MaxHosts)
+	policies.items = setPolicy(policies.items, "team-a", "twice", workspaceapi.EgressPolicySpec{Hosts: longHosts()})
+	e.opts.Internal = longHosts()
 	policies.items = setPolicy(policies.items, "team-a", "largest", workspaceapi.EgressPolicySpec{Hosts: []string{"example.com"}})
 	assert.ErrorContains(t, e.ServeDoor(t.Context(), "c-000"), "bytes of the gateway's table, and it may take")
 	assert.Empty(t, doorOf(t, gw, "c-000").Hosts, "what it had is taken back")
@@ -294,6 +315,14 @@ func TestEgress_AHangingGatewayHoldsAPassUpForATimeAlone(t *testing.T) {
 	e, gw, _, _ := newEgress(t, "")
 	require.NoError(t, e.Sync(context.Background()))
 	assert.True(t, gw.bounded)
+}
+
+// longHosts are as many hosts as a policy has at most, of the longest names.
+func longHosts() (hosts []string) {
+	for i := range egressapi.MaxHosts {
+		hosts = append(hosts, fmt.Sprintf("h%03d.%s.%s.%s.example:65535", i, strings.Repeat("a", 63), strings.Repeat("b", 63), strings.Repeat("c", 63)))
+	}
+	return hosts
 }
 
 // setPolicy answers items with spec as the policy namespace/name.
