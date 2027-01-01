@@ -37,7 +37,7 @@ spec:
             Internal: a caller writes and deletes it with its workspace, and a person writes none.
             What a workspace may reach through the egress gateway: the names it allows, whether it
             reaches the internet, and the model providers and app connections it takes, each by
-            name. It names no address and no Secret. A Pod names one of its own namespace in the
+            name. It names no Secret. A Pod names one of its own namespace in the
             annotation sandbox.garam.sh/egress-policy; a Pod without one reaches no host.
           type: object
           required: [spec]
@@ -55,14 +55,17 @@ spec:
                   description: >-
                     The destinations the workspace may reach: a lowercase DNS name, led by "*."
                     for the names one or more labels below it, followed by ":<port>" for a port
-                    other than 443, such as "example.org:80".
+                    other than 443, such as "example.org:80"; or one IP address with its port, in its
+                    canonical form, such as "192.0.2.7:7443" or "[2001:db8::7]:7443". An address that
+                    the installation's rules refuse is reached only where the installation lists the
+                    same address and port as an internal destination.
                   type: array
                   maxItems: 256
                   x-kubernetes-list-type: set
                   items:
                     type: string
                     maxLength: 261
-                    pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
+                    pattern: '^((\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?|\[[0-9a-f]*:[0-9a-f:]*\]:[1-9][0-9]{0,4})$'
                 internet:
                   description: >-
                     Whether the workspace reaches every public address beside its hosts, over TCP
@@ -100,7 +103,7 @@ spec:
                         items:
                           type: string
                           maxLength: 261
-                          pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
+                          pattern: '^((\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?|\[[0-9a-f]*:[0-9a-f:]*\]:[1-9][0-9]{0,4})$'
                       pathPrefix:
                         description: >-
                           Narrows the token to the requests whose path it holds, such as
