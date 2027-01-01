@@ -340,6 +340,26 @@ func TestE2E_AGuestHasSystemVSharedMemory(t *testing.T) {
 	assert.Equal(t, "shm ok", strings.TrimSpace(out))
 }
 
+// Programs of any user share memory by the names shm_open gives it, files of a file system in /dev/shm: a
+// compositor and browsers hold their pictures there. No other program can take a name away.
+func TestE2E_AGuestHasPOSIXSharedMemory(t *testing.T) {
+	n := startNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	n.startRunning(t, ctx, "posix")
+
+	run := func(user, name string, command ...string) (string, int32) {
+		return n.execAs(t, ctx, "posix", name, user, append([]string{"/bin/entry"}, command...)...)
+	}
+	out, code := run("65534:65534", "write", "append", "/dev/shm/picture", "shared")
+	require.Equal(t, int32(0), code, "the guest printed %q", out)
+	out, code = run("61101:61101", "read", "cat", "/dev/shm/picture")
+	require.Equal(t, int32(0), code, "the guest printed %q", out)
+	assert.Equal(t, "shared", strings.TrimSpace(out))
+	out, code = run("61101:61101", "remove", "remove", "/dev/shm/picture")
+	assert.NotZero(t, code, "the guest printed %q", out)
+}
+
 // The guest kernel's timers fire when a program asks (CONFIG_HIGH_RES_TIMERS) and not at the next tick,
 // one in 4 ms, with which a sound server that wakes more often runs behind the time.
 func TestE2E_AGuestsTimersAreFinerThanItsTick(t *testing.T) {

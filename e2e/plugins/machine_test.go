@@ -382,9 +382,9 @@ func (m *machine) open(d driverv1alpha1.Declaration) device {
 	actions, stop := channel(driverv1alpha1.Channel_CHANNEL_ACTIONS), channel(driverv1alpha1.Channel_CHANNEL_STOP)
 	open := &driverv1alpha1.Open{Settings: "{}", Epoch: 1}
 	if d.SharedMemory != nil {
-		// A file of the guest's stands in for the memory the host will give.
+		// A file of the guest's stands in for the memory the host will give, open to whom that is.
 		const path = "/tmp/frames"
-		_, err := m.run(fmt.Sprintf("truncate -s %d %s", (uint64(d.SharedMemory.Slots)*d.SharedMemory.SlotBytes+2<<20)>>21<<21, path))
+		_, err := m.run(fmt.Sprintf("truncate -s %d %[2]s && chgrp 61101 %[2]s && chmod 0660 %[2]s", (uint64(d.SharedMemory.Slots)*d.SharedMemory.SlotBytes+2<<20)>>21<<21, path))
 		require.NoError(t, err)
 		open.Memory = &driverv1alpha1.SharedMemory{Pool: 1, Path: path, Slots: d.SharedMemory.Slots, SlotBytes: d.SharedMemory.SlotBytes}
 	}

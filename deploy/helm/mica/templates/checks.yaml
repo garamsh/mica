@@ -76,10 +76,46 @@ one empty string.
 {{- $label := "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" -}}
 {{- $port := "([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])" -}}
 {{- $destination := printf "^%s(\\.%s)*:%s$" $label $label $port -}}
+{{- $ipv4Destination := printf "^(%s\\.){3}%s:%s$" $octet $octet $port -}}
+{{- $ipv6Destination := printf "^\\[(%s)\\]:%s$" (join "|" $ipv6) $port -}}
+{{- /* Every place that names one destination: a name or an address, each with its port. */ -}}
+{{- $named := list -}}
 {{- range .Values.node.egressInternal -}}
-{{- $d := toString . -}}
-{{- if or (not (regexMatch $destination $d)) (regexMatch "(^|\\.)[0-9]+:" $d) (gt (len (first (splitList ":" $d))) 253) -}}
-{{- fail (printf "node.egressInternal holds %q, which is not <name>:<port>, a lowercase DNS name and a port" $d) -}}
+{{- $named = append $named (dict "at" "node.egressInternal" "destination" (toString .)) -}}
+{{- end -}}
+{{- include "mica.checkDestinationCAs" . -}}
+{{- $certified := list -}}
+{{- range $i, $ca := .Values.gateway.destinationCAs -}}
+{{- range $ca.hosts -}}
+{{- $named = append $named (dict "at" (printf "gateway.destinationCAs[%d].hosts" $i) "destination" (toString .)) -}}
+{{- $certified = append $certified (toString .) -}}
+{{- end -}}
+{{- end -}}
+{{- range $named -}}
+{{- $d := .destination -}}
+{{- $isName := and (regexMatch $destination $d) (not (regexMatch "(^|\\.)[0-9]+:" $d)) (le (len (first (splitList ":" $d))) 253) -}}
+{{- /* An IPv6 address is taken in its shortest form only: lowercase, no leading zero, its zeros left out, and no IPv4 one mapped into it. */ -}}
+{{- $isIPv6 := and (regexMatch $ipv6Destination $d) (eq $d (lower $d)) (not (regexMatch "(\\[|:)0[0-9a-f]|::0(:|\\])|(\\[|:)0::|^\\[::ffff:[0-9a-f]+:[0-9a-f]+\\]" $d)) (or (contains "::" $d) (not (regexMatch "(\\[|:)0:0(:|\\])" $d))) -}}
+{{- /* "::" stands for the longest run of zero groups, the first of equal ones, and for two or more. */ -}}
+{{- if and $isIPv6 (contains "::" $d) -}}
+{{- $sides := splitList "::" (trimPrefix "[" (first (splitList "]" $d))) -}}
+{{- $zeros := sub 8 (add (len (compact (splitList ":" (first $sides)))) (len (compact (splitList ":" (last $sides))))) -}}
+{{- $isIPv6 = and (ge $zeros 2) (not (regexMatch (printf "(^|:)0(:0){%d}(:|$)" (sub $zeros 1)) (first $sides))) (not (regexMatch (printf "(^|:)0(:0){%d}(:|$)" $zeros) (last $sides))) -}}
+{{- end -}}
+{{- if not (or $isName (regexMatch $ipv4Destination $d) $isIPv6) -}}
+{{- fail (printf "%s holds %q, which is not <name>:<port> or <address>:<port>: a lowercase DNS name, or one IP address in its shortest form, and a port" .at $d) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (len $certified) (len (uniq $certified)) -}}
+{{- fail "gateway.destinationCAs names a destination twice" -}}
+{{- end -}}
+{{- /* A gateway before the flag does not start with it. */ -}}
+{{- if .Values.gateway.destinationCAs -}}
+{{- $version := include "mica.gatewayVersion" . -}}
+{{- $served := false -}}
+{{- if $version -}}{{- $served = semverCompare ">=0.1.0-dev.18" $version -}}{{- end -}}
+{{- if not $served -}}
+{{- fail (printf "gateway.destinationCAs needs gateway.image.tag to be read as v0.1.0-dev.18 or later, and %q is not; a gateway before it does not start with --destination-ca-file, so use such a tag, with or without @sha256:<digest> after it, or empty gateway.destinationCAs" (toString .Values.gateway.image.tag)) -}}
 {{- end -}}
 {{- end -}}
 {{- if ne (len (.Values.node.egressInternal | default list)) (len (uniq (.Values.node.egressInternal | default list))) -}}

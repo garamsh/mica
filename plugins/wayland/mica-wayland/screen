@@ -1,0 +1,31 @@
+#!/bin/sh
+# The screen of the wayland plugin: sway, with a picture in memory and no monitor, no input device and no
+# GPU, as install.sh configured it. Programs of every user find its socket, and :0 for those of X.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+run=${MICA_WAYLAND_RUN:-/run/mica-wayland}
+tmp=${MICA_WAYLAND_TMP:-/tmp}
+
+own=$run/screen.d
+mkdir -p "$run"
+# Anew at each start, with nothing that a screen before left: where its pointer was, or the name :0.
+rm -rf "$own" "$tmp/.X0-lock" "$tmp/.X11-unix/X0"
+mkdir -m 0755 "$own"
+# Who reaches the control socket starts programs as the screen's user.
+mkdir -m 0700 "$own/control"
+if [ "$(id -u)" -eq 0 ]; then
+  # Root's own directory is the one that no other user can put a link in the place of.
+  if [ -L "$tmp/.X11-unix" ] || [ ! -O "$tmp/.X11-unix" ]; then
+    rm -rf "$tmp/.X11-unix"
+    mkdir "$tmp/.X11-unix"
+  fi
+  chmod 1777 "$tmp/.X11-unix"
+  chown 61101:61101 "$own/control" "$own"
+fi
+
+export HOME="$own" XDG_RUNTIME_DIR="$own" SWAYSOCK="$own/control/sway"
+export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman WLR_XWAYLAND="$here/xwayland"
+unset DISPLAY WAYLAND_DISPLAY
+# The sockets are for the programs of every user.
+umask 0
+exec "$here/as-user" sway --config "$here/sway.conf"

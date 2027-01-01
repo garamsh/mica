@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # release.sh builds and publishes the default plugins every release publishes (ADR 0122 item 14):
 # node, python, go, rust, docker, display, sound, elements and git-trailer, each from its Feature in plugins/<id>/ with its
-# options and services pinned below, on each base below, amd64 only.
+# options and services pinned below, on each base below, amd64 only. It builds wayland too, which no
+# release publishes, so that it is tested as they are.
 #
 #   release.sh node-start <dir>   starts micad as root on this KVM host from the release's installed
 #                                 packages, its state and socket under <dir>, and arms its fencing
@@ -19,8 +20,8 @@
 #                                 build), the EROFS made with $MKFS_EROFS, the converter's pinned
 #                                 mkfs.erofs that make erofs-utils builds. It builds the resolve
 #                                 check of plugins/resolve-check into <layouts>/resolve-check first,
-#                                 which nothing pushes. The plugins display, sound and elements take
-#                                 the device driver make device-driver built.
+#                                 which nothing pushes. The plugins display, sound, elements and
+#                                 wayland take the device driver make device-driver built.
 #   release.sh tags <prefix>      prints the tag every plugin of this release is published under,
 #                                 <prefix>/<id>:<Feature version>-<os ID>-<VERSION_ID>-amd64, which
 #                                 lib/plugin's Tag names (ADR 0182). A tag publishes once: a plugin
@@ -31,7 +32,8 @@
 #                                 each plugin pushed as <prefix>/<id>@<digest>, which the workflow
 #                                 signs.
 #
-# IDS, a space-separated list, names the plugins build and push act on, all by default. With
+# IDS, a space-separated list, names the plugins build and push act on: by default build takes all, and
+# push those a release publishes. With
 # DRY_RUN=1, build and push print each mica command instead of running it.
 set -euo pipefail
 
@@ -45,7 +47,7 @@ bases=(
 )
 suffixes=(debian-12-amd64 ubuntu-24.04-amd64)
 all=(node python go rust docker display sound elements git-trailer)
-read -r -a ids <<<"${IDS:-${all[*]}}"
+unpublished=(wayland)
 # Each plugin's options and services, as mica plugin build's flags. A service is named by its path, since
 # the PATH it is looked up in is that of the container the plugin is given to.
 declare -A flags=(
@@ -58,6 +60,7 @@ declare -A flags=(
   [sound]="--service /usr/local/bin/mica-sound-speaker --service /usr/local/bin/mica-sound-microphone"
   [elements]="--service /usr/local/bin/mica-elements"
   [git-trailer]=""
+  [wayland]="--option resolution=1280x800 --service /usr/local/bin/mica-wayland-screen --service /usr/local/bin/mica-wayland-monitor --service /usr/local/bin/mica-wayland-pointer --service /usr/local/bin/mica-wayland-keyboard"
 )
 # The names the Features download from, which build's resolve check resolves first.
 resolved=(deb.debian.org archive.ubuntu.com nodejs.org dl.google.com static.rust-lang.org download.docker.com github.com)
@@ -162,7 +165,8 @@ node_stop() {
 }
 
 build() {
-  local socket=$1 layouts=$2 id base on=()
+  local socket=$1 layouts=$2 id base on=() ids
+  read -r -a ids <<<"${IDS:-${all[*]} ${unpublished[*]}}"
   for base in "${bases[@]}"; do on+=(--base "$base"); done
   on+=(--egress-control "$(dirname "$socket")/sluice.sock" --egress-listen "$gateway")
   # The resolve check, a Feature of its own, fails in seconds on each base when a builder VM cannot
@@ -188,7 +192,8 @@ tags() {
 }
 
 push() {
-  local layouts=$1 prefix=${2%/} id repository ref digest _
+  local layouts=$1 prefix=${2%/} id repository ref digest _ ids
+  read -r -a ids <<<"${IDS:-${all[*]}}"
   for id in "${ids[@]}"; do
     repository=$prefix/$id
     if [ -n "${DRY_RUN:-}" ]; then

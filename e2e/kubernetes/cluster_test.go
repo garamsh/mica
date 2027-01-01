@@ -326,3 +326,24 @@ func (v *volume) entries(t *testing.T) []string {
 	require.NoError(t, err)
 	return found
 }
+
+// nodeAddress is the node's InternalIP.
+func nodeAddress(t *testing.T, node string) string {
+	t.Helper()
+	return strings.TrimSpace(must(t, "kubectl", "get", "node", node, "-o", `jsonpath={.status.addresses[?(@.type=="InternalIP")].address}`))
+}
+
+// serveNodeAPI makes what the node API needs of an operator: its serving pair for the address, and the
+// right to call it, which the ServiceAccount default gets. It answers the certificate in PEM.
+func serveNodeAPI(t *testing.T, address string) string {
+	t.Helper()
+	dir := t.TempDir()
+	key, certificate := filepath.Join(dir, "tls.key"), filepath.Join(dir, "tls.crt")
+	must(t, "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+		"-subj", "/CN=node-api", "-addext", "subjectAltName=IP:"+address, "-keyout", key, "-out", certificate)
+	must(t, "kubectl", "-n", "mica-system", "create", "secret", "tls", "node-api", "--cert="+certificate, "--key="+key)
+	must(t, "kubectl", "create", "rolebinding", "node-api", "--clusterrole=sandbox-node-api", "--serviceaccount=default:default")
+	pem, err := os.ReadFile(certificate)
+	require.NoError(t, err)
+	return string(pem)
+}
