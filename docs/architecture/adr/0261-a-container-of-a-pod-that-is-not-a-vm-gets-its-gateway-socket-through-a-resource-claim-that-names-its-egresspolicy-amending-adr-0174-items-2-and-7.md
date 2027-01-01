@@ -38,11 +38,20 @@ A *door* below is one container's directory with its sockets.
    - the Pod is not of a MICA RuntimeClass: a VM has its door already, and a socket of the node does not reach into it.
 8. **The API server refuses to reserve a door's claim for a Pod it was not made for.** Without this another Pod of the namespace could name the claim and get the same door, since the kubelet does not ask the driver again for a claim it has prepared. A `ValidatingAdmissionPolicy` on `resourceclaims/status` holds it, for claims given a device of this driver alone. Tried: without the policy the second Pod got the first one's door, with it that Pod stays `Pending`.
 
+9. **Nothing in a Pod picks a socket.** A Pod writes the name of a claim template and nothing of a door: its directory, its id and who it belongs to come from the API server and the node agent. So a wrong or made-up value gives at most a policy of the same namespace, at a door that is the Pod's own and is known by its own uid, for which the broker has no record. The one value that leads to another's door is the name of a claim that exists, `resourceClaimName`, and items 7 and 8 refuse it.
+   - An admission policy of whoever runs the namespace can hold its Pods to a form at these places: in the Pod, `spec.resourceClaims[*].resourceClaimTemplateName`, that `resourceClaimName` is not set, and `resources.claims` of each container; in the `ResourceClaimTemplate`, `spec.spec.devices.requests[*].exactly.deviceClassName` and `spec.spec.devices.config[*].opaque.parameters.egressPolicy`.
+   - The policy's name is in the template and not in the Pod, and an admission policy sees one object at a time. A template named as its `EgressPolicy` lets the two rules meet. A template's spec cannot be changed either.
+
 ### Who asks
 
-9. **The gateway knows the container by the socket a connection came in on**, and by nothing the container says. The door's id in the table is the claim's uid, which is never used again. The namespace, the Pod's name and uid and the container's name beside it are what the node agent read from the API server.
-10. **The token request says which container asks** (amending [ADR 0174](./0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) items 2 and 7). `sluice.token.v1.Workspace` gains `container`, with `namespace`, `pod`, `pod_uid` and `name`. A request has a `sandbox` or a `container`, never both. A container has no principal: the broker decides by its own record of the Pod it made. A connection of the door's policy is bound without one.
-11. **Old and new run side by side, and each mix refuses:**
+10. **The gateway knows the container by the socket a connection came in on**, and by nothing the container says. A box's name is its Pod's uid and its container's name, for the gateway and the broker alike. The node agent reads both from the API server and puts them into the table.
+    - A Pod made again under the same name has another uid, so it is another box, and nothing the one before it was given is its own.
+    - The table's id is the claim's uid, since an id has 63 characters at most and the two names need more. It stands for one Pod and one container (item 7) and is never used again.
+11. **The token request says which container asks** (amending [ADR 0174](./0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) items 2 and 7). `sluice.token.v1.Workspace` gains `container`: `pod_uid` and `name`, which are the box, and `namespace` and `pod`, which help to find it and decide nothing.
+    - A request has a `sandbox` or a `container`, never both. A VM's request is as it was.
+    - A Pod with no Sandbox gets its policy's connections bound at its doors, which ADR 0174 item 7 refused it. Without a door it gets none, as before.
+    - A container has no principal. The broker decides by its own record of the Pod it made, looked up by `pod_uid` and `name`, and refuses a box it has no record of.
+12. **Old and new run side by side, and each mix refuses:**
 
     | | Broker before | Broker after |
     |---|---|---|
@@ -54,7 +63,7 @@ A *door* below is one container's directory with its sockets.
 
 ### When something starts again
 
-12. **No container that runs is left without its door:**
+13. **No container that runs is left without its door:**
 
     | What | What happens |
     |---|---|
@@ -67,8 +76,8 @@ A *door* below is one container's directory with its sockets.
 
 ### The chart
 
-13. **`gateway.containerSockets.enabled`, false by default.** Off, the chart renders what it rendered before, byte for byte, and no right is added. An installation that runs MICA's computers alone does not need them. It needs the node agent to set the gateway's table; without that the chart refuses it.
-14. **What it adds when on:**
+14. **`gateway.containerSockets.enabled`, false by default.** Off, the chart renders what it rendered before, byte for byte, and no right is added. An installation that runs MICA's computers alone does not need them. It needs the node agent to set the gateway's table; without that the chart refuses it.
+15. **What it adds when on:**
 
     | What | Scope | Why |
     |---|---|---|
@@ -85,7 +94,7 @@ A *door* below is one container's directory with its sockets.
     - No container becomes privileged, and nothing here needs one that is. The driver is in `mica-node`, which is privileged for its VMs, because the table has one writer.
     - Who makes such Pods needs `create` and `delete` on `resourceclaimtemplates` in its own namespace. The chart gives that to nobody.
 
-garamsh/mica#1558 changes the same part of the chart: it ends `gateway.enabled` and gives the gateway an address by default. Item 13 then only has less to refuse, and what is merged second is fitted to the first.
+garamsh/mica#1558 changes the same part of the chart: it ends `gateway.enabled` and gives the gateway an address by default. Item 14 then only has less to refuse, and what is merged second is fitted to the first.
 
 ## What this does not stop
 
@@ -99,7 +108,7 @@ garamsh/mica#1558 changes the same part of the chart: it ends `gateway.enabled` 
 
 ## What sluice lacks
 
-Only item 10: `container` in a workspace of the table and in the token request, and a release with it. Its sockets, rules, records and CAs for each workspace are there. Its broker drops tokens by the workspace's id, which stays.
+Only item 11: `container` in a workspace of the table and in the token request, and a release with it. Its sockets, rules, records and CAs for each workspace are there. Its broker drops tokens by the workspace's id, which stays.
 
 ## How it is built
 
@@ -109,7 +118,7 @@ Each is one pull request.
 |---|---|---|---|
 | 1 | mica | the driver, the doors in the table with hosts, the chart's part and both admission policies, off by default | the cluster test below; the chart's bytes with it off are those before |
 | 2 | sluice | `container` in the table and in the token request; a release | the broker's conformance test; a request with both identities is refused; a broker from before refuses |
-| 3 | mica | the pin; `container`, connections and model APIs of a door, `ca.pem` | the cluster test with a broker of its own: it is told the right container, and nothing a container sends changes that; each mix of item 11 |
+| 3 | mica | the pin; `container`, connections and model APIs of a door, `ca.pem` | the cluster test with a broker of its own: it is told the right container, and nothing a container sends changes that; each mix of item 12 |
 
 **The cluster test comes first.** It is part of the job `kubernetes`, in a namespace at `restricted`, with a policy that lets the Pods reach nothing:
 
