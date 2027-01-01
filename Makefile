@@ -19,9 +19,9 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
 # test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes,
-# test-kubernetes-upgrade, test-host-upgrade, test-controller, test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
+# test-kubernetes-upgrade, test-host-upgrade, test-first-computer, test-controller, test-display-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
 # vet, go fix and govulncheck read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,host_upgrade,plugins_real,ffmpeg_real,chrome_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,host_upgrade,plugins_real,ffmpeg_real,chrome_real,computer_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -257,6 +257,7 @@ test-scripts:
 	plugins/rust/install-test.sh
 	plugins/docker/install-test.sh
 	plugins/release-test.sh
+	e2e/kubernetes/first-computer.sh check
 
 channel-binaries:
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
@@ -860,6 +861,20 @@ test-host-upgrade:
 	image=$$(grep -oE 'registry\.test:5443/library/busybox@sha256:[0-9a-f]{64}' e2e/kubernetes/cluster_test.go); \
 	sudo MICA_DISPOSABLE_MACHINE=1 UPGRADE_IMAGE="$$image" UPGRADE_FROM="$(PREVIOUS_RELEASE) $(PREVIOUS_RELEASE_DIR)" \
 	  UPGRADE_TO="$(UPGRADE_VERSION) $(PACKAGES_DIR)" $(BUILD)/host/host.test -test.v -test.timeout 30m
+
+# test-first-computer runs the commands of docs/operations/first-computer.md on this machine, from nothing
+# of Kubernetes to a computer whose screen Chrome clicks and types in, before and after its sleep
+# (e2e/kubernetes/first-computer.sh). DISPLAY_LAYOUT is the plugin display as mica plugin build leaves it.
+# It needs what test-kubernetes needs, skopeo and Chrome, and runs in .github/workflows/plugins.yml.
+.PHONY: test-first-computer
+test-first-computer:
+	$(require_disposable_machine)
+	@test -d "$(DISPLAY_LAYOUT)" || { echo "$@: DISPLAY_LAYOUT names no image layout" >&2; exit 1; }
+	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
+	tooling/k3s/fetch.sh tooling/k3s/target
+	cd mica && go test -c -tags computer_real -o $(KUBERNETES_OUT)/screen.test ./internal/screen
+	e2e/kubernetes/first-computer.sh $(call kubernetes_tree,$(KUBERNETES_VERSION)) $(CURDIR)/tooling/k3s/target $(CURDIR)/build/test-images \
+	  $(abspath $(DISPLAY_LAYOUT)) $(KUBERNETES_OUT)/screen.test || { $(KUBERNETES_NODE) logs; exit 1; }
 
 # bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
 # assets, into $(BUNDLE_DIR) for VERSION: the chart as mica-chart-<VERSION>.tgz, the same objects

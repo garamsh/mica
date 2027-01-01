@@ -320,6 +320,7 @@ jobs:
               - .github/actions/package-downloads/**
               - plugins/**
               - mica/internal/plugin/**
+              - e2e/kubernetes/first-computer.sh
               - '!plugins/*-test.sh'
               - '!**/*.md'
               - '!**/*_test.go'
