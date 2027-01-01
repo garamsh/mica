@@ -88,7 +88,11 @@ func openBrowser(t *testing.T, url string) *browser {
 func (b *browser) until(what string, is func() bool) {
 	b.t.Helper()
 	for late := time.Now().Add(wait); !is(); time.Sleep(20 * time.Millisecond) {
-		require.True(b.t, time.Now().Before(late), "the browser did not %s", what)
+		if time.Now().After(late) {
+			var said string
+			b.eval(`document.querySelector("output")?.textContent ?? document.body.innerText`, &said)
+			require.Fail(b.t, "the browser did not "+what, "the page says: %q", said)
+		}
 	}
 }
 
