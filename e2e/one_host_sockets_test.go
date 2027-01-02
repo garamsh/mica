@@ -46,7 +46,7 @@ func TestE2E_AClientSocketOfOneHostPassesTheComputerContract(t *testing.T) {
 			defer cancel()
 			code, _ := h.call(t, ctx, http.MethodPut, name, sandbox)
 			require.Equal(t, http.StatusCreated, code)
-			h.waitRunning(t, ctx, name)
+			h.waitCondition(t, ctx, name, "Ready")
 			cfg := h.suite(t, name)
 			require.ElementsMatch(t, has, described(t, cfg), "a missing capability is absent from describe")
 			scenario.Check(t, cfg)
@@ -91,14 +91,14 @@ func described(t *testing.T, cfg computertest.Config) []string {
 	return names
 }
 
-// waitRunning waits until the Sandbox is ready.
-func (h *oneHost) waitRunning(t *testing.T, ctx context.Context, name string) {
+// waitCondition waits until the condition of the Sandbox is True.
+func (h *oneHost) waitCondition(t *testing.T, ctx context.Context, name, wanted string) {
 	t.Helper()
 	for at := "no condition"; ; time.Sleep(200 * time.Millisecond) {
 		code, sandbox := h.call(t, ctx, http.MethodGet, name, nil)
 		require.Equal(t, http.StatusOK, code)
 		for _, condition := range sandbox.Status.Conditions {
-			if condition.Type != "Ready" {
+			if condition.Type != wanted {
 				continue
 			}
 			if condition.Status == "True" {
@@ -106,7 +106,7 @@ func (h *oneHost) waitRunning(t *testing.T, ctx context.Context, name string) {
 			}
 			at = condition.Message
 		}
-		require.NoError(t, ctx.Err(), "the Sandbox %s does not run: %s", name, at)
+		require.NoError(t, ctx.Err(), "the Sandbox %s is not %s: %s", name, wanted, at)
 	}
 }
 
