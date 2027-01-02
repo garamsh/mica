@@ -197,6 +197,42 @@ func TestStartAgain_TakesAContainerThatRanAgainAndEndedAsStarted(t *testing.T) {
 	}, 10*time.Second, 5*time.Millisecond)
 }
 
+// The guest's agent ended and its VM did not, and then micad starts the container no more.
+func TestStartAgain_SaysThatAContainerCutShortInAVMThatRunsEndedForGood(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	rt.endContainer("vm-1", "c-1", "", &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "the Guest Agent ended"})
+	assert.True(t, reaches(t, shim, "c-1", PhaseEnded).WithVM, "the control: only micad knows that the VM did not end")
+	require.NoError(t, shim.StartAgain(t.Context(), "c-1"))
+	at, _ := shim.Standing("c-1")
+	assert.Equal(t, PhaseEnded, at.Phase)
+	assert.False(t, at.WithVM)
+	assert.Equal(t, uint32(exitVMFaulted), at.Status)
+}
+
+func TestStartAgain_IsRefusedWhileTheVMIsDownAgain(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	reaches(t, shim, "vm-1", PhaseEnded)
+	require.NoError(t, shim.StartAgain(t.Context(), "vm-1"))
+	rt.mu.Lock()
+	rt.machines["vm-1"] = v1alpha2.MachineState_MACHINE_STATE_STOPPED
+	rt.mu.Unlock()
+	require.Error(t, shim.StartAgain(t.Context(), "c-1"))
+	at, _ := shim.Standing("c-1")
+	assert.True(t, at.WithVM, "it is started again with its VM")
+}
+
+func TestSettle_AContainerToldToEndEndedByTheSignal(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	shim.mu.Lock()
+	shim.recs.Containers["c-1"].Proc.Signalled = 15
+	shim.mu.Unlock()
+	rt.endContainer("vm-1", "c-1", "", &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "the Guest Agent ended"})
+	at := reaches(t, shim, "c-1", PhaseEnded)
+	assert.Equal(t, uint32(signalExitOffset+15), at.Status)
+	assert.False(t, at.WithVM)
+}
+
 // What was read of the Machine before the container ran again says that it
 // ended, and is not its end.
 func TestSettle_LeavesAnEndReadBeforeTheContainerRanAgain(t *testing.T) {
@@ -239,6 +275,123 @@ func TestStart_OfAContainerAnEarlierRunStartedFindsItRunning(t *testing.T) {
 	reaches(t, second, "c-2", PhaseRunning)
 	_, err = second.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "c-3"})
 	assert.Equal(t, codes.NotFound, status.Code(err))
+}
+
+// The host went down between a container's create and its start.
+func TestStart_RunsAContainerWhoseVMEndedBeforeItStarted(t *testing.T) {
+	rt := newFakeRuntime()
+	path, client := filepath.Join(t.TempDir(), "state.json"), rt.serve(t)
+	first := oneHostShim(t, path, client)
+	require.NoError(t, first.CreateVM(t.Context(), oneHostVM))
+	startOf(t, first, "vm-1")
+	for id, name := range map[string]string{"c-1": "ws", "c-2": "worker"} {
+		require.NoError(t, first.CreateContainer(t.Context(), "vm-1", id, ContainerRun{Name: name, Image: podImage}))
+	}
+	first.Close()
+	// c-2 was started, and its program was not there.
+	_, err := rt.StartContainer(context.Background(), &v1alpha2.StartContainerRequest{MachineId: "vm-1", Name: "c-2"})
+	require.NoError(t, err)
+	rt.endContainer("vm-1", "c-2", "", &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: "no such file"})
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+
+	second := oneHostShim(t, path, client)
+	reaches(t, second, "vm-1", PhaseEnded)
+	require.NoError(t, second.StartAgain(t.Context(), "vm-1"))
+	startOf(t, second, "c-1")
+	assert.Contains(t, rt.callsMade(), "StartContainer vm-1 c-1")
+	reaches(t, second, "c-1", PhaseRunning)
+	startOf(t, second, "c-2")
+	assert.Equal(t, uint32(exitNotStarted), reaches(t, second, "c-2", PhaseEnded).Status, "the control: what did not start of itself is not run again")
+}
+
+// wakes answers what a call for the running VM vm-1 meets.
+func wakes(t *testing.T, shim *Shim) error {
+	t.Helper()
+	_, err := wakeVM(t.Context(), shim.vmOfKey("vm-1"))
+	return err
+}
+
+func TestSuspendVM_NoCallWakesTheVMUntilItIsResumed(t *testing.T) {
+	rt := newFakeRuntime()
+	path, client := filepath.Join(t.TempDir(), "state.json"), rt.serve(t)
+	shim := oneHostShim(t, path, client)
+	require.NoError(t, shim.CreateVM(t.Context(), oneHostVM))
+	startOf(t, shim, "vm-1")
+	require.NoError(t, shim.CreateContainer(t.Context(), "vm-1", "c-1", ContainerRun{Name: "ws", Image: podImage}))
+	startOf(t, shim, "c-1")
+
+	require.NoError(t, shim.SuspendVM(t.Context(), "vm-1"))
+	slept := Standing{Phase: PhaseRunning, Asleep: ReasonNodeSnapshot, Held: true}
+	at, _ := shim.Standing("vm-1")
+	assert.Equal(t, slept, at)
+	assert.Empty(t, rt.machines, "its memory is given back")
+	require.NoError(t, shim.SuspendVM(t.Context(), "vm-1"), "a call that was cut off is repeated")
+	require.ErrorIs(t, wakes(t, shim), errNotAwake)
+	require.Error(t, shim.CreateContainer(t.Context(), "vm-1", "c-2", ContainerRun{Name: "worker", Image: podImage}))
+
+	shim.Close()
+	shim = oneHostShim(t, path, client)
+	at, _ = shim.Standing("vm-1")
+	assert.Equal(t, slept, at)
+	require.ErrorIs(t, wakes(t, shim), errNotAwake, "a mica-host started again holds it on")
+
+	rt.mu.Lock()
+	rt.restoreErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, "no memory")
+	rt.mu.Unlock()
+	require.Error(t, shim.ResumeVM(t.Context(), "vm-1"))
+	at, _ = shim.Standing("vm-1")
+	assert.Equal(t, slept, at, "one that did not wake is held on")
+	rt.mu.Lock()
+	rt.restoreErr = nil
+	rt.mu.Unlock()
+	require.NoError(t, shim.ResumeVM(t.Context(), "vm-1"))
+	at, _ = shim.Standing("vm-1")
+	assert.Equal(t, Standing{Phase: PhaseRunning}, at)
+	assert.True(t, shim.HoldsMachine("vm-1-r1"), "the Machine it was restored as")
+	assert.False(t, shim.HoldsMachine("vm-1"))
+	require.NoError(t, wakes(t, shim))
+	reaches(t, shim, "c-1", PhaseRunning)
+
+	require.NoError(t, shim.SuspendVM(t.Context(), "vm-1"), "a second time")
+	_, err := shim.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "vm-1", Signal: sigKill})
+	require.NoError(t, err)
+	_, err = shim.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "c-1"})
+	require.NoError(t, err)
+	require.NoError(t, shim.DeleteVM(t.Context(), oneHostVM))
+	assert.Empty(t, rt.machines)
+	assert.Empty(t, rt.heldSnapshots(), "nothing of its sleeps is left")
+}
+
+func TestSuspendVM_HoldsInMemoryAVMThatDoesNotGoToTheDisk(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	rt.mu.Lock()
+	rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, "no room")
+	rt.mu.Unlock()
+	require.ErrorContains(t, shim.SuspendVM(t.Context(), "vm-1"), "no room")
+	at, _ := shim.Standing("vm-1")
+	assert.Equal(t, Standing{Phase: PhaseRunning, Asleep: ReasonPaused, Held: true}, at)
+	require.ErrorIs(t, wakes(t, shim), errNotAwake)
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("vm-1"))
+
+	rt.mu.Lock()
+	rt.snapshotErr = nil
+	rt.mu.Unlock()
+	require.NoError(t, shim.SuspendVM(t.Context(), "vm-1"), "it goes there at a later try")
+	at, _ = shim.Standing("vm-1")
+	assert.Equal(t, ReasonNodeSnapshot, at.Asleep)
+}
+
+func TestStartAgain_OfASuspendedVMThatEndedLetsCallsWakeIt(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	rt.mu.Lock()
+	rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, "no room")
+	rt.mu.Unlock()
+	require.Error(t, shim.SuspendVM(t.Context(), "vm-1"))
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	reaches(t, shim, "vm-1", PhaseEnded)
+	require.Error(t, shim.SuspendVM(t.Context(), "vm-1"))
+	require.NoError(t, shim.StartAgain(t.Context(), "vm-1"))
+	require.NoError(t, wakes(t, shim))
 }
 
 func TestDeleteVM_DeletesTheVMWhetherItWasRecordedOrNot(t *testing.T) {

@@ -111,7 +111,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	if err := fencer.Arm(ctx); err != nil {
 		log.Warn("the fencing deadline is not armed on every micad, which starts no computer until it is: it is tried again", "error", err)
 	}
-	sayUnkept(ctx, runtimes, sandboxes, log)
+	sayUnkept(ctx, shim, runtimes, sandboxes, log)
 
 	sockets, err := clientsocket.Open(filepath.Join(cfg.StateDir, "sockets"), cfg.SocketDir, log)
 	if err != nil {
@@ -148,7 +148,10 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	// The loops end before the shim and the store that they write to.
 	defer loops.Wait()
 	defer cancel()
-	for _, loop := range []func(context.Context){keep.Run, fencer.Run, node.NewReporter(shim, sandboxes, "", 0, log).Run} {
+	// It moves no VM by itself: it finishes what an end of this program cut
+	// short of a suspend or a wake, and deletes the snapshots left of them.
+	slept := node.NewDiskSleeper(shim, node.DiskSleeperOptions{}, log)
+	for _, loop := range []func(context.Context){keep.Run, fencer.Run, slept.Run, node.NewReporter(shim, sandboxes, "", 0, log).Run} {
 		loops.Go(func() { loop(ctx) })
 	}
 	served := make(chan error, 1)
@@ -185,7 +188,7 @@ func runtimesNamed(sandboxes []*v1beta1.Sandbox, runtimes map[string]string) err
 
 // sayUnkept logs each Machine of the micads that no Sandbox names. It is left
 // alone: another program may have made it.
-func sayUnkept(ctx context.Context, runtimes node.Runtimes, sandboxes *store.Store, log *slog.Logger) {
+func sayUnkept(ctx context.Context, shim *node.Shim, runtimes node.Runtimes, sandboxes *store.Store, log *slog.Logger) {
 	kept := map[string]bool{}
 	for _, sandbox := range sandboxes.List("") {
 		kept[string(sandbox.UID)] = true
@@ -197,7 +200,7 @@ func sayUnkept(ctx context.Context, runtimes node.Runtimes, sandboxes *store.Sto
 			continue
 		}
 		for _, machine := range held.GetMachines() {
-			if !kept[machine.GetId()] {
+			if !kept[machine.GetId()] && !shim.HoldsMachine(machine.GetId()) {
 				log.Warn("a Machine has no Sandbox here, and is left as it is", "runtime", name, "machine", machine.GetId())
 			}
 		}

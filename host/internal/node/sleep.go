@@ -204,9 +204,12 @@ func (b *sleepBook) forget(held func(key string) bool) {
 
 // wakeVM resumes target's VM when it is paused, restores it when it sleeps
 // on the node's disk, and answers the Machine as it runs; a VM in any other
-// state than running or paused is errNotAwake.
+// state than running or paused, or that SuspendVM holds, is errNotAwake.
 func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 	defer target.sleep.turning(target.key)()
+	if target.shim.holds(target.key) {
+		return nil, fmt.Errorf("%w: its Sandbox is suspended", errNotAwake)
+	}
 	start := time.Now()
 	if target.shim != nil {
 		m, err := target.shim.wakeFromDisk(ctx, target)

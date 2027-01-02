@@ -119,7 +119,7 @@ func TestCheck_RefusesWhatOneHostDoesNotDoByItsPath(t *testing.T) {
 		"a Service":                        {`"service": false`, `"service": true`, "spec.service", "no Service"},
 		"a time to end":                    {`"service": false,`, `"shutdownTime": "2030-01-01T00:00:00Z",`, "spec.shutdownTime", "by the clock"},
 		"Delete at the end":                {`"Retain"`, `"Delete"`, "spec.shutdownPolicy", "by the clock"},
-		"Suspended":                        {`"operatingMode": "Running"`, `"operatingMode": "Suspended"`, "spec.operatingMode", "cannot suspend"},
+		"another operating mode":           {`"operatingMode": "Running"`, `"operatingMode": "Paused"`, "spec.operatingMode", "Running or Suspended"},
 		"no runtime":                       {`"runtimeClassName": "mica-computer",`, ``, spec + "runtimeClassName", "it has mica-computer, mica-other"},
 		"another runtime":                  {`"mica-computer"`, `"runc"`, spec + "runtimeClassName", "no micad of this host"},
 		"another restart policy":           {`"OnFailure"`, `"Sometimes"`, spec + "restartPolicy", "not Always, OnFailure or Never"},

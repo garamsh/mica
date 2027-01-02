@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -94,6 +95,10 @@ type Standing struct {
 	Status  uint32
 	EndedAt time.Time
 	WithVM  bool
+	// Asleep is ReasonPaused or ReasonNodeSnapshot while a VM sleeps there,
+	// and Held says that it sleeps until ResumeVM.
+	Asleep string
+	Held   bool
 	// Name is a container's in its Pod.
 	Name string
 }
@@ -107,7 +112,100 @@ func (s *Shim) Standing(id string) (Standing, bool) {
 	if !ok {
 		return Standing{}, false
 	}
-	return c.standing(), true
+	at := c.standing()
+	if c.Kind == kindSandbox && at.Phase == PhaseRunning {
+		at.Held = c.Held
+		if c.Disk != nil {
+			at.Asleep = ReasonNodeSnapshot
+		} else if _, paused, _ := s.sleep.asleep(id); paused {
+			at.Asleep = ReasonPaused
+		}
+	}
+	return at, true
+}
+
+// SuspendVM puts the running VM id to sleep on the host's disk and holds it
+// there: no call wakes it until ResumeVM. One that cannot be moved to the disk
+// is held asleep in memory, and the error says why.
+func (s *Shim) SuspendVM(ctx context.Context, id string) error {
+	target, err := s.setHeld(id, true)
+	if err != nil {
+		return err
+	}
+	const cause = "its Sandbox is suspended"
+	if _, err := pauseVM(ctx, target, cause); err != nil {
+		return err
+	}
+	if _, err := s.sleepToDisk(ctx, id, cause); err != nil {
+		if at, _ := s.Standing(id); at.Asleep == ReasonNodeSnapshot {
+			// It was on the disk already, or what is left to do there is
+			// the DiskSleeper's.
+			return nil
+		}
+		return fmt.Errorf("it stays paused in memory: %w", err)
+	}
+	return nil
+}
+
+// ResumeVM wakes the VM id that SuspendVM held asleep. One that does not wake
+// is held on.
+func (s *Shim) ResumeVM(ctx context.Context, id string) error {
+	target, err := s.setHeld(id, false)
+	if err != nil {
+		return err
+	}
+	if _, err := wakeVM(ctx, target); err != nil {
+		_, heldErr := s.setHeld(id, true)
+		return errors.Join(err, heldErr)
+	}
+	return nil
+}
+
+// setHeld records whether the running VM id is held asleep, once no wake of it
+// goes on.
+func (s *Shim) setHeld(id string, held bool) (*vm, error) {
+	defer s.sleep.turning(id)()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[id]
+	if !ok || c.Kind != kindSandbox {
+		return nil, notFound(id, "")
+	}
+	if c.Proc.Status != statusRunning {
+		return nil, status.Errorf(codes.FailedPrecondition, "the VM %q is %s", id, c.Proc.Status)
+	}
+	if c.Held != held {
+		c.Held = held
+		if err := s.save(); err != nil {
+			c.Held = !held
+			return nil, err
+		}
+	}
+	return s.vmLocked(c), nil
+}
+
+// holds answers whether the VM of key is held asleep.
+func (s *Shim) holds(key string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[key]
+	return ok && c.Held
+}
+
+// HoldsMachine answers whether the Machine id is one of a VM it holds. A VM
+// gets another one at each wake from the disk.
+func (s *Shim) HoldsMachine(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.recs.Containers {
+		if c.Kind == kindSandbox && (c.MachineID == id || c.Disk != nil && c.Disk.Restoring == id) {
+			return true
+		}
+	}
+	return false
 }
 
 // StandingOf answers how each container of the VM sandboxID stands, by id.
@@ -139,7 +237,8 @@ func (c *container) standing() Standing {
 // starts on the disk it had, or a container that ended because its VM did,
 // which starts on what it wrote (RA-196). It is refused for anything else. A
 // call that was cut off is repeated: what it had started is then found
-// running.
+// running. A container that its Machine does not start again ended for good,
+// and its Standing says so from then on.
 func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	key, isContainer := s.vmKey(id)
 	if isContainer {
@@ -175,12 +274,17 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	}
 	s.mu.Lock()
 	delete(s.busy, k)
+	if errors.Is(err, errEndedForGood) {
+		p.Exit.WithVM = false
+		return s.save()
+	}
 	if err != nil {
 		return err
 	}
 	// What was read of the Machine before this start is of the run that ended.
 	s.restarts[machineID] += 2
 	p.Status, p.Exit, p.Relayed = statusRunning, nil, 0
+	c.Held = false
 	s.done[k] = make(chan struct{})
 	if c.Kind == kindSandbox {
 		s.watch(id)
@@ -226,13 +330,34 @@ func startMachineAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClien
 	return nil
 }
 
+// errEndedForGood is a container cut short in a VM that runs on, which micad
+// starts no more.
+var errEndedForGood = errors.New("the container was cut short and its VM was not")
+
 // startContainerAgain starts a container that its VM's end cut short. One that
 // ran again and has ended of itself meanwhile is refused by micad and counts as
-// started: the watch then finds the end it had.
+// started: the watch then finds the end it had. One that micad refuses and that
+// still has the end it had is errEndedForGood.
 func startContainerAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, machineID, name string) error {
-	_, err := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: machineID, Name: name})
-	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
-		return runtimeError("start container "+name+" in machine "+machineID, err)
+	_, refused := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: machineID, Name: name})
+	if refused == nil {
+		return nil
+	}
+	if v1alpha2.KindOf(refused) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
+		return runtimeError("start container "+name+" in machine "+machineID, refused)
+	}
+	resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID})
+	if err != nil {
+		return runtimeError("inspect machine "+machineID, err)
+	}
+	m := resp.GetMachine()
+	if m.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return runtimeError("start container "+name+" in machine "+machineID, refused)
+	}
+	for _, held := range m.GetContainers() {
+		if held.GetName() == name && endedWithVM(held.GetExit()) {
+			return errEndedForGood
+		}
 	}
 	return nil
 }
