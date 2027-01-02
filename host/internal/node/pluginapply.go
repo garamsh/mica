@@ -463,10 +463,7 @@ func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h
 	default:
 		vm.unsupported = false
 	}
-	// The guest booted again and merged nothing.
-	vm.applied = ""
-	clear(vm.into)
-	clear(vm.refused)
+	vm.forgetMerged()
 	vm.restarted = requested
 	return p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationRestartObserved, &requested)
 }

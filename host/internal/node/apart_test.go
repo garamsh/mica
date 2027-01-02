@@ -108,8 +108,8 @@ func TestPlugins_EachSandboxIsLookedAfterOnItsOwn(t *testing.T) {
 			f := newPlugins(t, map[string]string{}, map[string]string{})
 			node := addPlugin(t, f.reg, "node", plugin.ArtifactType)
 			list := fmt.Sprintf(`[{"name":"node","ref":"ghcr.io/garamsh/plugins/node@%s"}]`, node.manifest)
-			f.sandboxes.objects[ws1].Annotations[annotationPlugins] = list
-			f.sandboxes.objects[ws2].Annotations[annotationPlugins] = list
+			f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = list
+			f.sandboxes.objects[ws2].Annotations[AnnotationPlugins] = list
 			f.plugins.interval = 10 * time.Millisecond
 			one := call + " " + f.machine(t, ws1)
 			f.rt.silence(one)
@@ -135,8 +135,8 @@ func TestPlugins_AReclaimKeepsWhatAWorkUsesAndRemovesTheRest(t *testing.T) {
 	want := func(name string, p testPlugin) string {
 		return fmt.Sprintf(`[{"name":%q,"ref":"ghcr.io/garamsh/plugins/%s@%s"}]`, name, name, p.manifest)
 	}
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = want("held", held)
-	f.sandboxes.objects[ws2].Annotations[annotationPlugins] = want("left", left)
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = want("held", held)
+	f.sandboxes.objects[ws2].Annotations[AnnotationPlugins] = want("left", left)
 	speak := f.rt.silence("AttachLayer " + f.machine(t, ws1))
 	gate := make(chan struct{})
 	f.reg.gate = gate
@@ -153,7 +153,7 @@ func TestPlugins_AReclaimKeepsWhatAWorkUsesAndRemovesTheRest(t *testing.T) {
 	// Both lists are taken off while ws-1's work goes on.
 	for _, sandbox := range []*SandboxObject{f.sandboxes.objects[ws1], f.sandboxes.objects[ws2]} {
 		f.sandboxes.mu.Lock()
-		delete(sandbox.Annotations, annotationPlugins)
+		delete(sandbox.Annotations, AnnotationPlugins)
 		f.sandboxes.mu.Unlock()
 	}
 	soon(t, "the blobs of ws-2's plugin leave the cache", func() bool {

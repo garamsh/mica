@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/plugin"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -209,6 +211,39 @@ func TestPlugins_RestartsTheVMOncePerRequestWithTheHardwareItsPluginsNeed(t *tes
 	assert.False(t, held.stopped, "the shim did not take the restart for the container's end")
 }
 
+// A computer of one host keeps its Machine when its VM ends, whose next guest has merged nothing.
+func TestPlugins_AVMStartedAgainMergesItsListAgain(t *testing.T) {
+	rt, shim := runningPodVM(t)
+	reg := &fakeRegistry{blobs: map[string][]byte{}, reads: map[string]int{}}
+	node := addPluginOf(t, reg, "node", "ubuntu", plugin.Requirements{})
+	f := &pluginsFixture{
+		rt: rt, reg: reg, dir: filepath.Join(t.TempDir(), "plugins"),
+		sandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{ws1: {ResourceVersion: "1", Annotations: map[string]string{annotationTemplateRef: "base"}}}},
+	}
+	var err error
+	f.plugins, err = NewPlugins(shim, f.sandboxes, nil, PluginOptions{Registry: reg, Policies: &fakePolicy{}, Dir: f.dir, Interval: time.Hour}, testLog())
+	require.NoError(t, err)
+	rt.set(func() { rt.layerDir = filepath.Join(f.dir, "sha256") })
+	f.settle(t)
+	assert.NotContains(t, f.sandboxes.objects[ws1].Annotations, AnnotationPluginsStatus, "one host has no SandboxTemplate to take a list from")
+
+	f.sandboxes.objects[ws1].Annotations = listOf(`{"name": "node", "container": "ws", "ref": "registry.test/plugins/node@`+node.manifest+`"}`)
+	f.settle(t)
+	require.Equal(t, PluginApplied, f.state(t, "node").State, f.state(t, "node").Message)
+	f.settle(t)
+	require.Equal(t, 1, applyCalls(rt, "vm-1"), "the control: a list is merged once")
+
+	rt.setState("vm-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	reaches(t, shim, "vm-1", PhaseEnded)
+	require.NoError(t, shim.StartAgain(t.Context(), "vm-1"))
+	require.NoError(t, shim.StartAgain(t.Context(), "c-1"))
+	f.settle(t)
+	assert.Equal(t, 2, applyCalls(rt, "vm-1"))
+	assert.Equal(t, PluginApplied, f.state(t, "node").State)
+	f.settle(t)
+	assert.Equal(t, 2, applyCalls(rt, "vm-1"))
+}
+
 // A Sandbox another writer changed while the VM restarted makes the write of the value observed a
 // conflict; the next pass writes it and does not restart the VM again.
 func TestPlugins_RestartsOnceWhenTheObservedWriteConflicts(t *testing.T) {
@@ -310,13 +345,13 @@ func TestPlugins_AListTakenBackAfterAFailedMergeIsMergedAgain(t *testing.T) {
 	id := f.machine(t, ws1)
 
 	f.rt.set(func() { f.rt.cutApplies["b"] = true })
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = listOf(ref("a", a), ref("b", b))[annotationPlugins]
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = listOf(ref("a", a), ref("b", b))[AnnotationPlugins]
 	f.settle(t)
 	require.Equal(t, PluginFailed, f.state(t, "b").State)
 	_, merged := f.rt.pluginState(id)
 	require.Equal(t, []string{"a", "b"}, merged, "the setup: the guest merged what the call did not wait for")
 
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = listOf(ref("a", a))[annotationPlugins]
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = listOf(ref("a", a))[AnnotationPlugins]
 	f.plugins.pass(t.Context())
 	layers, merged := f.rt.pluginState(id)
 	assert.Equal(t, []string{"a"}, merged)
@@ -343,7 +378,7 @@ func TestPlugins_AFailedMergeIsTakenOffEachContainerItNamed(t *testing.T) {
 	}
 	f.sandboxes.objects[ws1].Annotations = listOf(entries...)
 	f.settle(t)
-	list, err := parsePlugins(f.sandboxes.objects[ws1].Annotations[annotationPlugins])
+	list, err := parsePlugins(f.sandboxes.objects[ws1].Annotations[AnnotationPlugins])
 	require.NoError(t, err)
 	pulled := map[string]readyPlugin{} // by the container each is for
 	for i, container := range []string{"main", "one", "two"} {

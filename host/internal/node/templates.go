@@ -30,9 +30,9 @@ import (
 const (
 	annotationTemplateRef = "agents.x-k8s.io/sandbox-template-ref"
 	labelWarmPool         = "agents.x-k8s.io/warm-pool-sandbox"
-	// annotationPlugins is ADR 0122's plugin list, whose baked plugins are
+	// AnnotationPlugins is ADR 0122's plugin list, whose baked plugins are
 	// part of a template's key.
-	annotationPlugins = "sandbox.garam.sh/plugins"
+	AnnotationPlugins = "sandbox.garam.sh/plugins"
 )
 
 // identityRelease is the release of the runtime API whose Restore Machine
@@ -373,9 +373,9 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 	t.own(job.sandboxID, job.base, len(job.plan.layout.Containers))
 	t.notePrebakes(job, info, tmpl.Annotations)
 	base := job
-	list, ok := obj.Annotations[annotationPlugins]
+	list, ok := obj.Annotations[AnnotationPlugins]
 	if !ok {
-		list, ok = tmpl.Annotations[annotationPlugins]
+		list, ok = tmpl.Annotations[AnnotationPlugins]
 	}
 	if wanted, err := parsePlugins(list); ok && err == nil {
 		if job.baked, ok = t.bakedOf(wanted, info.GetRelease()); ok && len(job.baked) > 0 {

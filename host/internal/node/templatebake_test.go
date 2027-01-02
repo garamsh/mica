@@ -55,7 +55,7 @@ func newBakeFixture(t *testing.T, extra map[string]string, listens ...string) *b
 	}
 	f.tmpl = &fakeTemplates{annotations: map[string]string{
 		workspaceapi.AnnotationTemplateSnapshot: "true",
-		annotationPlugins: "[" + entry("docker", "registry.test/plugins/docker@"+f.docker.manifest, true) + "," +
+		AnnotationPlugins: "[" + entry("docker", "registry.test/plugins/docker@"+f.docker.manifest, true) + "," +
 			entry("go", "registry.test/plugins/go@"+f.golang.manifest, true) + "]",
 	}}
 	maps.Copy(f.tmpl.annotations, extra)
@@ -82,7 +82,7 @@ func (f *bakeFixture) startListing(t *testing.T, plugins string, labels map[stri
 	name := fmt.Sprintf("ws-%d", f.n)
 	annotations := map[string]string{annotationTemplateRef: "base"}
 	if plugins != "" {
-		annotations[annotationPlugins] = plugins
+		annotations[AnnotationPlugins] = plugins
 	}
 	f.sandboxes.objects[nodeapi.Sandbox{Namespace: "team-a", Name: name}] = &SandboxObject{ResourceVersion: "1", Annotations: annotations, Labels: labels}
 	id := fmt.Sprintf("sb-%d", f.n)
@@ -277,7 +277,7 @@ func TestTemplateSnapshot_KeepsTheBakedLayersPresent(t *testing.T) {
 	id = f.start(t)
 	assert.Equal(t, templateID(key), f.restoredFrom(t, id))
 
-	f.tmpl.annotations[annotationPlugins] = "[]"
+	f.tmpl.annotations[AnnotationPlugins] = "[]"
 	f.settle(t)
 	f.settle(t)
 	assert.Empty(t, f.attached(id), "no VM attaches docker any more")

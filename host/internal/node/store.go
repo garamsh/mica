@@ -173,6 +173,9 @@ type container struct {
 	Suspended bool `json:"suspended,omitempty"`
 	// Held says that the VM sleeps until ResumeVM, whatever calls come for it.
 	Held bool `json:"held,omitempty"`
+	// boots counts the times StartAgain booted the VM, whose guest has merged
+	// no plugin since.
+	boots int
 	// takenUp says an earlier node agent left it created, so a start of it may
 	// have been asked and not recorded.
 	takenUp bool

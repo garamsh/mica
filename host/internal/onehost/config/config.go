@@ -2,18 +2,23 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/json"
 
+	"github.com/garamsh/mica/host/internal/devices/confine"
+	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/lib/trust"
 	"github.com/garamsh/mica/lib/workspaceapi"
 )
@@ -37,6 +42,36 @@ type Config struct {
 	// TrustPolicy is the signers of images that are trusted, and whether a
 	// signature is required. Nothing is trusted or required without one.
 	TrustPolicy workspaceapi.TrustPolicySpec `json:"trust_policy,omitzero"`
+	// Devices is how the devices that plugins bring are read. No computer has
+	// one without it.
+	Devices *Devices `json:"devices,omitempty"`
+}
+
+// Devices is how the program runs that reads what the devices of a computer
+// send, in a confined process for each computer that has any on.
+type Devices struct {
+	// Reader is the program mica-device-reader, alone in a directory that only
+	// root writes.
+	Reader string `json:"reader"`
+	// Cgroup is the directory in the cgroup v2 hierarchy for those processes,
+	// which nothing else uses: what runs there is ended at the start.
+	Cgroup string `json:"cgroup"`
+	// Users are the user numbers they run as, which nothing else on the host
+	// runs as: each as another one, so Count is the most computers with
+	// devices on.
+	Users Users `json:"users"`
+	// MemoryLimit is the most shared memory, as a Kubernetes quantity, that the
+	// devices of a computer may declare; DefaultDeviceMemory when empty.
+	MemoryLimit string `json:"memory_limit,omitempty"`
+	// ReadersMemoryLimit is the most memory that the processes have together;
+	// DefaultReadersMemory when empty.
+	ReadersMemoryLimit string `json:"readers_memory_limit,omitempty"`
+}
+
+// Users is a range of user numbers.
+type Users struct {
+	First uint32 `json:"first"`
+	Count uint32 `json:"count"`
 }
 
 // Socket is where the administration socket is, and who opens it. Who does may
@@ -54,6 +89,9 @@ const (
 	DefaultMode      = "0600"
 	DefaultSocketDir = "/run/mica-host/clients"
 	DefaultStateDir  = "/var/lib/mica-host"
+
+	DefaultDeviceMemory  = "64Mi"
+	DefaultReadersMemory = "4Gi"
 )
 
 // permissions are those of a socket in octal. Every one is open to its owner,
@@ -98,6 +136,9 @@ func parse(raw []byte) (*Config, error) {
 		}
 		paths["runtimes."+name] = socket
 	}
+	if d := cfg.Devices; d != nil {
+		paths["devices.reader"], paths["devices.cgroup"] = d.Reader, d.Cgroup
+	}
 	for _, field := range slices.Sorted(maps.Keys(paths)) {
 		if !filepath.IsAbs(paths[field]) {
 			return nil, fmt.Errorf("%s: %q is not an absolute path", field, paths[field])
@@ -112,7 +153,44 @@ func parse(raw []byte) (*Config, error) {
 	if _, err := trust.NewPolicy(cfg.TrustPolicy); err != nil {
 		return nil, fmt.Errorf("trust_policy: %w", err)
 	}
+	if cfg.Devices != nil {
+		if _, err := cfg.Devices.Readers(); err != nil {
+			return nil, fmt.Errorf("devices.%w", err)
+		}
+	}
 	return cfg, nil
+}
+
+// Readers is how the processes are run, or an error that begins with the name
+// of the field it is about.
+func (d Devices) Readers() (node.ReaderConfig, error) {
+	if d.Users.First == 0 || d.Users.Count == 0 || d.Users.Count > math.MaxUint32-d.Users.First {
+		return node.ReaderConfig{}, fmt.Errorf("users: %d numbers from %d are not user numbers above 0", d.Users.Count, d.Users.First)
+	}
+	one, err := quantity("memory_limit", cmp.Or(d.MemoryLimit, DefaultDeviceMemory))
+	if err != nil {
+		return node.ReaderConfig{}, err
+	}
+	all, err := quantity("readers_memory_limit", cmp.Or(d.ReadersMemoryLimit, DefaultReadersMemory))
+	if err != nil {
+		return node.ReaderConfig{}, err
+	}
+	cfg := node.ReaderConfig{
+		Config:            confine.Config{Program: d.Reader, Cgroup: d.Cgroup, MemoryBytes: all, Users: confine.Users{First: d.Users.First, Count: d.Users.Count}},
+		DeviceMemoryBytes: one,
+	}
+	if least := cfg.OneVM(); all < least {
+		return node.ReaderConfig{}, fmt.Errorf("readers_memory_limit: it is below %d bytes, what the process of one computer may take", least)
+	}
+	return cfg, nil
+}
+
+func quantity(field, value string) (uint64, error) {
+	q, err := resource.ParseQuantity(value)
+	if err != nil || q.Sign() <= 0 {
+		return 0, fmt.Errorf("%s: %q is not a quantity above 0", field, value)
+	}
+	return uint64(q.Value()), nil
 }
 
 // Permissions are the socket's.

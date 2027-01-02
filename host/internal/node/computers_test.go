@@ -253,7 +253,7 @@ func (f *devicesFixture) want(t *testing.T, entries ...map[string]any) {
 	t.Helper()
 	raw, err := json.Marshal(entries)
 	require.NoError(t, err)
-	f.sandboxes.objects[ws1].Annotations = map[string]string{annotationPlugins: string(raw)}
+	f.sandboxes.objects[ws1].Annotations = map[string]string{AnnotationPlugins: string(raw)}
 	f.settle(t)
 }
 

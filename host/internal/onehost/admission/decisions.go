@@ -15,6 +15,7 @@ import (
 
 // The reasons several fields share.
 const (
+	onSandbox   = "the annotation belongs on the Sandbox"
 	kept        = "mica-host writes this field itself"
 	placed      = "one host places no Pod, so there is nothing to choose"
 	noClaims    = "one host has no claims: use an emptyDir, which lives as long as the computer"
@@ -33,7 +34,6 @@ const (
 	noMessage   = "one host reads no termination message"
 	noPool      = "one host keeps no templates and no warm pools"
 	noEgress    = "one host has no egress gateway yet, so a computer has no way out to a network"
-	noPlugins   = "one host installs no plugins yet"
 )
 
 // The paths of the two Pod levels in a Sandbox.
@@ -49,13 +49,16 @@ var decisions = func() map[string]decision {
 		"apiVersion": {judge: only("one host takes "+v1beta1.GroupVersion.String(), v1beta1.GroupVersion.String())},
 		"kind":       {judge: only("one host takes a Sandbox", "Sandbox")},
 
-		"metadata":                            {parts: true},
-		"metadata.name":                       {},
-		"metadata.namespace":                  {},
-		"metadata.uid":                        {},
-		"metadata.resourceVersion":            {},
-		"metadata.labels":                     {},
-		"metadata.annotations":                {judge: annotations(nil)},
+		"metadata":                 {parts: true},
+		"metadata.name":            {},
+		"metadata.namespace":       {},
+		"metadata.uid":             {},
+		"metadata.resourceVersion": {},
+		"metadata.labels":          {},
+		"metadata.annotations": {judge: annotations(map[string]func(string) error{
+			node.AnnotationPlugins:          node.CheckPlugins,
+			node.AnnotationRestartRequested: func(string) error { return nil },
+		})},
 		"metadata.creationTimestamp":          {},
 		"metadata.deletionTimestamp":          {},
 		"metadata.generateName":               {refused: "a Sandbox is put by its name"},
@@ -283,10 +286,10 @@ var unserved = map[string]string{
 	"egress-policy":     noEgress,
 	"principal":         noEgress,
 	"engine-inside":     noEgress,
-	"plugins":           noPlugins,
-	"plugins-status":    noPlugins,
-	"restart-requested": noPlugins,
-	"restart-observed":  noPlugins,
+	"plugins":           onSandbox,
+	"restart-requested": onSandbox,
+	"plugins-status":    kept,
+	"restart-observed":  kept,
 	"from-snapshot":     noPool,
 	"template-snapshot": noPool,
 	"prebake":           noPool,
