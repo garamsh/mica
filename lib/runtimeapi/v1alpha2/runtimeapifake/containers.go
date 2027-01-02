@@ -88,7 +88,7 @@ func (m *machine) endContainers(now time.Time) {
 	for _, c := range m.containers {
 		if c.pb.GetState() == v1alpha2.ContainerState_CONTAINER_STATE_RUNNING {
 			c.pb.State = v1alpha2.ContainerState_CONTAINER_STATE_EXITED
-			c.pb.Exit = &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: exitUnderneath, EndedAt: timestamppb.New(now)}
+			c.pb.Exit = &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: exitUnderneath, Reason: "the Machine ended under the container", EndedAt: timestamppb.New(now)}
 			c.pb.EndedAt = timestamppb.New(now)
 			c.forgotten = true
 		}

@@ -145,26 +145,40 @@ func (n *node) startMain(t *testing.T, ctx context.Context, id, image string, mo
 	require.NoError(t, err)
 }
 
-// inMain runs testdata/entry in the container "main" and returns its output and exit code.
-func (n *node) inMain(t *testing.T, ctx context.Context, machine string, command ...string) (string, int32) {
-	t.Helper()
+// inContainer runs testdata/entry in the container and returns its output and the record that ends it.
+func (n *node) inContainer(ctx context.Context, machine, container string, command ...string) (string, *v1alpha2.ExecRecord, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	id := fmt.Sprintf("%s-%d", command[0], time.Now().UnixNano())
-	_, err := n.client.Exec(ctx, &v1alpha2.ExecRequest{MachineId: machine, Container: "main", ExecId: id, RequestId: "exec-" + id, Command: append([]string{"/bin/entry"}, command...)})
-	require.NoError(t, err, "%v", command)
-	stream, err := n.client.ReadExecOutput(ctx, &v1alpha2.ReadExecOutputRequest{MachineId: machine, Container: "main", ExecId: id})
-	require.NoError(t, err)
+	if _, err := n.client.Exec(ctx, &v1alpha2.ExecRequest{
+		MachineId: machine, Container: container, ExecId: id, RequestId: "exec-" + id, Command: append([]string{"/bin/entry"}, command...),
+	}); err != nil {
+		return "", nil, err
+	}
+	stream, err := n.client.ReadExecOutput(ctx, &v1alpha2.ReadExecOutputRequest{MachineId: machine, Container: container, ExecId: id})
+	if err != nil {
+		return "", nil, err
+	}
 	var out strings.Builder
 	for {
 		msg, err := stream.Recv()
-		require.NoError(t, err, "%v so far: %q", command, out.String())
+		if err != nil {
+			return out.String(), nil, err
+		}
 		out.Write(msg.GetChunk().GetData())
 		if record := msg.GetRecord(); record != nil {
-			require.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), record.GetStatus().String(), "%v: %s", command, record.GetReason())
-			return out.String(), record.GetExitCode()
+			return out.String(), record, nil
 		}
 	}
+}
+
+// inMain is inContainer of "main" for a command that starts, and returns its output and exit code.
+func (n *node) inMain(t *testing.T, ctx context.Context, machine string, command ...string) (string, int32) {
+	t.Helper()
+	out, record, err := n.inContainer(ctx, machine, "main", command...)
+	require.NoError(t, err, "%v so far: %q", command, out)
+	require.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), record.GetStatus().String(), "%v: %s", command, record.GetReason())
+	return out, record.GetExitCode()
 }
 
 // must is inMain of a command that succeeds.

@@ -21,7 +21,20 @@ const AnnotationProbes = "sandbox.garam.sh/probes"
 // spec has none, and refuses a value that is not a JSON array of Probe
 // objects or holds a probe Create Machine would refuse.
 func (s *ociSpec) probes() ([]*v1alpha2.Probe, error) {
-	value, ok := s.Annotations[AnnotationProbes]
+	return ProbesOf(s.Annotations)
+}
+
+// CheckProbes refuses a value of AnnotationProbes that is not a JSON array of
+// Probe objects or holds a probe Create Machine would refuse.
+func CheckProbes(value string) error {
+	_, err := ProbesOf(map[string]string{AnnotationProbes: value})
+	return err
+}
+
+// ProbesOf answers the probes AnnotationProbes holds in annotations, nil when
+// there is none.
+func ProbesOf(annotations map[string]string) ([]*v1alpha2.Probe, error) {
+	value, ok := annotations[AnnotationProbes]
 	if !ok {
 		return nil, nil
 	}

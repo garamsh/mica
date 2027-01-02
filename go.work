@@ -10,6 +10,7 @@ use (
 	./host
 	./lib/atomicfile
 	./lib/computerapi
+	./lib/hostapi
 	./lib/metrics
 	./lib/nodeapi
 	./lib/plugin
