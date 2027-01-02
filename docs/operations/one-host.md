@@ -2,7 +2,7 @@
 
 How to run computers from `Sandbox` objects on a host that is no Kubernetes node: starting `mica-host`, asking it for a computer, and what a restart leaves. Why it works as it does is in [ADR 0265](../architecture/adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md).
 
-It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). Today a computer is made, listed, inspected and deleted. It serves no sessions, does not sleep, and has no way out to a network, and no package holds `mica-host` yet.
+It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is not part of MICA v0.5.0; v0.5.1 brings it. Today a computer is made, listed, inspected and deleted. It serves no sessions, does not sleep, and has no way out to a network, and no package holds `mica-host` yet.
 
 ## What it needs
 

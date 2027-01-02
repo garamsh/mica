@@ -2,6 +2,8 @@
 
 What an operator does to install MICA on a host or a Kubernetes cluster, upgrade it while Machines run, and recover it after a failure.
 
+These documents are for MICA v0.5.0.
+
 Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica, by reading the code and the architecture documents it cites. The configuration example was run through micad's own parser, the unit file through `systemd-analyze verify`, and `micad` was built and started on the memory Driver. Nothing here was run against a real VMM, a real nftables table or a real cgroup tree; a step that rests on reading alone says so. A claim holds for that commit and promises nothing about later ones.
 
 ## Documents
