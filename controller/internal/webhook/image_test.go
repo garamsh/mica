@@ -337,6 +337,52 @@ func TestImageHandlers_AnUpdateChecksOnlyAChangedImage(t *testing.T) {
 	assert.Equal(t, 1, imgs.registry.calls)
 }
 
+// withImageVolume adds an image volume to p.
+func withImageVolume(p *corev1.Pod, name, reference string) *corev1.Pod {
+	p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{
+		Image: &corev1.ImageVolumeSource{Reference: reference},
+	}})
+	return p
+}
+
+func TestImagePinHandler_PinsAnImageVolumeAndKeepsItsSBOMApartFromAContainersOfTheSameName(t *testing.T) {
+	imgs := newImages(t)
+	pin, _ := imgs.handlers(t, imgs.policy(false))
+	pod := withImageVolume(imagePod("mica-light", "registry.example/bot:1"), "main", "registry.example/bot:1")
+
+	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
+
+	assert.Equal(t, "registry.example/bot:1@"+imgs.signed, got.Spec.Volumes[0].Image.Reference)
+	assert.JSONEq(t, `{"main":"`+sbomRef+`","volumes/main":"`+sbomRef+`"}`, got.Annotations[webhook.AnnotationSBOM])
+
+	relabelled := got.DeepCopy()
+	relabelled.Labels = map[string]string{"changed": "true"}
+	again := patched(t, relabelled, pin.Handle(context.Background(), updateRequest(t, got, relabelled)))
+
+	assert.JSONEq(t, got.Annotations[webhook.AnnotationSBOM], again.Annotations[webhook.AnnotationSBOM], "an update keeps both")
+}
+
+func TestImageHandler_JudgesAnImageVolumeAsAContainersImage(t *testing.T) {
+	imgs := newImages(t)
+	_, validate := imgs.handlers(t, imgs.policy(true))
+	signed := withImageVolume(imagePod("mica-light", "registry.example/bot@"+imgs.signed), "data", "registry.example/bot@"+imgs.signed)
+	unsigned := withImageVolume(imagePod("mica-light", "registry.example/bot@"+imgs.signed), "data", "registry.example/bare@"+imgs.bare)
+
+	control := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, signed))
+	response := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, unsigned))
+
+	assert.True(t, control.Allowed)
+	require.False(t, response.Allowed)
+	assert.Contains(t, response.Result.Message, "spec.volumes[0].image.reference: no signature")
+
+	_, lenient := imgs.handlers(t, imgs.policy(false))
+	warned := lenient.Handle(context.Background(), podRequest(t, admissionv1.Create, unsigned))
+
+	assert.True(t, warned.Allowed)
+	require.Len(t, warned.Warnings, 1)
+	assert.Contains(t, warned.Warnings[0], "spec.volumes[0].image.reference")
+}
+
 func applyPatch(t *testing.T, doc, ops []byte) []byte {
 	t.Helper()
 	patch, err := jsonpatch.DecodePatch(ops)

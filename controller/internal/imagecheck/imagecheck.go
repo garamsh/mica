@@ -11,12 +11,14 @@ import (
 	"github.com/garamsh/mica/lib/trust"
 )
 
-// Image is one container's image in a Pod.
+// Image is one image a Pod names: a container's or an image volume's.
 type Image struct {
 	// Path is the image's field path, spec.containers[0].image.
 	Path string
-	// Container is the container's name.
+	// Container is the container's name; empty for an image volume's.
 	Container string
+	// Volume is the image volume's name; empty for a container's.
+	Volume string
 	// Name is the image as the Pod names it.
 	Name string
 }
