@@ -29,6 +29,8 @@ type VMs interface {
 	StandingOf(sandboxID string) map[string]node.Standing
 	StartAgain(ctx context.Context, id string) error
 	StopVM(ctx context.Context, id string) error
+	SuspendVM(ctx context.Context, id string) error
+	ResumeVM(ctx context.Context, id string) error
 	Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1.StartResponse, error)
 	Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.KillResponse, error)
 	Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alpha1.DeleteResponse, error)

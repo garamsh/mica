@@ -171,6 +171,8 @@ type container struct {
 	// Suspended says the VM, which has claims, was ended with its suspend
 	// snapshot kept: no Machine runs, and the Pod's processes end at their Kill.
 	Suspended bool `json:"suspended,omitempty"`
+	// Held says that the VM sleeps until ResumeVM, whatever calls come for it.
+	Held bool `json:"held,omitempty"`
 	// takenUp says an earlier node agent left it created, so a start of it may
 	// have been asked and not recorded.
 	takenUp bool

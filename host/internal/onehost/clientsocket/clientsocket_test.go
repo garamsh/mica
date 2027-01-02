@@ -428,6 +428,29 @@ func TestServe_ServesAgainWhatWasKeptAndClearsTheRest(t *testing.T) {
 	assert.Equal(t, socket.Computers, h.sockets.List()[0].Computers)
 }
 
+func TestServe_TakesNoDirectoryThatIsAnothers(t *testing.T) {
+	h := newHost(t)
+	h.sockets.Close()
+	h.served = filepath.Join(filepath.Dir(h.served), "run")
+	empty := filepath.Join(h.served, "another")
+	require.NoError(t, os.MkdirAll(empty, 0o755))
+	require.NoError(t, os.Chmod(h.served, 0o755))
+
+	sockets, err := clientsocket.Open(h.dir, h.served, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	defer sockets.Close()
+	require.ErrorContains(t, sockets.Serve(http.NotFoundHandler()), "has to be a directory of its own")
+	assert.DirExists(t, empty)
+	info, err := os.Stat(h.served)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o755), info.Mode().Perm())
+
+	require.NoError(t, os.Remove(empty))
+	h.start()
+	h.put(hostapi.Socket{Name: "box", Computers: []hostapi.Computer{one}})
+	assert.Equal(t, "HTTP/1.1 box", h.ask("box"), "an empty directory is there to be taken")
+}
+
 func TestOpen_RefusesAFileItCannotRead(t *testing.T) {
 	for name, tc := range map[string]struct{ content, want string }{
 		"no JSON":         {`{`, "box.json: unexpected end"},

@@ -87,13 +87,17 @@ func (h *host) open() {
 	h.store, h.Keeper = held, New(held, h.vms, h.trust, slog.New(slog.DiscardHandler))
 }
 
-func (h *host) put(pod corev1.PodSpec) {
+func (h *host) put(pod corev1.PodSpec) { h.putAs(pod, v1beta1.SandboxOperatingModeRunning) }
+
+func (h *host) putAs(pod corev1.PodSpec, mode v1beta1.SandboxOperatingMode) {
 	h.t.Helper()
 	sandbox := &v1beta1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: ws.Namespace, Name: ws.Name}}
+	sandbox.Spec.OperatingMode = mode
 	sandbox.Spec.PodTemplate.Spec = pod
 	sandbox.Spec.PodTemplate.Spec.RuntimeClassName = new("mica")
 	_, _, err := h.store.Put(sandbox, func(*v1beta1.Sandbox, bool) error { return nil })
 	require.NoError(h.t, err)
+	h.Nudge()
 }
 
 func (h *host) start() {
@@ -281,6 +285,106 @@ func TestRun_AVMThatEndedGoesOnWithItsContainers(t *testing.T) {
 		rest(lookEvery)
 		assert.Equal(t, []string{"start again vm", "start again i1-0", "start again c0-0"}, h.vms.taken(), "what had ended before its VM did stays ended")
 		assert.Equal(t, map[string]bool{"vm": true, "i1-0": true, "c0-0": true}, h.vms.running())
+	})
+}
+
+func TestRun_SuspendsAComputerUntilItIsToRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
+		h := oneHost(t, pod)
+		defer func() { h.stop() }()
+		rest(time.Minute)
+		h.vms.taken()
+		assert.Nil(t, h.condition(v1beta1.SandboxConditionSuspended))
+
+		h.vms.hook(func(context.Context, string) error { return errors.New("no room on the disk") }, nil)
+		h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+		rest(time.Millisecond)
+		suspended := h.condition(v1beta1.SandboxConditionSuspended)
+		assert.Equal(t, metav1.ConditionFalse, suspended.Status, "its memory is not given back")
+		assert.Contains(t, suspended.Message, "no room on the disk")
+
+		h.vms.hook(nil, nil)
+		rest(time.Hour)
+		assert.Equal(t, []string{"suspend vm"}, h.vms.taken())
+		suspended = h.condition(v1beta1.SandboxConditionSuspended)
+		assert.Equal(t, metav1.ConditionTrue, suspended.Status)
+		ready := h.condition(v1beta1.SandboxConditionReady)
+		assert.Equal(t, metav1.ConditionFalse, ready.Status)
+		assert.Equal(t, v1beta1.SandboxReasonSuspended, ready.Reason)
+
+		h.restart()
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken(), "a Keeper started again leaves it asleep")
+
+		h.trust.answers(nil, unsigned)
+		h.put(pod)
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken(), "the policy is asked before it is woken")
+		h.waits(unsigned.String())
+		h.trust.answers(nil)
+		rest(time.Hour)
+		assert.Equal(t, []string{"resume vm"}, h.vms.taken())
+		assert.Nil(t, h.condition(v1beta1.SandboxConditionSuspended))
+		assert.Equal(t, metav1.ConditionTrue, h.condition(v1beta1.SandboxConditionReady).Status)
+	})
+}
+
+func TestRun_TurnsAComputerAsOftenAsItIsAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
+		h := oneHost(t, pod)
+		defer func() { h.stop() }()
+		rest(time.Minute)
+		for range 10 {
+			h.vms.taken()
+			h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+			rest(lookEvery)
+			h.put(pod)
+			rest(lookEvery)
+			require.Equal(t, []string{"suspend vm", "resume vm"}, h.vms.taken())
+		}
+	})
+}
+
+func TestRun_StartsNothingOfASuspendedComputer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
+		h := newHost(t, pod)
+		h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+		h.start()
+		defer func() { h.stop() }()
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken(), "one that never ran")
+		assert.Equal(t, metav1.ConditionTrue, h.condition(v1beta1.SandboxConditionSuspended).Status)
+
+		h.put(pod)
+		rest(time.Minute)
+		h.vms.taken()
+		h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+		rest(time.Minute)
+		h.vms.end("vm", 255)
+		rest(time.Hour)
+		assert.Equal(t, []string{"suspend vm"}, h.vms.taken(), "one whose VM ended")
+		h.put(pod)
+		rest(time.Hour)
+		assert.Equal(t, []string{"start again vm", "start again c0-0"}, h.vms.taken())
+	})
+}
+
+func TestRun_DeletesASuspendedComputerWithoutWakingIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
+		h := oneHost(t, pod)
+		defer func() { h.stop() }()
+		rest(time.Minute)
+		h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+		rest(time.Minute)
+		h.vms.taken()
+		h.delete()
+		rest(defaultGrace / 2)
+		assert.Equal(t, []string{"signal vm 9", "delete c0-0", "delete vm"}, h.vms.taken(), "its containers are not told to end")
+		assert.True(t, h.gone())
 	})
 }
 
@@ -603,6 +707,10 @@ func TestRun_EndedAtAnyCallGoesOn(t *testing.T) {
 				h.vms.end("c0-0", 1)
 				life(time.Minute)
 				h.vms.end("vm", 255)
+				life(time.Minute)
+				h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+				life(time.Minute)
+				h.put(pod)
 				life(time.Minute)
 				assert.Equal(t, map[string]bool{"vm": true, "i1-0": true, "c0-1": true}, h.vms.running(), "call %d, done %v", n, done)
 				h.delete()

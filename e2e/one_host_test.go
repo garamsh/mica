@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -99,6 +100,29 @@ type hostSandbox struct {
 	} `json:"status"`
 }
 
+// appender publishes an image and answers a Sandbox of it, with extra in its Pod's spec, whose
+// entrypoint appends a line to /started and waits.
+func (h *oneHost) appender(t *testing.T) func(extra map[string]any) map[string]any {
+	t.Helper()
+	program, err := entryProgram()
+	require.NoError(t, err)
+	image := h.n.registry.publish("computer", []string{"/bin/entry"}, layer(dir("bin"), executable("bin/entry", string(program))))
+	return func(extra map[string]any) map[string]any {
+		spec := map[string]any{
+			"runtimeClassName": oneHostRuntime,
+			"containers": []any{map[string]any{
+				"name": "computer", "image": image.Repository + "@" + image.Digest, "args": []any{"append-wait", "/started", "once"},
+				"resources": map[string]any{"limits": map[string]any{"cpu": "1", "memory": "256Mi"}},
+			}},
+		}
+		maps.Copy(spec, extra)
+		return map[string]any{
+			"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+			"spec": map[string]any{"podTemplate": map[string]any{"spec": spec}},
+		}
+	}
+}
+
 func (h *oneHost) call(t *testing.T, ctx context.Context, method, name string, body any) (int, hostSandbox) {
 	t.Helper()
 	var sandbox hostSandbox
@@ -155,7 +179,11 @@ func (h *oneHost) waitReady(t *testing.T, ctx context.Context, name string, star
 
 // started answers how many lines the running container's entrypoint left in /started, on the disk of
 // its VM.
-func (h *oneHost) started(ctx context.Context, machine string) (int, error) {
+func (h *oneHost) started(ctx context.Context, uid string) (int, error) {
+	machine, err := h.machineOf(ctx, uid)
+	if err != nil {
+		return 0, err
+	}
 	vm, err := h.n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: machine})
 	if err != nil {
 		return 0, err
@@ -168,6 +196,21 @@ func (h *oneHost) started(ctx context.Context, machine string) (int, error) {
 		return strings.Count(out, "\n"), err
 	}
 	return 0, fmt.Errorf("no container of %d runs", len(vm.GetMachine().GetContainers()))
+}
+
+// machineOf answers the Machine of the Sandbox of uid, which has another id after each wake from the
+// disk.
+func (h *oneHost) machineOf(ctx context.Context, uid string) (string, error) {
+	held, err := h.n.client.ListMachines(ctx, &v1alpha2.ListMachinesRequest{})
+	if err != nil {
+		return "", err
+	}
+	for _, machine := range held.GetMachines() {
+		if strings.HasPrefix(machine.GetId(), uid) {
+			return machine.GetId(), nil
+		}
+	}
+	return "", fmt.Errorf("no Machine of %s in %d", uid, len(held.GetMachines()))
 }
 
 // vms answers the ids of every Machine of the node.
@@ -191,23 +234,7 @@ func TestE2E_OneHostRunsTheComputerOfASandboxWithoutKubernetes(t *testing.T) {
 	h := startOneHost(t, n)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	program, err := entryProgram()
-	require.NoError(t, err)
-	image := n.registry.publish("computer", []string{"/bin/entry"}, layer(dir("bin"), executable("bin/entry", string(program))))
-	sandbox := func(extra map[string]any) map[string]any {
-		spec := map[string]any{
-			"runtimeClassName": oneHostRuntime,
-			"containers": []any{map[string]any{
-				"name": "computer", "image": image.Repository + "@" + image.Digest, "args": []any{"append-wait", "/started", "once"},
-				"resources": map[string]any{"limits": map[string]any{"cpu": "1", "memory": "256Mi"}},
-			}},
-		}
-		maps.Copy(spec, extra)
-		return map[string]any{
-			"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
-			"spec": map[string]any{"podTemplate": map[string]any{"spec": spec}},
-		}
-	}
+	sandbox := h.appender(t)
 
 	// What one host cannot serve is refused before anything is made.
 	code, _ := h.call(t, ctx, http.MethodPut, "refused", sandbox(map[string]any{"serviceAccountName": "robot"}))
@@ -257,4 +284,65 @@ func TestE2E_OneHostRunsTheComputerOfASandboxWithoutKubernetes(t *testing.T) {
 	}
 	assert.Empty(t, h.vms(t, ctx))
 	assert.Empty(t, n.entries(t, "disks"), "its disk is gone with it")
+}
+
+// A Suspended Sandbox's computer sleeps on the disk of one host: its memory is given back, and neither a
+// call nor a mica-host started again wakes it. Once the Sandbox is to run, what ran in it goes on, and
+// nothing of the sleep is left.
+func TestE2E_OneHostSuspendsAComputerUntilItIsToRun(t *testing.T) {
+	n := startNode(t)
+	h := startOneHost(t, n)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+	defer cancel()
+	sandbox := h.appender(t)(nil)
+	as := func(mode string) map[string]any {
+		changed := maps.Clone(sandbox)
+		changed["spec"] = maps.Clone(sandbox["spec"].(map[string]any))
+		changed["spec"].(map[string]any)["operatingMode"] = mode
+		return changed
+	}
+	code, made := h.call(t, ctx, http.MethodPut, "ws", sandbox)
+	require.Equal(t, http.StatusCreated, code)
+	id := made.Metadata.UID
+	h.waitReady(t, ctx, "ws", 1)
+	var opened clientSocket
+	require.Less(t, h.ask(t, ctx, http.MethodPut, "sockets/one", clientSocket{Name: "one", Computers: []socketComputer{{oneHostNamespace, "ws"}}}, &opened), http.StatusBadRequest)
+	wake := func() int {
+		transport := wire.Endpoint{Socket: opened.Path}.Transport()
+		defer transport.CloseIdleConnections()
+		resp, err := (&http.Client{Transport: transport, Timeout: time.Minute}).Post("http://computer/v1/namespaces/"+oneHostNamespace+"/sandboxes/ws/wake", "", nil)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		said, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		t.Logf("wake: %d %s", resp.StatusCode, said)
+		return resp.StatusCode
+	}
+
+	for _, restarted := range []bool{false, true} {
+		code, _ = h.call(t, ctx, http.MethodPut, "ws", as("Suspended"))
+		require.Equal(t, http.StatusOK, code)
+		h.waitCondition(t, ctx, "ws", "Suspended")
+		require.Empty(t, h.vms(t, ctx), "its memory is given back")
+		if restarted {
+			h.kill(t)
+			h.start(t)
+		}
+		require.Equal(t, http.StatusConflict, wake(), "no call wakes it")
+		require.Empty(t, h.vms(t, ctx))
+
+		code, _ = h.call(t, ctx, http.MethodPut, "ws", as("Running"))
+		require.Equal(t, http.StatusOK, code)
+		require.Equal(t, id, h.waitReady(t, ctx, "ws", 1), "its entrypoint runs on, and is not started again")
+		require.Equal(t, http.StatusOK, wake())
+	}
+
+	require.Eventually(t, func() bool { return len(n.listedSnapshots(t, ctx)) == 0 }, time.Minute, time.Second, "the snapshots of its sleeps are deleted")
+	code, _ = h.call(t, ctx, http.MethodPut, "ws", as("Suspended"))
+	require.Equal(t, http.StatusOK, code)
+	h.waitCondition(t, ctx, "ws", "Suspended")
+	h.remove(t, "ws")
+	assert.Empty(t, h.vms(t, ctx))
+	assert.Empty(t, n.listedSnapshots(t, ctx))
+	assert.Empty(t, n.entries(t, "disks"))
 }
