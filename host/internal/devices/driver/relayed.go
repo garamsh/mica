@@ -7,8 +7,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -32,8 +32,8 @@ func NewRelayed(kind string, memory *Memory) *Relayed {
 }
 
 // Ready decodes and checks what the device offers.
-func (r *Relayed) Ready(raw []byte) (*driverv1alpha1.Ready, error) {
-	ready := &driverv1alpha1.Ready{}
+func (r *Relayed) Ready(raw []byte) (*driverv1beta1.Ready, error) {
+	ready := &driverv1beta1.Ready{}
 	if err := decode(raw, ready, maxOffered+maxInside); err != nil {
 		return nil, err
 	}
@@ -42,9 +42,9 @@ func (r *Relayed) Ready(raw []byte) (*driverv1alpha1.Ready, error) {
 }
 
 // Perform, Watch and SendWhole note what the process was asked. SendWhole answers its number.
-func (r *Relayed) Perform(p *driverv1alpha1.Perform) error { return r.check.perform(p) }
+func (r *Relayed) Perform(p *driverv1beta1.Perform) error { return r.check.perform(p) }
 
-func (r *Relayed) Watch(w *driverv1alpha1.Watch) error { return r.check.watch(w) }
+func (r *Relayed) Watch(w *driverv1beta1.Watch) error { return r.check.watch(w) }
 
 func (r *Relayed) SendWhole() uint64 {
 	r.check.asked++
@@ -52,25 +52,25 @@ func (r *Relayed) SendWhole() uint64 {
 }
 
 // Sound notes samples the process was given for a Speak.
-func (r *Relayed) Sound(id uint64, s *microphonev1alpha1.Sound) { r.check.sound(id, s) }
+func (r *Relayed) Sound(id uint64, s *microphonev1beta1.Sound) { r.check.sound(id, s) }
 
 // Progress, End and Event decode and check a message.
-func (r *Relayed) Progress(raw []byte) (*driverv1alpha1.ActionProgress, error) {
-	p := &driverv1alpha1.ActionProgress{}
+func (r *Relayed) Progress(raw []byte) (*driverv1beta1.ActionProgress, error) {
+	p := &driverv1beta1.ActionProgress{}
 	if err := decode(raw, p, maxInside); err != nil {
 		return nil, err
 	}
-	_, err := r.check.message(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_ActionProgress{ActionProgress: p}})
+	_, err := r.check.message(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_ActionProgress{ActionProgress: p}})
 	return p, err
 }
 
 // End answers the end of an action, whose outcome is OUTCOME_UNSPECIFIED when it is uncertain.
-func (r *Relayed) End(raw []byte) (*driverv1alpha1.ActionEnd, error) {
-	e := &driverv1alpha1.ActionEnd{}
+func (r *Relayed) End(raw []byte) (*driverv1beta1.ActionEnd, error) {
+	e := &driverv1beta1.ActionEnd{}
 	if err := decode(raw, e, maxInside); err != nil {
 		return nil, err
 	}
-	_, err := r.check.message(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_ActionEnd{ActionEnd: e}})
+	_, err := r.check.message(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_ActionEnd{ActionEnd: e}})
 	if err == nil {
 		delete(r.check.running, e.GetId())
 	}
@@ -78,13 +78,13 @@ func (r *Relayed) End(raw []byte) (*driverv1alpha1.ActionEnd, error) {
 }
 
 // Event answers what the device observed, and nil for what nobody watches any more.
-func (r *Relayed) Event(raw []byte) (*driverv1alpha1.DriverEvent, error) {
-	e := &driverv1alpha1.DriverEvent{}
+func (r *Relayed) Event(raw []byte) (*driverv1beta1.DriverEvent, error) {
+	e := &driverv1beta1.DriverEvent{}
 	// A node may have its bounds.
 	if err := decode(raw, e, 2*int(r.check.nodes)+maxDamage+maxInside); err != nil {
 		return nil, err
 	}
-	tell, err := r.check.message(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_Event{Event: e}})
+	tell, err := r.check.message(&driverv1beta1.DriverMessage{Message: &driverv1beta1.DriverMessage_Event{Event: e}})
 	// Which slots of the guest's memory are free is the process's to know.
 	clear(r.check.slots)
 	if err != nil || !tell {

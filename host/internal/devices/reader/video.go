@@ -5,7 +5,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices/h264"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 const (
@@ -21,14 +21,14 @@ type video struct {
 	on, whole bool
 	// changed are the parts that did since the picture that was written last, and all says that every
 	// part may have. sequence is that of the newest picture, and fresh says that it was not written yet.
-	changed    []*monitorv1alpha1.Rect
+	changed    []*monitorv1beta1.Rect
 	all, fresh bool
 	sequence   uint64
 	// wake has room for one: there is something to write.
 	wake chan struct{}
 
 	encoder *h264.Encoder
-	size    *monitorv1alpha1.Size
+	size    *monitorv1beta1.Size
 }
 
 // encode turns the video on or off, and has the next picture be one that is read alone, or again only that
@@ -53,7 +53,7 @@ func (v *video) look() {
 
 // show notes the newest picture and what of it changed, all of it when nothing is named and it is not
 // the same. r.screen is held.
-func (v *video) show(sequence uint64, changed []*monitorv1alpha1.Rect, same bool) {
+func (v *video) show(sequence uint64, changed []*monitorv1beta1.Rect, same bool) {
 	v.sequence, v.fresh = sequence, true
 	if len(changed) == 0 && !same || len(v.changed)+len(changed) > maxChanged {
 		v.all, v.changed = true, nil
@@ -110,7 +110,7 @@ func (r *reader) load() (sequence uint64, whole, there bool) {
 		v.all, v.whole = true, true
 	}
 	if v.all {
-		v.changed = []*monitorv1alpha1.Rect{{Width: size.GetWidth(), Height: size.GetHeight()}}
+		v.changed = []*monitorv1beta1.Rect{{Width: size.GetWidth(), Height: size.GetHeight()}}
 	}
 	for _, c := range v.changed {
 		v.encoder.Load(r.newest.pixels, int(c.GetX()), int(c.GetY()), int(c.GetWidth()), int(c.GetHeight()))

@@ -13,11 +13,11 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices/driver"
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 // stuffed gives a message a field of n bytes that the host does not know.
@@ -26,8 +26,8 @@ func stuffed[T proto.Message](m T, n int) T {
 	return m
 }
 
-func treeOf(n int) *driverv1alpha1.DriverEvent_Tree {
-	return &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Name: string(make([]byte, n))}}}}
+func treeOf(n int) *driverv1beta1.DriverEvent_Tree {
+	return &driverv1beta1.DriverEvent_Tree{Tree: &elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1, Name: string(make([]byte, n))}}}}
 }
 
 // What a stop leaves out is what comes above the bounds of a second, so the tests of it run in a bubble:
@@ -43,8 +43,8 @@ func stopped(t *testing.T, link *driver.Link, g *guest, id uint64, kind string, 
 		defer close(done)
 		epoch := g.asked()
 		flood()
-		_ = g.actions.Send(says(&driverv1alpha1.ActionEnd{Id: id, Outcome: driverv1alpha1.Outcome_OUTCOME_CANCELLED}))
-		_ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: epoch})
+		_ = g.actions.Send(says(&driverv1beta1.ActionEnd{Id: id, Outcome: driverv1beta1.Outcome_OUTCOME_CANCELLED}))
+		_ = g.stop.Send(&driverv1beta1.StopAnswer{Epoch: epoch})
 	}()
 	require.NoError(t, link.Stop())
 	<-done
@@ -55,13 +55,13 @@ func TestStop_WhatItLeavesOutIsAnsweredAfterIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		link, l, g := piped(t, computerapi.CapabilityElements)
 		g.listen()
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
 		require.NoError(t, link.Perform(numbered(1, action(computerapi.CapabilityElements)), time.Minute))
 		require.NoError(t, link.SendWhole())
 		sequence, asked := uint64(0), uint64(0)
 		say := func(after []uint64, answers uint64) {
 			sequence++
-			g.say(says(&driverv1alpha1.DriverEvent{Sequence: sequence, After: after, Answers: answers, Event: treeOf(900_000)}))
+			g.say(says(&driverv1beta1.DriverEvent{Sequence: sequence, After: after, Answers: answers, Event: treeOf(900_000)}))
 		}
 		whole := func() {
 			for m := range g.heard {
@@ -80,7 +80,7 @@ func TestStop_WhatItLeavesOutIsAnsweredAfterIt(t *testing.T) {
 		stopped(t, link, g, 2, computerapi.CapabilityElements, func() {
 			say(nil, 0)
 			say(nil, 0)
-			_ = g.actions.Send(says(&driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
+			_ = g.actions.Send(says(&driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
 			say([]uint64{1}, asked)
 		})
 		whole()
@@ -88,7 +88,7 @@ func TestStop_WhatItLeavesOutIsAnsweredAfterIt(t *testing.T) {
 
 		var after []uint64
 		for told, last := 0, uint64(0); last < sequence; told++ {
-			e := next[*driverv1alpha1.DriverEvent](t, l)
+			e := next[*driverv1beta1.DriverEvent](t, l)
 			assert.Greater(t, e.GetSequence(), last)
 			last, after = e.GetSequence(), append(after, e.GetAfter()...)
 			if last == sequence {
@@ -100,7 +100,7 @@ func TestStop_WhatItLeavesOutIsAnsweredAfterIt(t *testing.T) {
 
 		// Nothing was left out of this one, so nothing is asked for.
 		stopped(t, link, g, 3, computerapi.CapabilityElements, func() {})
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
 		for m := range g.heard {
 			require.Nil(t, m.GetSendWhole())
 			if m.GetWatch() != nil {
@@ -117,11 +117,11 @@ func TestStop_WhatItLeavesOutIsAnsweredAfterIt(t *testing.T) {
 func TestStop_CountsThePicturesItLeavesOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		link, l, g := piped(t, monitor)
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
 		g.listen()
 		sequence := uint64(0)
 		send := func(slot uint32, bytes int) {
-			e := frame(func(f *monitorv1alpha1.Frame) { f.GetSlot().Slot, f.Skipped = slot, 2 })
+			e := frame(func(f *monitorv1beta1.Frame) { f.GetSlot().Slot, f.Skipped = slot, 2 })
 			sequence++
 			e.Sequence = sequence
 			g.say(says(stuffed(e, bytes)))
@@ -139,8 +139,8 @@ func TestStop_CountsThePicturesItLeavesOut(t *testing.T) {
 			require.Fail(t, "the connection ended")
 		}
 		var skipped uint64
-		take := func() *monitorv1alpha1.Frame {
-			f := next[*driverv1alpha1.DriverEvent](t, l).GetFrame()
+		take := func() *monitorv1beta1.Frame {
+			f := next[*driverv1beta1.DriverEvent](t, l).GetFrame()
 			skipped += f.GetSkipped() + 1
 			link.Release(f.GetSlot().GetSlot())
 			return f
@@ -176,11 +176,11 @@ func TestStop_TellsTheLatestStateItLeftOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		link, l, g := piped(t, keyboard)
 		require.NoError(t, link.Perform(numbered(1, action(keyboard)), time.Minute))
-		g.say(says(&driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
+		g.say(says(&driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
 		sequence := uint64(0)
 		send := func(after []uint64, held ...uint32) {
 			sequence++
-			_ = g.actions.Send(says(&driverv1alpha1.DriverEvent{Sequence: sequence, After: after, Event: &driverv1alpha1.DriverEvent_Keyboard{Keyboard: &keyboardv1alpha1.State{Held: held}}}))
+			_ = g.actions.Send(says(&driverv1beta1.DriverEvent{Sequence: sequence, After: after, Event: &driverv1beta1.DriverEvent_Keyboard{Keyboard: &keyboardv1beta1.State{Held: held}}}))
 		}
 		const many = 2000
 		stopped(t, link, g, 2, keyboard, func() {
@@ -191,8 +191,8 @@ func TestStop_TellsTheLatestStateItLeftOut(t *testing.T) {
 			send(nil, 32)
 		})
 		told, after := 0, []uint64(nil)
-		for e := (&driverv1alpha1.DriverEvent{}); e.GetSequence() != sequence; told++ {
-			e = next[*driverv1alpha1.DriverEvent](t, l)
+		for e := (&driverv1beta1.DriverEvent{}); e.GetSequence() != sequence; told++ {
+			e = next[*driverv1beta1.DriverEvent](t, l)
 			after = append(after, e.GetAfter()...)
 			if e.GetSequence() == sequence {
 				assert.Equal(t, []uint32{32}, e.GetKeyboard().GetHeld())
@@ -201,12 +201,12 @@ func TestStop_TellsTheLatestStateItLeftOut(t *testing.T) {
 		assert.Equal(t, []uint64{1}, after)
 		assert.Less(t, told, many, "control: the stop left some out")
 		send(nil, 33)
-		e := next[*driverv1alpha1.DriverEvent](t, l)
+		e := next[*driverv1beta1.DriverEvent](t, l)
 		assert.Equal(t, []uint32{33}, e.GetKeyboard().GetHeld())
 		assert.Empty(t, e.GetAfter())
 		stopped(t, link, g, 3, keyboard, func() {})
 		send(nil, 34)
-		assert.Equal(t, []uint32{34}, next[*driverv1alpha1.DriverEvent](t, l).GetKeyboard().GetHeld(), "the state left out is told once")
+		assert.Equal(t, []uint32{34}, next[*driverv1beta1.DriverEvent](t, l).GetKeyboard().GetHeld(), "the state left out is told once")
 	})
 }
 
@@ -214,37 +214,37 @@ func TestStop_TellsTheLatestStateItLeftOut(t *testing.T) {
 func TestStop_LeavesOutNoSound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		link, l, g := piped(t, speaker)
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{}}))
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Speaker{}}))
 		const pieces = 12
 		go func() {
 			for n := uint64(1); n <= pieces; n++ {
-				s := &speakerv1alpha1.Sound{Position: n, Samples: make([]byte, 512<<10)}
-				_ = g.actions.Send(says(&driverv1alpha1.DriverEvent{Sequence: n, Event: &driverv1alpha1.DriverEvent_Sound{Sound: s}}))
+				s := &speakerv1beta1.Sound{Position: n, Samples: make([]byte, 512<<10)}
+				_ = g.actions.Send(says(&driverv1beta1.DriverEvent{Sequence: n, Event: &driverv1beta1.DriverEvent_Sound{Sound: s}}))
 			}
 		}()
 		go func() {
 			epoch := g.asked()
 			time.Sleep(700 * time.Millisecond) // The burst is used up by then.
-			_ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: epoch})
+			_ = g.stop.Send(&driverv1beta1.StopAnswer{Epoch: epoch})
 		}()
 		require.NoError(t, link.Stop())
 		for n := range uint64(pieces) {
-			assert.Equal(t, n+1, next[*driverv1alpha1.DriverEvent](t, l).GetSequence())
+			assert.Equal(t, n+1, next[*driverv1beta1.DriverEvent](t, l).GetSequence())
 		}
 	})
 }
 
 func TestLink_TellsNothingTheHostDoesNotKnow(t *testing.T) {
 	link, l, g := opened(t, computerapi.CapabilityElements)
-	require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+	require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
 	require.NoError(t, link.Perform(numbered(1, action(computerapi.CapabilityElements)), time.Minute))
-	e := &driverv1alpha1.DriverEvent{Sequence: 1, Event: treeOf(10)}
+	e := &driverv1beta1.DriverEvent{Sequence: 1, Event: treeOf(10)}
 	want := proto.CloneOf(e)
 	stuffed(stuffed(e, 1000).GetTree().GetNodes()[0], 1000)
 	g.say(says(e))
-	assert.True(t, proto.Equal(want, next[*driverv1alpha1.DriverEvent](t, l)))
-	g.say(says(stuffed(&driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}, 1000)))
-	assert.True(t, proto.Equal(&driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}, next[*driverv1alpha1.ActionEnd](t, l)))
+	assert.True(t, proto.Equal(want, next[*driverv1beta1.DriverEvent](t, l)))
+	g.say(says(stuffed(&driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}, 1000)))
+	assert.True(t, proto.Equal(&driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}, next[*driverv1beta1.ActionEnd](t, l)))
 }
 
 // A client gives as many long actions as wait at most, and then looks at the elements.
@@ -252,12 +252,12 @@ func TestLink_AWatchHasRoomBehindTheActions(t *testing.T) {
 	link, _, _ := opened(t, computerapi.CapabilityElements)
 	var err error
 	for id := uint64(1); err == nil; id++ {
-		long := &elementsv1alpha1.Action{Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: string(make([]byte, 100_000))}}}
-		err = link.Perform(numbered(id, &driverv1alpha1.Perform{Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: 1, Action: long}}}), time.Minute)
+		long := &elementsv1beta1.Action{Action: &elementsv1beta1.Action_SetValue{SetValue: &elementsv1beta1.SetValue{Value: string(make([]byte, 100_000))}}}
+		err = link.Perform(numbered(id, &driverv1beta1.Perform{Action: &driverv1beta1.Perform_Elements{Elements: &driverv1beta1.ElementsAction{Tree: 1, Action: long}}}), time.Minute)
 	}
 	require.ErrorIs(t, err, driver.ErrBusy)
 	for range 1000 {
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
 	}
 }
 
@@ -271,8 +271,8 @@ func TestRelayed_LeavesOutWhatTheHostDoesNotKnow(t *testing.T) {
 	}
 	_, err := r.Ready(raw(ready(computerapi.CapabilityElements)))
 	require.NoError(t, err)
-	require.NoError(t, r.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
-	e := &driverv1alpha1.DriverEvent{Sequence: 1, Event: treeOf(10)}
+	require.NoError(t, r.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
+	e := &driverv1beta1.DriverEvent{Sequence: 1, Event: treeOf(10)}
 	want := proto.CloneOf(e)
 	stuffed(e.GetTree().GetNodes()[0], 1000)
 	got, err := r.Event(raw(e))

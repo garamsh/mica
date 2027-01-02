@@ -16,7 +16,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/atomicfile"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -641,7 +641,7 @@ func (u *usingProcesses) done(ref session.ProcessRef) {
 }
 
 // Start implements session.Processes.
-func (u *usingProcesses) Start(ctx context.Context, ref session.ProcessRef, spec *computerv1alpha1.StartProcess) error {
+func (u *usingProcesses) Start(ctx context.Context, ref session.ProcessRef, spec *computerv1beta1.StartProcess) error {
 	u.begin(ref)
 	err := u.Processes.Start(ctx, ref, spec)
 	for _, none := range []error{session.ErrAsleep, session.ErrTooMany, session.ErrUnsupported, session.ErrNotStarted} {
@@ -659,7 +659,7 @@ func (u *usingProcesses) Adopt(ref session.ProcessRef) {
 }
 
 // Output implements session.Processes. The computer reads each command's to its end.
-func (u *usingProcesses) Output(ctx context.Context, ref session.ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
+func (u *usingProcesses) Output(ctx context.Context, ref session.ProcessRef, from uint64, fn func(uint64, computerv1beta1.Output, []byte) error) (*computerv1beta1.ProcessEnd, error) {
 	end, err := u.Processes.Output(ctx, ref, from, fn)
 	if err == nil || errors.Is(err, session.ErrNoProcess) {
 		u.done(ref)

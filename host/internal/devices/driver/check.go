@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
 )
 
 const (
@@ -62,7 +62,7 @@ type checker struct {
 	memory  *Memory
 
 	// largest is the size no picture is above, in either direction.
-	largest *monitorv1alpha1.Size
+	largest *monitorv1beta1.Size
 	// nodes is the most a tree holds.
 	nodes uint32
 	// epoch is the device's, as the latest stop set it.
@@ -103,7 +103,7 @@ func Short(s string) string {
 
 // ready checks what the device offers, and answers how long it goes on without its host; 0 for one that
 // takes no action.
-func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
+func (c *checker) ready(r *driverv1beta1.Ready) (time.Duration, error) {
 	described := map[string]bool{
 		computerapi.CapabilityMonitor:    r.GetMonitor() != nil,
 		computerapi.CapabilityPointer:    r.GetPointer() != nil,
@@ -116,7 +116,7 @@ func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
 		return 0, broken("it describes another device than %s", c.kind)
 	}
 	if m := r.GetMonitor(); m != nil {
-		for _, s := range []*monitorv1alpha1.Size{m.GetSize(), m.GetMaxSize()} {
+		for _, s := range []*monitorv1beta1.Size{m.GetSize(), m.GetMaxSize()} {
 			if s != nil && !c.fits(s, uint64(s.GetWidth())*pixel) {
 				return 0, broken("a picture of %dx%d is above %d on a side or does not fit its memory", s.GetWidth(), s.GetHeight(), maxSide)
 			}
@@ -154,14 +154,14 @@ func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
 func aliveEvery(silence time.Duration) time.Duration { return silence / 5 }
 
 // fits says whether a picture of the size with rows stride bytes apart is one, and is in a slot.
-func (c *checker) fits(s *monitorv1alpha1.Size, stride uint64) bool {
+func (c *checker) fits(s *monitorv1beta1.Size, stride uint64) bool {
 	w, h := uint64(s.GetWidth()), uint64(s.GetHeight())
 	return c.memory != nil && w > 0 && h > 0 && w <= maxSide && h <= maxSide &&
 		stride >= w*pixel && stride <= c.memory.SlotBytes && stride*(h-1)+w*pixel <= c.memory.SlotBytes
 }
 
 // perform notes an action that is given to the driver.
-func (c *checker) perform(p *driverv1alpha1.Perform) error {
+func (c *checker) perform(p *driverv1beta1.Perform) error {
 	if p.GetId() <= c.last {
 		return fmt.Errorf("action %d comes after %d", p.GetId(), c.last)
 	}
@@ -181,39 +181,39 @@ func (c *checker) perform(p *driverv1alpha1.Perform) error {
 }
 
 // sound notes samples that are given to a Speak.
-func (c *checker) sound(id uint64, s *microphonev1alpha1.Sound) {
+func (c *checker) sound(id uint64, s *microphonev1beta1.Sound) {
 	if a := c.running[id]; a != nil {
 		a.samples = max(a.samples, s.GetPosition()+uint64(len(s.GetSamples()))/2/a.channels)
 	}
 }
 
-func actionOf(p *driverv1alpha1.Perform) string {
+func actionOf(p *driverv1beta1.Perform) string {
 	switch p.GetAction().(type) {
-	case *driverv1alpha1.Perform_Monitor:
+	case *driverv1beta1.Perform_Monitor:
 		return computerapi.CapabilityMonitor
-	case *driverv1alpha1.Perform_Pointer:
+	case *driverv1beta1.Perform_Pointer:
 		return computerapi.CapabilityPointer
-	case *driverv1alpha1.Perform_Keyboard:
+	case *driverv1beta1.Perform_Keyboard:
 		return computerapi.CapabilityKeyboard
-	case *driverv1alpha1.Perform_Microphone:
+	case *driverv1beta1.Perform_Microphone:
 		return computerapi.CapabilityMicrophone
-	case *driverv1alpha1.Perform_Elements:
+	case *driverv1beta1.Perform_Elements:
 		return computerapi.CapabilityElements
 	}
 	return ""
 }
 
-func (c *checker) watch(w *driverv1alpha1.Watch) error {
+func (c *checker) watch(w *driverv1beta1.Watch) error {
 	of := ""
 	switch w.GetWatch().(type) {
-	case *driverv1alpha1.Watch_Off:
+	case *driverv1beta1.Watch_Off:
 		c.watching = false
 		return nil
-	case *driverv1alpha1.Watch_Monitor:
+	case *driverv1beta1.Watch_Monitor:
 		of = computerapi.CapabilityMonitor
-	case *driverv1alpha1.Watch_Speaker:
+	case *driverv1beta1.Watch_Speaker:
 		of = computerapi.CapabilitySpeaker
-	case *driverv1alpha1.Watch_Elements:
+	case *driverv1beta1.Watch_Elements:
 		of = computerapi.CapabilityElements
 	}
 	if of != c.kind {
@@ -232,26 +232,26 @@ func (c *checker) left() []uint64 {
 
 // message checks a message and says whether anyone is told of it. It cuts what is only longer than
 // the host takes.
-func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error) {
+func (c *checker) message(m *driverv1beta1.DriverMessage) (tell bool, err error) {
 	switch m := m.GetMessage().(type) {
-	case *driverv1alpha1.DriverMessage_Event:
+	case *driverv1beta1.DriverMessage_Event:
 		return c.event(m.Event)
-	case *driverv1alpha1.DriverMessage_ActionProgress:
+	case *driverv1beta1.DriverMessage_ActionProgress:
 		return true, c.applied(m.ActionProgress.GetId(), m.ActionProgress.GetApplied())
-	case *driverv1alpha1.DriverMessage_ActionEnd:
+	case *driverv1beta1.DriverMessage_ActionEnd:
 		e := m.ActionEnd
 		if err := c.applied(e.GetId(), e.GetApplied()); err != nil {
 			return false, err
 		}
 		switch o := e.GetOutcome(); {
-		case o == driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED && !c.relayed:
+		case o == driverv1beta1.Outcome_OUTCOME_UNSPECIFIED && !c.relayed:
 			return false, broken("action %d ended with no outcome", e.GetId())
-		case o < 0 || o > driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH:
-			e.Outcome = driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED // One the host does not know (DC-16).
+		case o < 0 || o > driverv1beta1.Outcome_OUTCOME_OLD_EPOCH:
+			e.Outcome = driverv1beta1.Outcome_OUTCOME_UNSPECIFIED // One the host does not know (DC-16).
 		}
 		e.Detail = Short(e.GetDetail())
 		return true, nil
-	case *driverv1alpha1.DriverMessage_WentNeutral:
+	case *driverv1beta1.DriverMessage_WentNeutral:
 		if c.kind == computerapi.CapabilitySpeaker {
 			return false, broken("a device that takes no action went neutral")
 		}
@@ -271,7 +271,7 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 }
 
 // applied checks what an action did, which is of its device, and that the action runs.
-func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
+func (c *checker) applied(id uint64, a *driverv1beta1.Applied) error {
 	action := c.running[id]
 	if action == nil {
 		return broken("it says how action %d went, which does not run", id)
@@ -280,27 +280,27 @@ func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
 	switch a := a.GetApplied().(type) {
 	case nil:
 		return nil
-	case *driverv1alpha1.Applied_Monitor:
+	case *driverv1beta1.Applied_Monitor:
 		of = computerapi.CapabilityMonitor
 		if s := a.Monitor.GetSize(); s != nil && c.kind == of && (s.GetWidth() == 0 || s.GetHeight() == 0 || c.aboveLargest(s)) {
 			return broken("the monitor was given a size of %dx%d", s.GetWidth(), s.GetHeight())
 		}
-	case *driverv1alpha1.Applied_Pointer:
+	case *driverv1beta1.Applied_Pointer:
 		of = computerapi.CapabilityPointer
 		if err := position(a.Pointer.GetPosition()); err != nil {
 			return err
 		}
-	case *driverv1alpha1.Applied_Keyboard:
+	case *driverv1beta1.Applied_Keyboard:
 		of = computerapi.CapabilityKeyboard
 		if n := uint64(a.Keyboard.GetTextBytes()); n > action.text {
 			return broken("it entered %d bytes of a text of %d", n, action.text)
 		}
-	case *driverv1alpha1.Applied_Microphone:
+	case *driverv1beta1.Applied_Microphone:
 		of = computerapi.CapabilityMicrophone
 		if n := a.Microphone.GetHeard(); n > action.samples {
 			return broken("%d samples were heard of %d", n, action.samples)
 		}
-	case *driverv1alpha1.Applied_Elements:
+	case *driverv1beta1.Applied_Elements:
 		of = computerapi.CapabilityElements
 	}
 	if of != c.kind {
@@ -310,12 +310,12 @@ func (c *checker) applied(id uint64, a *driverv1alpha1.Applied) error {
 }
 
 // aboveLargest says whether a size is above the monitor's largest in a direction.
-func (c *checker) aboveLargest(s *monitorv1alpha1.Size) bool {
+func (c *checker) aboveLargest(s *monitorv1beta1.Size) bool {
 	return s.GetWidth() > c.largest.GetWidth() || s.GetHeight() > c.largest.GetHeight()
 }
 
 // tree checks that a reader of the tree finds each node once, and ends.
-func (c *checker) tree(t *elementsv1alpha1.Tree) error {
+func (c *checker) tree(t *elementsv1beta1.Tree) error {
 	if n := len(t.GetNodes()); uint64(n) > uint64(c.nodes) {
 		return broken("a tree has %d nodes, above its max_nodes, %d", n, c.nodes)
 	}
@@ -339,7 +339,7 @@ func (c *checker) tree(t *elementsv1alpha1.Tree) error {
 	return nil
 }
 
-func position(p *pointerv1alpha1.Position) error {
+func position(p *pointerv1beta1.Position) error {
 	if p.GetX() >= maxSide || p.GetY() >= maxSide {
 		return broken("the pointer is at %d, %d", p.GetX(), p.GetY())
 	}
@@ -358,7 +358,7 @@ func held(codes []uint32) error {
 	return nil
 }
 
-func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
+func (c *checker) event(e *driverv1beta1.DriverEvent) (tell bool, err error) {
 	if n := e.GetSequence(); n != c.sequence+1 && (!c.relayed || n <= c.sequence) {
 		return false, broken("event %d came after %d", e.GetSequence(), c.sequence)
 	}
@@ -374,20 +374,20 @@ func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
 	switch o := e.GetEvent().(type) {
 	case nil:
 		return false, nil
-	case *driverv1alpha1.DriverEvent_Frame:
+	case *driverv1beta1.DriverEvent_Frame:
 		of, whole = computerapi.CapabilityMonitor, o.Frame.GetWhole()
-	case *driverv1alpha1.DriverEvent_Sound:
+	case *driverv1beta1.DriverEvent_Sound:
 		of = computerapi.CapabilitySpeaker
 		if o.Sound.GetPosition() > maxPosition || len(o.Sound.GetSamples())%2 != 0 {
 			err = broken("a sound of %d bytes is at %d", len(o.Sound.GetSamples()), o.Sound.GetPosition())
 		}
-	case *driverv1alpha1.DriverEvent_Tree:
+	case *driverv1beta1.DriverEvent_Tree:
 		of = computerapi.CapabilityElements
 		err = c.tree(o.Tree)
-	case *driverv1alpha1.DriverEvent_Pointer:
+	case *driverv1beta1.DriverEvent_Pointer:
 		of, watched = computerapi.CapabilityPointer, false
 		err = errors.Join(position(o.Pointer.GetPosition()), held(o.Pointer.GetHeld()))
-	case *driverv1alpha1.DriverEvent_Keyboard:
+	case *driverv1beta1.DriverEvent_Keyboard:
 		of, watched = computerapi.CapabilityKeyboard, false
 		err = held(o.Keyboard.GetHeld())
 	}
@@ -411,7 +411,7 @@ func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
 
 // named leaves in e.After the actions no event named before, each once and the oldest first. One the
 // host does not know may only be older than it remembers, so it is no reason to end.
-func (c *checker) named(e *driverv1alpha1.DriverEvent) {
+func (c *checker) named(e *driverv1beta1.DriverEvent) {
 	full := len(e.GetAfter()) == maxNamed
 	c.before = 0
 	if len(e.GetAfter()) == 0 {
@@ -434,11 +434,11 @@ func (c *checker) named(e *driverv1alpha1.DriverEvent) {
 	}
 }
 
-func (c *checker) frame(f *monitorv1alpha1.Frame) error {
+func (c *checker) frame(f *monitorv1beta1.Frame) error {
 	slot := f.GetSlot()
 	_, taken := c.slots[slot.GetSlot()]
 	switch {
-	case slot == nil || f.GetFormat() != monitorv1alpha1.Format_FORMAT_XRGB8888:
+	case slot == nil || f.GetFormat() != monitorv1beta1.Format_FORMAT_XRGB8888:
 		return broken("a frame is not XRGB8888 in a slot")
 	case slot.GetPool() != c.memory.Pool:
 		return broken("a frame is in pool %d and not %d", slot.GetPool(), c.memory.Pool)

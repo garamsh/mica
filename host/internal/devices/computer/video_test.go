@@ -11,14 +11,14 @@ import (
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/host/internal/devices/devicestest"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
-const h264 = monitorv1alpha1.Format_FORMAT_H264
+const h264 = monitorv1beta1.Format_FORMAT_H264
 
 func inH264() devices.MonitorOptions {
-	return devices.MonitorOptions{Formats: []monitorv1alpha1.Format{h264, monitorv1alpha1.Format_FORMAT_XRGB8888}, Caller: "alice", Session: "1"}
+	return devices.MonitorOptions{Formats: []monitorv1beta1.Format{h264, monitorv1beta1.Format_FORMAT_XRGB8888}, Caller: "alice", Session: "1"}
 }
 
 // alone says whether a picture is one that is read without those before it, by its first unit.
@@ -104,9 +104,9 @@ func TestComputer_MakesWholePicturesForSlowClientsOnceASecond(t *testing.T) {
 // pictured says that the guest's screen shows a picture of a width.
 func (k *taken) pictured(sequence uint64, width uint32) {
 	k.t.Helper()
-	k.say(&readerapi.Event{Device: monitor, Event: raw(k.t, &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Frame{Frame: &monitorv1alpha1.Frame{
-		Size: &monitorv1alpha1.Size{Width: width, Height: 64}, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: width * 4, Whole: true,
-		Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: 1, Length: uint64(width) * 64 * 4}},
+	k.say(&readerapi.Event{Device: monitor, Event: raw(k.t, &driverv1beta1.DriverEvent{Sequence: sequence, Event: &driverv1beta1.DriverEvent_Frame{Frame: &monitorv1beta1.Frame{
+		Size: &monitorv1beta1.Size{Width: width, Height: 64}, Format: monitorv1beta1.Format_FORMAT_XRGB8888, Stride: width * 4, Whole: true,
+		Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{Pool: 1, Length: uint64(width) * 64 * 4}},
 	}}})})
 }
 

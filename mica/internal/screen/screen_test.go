@@ -20,9 +20,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computerfake"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computerfake"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/mica/internal/screen"
 )
@@ -39,10 +39,10 @@ type fixture struct {
 
 func serve(t *testing.T, opts computerfake.Options) *fixture {
 	t.Helper()
-	return serveAs(t, computerv1alpha1.Role_ROLE_PERSON, opts)
+	return serveAs(t, computerv1beta1.Role_ROLE_PERSON, opts)
 }
 
-func serveAs(t *testing.T, role computerv1alpha1.Role, opts computerfake.Options) *fixture {
+func serveAs(t *testing.T, role computerv1beta1.Role, opts computerfake.Options) *fixture {
 	t.Helper()
 	opts.Callers = map[string]computerfake.Caller{"person": {Name: "alice"}, "agent": {Name: "alice", Actor: "bot"}}
 	x := &fixture{t: t, computer: computerfake.New(opts)}
@@ -135,39 +135,39 @@ func (p *page) does(input map[string]any) {
 }
 
 // watch gives another client's look at a device of the computer, which ends with the test.
-func (x *fixture) watch(a *computerv1alpha1.Acquire) (control, media *wire.Conn) {
+func (x *fixture) watch(a *computerv1beta1.Acquire) (control, media *wire.Conn) {
 	x.t.Helper()
 	header := http.Header{"Authorization": {"Bearer agent"}}
 	control, err := x.at.Dial(x.t.Context(), computerapi.PathControl, header, wire.MaxControl)
 	require.NoError(x.t, err)
 	x.t.Cleanup(func() { _ = control.Close() })
-	first := &computerv1alpha1.ControlMessage{}
+	first := &computerv1beta1.ControlMessage{}
 	_, err = control.Receive(first)
 	require.NoError(x.t, err)
 	media, err = x.at.Dial(x.t.Context(), computerapi.PathMedia, header, wire.MaxMedia)
 	require.NoError(x.t, err)
 	x.t.Cleanup(func() { _ = media.Close() })
-	require.NoError(x.t, media.Send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
-		OpenMedia: &computerv1alpha1.OpenMedia{Session: first.GetWelcome().GetSession(), MediaToken: first.GetWelcome().GetMediaToken()},
+	require.NoError(x.t, media.Send(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_OpenMedia{
+		OpenMedia: &computerv1beta1.OpenMedia{Session: first.GetWelcome().GetSession(), MediaToken: first.GetWelcome().GetMediaToken()},
 	}}))
-	a.Role = computerv1alpha1.Role_ROLE_AGENT
-	require.NoError(x.t, control.Send(&computerv1alpha1.ControlRequest{Id: 1, Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: a}}))
+	a.Role = computerv1beta1.Role_ROLE_AGENT
+	require.NoError(x.t, control.Send(&computerv1beta1.ControlRequest{Id: 1, Request: &computerv1beta1.ControlRequest_Acquire{Acquire: a}}))
 	return control, media
 }
 
 // shows waits until the text field of the computer has the text.
 func (x *fixture) shows(text string) {
 	x.t.Helper()
-	_, media := x.watch(&computerv1alpha1.Acquire{
-		Capability: computerapi.CapabilityElements, Mode: computerv1alpha1.Mode_MODE_WATCH, Watch: &computerv1alpha1.Acquire_Elements{Elements: &elementsv1alpha1.Watch{}},
+	_, media := x.watch(&computerv1beta1.Acquire{
+		Capability: computerapi.CapabilityElements, Mode: computerv1beta1.Mode_MODE_WATCH, Watch: &computerv1beta1.Acquire_Elements{Elements: &elementsv1beta1.Watch{}},
 	})
 	late := time.AfterFunc(wait, func() { _ = media.Close() })
 	defer late.Stop()
 	for {
-		m := &computerv1alpha1.MediaMessage{}
+		m := &computerv1beta1.MediaMessage{}
 		_, err := media.Receive(m)
 		require.NoError(x.t, err, "nothing shows %q", text)
-		if slices.ContainsFunc(m.GetEvent().GetTree().GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetValue() == text }) {
+		if slices.ContainsFunc(m.GetEvent().GetTree().GetNodes(), func(n *elementsv1beta1.Node) bool { return n.GetValue() == text }) {
 			return
 		}
 	}
@@ -181,19 +181,19 @@ type other struct {
 
 func (x *fixture) other() *other {
 	x.t.Helper()
-	control, _ := x.watch(&computerv1alpha1.Acquire{Capability: computerapi.CapabilityPointer, Mode: computerv1alpha1.Mode_MODE_CONTROL})
+	control, _ := x.watch(&computerv1beta1.Acquire{Capability: computerapi.CapabilityPointer, Mode: computerv1beta1.Mode_MODE_CONTROL})
 	o := &other{t: x.t, control: control}
-	o.told(func(e *computerv1alpha1.ControlEvent) bool { return e.GetPointer() != nil })
+	o.told(func(e *computerv1beta1.ControlEvent) bool { return e.GetPointer() != nil })
 	return o
 }
 
 // told waits for an event.
-func (o *other) told(is func(*computerv1alpha1.ControlEvent) bool) {
+func (o *other) told(is func(*computerv1beta1.ControlEvent) bool) {
 	o.t.Helper()
 	late := time.AfterFunc(wait, func() { _ = o.control.Close() })
 	defer late.Stop()
 	for {
-		m := &computerv1alpha1.ControlMessage{}
+		m := &computerv1beta1.ControlMessage{}
 		_, err := o.control.Receive(m)
 		require.NoError(o.t, err)
 		if is(m.GetEvent()) {
@@ -205,7 +205,7 @@ func (o *other) told(is func(*computerv1alpha1.ControlEvent) bool) {
 // held waits until these buttons are down on the computer.
 func (o *other) held(buttons ...uint32) {
 	o.t.Helper()
-	o.told(func(e *computerv1alpha1.ControlEvent) bool {
+	o.told(func(e *computerv1beta1.ControlEvent) bool {
 		return e.GetPointer() != nil && slices.Equal(e.GetPointer().GetHeld(), buttons)
 	})
 }
@@ -254,7 +254,7 @@ func TestAPageThatMayNotControlShows(t *testing.T) {
 	p := x.open()
 	p.picture()
 	p.noted(2)
-	assert.Contains(t, p.notes[0]+p.notes[1], "keyboard/v1alpha1 is not controlled from here")
+	assert.Contains(t, p.notes[0]+p.notes[1], "keyboard/v1beta1 is not controlled from here")
 }
 
 func TestAPageIsToldWhyItEnds(t *testing.T) {
@@ -315,19 +315,19 @@ func TestWhatWasNotDoneIsSaid(t *testing.T) {
 }
 
 func TestAnAgentGoesOnAfterAHalt(t *testing.T) {
-	x := serveAs(t, computerv1alpha1.Role_ROLE_AGENT, computerfake.Options{})
+	x := serveAs(t, computerv1beta1.Role_ROLE_AGENT, computerfake.Options{})
 	p := x.open()
 	p.picture()
-	control, _ := x.watch(&computerv1alpha1.Acquire{Capability: computerapi.CapabilityElements, Mode: computerv1alpha1.Mode_MODE_WATCH, Watch: &computerv1alpha1.Acquire_Elements{Elements: &elementsv1alpha1.Watch{}}})
+	control, _ := x.watch(&computerv1beta1.Acquire{Capability: computerapi.CapabilityElements, Mode: computerv1beta1.Mode_MODE_WATCH, Watch: &computerv1beta1.Acquire_Elements{Elements: &elementsv1beta1.Watch{}}})
 	agent := &other{t: t, control: control}
-	require.NoError(t, agent.control.Send(&computerv1alpha1.ControlRequest{Id: 2, Request: &computerv1alpha1.ControlRequest_Halt{
-		Halt: &computerv1alpha1.Halt{Scope: computerv1alpha1.Scope_SCOPE_COMPUTER, Role: computerv1alpha1.Role_ROLE_AGENT},
+	require.NoError(t, agent.control.Send(&computerv1beta1.ControlRequest{Id: 2, Request: &computerv1beta1.ControlRequest_Halt{
+		Halt: &computerv1beta1.Halt{Scope: computerv1beta1.Scope_SCOPE_COMPUTER, Role: computerv1beta1.Role_ROLE_AGENT},
 	}}))
 	assert.Equal(t, []string{"somebody halted the computer"}, p.noted(1))
-	require.NoError(t, agent.control.Send(&computerv1alpha1.ControlRequest{Id: 3, Request: &computerv1alpha1.ControlRequest_Resume{
-		Resume: &computerv1alpha1.Resume{Scope: computerv1alpha1.Scope_SCOPE_COMPUTER, Role: computerv1alpha1.Role_ROLE_AGENT},
+	require.NoError(t, agent.control.Send(&computerv1beta1.ControlRequest{Id: 3, Request: &computerv1beta1.ControlRequest_Resume{
+		Resume: &computerv1beta1.Resume{Scope: computerv1beta1.Scope_SCOPE_COMPUTER, Role: computerv1beta1.Role_ROLE_AGENT},
 	}}))
-	agent.told(func(e *computerv1alpha1.ControlEvent) bool {
+	agent.told(func(e *computerv1beta1.ControlEvent) bool {
 		return e.GetState() != nil && e.GetState().GetHaltedBy() == 0
 	})
 	p.does(map[string]any{"do": "type", "text": "on"})

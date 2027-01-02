@@ -1,17 +1,17 @@
 # The Driver contract
 
-What the host of a computer may ask of the program that drives one device in the guest, and how a workspace plugin declares that device: version `v1alpha1` ([ADR 0233](./adr/0233-the-driver-contracts-v1alpha1-is-one-program-for-each-device-on-a-vsock-port-with-a-stop-connection-of-its-own-declared-under-drivers-in-the-plugins-config.md), after [ADR 0214](./adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)). The encoding is `lib/computerapi/proto/mica/driver/`, and a device's own messages are those of the [Computer contract](./computer.md). A `[DC-<n>]` tag names a requirement, and each scenario of the conformance suite, `lib/computerapi/driver/v1alpha1/drivertest/`, names those it covers. The VMM Driver port is another thing: [driver.md](./driver.md).
+What the host of a computer may ask of the program that drives one device in the guest, and how a workspace plugin declares that device: version `v1beta1` ([ADR 0233](./adr/0233-the-driver-contracts-v1alpha1-is-one-program-for-each-device-on-a-vsock-port-with-a-stop-connection-of-its-own-declared-under-drivers-in-the-plugins-config.md), after [ADR 0214](./adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)). The encoding is `lib/computerapi/proto/mica/driver/`, and a device's own messages are those of the [Computer contract](./computer.md). A `[DC-<n>]` tag names a requirement, and each scenario of the conformance suite, `lib/computerapi/driver/v1beta1/drivertest/`, names those it covers. The VMM Driver port is another thing: [driver.md](./driver.md).
 
-**A node turns devices on only where its operator gave `mica-node` the program that reads them**, `--device-reader`; the install bundle does with `node.devices.enabled`, off by default ([cluster-install.md](../operations/cluster-install.md) §Values). `drivers/` has the drivers of a screen, the monitor, the pointer and the keyboard, for X and for a Wayland compositor, the speaker and the microphone of a sound server, and the elements of what the screen shows. A fake driver of any of the devices, `lib/computerapi/driver/v1alpha1/driverfake/`, stands in for one in a host's tests. The sessions of a computer use every one of them ([computer.md](./computer.md)).
+**A node turns devices on only where its operator gave `mica-node` the program that reads them**, `--device-reader`; the install bundle does with `node.devices.enabled`, off by default ([cluster-install.md](../operations/cluster-install.md) §Values). `drivers/` has the drivers of a screen, the monitor, the pointer and the keyboard, for X and for a Wayland compositor, the speaker and the microphone of a sound server, and the elements of what the screen shows. A fake driver of any of the devices, `lib/computerapi/driver/v1beta1/driverfake/`, stands in for one in a host's tests. The sessions of a computer use every one of them ([computer.md](./computer.md)).
 
 ## The declaration
 
-A plugin's config blob lists its devices under `drivers`. The Go type and the JSON schema are `lib/computerapi/driver/v1alpha1/`.
+A plugin's config blob lists its devices under `drivers`. The Go type and the JSON schema are `lib/computerapi/driver/v1beta1/`.
 
 | Field | Holds |
 |---|---|
-| `kind` | the device and its version, such as `monitor/v1alpha1` |
-| `contract` | the version of this contract the driver serves, `v1alpha1` |
+| `kind` | the device and its version, such as `monitor/v1beta1` |
+| `contract` | the version of this contract the driver serves, `v1beta1` |
 | `service` | the plugin's service that is the driver's program, by its name: the base name of its program |
 | `port` | the vsock port it listens on, 1025 or above; 1024 is the Guest Agent's |
 | `settings` | a JSON schema of the settings a user may give; absent when there are none |

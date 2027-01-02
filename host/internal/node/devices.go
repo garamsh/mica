@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 	"github.com/garamsh/mica/lib/plugin"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -25,7 +25,7 @@ const maxDetail = 256
 // deviceOn is a device that the list turns on: its declaration, and the settings of the list, a JSON
 // object.
 type deviceOn struct {
-	driverv1alpha1.Declaration
+	driverv1beta1.Declaration
 	settings string
 }
 
@@ -73,7 +73,7 @@ func (p *Plugins) chooseDevices(m *v1alpha2.Machine, apply []readyPlugin) []devi
 			n.left = append(n.left, fmt.Sprintf("%q of the contract %q is left out, which this node does not know", cut(u.Kind), cut(u.Contract)))
 		}
 		for _, kind := range slices.Sorted(maps.Keys(r.want.Devices)) {
-			at := slices.IndexFunc(declared, func(d driverv1alpha1.Declaration) bool { return d.Kind == kind })
+			at := slices.IndexFunc(declared, func(d driverv1beta1.Declaration) bool { return d.Kind == kind })
 			if at < 0 {
 				refuse(kind, "the plugin declares no such device that this node knows")
 				continue
@@ -101,11 +101,11 @@ func (p *Plugins) chooseDevices(m *v1alpha2.Machine, apply []readyPlugin) []devi
 }
 
 // declarations answers the devices a plugin declares.
-func declarations(c plugin.Config) ([]driverv1alpha1.Declaration, []driverv1alpha1.Unknown, error) {
+func declarations(c plugin.Config) ([]driverv1beta1.Declaration, []driverv1beta1.Unknown, error) {
 	if len(c.Drivers) == 0 {
 		return nil, nil, nil
 	}
-	return driverv1alpha1.ParseDeclarations(c.Drivers)
+	return driverv1beta1.ParseDeclarations(c.Drivers)
 }
 
 // driverServices names the services that are a driver's program. It reads a list that is refused and a

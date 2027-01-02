@@ -15,8 +15,8 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/driver"
 	"github.com/garamsh/mica/host/internal/devices/outbox"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -383,14 +383,14 @@ func deviceOf(m *readerapi.FromReader) (string, bool) {
 	return "", false
 }
 
-var outcomes = map[driverv1alpha1.Outcome]computerv1alpha1.Outcome{
-	driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED: computerv1alpha1.Outcome_OUTCOME_UNCERTAIN,
-	driverv1alpha1.Outcome_OUTCOME_DONE:        computerv1alpha1.Outcome_OUTCOME_DONE,
-	driverv1alpha1.Outcome_OUTCOME_FAILED:      computerv1alpha1.Outcome_OUTCOME_FAILED,
-	driverv1alpha1.Outcome_OUTCOME_CANCELLED:   computerv1alpha1.Outcome_OUTCOME_CANCELLED,
-	driverv1alpha1.Outcome_OUTCOME_EXPIRED:     computerv1alpha1.Outcome_OUTCOME_EXPIRED,
+var outcomes = map[driverv1beta1.Outcome]computerv1beta1.Outcome{
+	driverv1beta1.Outcome_OUTCOME_UNSPECIFIED: computerv1beta1.Outcome_OUTCOME_UNCERTAIN,
+	driverv1beta1.Outcome_OUTCOME_DONE:        computerv1beta1.Outcome_OUTCOME_DONE,
+	driverv1beta1.Outcome_OUTCOME_FAILED:      computerv1beta1.Outcome_OUTCOME_FAILED,
+	driverv1beta1.Outcome_OUTCOME_CANCELLED:   computerv1beta1.Outcome_OUTCOME_CANCELLED,
+	driverv1beta1.Outcome_OUTCOME_EXPIRED:     computerv1beta1.Outcome_OUTCOME_EXPIRED,
 	// Nothing was done, since the device had let everything go.
-	driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH: computerv1alpha1.Outcome_OUTCOME_CANCELLED,
+	driverv1beta1.Outcome_OUTCOME_OLD_EPOCH: computerv1beta1.Outcome_OUTCOME_CANCELLED,
 }
 
 // ended takes the end of an action. c.mu is held.
@@ -404,10 +404,10 @@ func (c *Computer) ended(d *device, raw []byte) error {
 	if size := e.GetApplied().GetMonitor().GetSize(); size != nil {
 		c.resized(d, size)
 	}
-	if e.GetOutcome() == driverv1alpha1.Outcome_OUTCOME_DONE {
+	if e.GetOutcome() == driverv1beta1.Outcome_OUTCOME_DONE {
 		c.done(e.GetId(), since)
 	}
-	end := devices.End{ID: e.GetId(), Outcome: outcomes[e.GetOutcome()], Applied: e.GetApplied(), Detail: e.GetDetail(), FromGuest: e.GetOutcome() != driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED}
+	end := devices.End{ID: e.GetId(), Outcome: outcomes[e.GetOutcome()], Applied: e.GetApplied(), Detail: e.GetDetail(), FromGuest: e.GetOutcome() != driverv1beta1.Outcome_OUTCOME_UNSPECIFIED}
 	c.notify(func() { c.cfg.Listener.Ended(end) })
 	return nil
 }

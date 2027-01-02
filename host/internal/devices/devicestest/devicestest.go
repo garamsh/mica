@@ -18,10 +18,10 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/reader"
 	"github.com/garamsh/mica/lib/computerapi"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/driverfake"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/driverfake"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
 )
 
 const (
@@ -79,7 +79,7 @@ type Guest struct {
 	t   *testing.T
 	dir string
 	// acted is told of each action a driver did.
-	acted func(capability string, action *driverv1alpha1.Perform)
+	acted func(capability string, action *driverv1beta1.Perform)
 
 	mu     sync.Mutex
 	fakes  map[string]*driverfake.Driver
@@ -88,7 +88,7 @@ type Guest struct {
 
 // NewGuest makes a guest. acted, which may be nil, is told of each action a driver did, and waits for
 // nothing.
-func NewGuest(t *testing.T, acted func(capability string, action *driverv1alpha1.Perform)) *Guest {
+func NewGuest(t *testing.T, acted func(capability string, action *driverv1beta1.Perform)) *Guest {
 	t.Helper()
 	return &Guest{t: t, dir: t.TempDir(), acted: acted, fakes: map[string]*driverfake.Driver{}}
 }
@@ -100,7 +100,7 @@ const redraw = 10 * time.Millisecond
 func NewDesk(t *testing.T) *Guest {
 	t.Helper()
 	var g *Guest
-	g = NewGuest(t, func(_ string, action *driverv1alpha1.Perform) {
+	g = NewGuest(t, func(_ string, action *driverv1beta1.Perform) {
 		at := action.GetPointer().GetClick().GetAt()
 		if at == nil && action.GetKeyboard() == nil {
 			return
@@ -120,7 +120,7 @@ func NewDesk(t *testing.T) *Guest {
 
 // Give sets what the conformance suite of the Computer contract does to the devices of a desk.
 func (g *Guest) Give(cfg *computertest.Config) {
-	cfg.ClickAt, cfg.KnowsCauses = &pointerv1alpha1.Position{X: 20, Y: 40}, true
+	cfg.ClickAt, cfg.KnowsCauses = &pointerv1beta1.Position{X: 20, Y: 40}, true
 	cfg.EndDevice = func(capability string) { g.Fake(capability).Close() }
 	cfg.StallDevice = func(capability string) { g.Fake(capability).Stall() }
 }
@@ -129,7 +129,7 @@ func (g *Guest) Give(cfg *computertest.Config) {
 func (g *Guest) Open(_ context.Context, capability string) (*computer.Connections, error) {
 	options := driverfake.Options{Kind: capability}
 	if g.acted != nil {
-		options.Acted = func(action *driverv1alpha1.Perform) { g.acted(capability, action) }
+		options.Acted = func(action *driverv1beta1.Perform) { g.acted(capability, action) }
 	}
 	fake := driverfake.New(options)
 	g.mu.Lock()

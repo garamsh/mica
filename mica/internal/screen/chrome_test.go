@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computerfake"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computerfake"
 )
 
 func TestChromeShowsTheScreenAndWorksIt(t *testing.T) {

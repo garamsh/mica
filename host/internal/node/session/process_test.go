@@ -14,11 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-const stdout = computerv1alpha1.Output_OUTPUT_STDOUT
+const stdout = computerv1beta1.Output_OUTPUT_STDOUT
 
 // commands is Processes whose commands the test moves along.
 type commands struct {
@@ -51,7 +51,7 @@ type command struct {
 	ignores bool
 	// members are processes of the group that are left when the command ended.
 	members bool
-	end     *computerv1alpha1.ProcessEnd
+	end     *computerv1beta1.ProcessEnd
 	input   []byte
 	// takes is how much input the command takes; a write beyond it waits.
 	takes  int
@@ -78,7 +78,7 @@ func (f *commands) set(change func()) {
 	f.tell()
 }
 
-func (f *commands) Start(ctx context.Context, ref ProcessRef, _ *computerv1alpha1.StartProcess) error {
+func (f *commands) Start(ctx context.Context, ref ProcessRef, _ *computerv1beta1.StartProcess) error {
 	f.mu.Lock()
 	hold, unreachable := f.hold, f.unreachable
 	f.mu.Unlock()
@@ -129,7 +129,7 @@ func (f *commands) Signal(ctx context.Context, ref ProcessRef, signal int32) err
 	c.signals = append(c.signals, signal)
 	c.members = c.members && signal != sigKill
 	if c.end == nil && (signal == sigKill || (signal == sigTerm && !c.ignores)) {
-		c.end = &computerv1alpha1.ProcessEnd{Code: 128 + signal, Signal: signal}
+		c.end = &computerv1beta1.ProcessEnd{Code: 128 + signal, Signal: signal}
 	}
 	f.tell()
 	return nil
@@ -171,7 +171,7 @@ func (f *commands) WriteInput(ctx context.Context, ref ProcessRef, offset uint64
 	}
 }
 
-func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
+func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1beta1.Output, []byte) error) (*computerv1beta1.ProcessEnd, error) {
 	if f.stall != nil && from == 0 {
 		select {
 		case <-f.stall:
@@ -205,7 +205,7 @@ func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn f
 			continue
 		}
 		if end != nil {
-			return &computerv1alpha1.ProcessEnd{Code: end.Code, Signal: end.Signal}, nil
+			return &computerv1beta1.ProcessEnd{Code: end.Code, Signal: end.Signal}, nil
 		}
 		select {
 		case <-changed:
@@ -241,39 +241,39 @@ func (f *commands) print(n int, text string) {
 	f.set(func() { f.order[n].output = append(f.order[n].output, text...) })
 }
 
-func start(lease, key string, edit ...func(*computerv1alpha1.StartProcess)) *computerv1alpha1.ControlRequest {
-	s := &computerv1alpha1.StartProcess{
-		Lease: lease, Key: key, Epoch: 1, Command: []string{"sh"}, EndOfLife: computerv1alpha1.EndOfLife_END_OF_LIFE_ITSELF, TakesInput: true,
+func start(lease, key string, edit ...func(*computerv1beta1.StartProcess)) *computerv1beta1.ControlRequest {
+	s := &computerv1beta1.StartProcess{
+		Lease: lease, Key: key, Epoch: 1, Command: []string{"sh"}, EndOfLife: computerv1beta1.EndOfLife_END_OF_LIFE_ITSELF, TakesInput: true,
 	}
 	for _, e := range edit {
 		e(s)
 	}
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_StartProcess{StartProcess: s}}
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_StartProcess{StartProcess: s}}
 }
 
-func withLease(s *computerv1alpha1.StartProcess) {
-	s.EndOfLife = computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE
+func withLease(s *computerv1beta1.StartProcess) {
+	s.EndOfLife = computerv1beta1.EndOfLife_END_OF_LIFE_LEASE
 }
 
-func attach(lease, key string) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_AttachProcess{
-		AttachProcess: &computerv1alpha1.AttachProcess{Lease: lease, Process: &computerv1alpha1.AttachProcess_Key{Key: key}},
+func attach(lease, key string) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_AttachProcess{
+		AttachProcess: &computerv1beta1.AttachProcess{Lease: lease, Process: &computerv1beta1.AttachProcess_Key{Key: key}},
 	}}
 }
 
-func signal(lease, process string, n int32) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_SignalProcess{
-		SignalProcess: &computerv1alpha1.SignalProcess{Lease: lease, Process: process, Signal: n},
+func signal(lease, process string, n int32) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_SignalProcess{
+		SignalProcess: &computerv1beta1.SignalProcess{Lease: lease, Process: process, Signal: n},
 	}}
 }
 
-func list(lease string) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ListProcesses{
-		ListProcesses: &computerv1alpha1.ListProcesses{Lease: lease},
+func list(lease string) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_ListProcesses{
+		ListProcesses: &computerv1beta1.ListProcesses{Lease: lease},
 	}}
 }
 
-func ended(e *computerv1alpha1.ControlEvent) bool { return e.GetProcessEnded() != nil }
+func ended(e *computerv1beta1.ControlEvent) bool { return e.GetProcessEnded() != nil }
 
 // runner is a session with a lease on processes.
 type runner struct {
@@ -287,7 +287,7 @@ func runs(t *testing.T, c *Computer, who Principal) runner {
 	return runner{client: cl, l: cl.lease(time.Minute)}
 }
 
-func (r runner) start(key string, edit ...func(*computerv1alpha1.StartProcess)) *computerv1alpha1.ProcessStatus {
+func (r runner) start(key string, edit ...func(*computerv1beta1.StartProcess)) *computerv1beta1.ProcessStatus {
 	r.t.Helper()
 	p := r.must(start(r.l, key, edit...)).GetProcess()
 	synctest.Wait()
@@ -302,7 +302,7 @@ func TestAProcessStartsOnceForAKey(t *testing.T) {
 		first := s.start("k")
 		again := runs(t, c, anAgent)
 		assert.Equal(t, first.GetProcess(), again.start("k").GetProcess())
-		again.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_KEY_REUSED, start(again.l, "k", withLease))
+		again.refused(computerv1beta1.RefusalReason_REFUSAL_REASON_KEY_REUSED, start(again.l, "k", withLease))
 		require.Len(t, commandsOf(c).order, 1)
 
 		other := runs(t, c, Principal{Name: "tool"})
@@ -311,12 +311,12 @@ func TestAProcessStartsOnceForAKey(t *testing.T) {
 		other.refused(reasonGone, signal(other.l, first.GetProcess(), sigKill))
 		assert.NotEqual(t, first.GetProcess(), other.start("k").GetProcess())
 
-		for _, bad := range []func(*computerv1alpha1.StartProcess){
-			func(s *computerv1alpha1.StartProcess) { s.Key = "" },
-			func(s *computerv1alpha1.StartProcess) { s.Command = nil },
-			func(s *computerv1alpha1.StartProcess) { s.EndOfLife = 0 },
-			func(s *computerv1alpha1.StartProcess) { s.WorkingDir = "relative" },
-			func(s *computerv1alpha1.StartProcess) { s.Container = strings.Repeat("c", 64) },
+		for _, bad := range []func(*computerv1beta1.StartProcess){
+			func(s *computerv1beta1.StartProcess) { s.Key = "" },
+			func(s *computerv1beta1.StartProcess) { s.Command = nil },
+			func(s *computerv1beta1.StartProcess) { s.EndOfLife = 0 },
+			func(s *computerv1beta1.StartProcess) { s.WorkingDir = "relative" },
+			func(s *computerv1beta1.StartProcess) { s.Container = strings.Repeat("c", 64) },
 		} {
 			s.refused(reasonInvalid, start(s.l, "bad", bad))
 		}
@@ -333,7 +333,7 @@ func TestAProcessEnds(t *testing.T) {
 		e := s.next(ended)
 		assert.Equal(t, int32(sigTerm), e.GetProcessEnded().GetEnd().GetSignal())
 		assert.Equal(t, uint64(5), e.GetProcessEnded().GetEnd().GetEndOffset())
-		assert.Equal(t, computerv1alpha1.Trust_TRUST_GUEST, e.GetHeader().GetTrust())
+		assert.Equal(t, computerv1beta1.Trust_TRUST_GUEST, e.GetHeader().GetTrust())
 		s.refused(reasonGone, signal(s.l, p.GetProcess(), sigTerm))
 
 		status := s.must(attach(s.l, "k")).GetProcess()
@@ -363,8 +363,8 @@ func TestEndedProcessesAreKeptByCaller(t *testing.T) {
 func TestAStartThatFails(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		s, f := runs(t, c, anAgent), commandsOf(c)
-		for err, reason := range map[error]computerv1alpha1.RefusalReason{
-			ErrAsleep: computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, ErrTooMany: reasonLimit,
+		for err, reason := range map[error]computerv1beta1.RefusalReason{
+			ErrAsleep: computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP, ErrTooMany: reasonLimit,
 			ErrUnsupported: reasonUnsupported,
 		} {
 			f.set(func() { f.startErr = err })
@@ -429,10 +429,10 @@ func TestSessionHaltEndsItsProcesses(t *testing.T) {
 		assert.Equal(t, int32(sigKill), e.GetProcessEnded().GetEnd().GetSignal())
 		assert.Equal(t, killGrace, time.Since(halted))
 
-		s.refused(reasonHalted, start(s.l, "new", func(p *computerv1alpha1.StartProcess) { p.Epoch = 2 }))
+		s.refused(reasonHalted, start(s.l, "new", func(p *computerv1beta1.StartProcess) { p.Epoch = 2 }))
 		s.must(resume(sessionScope, 0))
 		s.refused(reasonHalted, start(s.l, "new"))
-		s.must(start(s.l, "new", func(p *computerv1alpha1.StartProcess) { p.Epoch = 2 }))
+		s.must(start(s.l, "new", func(p *computerv1beta1.StartProcess) { p.Epoch = 2 }))
 	})
 }
 
@@ -515,7 +515,7 @@ func (r runner) media() media {
 	return got
 }
 
-func (m media) receive() *computerv1alpha1.MediaMessage {
+func (m media) receive() *computerv1beta1.MediaMessage {
 	m.t.Helper()
 	ctx, cancel := context.WithTimeout(m.t.Context(), 5*time.Second)
 	defer cancel()
@@ -524,7 +524,7 @@ func (m media) receive() *computerv1alpha1.MediaMessage {
 	return msg
 }
 
-func (m media) output() *computerv1alpha1.ProcessOutput {
+func (m media) output() *computerv1beta1.ProcessOutput {
 	m.t.Helper()
 	msg := m.receive()
 	require.NotNil(m.t, msg.GetEvent().GetProcessOutput(), "%v", msg)
@@ -532,18 +532,18 @@ func (m media) output() *computerv1alpha1.ProcessOutput {
 }
 
 func (m media) read(lease, process string, offset uint64) {
-	m.m.Handle(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_ReadProcess{
-		ReadProcess: &computerv1alpha1.ReadProcess{Lease: lease, Process: process, Offset: offset},
+	m.m.Handle(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_ReadProcess{
+		ReadProcess: &computerv1beta1.ReadProcess{Lease: lease, Process: process, Offset: offset},
 	}})
 }
 
 func (m media) write(lease, process string, offset uint64, data string, end bool) {
-	m.m.Handle(&computerv1alpha1.MediaRequest{Id: 2, Request: &computerv1alpha1.MediaRequest_ProcessInput{
-		ProcessInput: &computerv1alpha1.ProcessInput{Lease: lease, Process: process, Epoch: 1, Offset: offset, Data: []byte(data), End: end},
+	m.m.Handle(&computerv1beta1.MediaRequest{Id: 2, Request: &computerv1beta1.MediaRequest_ProcessInput{
+		ProcessInput: &computerv1beta1.ProcessInput{Lease: lease, Process: process, Epoch: 1, Offset: offset, Data: []byte(data), End: end},
 	}})
 }
 
-func (m media) refusal() *computerv1alpha1.Refusal {
+func (m media) refusal() *computerv1beta1.Refusal {
 	m.t.Helper()
 	msg := m.receive()
 	require.NotNil(m.t, msg.GetMediaRefused(), "%v", msg)
@@ -578,7 +578,7 @@ func TestOutput(t *testing.T) {
 		f.set(func() { f.kept = 4 })
 		m.read(s.l, p, 0)
 		got := m.refusal()
-		assert.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_EXPIRED, got.GetReason())
+		assert.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_EXPIRED, got.GetReason())
 		assert.Equal(t, uint64(2), got.GetEarliestOffset())
 	})
 }
@@ -638,7 +638,7 @@ func TestInput(t *testing.T) {
 		m.write(s.l, p, 5, string(make([]byte, inputWindow)), false)
 		synctest.Wait()
 		m.write(s.l, p, 5+inputWindow, "x", false)
-		assert.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, m.refusal().GetReason())
+		assert.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY, m.refusal().GetReason())
 		f.set(func() { f.order[0].takes = 1 << 20 })
 		assert.Equal(t, uint64(5+inputWindow), m.taken())
 
@@ -651,7 +651,7 @@ func TestInput(t *testing.T) {
 
 		s.must(halt(sessionScope, 0))
 		m.write(s.l, p, 5+inputWindow, "", false)
-		assert.Contains(t, []computerv1alpha1.RefusalReason{reasonHalted, reasonGone}, m.refusal().GetReason())
+		assert.Contains(t, []computerv1beta1.RefusalReason{reasonHalted, reasonGone}, m.refusal().GetReason())
 	})
 }
 
@@ -931,7 +931,7 @@ func TestAHaltEndsAGroupWhoseCommandEnded(t *testing.T) {
 		s.start("leads and leaves")
 		s.start("ended long before")
 		f.set(func() { f.order[0].members, f.order[1].members = true, true })
-		f.set(func() { f.order[1].end = &computerv1alpha1.ProcessEnd{} })
+		f.set(func() { f.order[1].end = &computerv1beta1.ProcessEnd{} })
 		s.next(ended)
 
 		s.must(halt(sessionScope, 0))
@@ -1044,8 +1044,8 @@ func TestOutputIsMarkedAndEndsWithItsLease(t *testing.T) {
 			h := e.GetHeader()
 			assert.Equal(t, s.l, h.GetStream())
 			assert.Equal(t, uint64(n+1), h.GetSequence())
-			assert.Equal(t, "process/v1alpha1", h.GetSource())
-			assert.Equal(t, computerv1alpha1.Trust_TRUST_GUEST, h.GetTrust())
+			assert.Equal(t, "process/v1beta1", h.GetSource())
+			assert.Equal(t, computerv1beta1.Trust_TRUST_GUEST, h.GetTrust())
 		}
 		for range mediaQueue + 1 {
 			f.print(0, "ab")

@@ -16,8 +16,8 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -37,7 +37,7 @@ func ended(t *testing.T, conn *wire.Conn) {
 	go func() {
 		defer close(done)
 		for {
-			if _, err := conn.Receive(&computerv1alpha1.MediaMessage{}); err != nil {
+			if _, err := conn.Receive(&computerv1beta1.MediaMessage{}); err != nil {
 				return
 			}
 		}
@@ -50,13 +50,13 @@ func ended(t *testing.T, conn *wire.Conn) {
 }
 
 // opened opens the media connection of welcome's session.
-func opened(t *testing.T, cfg computertest.Config, token string, welcome *computerv1alpha1.Welcome) *wire.Conn {
+func opened(t *testing.T, cfg computertest.Config, token string, welcome *computerv1beta1.Welcome) *wire.Conn {
 	t.Helper()
 	conn := dial(t, cfg, token, computerapi.PathMedia, wire.MaxMedia)
-	require.NoError(t, conn.Send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
-		OpenMedia: &computerv1alpha1.OpenMedia{Session: welcome.GetSession(), MediaToken: welcome.GetMediaToken()},
+	require.NoError(t, conn.Send(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_OpenMedia{
+		OpenMedia: &computerv1beta1.OpenMedia{Session: welcome.GetSession(), MediaToken: welcome.GetMediaToken()},
 	}}))
-	answer := &computerv1alpha1.MediaMessage{}
+	answer := &computerv1beta1.MediaMessage{}
 	_, err := conn.Receive(answer)
 	require.NoError(t, err)
 	require.NotNil(t, answer.GetMediaOpened())
@@ -70,18 +70,18 @@ func TestTheFirstMessageOfAMediaConnectionIsSmallAndTheLaterOnesNeedNot(t *testi
 			over := dial(t, cfg, "agent", computerapi.PathMedia, wire.MaxMedia)
 			// The server may close before it has taken all of it. A first message it read, it would
 			// refuse with an answer.
-			_ = over.Send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_ProcessInput{
-				ProcessInput: &computerv1alpha1.ProcessInput{Data: make([]byte, 4<<10)},
+			_ = over.Send(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_ProcessInput{
+				ProcessInput: &computerv1beta1.ProcessInput{Data: make([]byte, 4<<10)},
 			}})
-			_, err := over.Receive(&computerv1alpha1.MediaMessage{})
+			_, err := over.Receive(&computerv1beta1.MediaMessage{})
 			require.Error(t, err)
 
 			_, welcome := welcomed(t, cfg, "agent")
 			conn := opened(t, cfg, "agent", welcome)
-			require.NoError(t, conn.Send(&computerv1alpha1.MediaRequest{Id: 2, Request: &computerv1alpha1.MediaRequest_ProcessInput{
-				ProcessInput: &computerv1alpha1.ProcessInput{Data: make([]byte, 64<<10)},
+			require.NoError(t, conn.Send(&computerv1beta1.MediaRequest{Id: 2, Request: &computerv1beta1.MediaRequest_ProcessInput{
+				ProcessInput: &computerv1beta1.ProcessInput{Data: make([]byte, 64<<10)},
 			}}))
-			answer := &computerv1alpha1.MediaMessage{}
+			answer := &computerv1beta1.MediaMessage{}
 			_, err = conn.Receive(answer)
 			require.NoError(t, err)
 			require.EqualValues(t, 2, answer.GetMediaRefused().GetId())
@@ -212,7 +212,7 @@ func stall(t *testing.T, g *gate, conn *wire.Conn) {
 	t.Helper()
 	waiting := g.hold()
 	for id := range uint64(32) {
-		require.NoError(t, conn.Send(&computerv1alpha1.MediaRequest{Id: id + 2}))
+		require.NoError(t, conn.Send(&computerv1beta1.MediaRequest{Id: id + 2}))
 	}
 	waits(t, waiting)
 }
@@ -227,7 +227,7 @@ func TestTheConnectionOfASessionThatIsNotReadIsClosedAtOnce(t *testing.T) {
 			failed := make(chan struct{})
 			go func() {
 				defer close(failed)
-				for id := uint64(1); control.Send(&computerv1alpha1.ControlRequest{Id: id}) == nil; id++ {
+				for id := uint64(1); control.Send(&computerv1beta1.ControlRequest{Id: id}) == nil; id++ {
 				}
 			}()
 			select {
@@ -247,7 +247,7 @@ func replaced(t *testing.T, cfg computertest.Config, g *gate, c *session.Compute
 	open := func() *wire.Conn {
 		conn := dial(t, cfg, "person",
 			computerapi.PathControl+"?"+computerapi.QueryRole+"="+computerapi.RolePerson, wire.MaxControl)
-		_, err := conn.Receive(&computerv1alpha1.ControlMessage{})
+		_, err := conn.Receive(&computerv1beta1.ControlMessage{})
 		require.NoError(t, err)
 		return conn
 	}
@@ -261,7 +261,7 @@ func replaced(t *testing.T, cfg computertest.Config, g *gate, c *session.Compute
 		waiting := g.hold()
 		// Far less than ends the session.
 		for id := range uint64(100) {
-			require.NoError(t, conn.Send(&computerv1alpha1.ControlRequest{Id: id + 1}))
+			require.NoError(t, conn.Send(&computerv1beta1.ControlRequest{Id: id + 1}))
 		}
 		waits(t, waiting)
 		// The server is held up once what waits to be sent stays as it is.
@@ -279,7 +279,7 @@ func replaced(t *testing.T, cfg computertest.Config, g *gate, c *session.Compute
 }
 
 // gone answers once the server closed conn, which is seen by sending on it.
-func gone(conn *wire.Conn) bool { return conn.Send(&computerv1alpha1.ControlRequest{Id: 1}) != nil }
+func gone(conn *wire.Conn) bool { return conn.Send(&computerv1beta1.ControlRequest{Id: 1}) != nil }
 
 func TestASessionThatIsToldWhyItEndedIsClosedThoughItsClientDoesNotRead(t *testing.T) {
 	for name, onSocket := range bindings {
@@ -347,7 +347,7 @@ func TestARequestThatIsNoUpgradeEndsNoSession(t *testing.T) {
 			// Eight are the bound of one caller, and the ninth takes the kept place.
 			for range 9 {
 				kept = dial(t, cfg, "person", person, wire.MaxControl)
-				_, err := kept.Receive(&computerv1alpha1.ControlMessage{})
+				_, err := kept.Receive(&computerv1beta1.ControlMessage{})
 				require.NoError(t, err)
 			}
 			transport := &http.Transport{Protocols: new(http.Protocols)}
@@ -374,8 +374,8 @@ func TestARequestThatIsNoUpgradeEndsNoSession(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, resp.Body.Close())
 			}
-			require.NoError(t, kept.Send(&computerv1alpha1.ControlRequest{Id: 1}))
-			answer := &computerv1alpha1.ControlMessage{}
+			require.NoError(t, kept.Send(&computerv1beta1.ControlRequest{Id: 1}))
+			answer := &computerv1beta1.ControlMessage{}
 			_, err := kept.Receive(answer)
 			require.NoError(t, err)
 			require.Nil(t, answer.GetEvent().GetSessionEnded())
@@ -388,7 +388,7 @@ func TestACallerWithNoNameIsRefused(t *testing.T) {
 		session.NewFileStore(filepath.Join(t.TempDir(), "computer.json")), noWake, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(c.Close)
-	_, err = c.Open(t.Context(), session.Principal{Actor: "bot"}, computerv1alpha1.Role_ROLE_UNSPECIFIED)
+	_, err = c.Open(t.Context(), session.Principal{Actor: "bot"}, computerv1beta1.Role_ROLE_UNSPECIFIED)
 	require.ErrorIs(t, err, session.ErrForbidden)
 	req := httptest.NewRequest(http.MethodGet, "/"+computerapi.PathMedia, nil)
 	require.ErrorIs(t, c.ServeMedia(nil, req, session.Principal{Actor: "bot"}, nil), session.ErrForbidden)

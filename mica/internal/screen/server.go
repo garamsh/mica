@@ -15,10 +15,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
 )
 
 //go:embed page.html
@@ -109,7 +109,7 @@ func (v *viewer) serve(ctx context.Context, opts Options) error {
 		return err
 	}
 	v.s = s
-	go s.frames(func(observation uint64, f *monitorv1alpha1.Frame) error { return v.show(ctx, observation, f) })
+	go s.frames(func(observation uint64, f *monitorv1beta1.Frame) error { return v.show(ctx, observation, f) })
 	go func() { s.close(v.take(ctx)) }()
 	<-s.over
 	return s.err
@@ -124,7 +124,7 @@ func (v *viewer) note(ctx context.Context, text string) {
 
 // show sends the page a picture: whether it is read alone, its observation, its width and its height, and
 // then its bytes.
-func (v *viewer) show(ctx context.Context, observation uint64, f *monitorv1alpha1.Frame) error {
+func (v *viewer) show(ctx context.Context, observation uint64, f *monitorv1beta1.Frame) error {
 	b := make([]byte, 0, 17+len(f.GetData()))
 	whole := byte(0)
 	if f.GetWhole() {
@@ -205,23 +205,23 @@ func newest(i input, inputs <-chan input, ahead *input) (input, *input) {
 
 // do has one input done, and ended called once it was.
 func (v *viewer) do(ctx context.Context, i input, ended func()) error {
-	a := &computerv1alpha1.Act{Observation: i.Seen}
-	pointer := func(p *pointerv1alpha1.Action) { a.Action = &computerv1alpha1.Act_Pointer{Pointer: p} }
-	keyboard := func(k *keyboardv1alpha1.Action) { a.Action = &computerv1alpha1.Act_Keyboard{Keyboard: k} }
-	at := &pointerv1alpha1.Position{X: i.X, Y: i.Y}
+	a := &computerv1beta1.Act{Observation: i.Seen}
+	pointer := func(p *pointerv1beta1.Action) { a.Action = &computerv1beta1.Act_Pointer{Pointer: p} }
+	keyboard := func(k *keyboardv1beta1.Action) { a.Action = &computerv1beta1.Act_Keyboard{Keyboard: k} }
+	at := &pointerv1beta1.Position{X: i.X, Y: i.Y}
 	switch i.Do {
 	case "move":
-		pointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Move{Move: &pointerv1alpha1.Move{To: at}}})
+		pointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Move{Move: &pointerv1beta1.Move{To: at}}})
 	case "press":
-		pointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Press{Press: &pointerv1alpha1.Press{Button: i.Button}}})
+		pointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Press{Press: &pointerv1beta1.Press{Button: i.Button}}})
 	case "release":
-		pointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Release{Release: &pointerv1alpha1.Release{Button: i.Button}}})
+		pointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Release{Release: &pointerv1beta1.Release{Button: i.Button}}})
 	case "scroll":
-		pointer(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Scroll{Scroll: &pointerv1alpha1.Scroll{At: at, Horizontal: i.Right, Vertical: i.Up}}})
+		pointer(&pointerv1beta1.Action{Action: &pointerv1beta1.Action_Scroll{Scroll: &pointerv1beta1.Scroll{At: at, Horizontal: i.Right, Vertical: i.Up}}})
 	case "down":
-		keyboard(&keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: i.Code, Text: i.Text}}}})
+		keyboard(&keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Press{Press: &keyboardv1beta1.Press{Key: &keyboardv1beta1.Key{Code: i.Code, Text: i.Text}}}})
 	case "up":
-		keyboard(&keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Release{Release: &keyboardv1alpha1.Release{Code: i.Code}}})
+		keyboard(&keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Release{Release: &keyboardv1beta1.Release{Code: i.Code}}})
 	case "type":
 		return v.enter(ctx, i.Text, ended)
 	default:
@@ -250,8 +250,8 @@ func (v *viewer) enter(ctx context.Context, text string, ended func()) error {
 				n--
 			}
 		}
-		a := &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Keyboard{Keyboard: &keyboardv1alpha1.Action{
-			Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: text[:n]}},
+		a := &computerv1beta1.Act{Action: &computerv1beta1.Act_Keyboard{Keyboard: &keyboardv1beta1.Action{
+			Action: &keyboardv1beta1.Action_Type{Type: &keyboardv1beta1.Type{Text: text[:n]}},
 		}}}
 		if text = text[n:]; text == "" {
 			return v.s.act(a, v.ended(ctx, ended))

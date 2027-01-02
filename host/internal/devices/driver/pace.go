@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 )
 
 // mica-node serves every computer of the node, so what one guest makes it take in a second is bounded
@@ -23,7 +23,7 @@ const (
 // paced says whether a message counts and waits. The end of an action and one WentNeutral for an epoch
 // do not: they are short without what the host does not know, there are no more than the host asked for,
 // and a stop waits for the ends.
-func paced(m *driverv1alpha1.DriverMessage) bool {
+func paced(m *driverv1beta1.DriverMessage) bool {
 	return m.GetActionEnd() == nil && m.GetWentNeutral() == nil
 }
 
@@ -46,7 +46,7 @@ func (p *pace) wait(now time.Time) time.Duration {
 }
 
 // spend counts a message of size bytes. The slots bound how many pictures there are, not their bytes.
-func (p *pace) spend(m *driverv1alpha1.DriverMessage, size int) {
+func (p *pace) spend(m *driverv1beta1.DriverMessage, size int) {
 	if m.GetEvent().GetFrame() == nil {
 		p.messages--
 	}
@@ -97,6 +97,6 @@ func (l *Link) giveBack() {
 			return
 		}
 		l.nextReturn = time.Now().Add(returnEvery)
-		l.enqueue(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_ReleaseSlot{ReleaseSlot: &driverv1alpha1.ReleaseSlot{Slot: l.returns[0]}}})
+		l.enqueue(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_ReleaseSlot{ReleaseSlot: &driverv1beta1.ReleaseSlot{Slot: l.returns[0]}}})
 	}
 }

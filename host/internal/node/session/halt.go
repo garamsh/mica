@@ -5,19 +5,19 @@ import (
 	"sync"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 // halt stops what is in the halt's scope. It takes no lease and no place in the queue. It is called
 // with the computer locked; one of the computer asks the policy apart from the caller, and is done
 // whether or not the session goes on.
-func (s *Session) halt(id uint64, r *computerv1alpha1.Halt) {
+func (s *Session) halt(id uint64, r *computerv1beta1.Halt) {
 	switch r.GetScope() {
-	case computerv1alpha1.Scope_SCOPE_SESSION:
+	case computerv1beta1.Scope_SCOPE_SESSION:
 		s.halted = true
 		s.stop()
 		s.answerHalted(id)
-	case computerv1alpha1.Scope_SCOPE_COMPUTER:
+	case computerv1beta1.Scope_SCOPE_COMPUTER:
 		s.c.arrivals++
 		arrival, before, done := s.c.arrivals, s.haltsDone, make(chan struct{})
 		s.haltsDone = done
@@ -34,15 +34,15 @@ func (s *Session) halt(id uint64, r *computerv1alpha1.Halt) {
 			close(done)
 		}()
 	default:
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "scope is required")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "scope is required")
 	}
 }
 
 func (s *Session) answerHalted(id uint64) {
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Halted{Halted: &computerv1alpha1.Halted{Epoch: s.epoch}}})
+	s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_Halted{Halted: &computerv1beta1.Halted{Epoch: s.epoch}}})
 }
 
-func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival uint64) {
+func (s *Session) haltComputer(id uint64, role computerv1beta1.Role, arrival uint64) {
 	decision := s.mayFor(role, computerapi.ActionHalt)
 	s.c.mu.Lock()
 	if s.refuseFor(id, role, decision) {
@@ -65,8 +65,8 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 		}
 		other.epoch++
 		if other != s {
-			other.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_EpochRaised{
-				EpochRaised: &computerv1alpha1.EpochRaised{Epoch: other.epoch},
+			other.event(ofComputer, false, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_EpochRaised{
+				EpochRaised: &computerv1beta1.EpochRaised{Epoch: other.epoch},
 			}}, "epoch")
 		}
 	}
@@ -100,7 +100,7 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 
 // mayFor asks the policy whether the session may do action on the computer in role. It is called
 // with the computer unlocked.
-func (s *Session) mayFor(role computerv1alpha1.Role, action computerapi.Action) Decision {
+func (s *Session) mayFor(role computerv1beta1.Role, action computerapi.Action) Decision {
 	if !validRole(role) {
 		return Refuse
 	}
@@ -111,12 +111,12 @@ func (s *Session) mayFor(role computerv1alpha1.Role, action computerapi.Action) 
 
 // refuseFor refuses a request on the computer in role that may not be done, and answers whether it
 // may not.
-func (s *Session) refuseFor(id uint64, role computerv1alpha1.Role, d Decision) bool {
+func (s *Session) refuseFor(id uint64, role computerv1beta1.Role, d Decision) bool {
 	switch {
 	case !validRole(role):
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "role is required")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "role is required")
 	case s.otherRole(role):
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
 	default:
 		return s.refuseDecision(id, d)
 	}
@@ -154,10 +154,10 @@ func (s *Session) reachesProcesses() bool {
 	return false
 }
 
-func (s *Session) resume(r *computerv1alpha1.Resume, q queued) {
+func (s *Session) resume(r *computerv1beta1.Resume, q queued) {
 	id := q.req.GetId()
 	decision := Allow
-	if r.GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER {
+	if r.GetScope() == computerv1beta1.Scope_SCOPE_COMPUTER {
 		// The halts of the computer sent before it are done first.
 		if q.after != nil {
 			select {
@@ -174,30 +174,30 @@ func (s *Session) resume(r *computerv1alpha1.Resume, q queued) {
 		return
 	}
 	switch r.GetScope() {
-	case computerv1alpha1.Scope_SCOPE_SESSION:
+	case computerv1beta1.Scope_SCOPE_SESSION:
 		if s.halts != q.halts {
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "a halt came after")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_HALTED, "a halt came after")
 			return
 		}
 		s.halted = false
-	case computerv1alpha1.Scope_SCOPE_COMPUTER:
+	case computerv1beta1.Scope_SCOPE_COMPUTER:
 		switch {
 		case s.refuseFor(id, r.GetRole(), decision):
 			return
 		case s.c.lastHalt > q.arrivals:
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "a halt came after")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_HALTED, "a halt came after")
 			return
 		case s.c.haltedBy == rolePerson && r.GetRole() != rolePerson:
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, "a person halted the computer")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_FORBIDDEN, "a person halted the computer")
 			return
 		}
 		s.role = r.GetRole()
-		s.c.haltedBy = computerv1alpha1.Role_ROLE_UNSPECIFIED
+		s.c.haltedBy = computerv1beta1.Role_ROLE_UNSPECIFIED
 		s.c.changed()
 		s.c.tellState()
 	default:
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "scope is required")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "scope is required")
 		return
 	}
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Resumed{Resumed: &computerv1alpha1.Resumed{Epoch: s.epoch}}})
+	s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_Resumed{Resumed: &computerv1beta1.Resumed{Epoch: s.epoch}}})
 }

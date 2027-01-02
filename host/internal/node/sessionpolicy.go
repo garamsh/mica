@@ -10,7 +10,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
@@ -67,9 +67,9 @@ type sessionAuthority struct {
 	log         *slog.Logger
 }
 
-var roleNames = map[computerv1alpha1.Role]string{
-	computerv1alpha1.Role_ROLE_PERSON: computerapi.RolePerson,
-	computerv1alpha1.Role_ROLE_AGENT:  computerapi.RoleAgent,
+var roleNames = map[computerv1beta1.Role]string{
+	computerv1beta1.Role_ROLE_PERSON: computerapi.RolePerson,
+	computerv1beta1.Role_ROLE_AGENT:  computerapi.RoleAgent,
 }
 
 // Decide implements session.Authority. Each right that is taken is logged with who took it, as each

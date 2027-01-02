@@ -7,11 +7,11 @@ import (
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
 	"github.com/garamsh/mica/lib/computerapi"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 // formats are what a watch may be given the screen in.
-var formats = []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888, monitorv1alpha1.Format_FORMAT_H264}
+var formats = []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_XRGB8888, monitorv1beta1.Format_FORMAT_H264}
 
 // behindTime is how far apart the whole pictures are that slow clients need (CC-48).
 const behindTime = time.Second
@@ -74,8 +74,8 @@ func (c *Computer) encoded(m *readerapi.Encoded) error {
 		}
 		w.waits = false
 		done := w.done.shownBy(number)
-		f := devices.Frame{Picture: number, After: done.ids, Before: done.before, GuestNs: p.at, Message: &monitorv1alpha1.Frame{
-			Size: p.size, Format: monitorv1alpha1.Format_FORMAT_H264, Whole: m.GetWhole(), Pixels: &monitorv1alpha1.Frame_Data{Data: data},
+		f := devices.Frame{Picture: number, After: done.ids, Before: done.before, GuestNs: p.at, Message: &monitorv1beta1.Frame{
+			Size: p.size, Format: monitorv1beta1.Format_FORMAT_H264, Whole: m.GetWhole(), Pixels: &monitorv1beta1.Frame_Data{Data: data},
 		}}
 		f.Message.Damage, f.Message.Skipped = c.record.between(w.sent, number)
 		w.sent = number

@@ -21,8 +21,8 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices/driver"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -115,7 +115,7 @@ func (r *reader) take(m *readerapi.ToReader, files []*os.File) error {
 	}
 	switch m := m.GetMessage().(type) {
 	case *readerapi.ToReader_Observe:
-		w := &driverv1alpha1.Watch{}
+		w := &driverv1beta1.Watch{}
 		if err := proto.Unmarshal(m.Observe.GetWatch(), w); err != nil {
 			return fmt.Errorf("decode a watch: %w", err)
 		}
@@ -125,7 +125,7 @@ func (r *reader) take(m *readerapi.ToReader, files []*os.File) error {
 			_ = link.SendWhole() // ErrEnded, whose Down comes.
 		}
 	case *readerapi.ToReader_Perform:
-		p := &driverv1alpha1.Perform{}
+		p := &driverv1beta1.Perform{}
 		if err := proto.Unmarshal(m.Perform.GetPerform(), p); err != nil {
 			return fmt.Errorf("decode an action: %w", err)
 		}
@@ -135,7 +135,7 @@ func (r *reader) take(m *readerapi.ToReader, files []*os.File) error {
 			link.Cancel(m.Cancel.GetId())
 		}
 	case *readerapi.ToReader_MicrophoneSound:
-		s := &microphonev1alpha1.Sound{}
+		s := &microphonev1beta1.Sound{}
 		if err := proto.Unmarshal(m.MicrophoneSound.GetSound(), s); err != nil {
 			return fmt.Errorf("decode a sound: %w", err)
 		}
@@ -283,7 +283,7 @@ func (r *reader) run(l *listener, conns [2]net.Conn, cfg driver.Config) error {
 	return link.Err()
 }
 
-func (r *reader) perform(device string, p *driverv1alpha1.Perform) {
+func (r *reader) perform(device string, p *driverv1beta1.Perform) {
 	link := r.link(device)
 	if link == nil {
 		return
@@ -292,14 +292,14 @@ func (r *reader) perform(device string, p *driverv1alpha1.Perform) {
 	if err == nil || errors.Is(err, driver.ErrEnded) {
 		return
 	}
-	end := &driverv1alpha1.ActionEnd{Id: p.GetId(), Outcome: driverv1alpha1.Outcome_OUTCOME_FAILED, Detail: err.Error()}
+	end := &driverv1beta1.ActionEnd{Id: p.GetId(), Outcome: driverv1beta1.Outcome_OUTCOME_FAILED, Detail: err.Error()}
 	if errors.Is(err, driver.ErrNeutral) {
-		end.Outcome = driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH
+		end.Outcome = driverv1beta1.Outcome_OUTCOME_OLD_EPOCH
 	}
 	r.send(&readerapi.FromReader{Message: &readerapi.FromReader_End{End: &readerapi.End{Device: device, End: encoded(end)}}})
 }
 
-func (r *reader) observe(device string, w *driverv1alpha1.Watch) error {
+func (r *reader) observe(device string, w *driverv1beta1.Watch) error {
 	link := r.link(device)
 	if link == nil {
 		return nil
@@ -422,13 +422,13 @@ type listener struct {
 	cut bool
 }
 
-func (l *listener) Progressed(id uint64, applied *driverv1alpha1.Applied) {
+func (l *listener) Progressed(id uint64, applied *driverv1beta1.Applied) {
 	<-l.up
-	p := &driverv1alpha1.ActionProgress{Id: id, Applied: applied}
+	p := &driverv1beta1.ActionProgress{Id: id, Applied: applied}
 	l.r.send(&readerapi.FromReader{Message: &readerapi.FromReader_Progress{Progress: &readerapi.Progress{Device: l.device, Progress: encoded(p)}}})
 }
 
-func (l *listener) Ended(e *driverv1alpha1.ActionEnd) {
+func (l *listener) Ended(e *driverv1beta1.ActionEnd) {
 	<-l.up
 	l.r.send(&readerapi.FromReader{Message: &readerapi.FromReader_End{End: &readerapi.End{Device: l.device, End: encoded(e)}}})
 }
@@ -439,7 +439,7 @@ func (l *listener) WentNeutral() {
 }
 
 // Observed leaves before out: mica-node hears of every end, and names the actions of all devices itself.
-func (l *listener) Observed(e *driverv1alpha1.DriverEvent, _ uint64) {
+func (l *listener) Observed(e *driverv1beta1.DriverEvent, _ uint64) {
 	<-l.up
 	event := func(same bool) *readerapi.FromReader {
 		return &readerapi.FromReader{Message: &readerapi.FromReader_Event{Event: &readerapi.Event{Device: l.device, Event: encoded(e), Same: same}}}

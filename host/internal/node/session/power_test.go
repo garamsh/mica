@@ -12,13 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
-const reasonAsleep = computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP
+const reasonAsleep = computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP
 
-func isPower(p computerv1alpha1.Power) func(*computerv1alpha1.ControlEvent) bool {
-	return func(e *computerv1alpha1.ControlEvent) bool { return e.GetState().GetPower() == p }
+func isPower(p computerv1beta1.Power) func(*computerv1beta1.ControlEvent) bool {
+	return func(e *computerv1beta1.ControlEvent) bool { return e.GetState().GetPower() == p }
 }
 
 func TestAnAcquireWakesTheComputer(t *testing.T) {
@@ -143,7 +143,7 @@ func (g askedGuest) note(what string) {
 	}
 }
 
-func (g askedGuest) Start(ctx context.Context, ref ProcessRef, spec *computerv1alpha1.StartProcess) error {
+func (g askedGuest) Start(ctx context.Context, ref ProcessRef, spec *computerv1beta1.StartProcess) error {
 	g.note("start")
 	return g.commands.Start(ctx, ref, spec)
 }
@@ -251,9 +251,9 @@ func TestWhatAGuestDoesAfterItsSleepIsNotTaken(t *testing.T) {
 		agent.start("quiet")
 
 		c.Sleep()
-		commandsOf(c).set(func() { commandsOf(c).order[1].end = &computerv1alpha1.ProcessEnd{Code: 143, Signal: sigTerm} })
+		commandsOf(c).set(func() { commandsOf(c).order[1].end = &computerv1beta1.ProcessEnd{Code: 143, Signal: sigTerm} })
 		commandsOf(c).print(0, " and after")
-		commandsOf(c).set(func() { commandsOf(c).order[0].end = &computerv1alpha1.ProcessEnd{Code: 143, Signal: sigTerm} })
+		commandsOf(c).set(func() { commandsOf(c).order[0].end = &computerv1beta1.ProcessEnd{Code: 143, Signal: sigTerm} })
 		synctest.Wait()
 		status := agent.must(attach(agent.l, "k")).GetProcess()
 		assert.Nil(t, status.GetEnd())

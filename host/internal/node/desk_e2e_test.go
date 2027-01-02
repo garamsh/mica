@@ -16,10 +16,10 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -67,23 +67,23 @@ func (r *realDesk) reachInternet(t *testing.T) {
 }
 
 // checkbox answers the middle of the window's checkbox, which looks different after each click.
-func (r *realDesk) checkbox(t *testing.T) *pointerv1alpha1.Position {
+func (r *realDesk) checkbox(t *testing.T) *pointerv1beta1.Position {
 	t.Helper()
 	c := openSession(t, r.guest, suiteAgent)
 	m := c.media()
-	c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
-		Capability: computerapi.CapabilityElements, Role: roleAgent, Mode: computerv1alpha1.Mode_MODE_WATCH, Ttl: durationpb.New(time.Minute),
-		Watch: &computerv1alpha1.Acquire_Elements{Elements: &elementsv1alpha1.Watch{}},
+	c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{
+		Capability: computerapi.CapabilityElements, Role: roleAgent, Mode: computerv1beta1.Mode_MODE_WATCH, Ttl: durationpb.New(time.Minute),
+		Watch: &computerv1beta1.Acquire_Elements{Elements: &elementsv1beta1.Watch{}},
 	}}})
 	over := time.AfterFunc(sessionWait, func() { _ = m.conn.Close() })
 	defer over.Stop()
 	for {
 		tree := m.receive().GetEvent().GetTree()
-		i := slices.IndexFunc(tree.GetNodes(), func(n *elementsv1alpha1.Node) bool { return n.GetRole() == "checkbox" })
+		i := slices.IndexFunc(tree.GetNodes(), func(n *elementsv1beta1.Node) bool { return n.GetRole() == "checkbox" })
 		if i >= 0 {
 			at := tree.GetNodes()[i].GetBounds()
 			// The box itself is at the left of what is shown of it, before its text.
-			return &pointerv1alpha1.Position{X: at.GetX() + min(at.GetWidth(), at.GetHeight())/2, Y: at.GetY() + at.GetHeight()/2}
+			return &pointerv1beta1.Position{X: at.GetX() + min(at.GetWidth(), at.GetHeight())/2, Y: at.GetY() + at.GetHeight()/2}
 		}
 	}
 }

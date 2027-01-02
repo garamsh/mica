@@ -10,9 +10,9 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 // served are the devices sessions have leases on, in the order describe lists them.
@@ -36,7 +36,7 @@ type turnedOn struct {
 	latest uint64
 	// size is what the end of a Resize said the screen has. Until the screen is told to have changed,
 	// or sizeUntil, a picture of another size is from before it and is left out.
-	size      *monitorv1alpha1.Size
+	size      *monitorv1beta1.Size
 	sizeUntil time.Time
 }
 
@@ -46,19 +46,19 @@ const oldPictures = time.Second
 type device struct {
 	capability string
 	// detail is what describe answers of it. It is the last there was while its driver is down.
-	detail *computerv1alpha1.Capability
+	detail *computerv1beta1.Capability
 	up     bool
 	// slept says that the computer slept since its driver was last connected.
 	slept bool
 	// held is the lease that controls it in each role.
-	held map[computerv1alpha1.Role]*lease
+	held map[computerv1beta1.Role]*lease
 	// settling is closed once it was made neutral, and nil while nothing makes it so. What is accepted
 	// meanwhile waits in queue, in order, as does what driven cannot take yet.
 	settling chan struct{}
 	queue    []*action
 	retrying bool
 	// state is the latest a pointer or a keyboard said of itself.
-	state *driverv1alpha1.DriverEvent
+	state *driverv1beta1.DriverEvent
 }
 
 // TurnOn gives the sessions the devices of driven, whose Listener is the answer. The devices are down
@@ -67,7 +67,7 @@ func (c *Computer) TurnOn(driven devices.Computer) devices.Listener {
 	on := &turnedOn{c: c, driven: driven, each: map[string]*device{}, acts: map[uint64]*action{}}
 	for _, capability := range driven.Capabilities() {
 		if slices.Contains(served, capability.GetName()) {
-			on.each[capability.GetName()] = &device{capability: capability.GetName(), detail: capability, held: map[computerv1alpha1.Role]*lease{}}
+			on.each[capability.GetName()] = &device{capability: capability.GetName(), detail: capability, held: map[computerv1beta1.Role]*lease{}}
 		}
 	}
 	c.mu.Lock()
@@ -90,16 +90,16 @@ func (c *Computer) TurnOff() {
 		return
 	}
 	for _, d := range on.each {
-		c.endQueued(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN, func(*action) bool { return true })
+		c.endQueued(d, computerv1beta1.Outcome_OUTCOME_UNCERTAIN, func(*action) bool { return true })
 		d.up = false
 	}
 	for _, a := range on.acts {
-		c.endAction(a, &computerv1alpha1.ActionEnd{Outcome: computerv1alpha1.Outcome_OUTCOME_UNCERTAIN})
+		c.endAction(a, &computerv1beta1.ActionEnd{Outcome: computerv1beta1.Outcome_OUTCOME_UNCERTAIN})
 	}
 	for s := range c.sessions {
 		for _, l := range slices.SortedFunc(maps.Values(s.leases), byID) {
 			if on.each[l.capability] != nil {
-				s.loseLease(l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_DEVICE_GONE)
+				s.loseLease(l, computerv1beta1.LeaseLostReason_LEASE_LOST_REASON_DEVICE_GONE)
 			}
 		}
 	}
@@ -123,7 +123,7 @@ func (c *Computer) device(capability string) *device {
 func (c *Computer) raise(solid bool) {
 	if solid && c.on != nil {
 		for _, d := range c.on.each {
-			c.endQueued(d, computerv1alpha1.Outcome_OUTCOME_CANCELLED, func(a *action) bool { return a.act.GetObservation() != 0 })
+			c.endQueued(d, computerv1beta1.Outcome_OUTCOME_CANCELLED, func(a *action) bool { return a.act.GetObservation() != 0 })
 		}
 	}
 	c.generation++
@@ -200,16 +200,16 @@ func (c *Computer) tellNeutral(d *device, confirmed bool) {
 		return
 	}
 	for s := range c.sessions {
-		s.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_DeviceNeutral{
-			DeviceNeutral: &computerv1alpha1.DeviceNeutral{Capability: d.capability, Confirmed: confirmed},
+		s.event(ofComputer, false, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_DeviceNeutral{
+			DeviceNeutral: &computerv1beta1.DeviceNeutral{Capability: d.capability, Confirmed: confirmed},
 		}}, "neutral "+d.capability)
 	}
 }
 
 func (c *Computer) tellHolders(d *device) {
-	holders := &computerv1alpha1.Holders{Capability: d.capability, Roles: slices.Sorted(maps.Keys(d.held))}
+	holders := &computerv1beta1.Holders{Capability: d.capability, Roles: slices.Sorted(maps.Keys(d.held))}
 	for s := range c.sessions {
-		s.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_Holders{Holders: holders}}, "holders "+d.capability)
+		s.event(ofComputer, false, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_Holders{Holders: holders}}, "holders "+d.capability)
 	}
 }
 
@@ -225,7 +225,7 @@ func (c *Computer) unhold(d *device, l *lease) {
 		return
 	}
 	delete(d.held, l.role)
-	c.endQueued(d, computerv1alpha1.Outcome_OUTCOME_CANCELLED, func(a *action) bool { return a.lease == l })
+	c.endQueued(d, computerv1beta1.Outcome_OUTCOME_CANCELLED, func(a *action) bool { return a.lease == l })
 	// What another role holds down stays (CC-12).
 	if l.role == c.has() {
 		c.neutral(d)
@@ -237,16 +237,16 @@ func (c *Computer) unhold(d *device, l *lease) {
 }
 
 // tellDevice sends l the state of the pointer or the keyboard it controls, where one is known.
-func (s *Session) tellDevice(l *lease, d *device, causes ...*computerv1alpha1.Cause) {
+func (s *Session) tellDevice(l *lease, d *device, causes ...*computerv1beta1.Cause) {
 	if d.state == nil {
 		return
 	}
-	e := &computerv1alpha1.ControlEvent{}
+	e := &computerv1beta1.ControlEvent{}
 	switch state := d.state.GetEvent().(type) {
-	case *driverv1alpha1.DriverEvent_Pointer:
-		e.Event = &computerv1alpha1.ControlEvent_Pointer{Pointer: state.Pointer}
-	case *driverv1alpha1.DriverEvent_Keyboard:
-		e.Event = &computerv1alpha1.ControlEvent_Keyboard{Keyboard: state.Keyboard}
+	case *driverv1beta1.DriverEvent_Pointer:
+		e.Event = &computerv1beta1.ControlEvent_Pointer{Pointer: state.Pointer}
+	case *driverv1beta1.DriverEvent_Keyboard:
+		e.Event = &computerv1beta1.ControlEvent_Keyboard{Keyboard: state.Keyboard}
 	default:
 		return
 	}
@@ -254,8 +254,8 @@ func (s *Session) tellDevice(l *lease, d *device, causes ...*computerv1alpha1.Ca
 }
 
 // causes names the actions of s among those driven has the IDs of (CC-34).
-func (on *turnedOn) causes(s *Session, ids []uint64) []*computerv1alpha1.Cause {
-	var causes []*computerv1alpha1.Cause
+func (on *turnedOn) causes(s *Session, ids []uint64) []*computerv1beta1.Cause {
+	var causes []*computerv1beta1.Cause
 	for _, id := range ids {
 		if a := on.acts[id]; a != nil && a.s == s {
 			causes = append(causes, causeOf(a))
@@ -275,7 +275,7 @@ type personHold struct {
 }
 
 // has answers the role that has the devices now.
-func (c *Computer) has() computerv1alpha1.Role {
+func (c *Computer) has() computerv1beta1.Role {
 	if c.person.active {
 		return rolePerson
 	}
@@ -290,7 +290,7 @@ func (c *Computer) personActs() {
 	}
 	c.person.active = true
 	for _, d := range c.on.each {
-		c.endQueued(d, computerv1alpha1.Outcome_OUTCOME_CANCELLED, func(*action) bool { return true })
+		c.endQueued(d, computerv1beta1.Outcome_OUTCOME_CANCELLED, func(*action) bool { return true })
 		c.neutral(d)
 	}
 	c.raise(false)
@@ -355,13 +355,13 @@ func (c *Computer) settled() {
 
 // stopDevices ends what the actions of role do, on the devices that role has now and which in answers
 // for.
-func (c *Computer) stopDevices(role computerv1alpha1.Role, in func(*device) bool) {
+func (c *Computer) stopDevices(role computerv1beta1.Role, in func(*device) bool) {
 	if c.on == nil || role != c.has() {
 		return
 	}
 	for _, d := range c.on.each {
 		if in(d) {
-			c.endQueued(d, computerv1alpha1.Outcome_OUTCOME_CANCELLED, func(a *action) bool { return a.lease.role == role })
+			c.endQueued(d, computerv1beta1.Outcome_OUTCOME_CANCELLED, func(a *action) bool { return a.lease.role == role })
 			c.neutral(d)
 		}
 	}
@@ -377,7 +377,7 @@ func (on *turnedOn) changing(capability string) *device {
 }
 
 // Progressed implements devices.Listener.
-func (on *turnedOn) Progressed(id uint64, applied *driverv1alpha1.Applied) {
+func (on *turnedOn) Progressed(id uint64, applied *driverv1beta1.Applied) {
 	on.c.mu.Lock()
 	defer on.c.mu.Unlock()
 	a := on.acts[id]
@@ -386,8 +386,8 @@ func (on *turnedOn) Progressed(id uint64, applied *driverv1alpha1.Applied) {
 	}
 	did := appliedOf(applied)
 	a.hears(did)
-	a.s.leaseEvent(a.lease, says{guest: true}, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_ActionProgress{
-		ActionProgress: &computerv1alpha1.ActionProgress{Key: a.key, Applied: did},
+	a.s.leaseEvent(a.lease, says{guest: true}, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_ActionProgress{
+		ActionProgress: &computerv1beta1.ActionProgress{Key: a.key, Applied: did},
 	}}, "progress "+a.key, causeOf(a))
 }
 
@@ -404,16 +404,16 @@ func (on *turnedOn) Ended(e devices.End) {
 	size := applied.GetMonitor().GetSize()
 	// Resized may have told of it already. It does not of a size that stays the same, nor of one while
 	// nobody watches.
-	if size != nil && e.Outcome == computerv1alpha1.Outcome_OUTCOME_DONE && a.generation >= c.resized {
+	if size != nil && e.Outcome == computerv1beta1.Outcome_OUTCOME_DONE && a.generation >= c.resized {
 		on.size, on.sizeUntil = size, time.Now().Add(oldPictures)
 		c.changedScreen()
 	}
 	a.guest = e.FromGuest
-	c.endAction(a, &computerv1alpha1.ActionEnd{Outcome: e.Outcome, Applied: applied, Detail: e.Detail})
+	c.endAction(a, &computerv1beta1.ActionEnd{Outcome: e.Outcome, Applied: applied, Detail: e.Detail})
 }
 
 // State implements devices.Listener.
-func (on *turnedOn) State(capability string, e *driverv1alpha1.DriverEvent) {
+func (on *turnedOn) State(capability string, e *driverv1beta1.DriverEvent) {
 	on.c.mu.Lock()
 	defer on.c.mu.Unlock()
 	d := on.changing(capability)
@@ -449,7 +449,7 @@ func (on *turnedOn) Down(capability string) {
 	if capability == computerapi.CapabilityMonitor {
 		on.size = nil
 	}
-	c.endQueued(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN, func(*action) bool { return true })
+	c.endQueued(d, computerv1beta1.Outcome_OUTCOME_UNCERTAIN, func(*action) bool { return true })
 	c.raise(true)
 	c.tellNeutral(d, false)
 }
@@ -476,7 +476,7 @@ func (on *turnedOn) Up(capability string) {
 }
 
 // Resized implements devices.Listener.
-func (on *turnedOn) Resized(*monitorv1alpha1.Size) {
+func (on *turnedOn) Resized(*monitorv1beta1.Size) {
 	c := on.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -504,8 +504,8 @@ func (on *turnedOn) describe() {
 }
 
 // capabilities describes the devices for a client that is on this host or is not.
-func (c *Computer) capabilities(onHost bool) []*computerv1alpha1.Capability {
-	var all []*computerv1alpha1.Capability
+func (c *Computer) capabilities(onHost bool) []*computerv1beta1.Capability {
+	var all []*computerv1beta1.Capability
 	for _, name := range served {
 		d := c.device(name)
 		if d == nil {
@@ -516,10 +516,10 @@ func (c *Computer) capabilities(onHost bool) []*computerv1alpha1.Capability {
 			p.ChecksUnchanged = c.checksUnchanged()
 		}
 		if m := detail.GetMonitor(); m != nil {
-			m.Formats = slices.DeleteFunc(m.Formats, func(f monitorv1alpha1.Format) bool { return !readable(f, onHost) })
+			m.Formats = slices.DeleteFunc(m.Formats, func(f monitorv1beta1.Format) bool { return !readable(f, onHost) })
 		}
 		if m := detail.GetMicrophone(); m != nil {
-			detail.Detail = &computerv1alpha1.Capability_Microphone{Microphone: microphoneOffers(m)}
+			detail.Detail = &computerv1beta1.Capability_Microphone{Microphone: microphoneOffers(m)}
 		}
 		all = append(all, detail)
 	}

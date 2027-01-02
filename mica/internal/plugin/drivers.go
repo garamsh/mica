@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 	libplugin "github.com/garamsh/mica/lib/plugin"
 )
 
@@ -21,15 +21,15 @@ func Drivers(m Metadata, services []string) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	declared, unknown, err := driverv1alpha1.ParseDeclarations(raw)
+	declared, unknown, err := driverv1beta1.ParseDeclarations(raw)
 	if err != nil {
 		return nil, fmt.Errorf("feature %s: customizations.mica.%w", m.ID, err)
 	}
 	for _, u := range unknown {
-		if u.Contract != driverv1alpha1.ContractVersion {
-			return nil, fmt.Errorf("feature %s declares %s for the version %s of the Driver contract, and this mica knows %s", m.ID, u.Kind, u.Contract, driverv1alpha1.ContractVersion)
+		if u.Contract != driverv1beta1.ContractVersion {
+			return nil, fmt.Errorf("feature %s declares %s for the version %s of the Driver contract, and this mica knows %s", m.ID, u.Kind, u.Contract, driverv1beta1.ContractVersion)
 		}
-		return nil, fmt.Errorf("feature %s declares %s, which is no device this mica knows: %s", m.ID, u.Kind, strings.Join(driverv1alpha1.Kinds(), ", "))
+		return nil, fmt.Errorf("feature %s declares %s, which is no device this mica knows: %s", m.ID, u.Kind, strings.Join(driverv1beta1.Kinds(), ", "))
 	}
 	if len(declared) == 0 {
 		return nil, nil

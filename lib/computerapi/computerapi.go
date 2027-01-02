@@ -1,13 +1,13 @@
-// Package computerapi is what the Computer contract, version v1alpha1, names outside its messages:
+// Package computerapi is what the Computer contract, version v1beta1, names outside its messages:
 // the paths below a computer's URL and what the policy is asked. The messages are the packages
 // below it, and docs/architecture/computer.md states the rules.
 package computerapi
 
 // The paths of the contract below the computer's URL.
 const (
-	PathDescribe = "describe/v1alpha1"
-	PathControl  = "session/v1alpha1/control"
-	PathMedia    = "session/v1alpha1/media"
+	PathDescribe = "describe/v1beta1"
+	PathControl  = "session/v1beta1/control"
+	PathMedia    = "session/v1beta1/media"
 )
 
 // QueryRole is the query parameter of PathControl that names the session's role at its upgrade, as
@@ -20,7 +20,7 @@ const (
 
 // SessionProtocol is the WebSocket subprotocol of a session's connections, and the protocol their
 // upgrade names on a Unix socket.
-const SessionProtocol = "mica.session.v1alpha1"
+const SessionProtocol = "mica.session.v1beta1"
 
 // The names of the capabilities. The base ones are the node API's calls, and the others are what this
 // version defines messages for.
@@ -31,14 +31,14 @@ const (
 	CapabilityPorts    = "ports/v1"
 	CapabilitySleep    = "sleep/v1"
 
-	CapabilitySession    = "session/v1alpha1"
-	CapabilityProcess    = "process/v1alpha1"
-	CapabilityMonitor    = "monitor/v1alpha1"
-	CapabilityPointer    = "pointer/v1alpha1"
-	CapabilityKeyboard   = "keyboard/v1alpha1"
-	CapabilitySpeaker    = "speaker/v1alpha1"
-	CapabilityMicrophone = "microphone/v1alpha1"
-	CapabilityElements   = "elements/v1alpha1"
+	CapabilitySession    = "session/v1beta1"
+	CapabilityProcess    = "process/v1beta1"
+	CapabilityMonitor    = "monitor/v1beta1"
+	CapabilityPointer    = "pointer/v1beta1"
+	CapabilityKeyboard   = "keyboard/v1beta1"
+	CapabilitySpeaker    = "speaker/v1beta1"
+	CapabilityMicrophone = "microphone/v1beta1"
+	CapabilityElements   = "elements/v1beta1"
 )
 
 // Action is the name of an AuthZEN action the computer asks the policy for.
