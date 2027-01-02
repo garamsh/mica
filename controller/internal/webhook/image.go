@@ -24,7 +24,8 @@ const (
 )
 
 // AnnotationSBOM is the Pod annotation holding, as a JSON object, the SBOM reference of each
-// container whose image has one, by container name; it is empty when none has.
+// container whose image has one, by container name, and of each image volume's, by "volumes/" and
+// the volume's name, which no container's name is; it is empty when none has.
 const AnnotationSBOM = "mica.garam.sh/sbom"
 
 // NewImagePinHandler returns the mutating handler that, for a created or updated Pod of one of
@@ -49,7 +50,17 @@ type imageHandler struct {
 	decoder admission.Decoder
 }
 
-// imageField is one container's image in a Pod being admitted, with the way to change it.
+// sbomKey is the key AnnotationSBOM holds an image under.
+func sbomKey(img imagecheck.Image) string {
+	if img.Volume != "" {
+		return volumeKey(img.Volume)
+	}
+	return img.Container
+}
+
+func volumeKey(name string) string { return "volumes/" + name }
+
+// imageField is one image of a Pod being admitted, with the way to change it.
 type imageField struct {
 	image imagecheck.Image
 	set   func(string)
@@ -77,9 +88,9 @@ func (h *imageHandler) decode(req admission.Request) (pod, old *corev1.Pod, ok b
 	return pod, old, true, nil
 }
 
-// newImages is the images of pod that old did not run in the same container: every image of a
-// created Pod, and on an update only those changed, since a running container's image was judged
-// when it came.
+// newImages is the images of pod that old did not hold in the same container or image volume:
+// every image of a created Pod, and on an update only those changed, since a running Pod's image
+// was judged when it came. Kubernetes lets no update change a Pod's volumes.
 func newImages(pod, old *corev1.Pod) []imageField {
 	before := map[string]string{}
 	if old != nil {
@@ -92,16 +103,22 @@ func newImages(pod, old *corev1.Pod) []imageField {
 		for _, c := range old.Spec.EphemeralContainers {
 			before[c.Name] = c.Image
 		}
+		for _, v := range old.Spec.Volumes {
+			if v.Image != nil {
+				before[volumeKey(v.Name)] = v.Image.Reference
+			}
+		}
 	}
 	var out []imageField
-	add := func(path, name string, image *string) {
-		if prev, ok := before[name]; ok && prev == *image {
+	put := func(img imagecheck.Image, image *string) {
+		if prev, ok := before[sbomKey(img)]; ok && prev == *image {
 			return
 		}
-		out = append(out, imageField{
-			image: imagecheck.Image{Path: path, Container: name, Name: *image},
-			set:   func(v string) { *image = v },
-		})
+		img.Name = *image
+		out = append(out, imageField{image: img, set: func(v string) { *image = v }})
+	}
+	add := func(path, name string, image *string) {
+		put(imagecheck.Image{Path: path, Container: name}, image)
 	}
 	for i := range pod.Spec.Containers {
 		c := &pod.Spec.Containers[i]
@@ -114,6 +131,12 @@ func newImages(pod, old *corev1.Pod) []imageField {
 	for i := range pod.Spec.EphemeralContainers {
 		c := &pod.Spec.EphemeralContainers[i]
 		add(fmt.Sprintf("spec.ephemeralContainers[%d].image", i), c.Name, &c.Image)
+	}
+	for i := range pod.Spec.Volumes {
+		v := &pod.Spec.Volumes[i]
+		if v.Image != nil {
+			put(imagecheck.Image{Path: fmt.Sprintf("spec.volumes[%d].image.reference", i), Volume: v.Name}, &v.Image.Reference)
+		}
 	}
 	return out
 }
@@ -175,9 +198,10 @@ func (h *imagePinHandler) Handle(ctx context.Context, req admission.Request) adm
 		if pinned := res.Pinned(); pinned != "" {
 			fields[i].set(pinned)
 		}
-		delete(sboms, res.Container)
+		key := sbomKey(res.Image)
+		delete(sboms, key)
 		if res.Artifact.SBOM != "" {
-			sboms[res.Container] = res.Artifact.SBOM
+			sboms[key] = res.Artifact.SBOM
 		}
 	}
 	value := ""
@@ -199,7 +223,7 @@ func (h *imagePinHandler) Handle(ctx context.Context, req admission.Request) adm
 	return admission.PatchResponseFromRaw(req.Object.Raw, mutated)
 }
 
-// previousSBOMs is the SBOM references an updated Pod held for the containers it still runs, read
+// previousSBOMs is the SBOM references an updated Pod held for the images it still holds, read
 // from the old Pod so that an update cannot write one of its own; a created Pod holds none.
 func previousSBOMs(pod, old *corev1.Pod) map[string]string {
 	out := map[string]string{}
@@ -219,6 +243,11 @@ func previousSBOMs(pod, old *corev1.Pod) map[string]string {
 	}
 	for _, c := range pod.Spec.EphemeralContainers {
 		names[c.Name] = true
+	}
+	for _, v := range pod.Spec.Volumes {
+		if v.Image != nil {
+			names[volumeKey(v.Name)] = true
+		}
 	}
 	for name, ref := range held {
 		if names[name] {

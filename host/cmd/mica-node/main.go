@@ -94,6 +94,7 @@ func run() error {
 		reserve    = flag.String("wake-reserve", "0", "the memory, as a Kubernetes quantity such as 4Gi, that kubelet's reserved memory holds back for VMs woken from the node's disk until their Pod's memory request grows back")
 		sleepMem   = flag.String("disk-sleep-memory", "16Mi", "the memory request, as a Kubernetes quantity, a Pod's container is shrunk to while its VM sleeps on the node's disk")
 		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
+		wakeRange  = flag.String("wake-port-range", node.DefaultWakePorts.String(), "the node ports, first-last, a Pod's "+node.AnnotationWakePorts+" annotation chooses from; a Pod that names one outside it has none of its wake ports served")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
 		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which micad's network.gateway.address names; required with --egress-control")
@@ -121,6 +122,10 @@ func run() error {
 	diskOpts, err := diskSleeperOptions(*diskAfter, *reserve, *sleepMem)
 	if err != nil {
 		return err
+	}
+	wakePorts, err := node.ParsePortRange(*wakeRange)
+	if err != nil {
+		return fmt.Errorf("--wake-port-range: %w", err)
 	}
 	defaults, err := machineDefaults(*vcpus, *memory, *rootDisk)
 	if err != nil {
@@ -334,7 +339,7 @@ func run() error {
 	if api != nil {
 		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
 		go reporter.Run(ctx)
-		wake := node.NewWakeProxy(shim, api, *wakeHost, *hostRoot, 0, log)
+		wake := node.NewWakeProxy(shim, api, *wakeHost, *hostRoot, wakePorts, 0, log)
 		go wake.Run(ctx)
 		go plugins.Run(ctx)
 	}

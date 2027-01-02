@@ -112,7 +112,7 @@ Every error is an RFC 9457 problem, `Content-Type: application/problem+json`:
 | `runtime-unavailable` | 503, `Retry-After: 1` | the node's runtime did not answer |
 | `runtime-failed` | 502 | the node's runtime refused or failed the call |
 | `file-not-found` | 404 | the guest path names nothing |
-| `file-too-large` | 413 | a file write's body is over 1 GiB |
+| `file-too-large` | 413 | a file write's body is over 1 GiB, or a file patch's over 8 MiB |
 | `file-conflict` | 409 | a file patch whose file is at neither digest, or whose patch does not apply or gives another digest |
 | `file-not-removable` | 409 | a removal names a directory that is not empty, or the guest cannot remove |
 | `file-changed` | 409 | the file changed while it was read; the read may be sent again |
@@ -207,6 +207,8 @@ Answer lines: `{"data": "<base64>"}` (output), and last `{"exit": {...}}` as exe
 ```json
 {"baseDigest": "sha256:<64 hex>", "expectedDigest": "sha256:<64 hex>", "patch": "<base64 unified diff>", "owner": {"uid": 1000, "gid": 1000}}
 ```
+
+The body is at most 8 MiB (8388608 bytes); over it is `file-too-large`.
 
 `204`. The patch applies to the file at `baseDigest` and must leave it at `expectedDigest`. A file already at `expectedDigest` is left as it is and the call succeeds. A file at neither digest, or a patch that does not apply or gives another digest, changes nothing and is `file-conflict` (409). `owner` is optional. Unknown fields are `invalid-request`.
 

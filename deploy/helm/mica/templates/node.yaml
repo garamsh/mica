@@ -378,6 +378,9 @@ spec:
             {{- with .Values.node.templateDiskBudget }}
             - --template-disk-budget={{ . }}
             {{- end }}
+            {{- with .Values.node.wakePortRange }}
+            - --wake-port-range={{ . }}
+            {{- end }}
             {{- with .Values.node.machineDefaults }}
             {{- with .vcpus }}
             - --default-vcpus={{ . }}

@@ -41,7 +41,7 @@ General rules:
 ### `sandbox.garam.sh/wake-ports` (node-wake)
 
 - **On:** Pod. **Writes:** caller. **Reads:** implementation.
-- **Value:** comma-separated `nodePort:guestPort` pairs, each port 1 to 65535, such as `30080:8080`. A connection to the node port on the Pod's node wakes the sandbox if it sleeps and is then passed to the guest port.
+- **Value:** comma-separated `nodePort:guestPort` pairs, each port 1 to 65535, such as `30080:8080`. The node port is chosen from a range the operator sets; where one is outside it, no node port of the Pod wakes it. A connection to the node port on the Pod's node wakes the sandbox if it sleeps and is then passed to the guest port.
 - If two Pods name the same node port, it stays with the Pod that has it while that Pod runs.
 
 ### `sandbox.garam.sh/suspend-snapshot` (suspend-memory)
