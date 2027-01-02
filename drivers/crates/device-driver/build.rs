@@ -9,7 +9,7 @@ use prost::Message;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let protos =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("../../../lib/computerapi/proto");
-    let descriptors = protox::compile(["mica/driver/v1alpha1/driver.proto"], [&protos])?;
+    let descriptors = protox::compile(["mica/driver/v1beta1/driver.proto"], [&protos])?;
     let out = PathBuf::from(std::env::var("OUT_DIR")?);
     std::fs::write(out.join("descriptors.bin"), descriptors.encode_to_vec())?;
     prost_build::Config::new()

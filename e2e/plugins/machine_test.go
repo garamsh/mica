@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/plugin"
 	"github.com/garamsh/mica/lib/runtimeapi"
@@ -352,7 +352,7 @@ func (m *machine) hangUp() {
 }
 
 // listens waits until the driver takes connections.
-func (m *machine) listens(d driverv1alpha1.Declaration) {
+func (m *machine) listens(d driverv1beta1.Declaration) {
 	m.t.Helper()
 	require.EventuallyWithT(m.t, func(c *assert.CollectT) {
 		_, raw, err := m.connect(d.Port)
@@ -365,37 +365,37 @@ func (m *machine) listens(d driverv1alpha1.Declaration) {
 // device is an open device: its two connections, and what it says it is.
 type device struct {
 	actions, stop *wire.Conn
-	ready         *driverv1alpha1.Ready
+	ready         *driverv1beta1.Ready
 }
 
 // open opens the device, and has its driver hear from its host until the actions connection ends.
-func (m *machine) open(d driverv1alpha1.Declaration) device {
+func (m *machine) open(d driverv1beta1.Declaration) device {
 	t := m.t
 	t.Helper()
 	pair := uint64(time.Now().UnixNano())
-	channel := func(which driverv1alpha1.Channel) *wire.Conn {
+	channel := func(which driverv1beta1.Channel) *wire.Conn {
 		conn, _, err := m.connect(d.Port)
 		require.NoError(t, err)
-		require.NoError(t, conn.Send(&driverv1alpha1.Preamble{Kind: d.Kind, Channel: which, Pair: pair}))
+		require.NoError(t, conn.Send(&driverv1beta1.Preamble{Kind: d.Kind, Channel: which, Pair: pair}))
 		return conn
 	}
-	actions, stop := channel(driverv1alpha1.Channel_CHANNEL_ACTIONS), channel(driverv1alpha1.Channel_CHANNEL_STOP)
-	open := &driverv1alpha1.Open{Settings: "{}", Epoch: 1}
+	actions, stop := channel(driverv1beta1.Channel_CHANNEL_ACTIONS), channel(driverv1beta1.Channel_CHANNEL_STOP)
+	open := &driverv1beta1.Open{Settings: "{}", Epoch: 1}
 	if d.SharedMemory != nil {
 		// A file of the guest's stands in for the memory the host will give, open to whom that is.
 		const path = "/tmp/frames"
 		_, err := m.run(fmt.Sprintf("truncate -s %d %[2]s && chgrp 61101 %[2]s && chmod 0660 %[2]s", (uint64(d.SharedMemory.Slots)*d.SharedMemory.SlotBytes+2<<20)>>21<<21, path))
 		require.NoError(t, err)
-		open.Memory = &driverv1alpha1.SharedMemory{Pool: 1, Path: path, Slots: d.SharedMemory.Slots, SlotBytes: d.SharedMemory.SlotBytes}
+		open.Memory = &driverv1beta1.SharedMemory{Pool: 1, Path: path, Slots: d.SharedMemory.Slots, SlotBytes: d.SharedMemory.SlotBytes}
 	}
-	require.NoError(t, actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: open}}))
-	said := &driverv1alpha1.DriverMessage{}
+	require.NoError(t, actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Open{Open: open}}))
+	said := &driverv1beta1.DriverMessage{}
 	_, err := actions.Receive(said)
 	require.NoError(t, err)
 	require.NotNil(t, said.GetReady(), "%s: %v", d.Kind, said)
 	// A driver lets go of what is held once its host is silent.
 	go func() {
-		for actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}}) == nil {
+		for actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_KeepAlive{KeepAlive: &driverv1beta1.KeepAlive{}}}) == nil {
 			time.Sleep(200 * time.Millisecond)
 		}
 	}()

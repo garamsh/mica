@@ -12,7 +12,7 @@ import (
 
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 const (
@@ -87,7 +87,7 @@ func (r *runtimeProcesses) MainContainer(ctx context.Context) (string, error) {
 
 // Start implements Processes. A start whose answer is lost is repeated until ctx ends, which runs
 // the command once (RA-17).
-func (r *runtimeProcesses) Start(ctx context.Context, ref ProcessRef, spec *computerv1alpha1.StartProcess) error {
+func (r *runtimeProcesses) Start(ctx context.Context, ref ProcessRef, spec *computerv1beta1.StartProcess) error {
 	at, err := r.place(ctx, ref.Container)
 	switch {
 	case errors.Is(err, ErrAsleep):
@@ -276,15 +276,15 @@ func (r *runtimeProcesses) WriteInput(ctx context.Context, ref ProcessRef, offse
 }
 
 // Output implements Processes.
-func (r *runtimeProcesses) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1alpha1.Output, []byte) error) (*computerv1alpha1.ProcessEnd, error) {
+func (r *runtimeProcesses) Output(ctx context.Context, ref ProcessRef, from uint64, fn func(uint64, computerv1beta1.Output, []byte) error) (*computerv1beta1.ProcessEnd, error) {
 	at, err := r.place(ctx, ref.Container)
 	if err != nil {
 		return nil, err
 	}
 	record, err := v1alpha2.ReadContainerOutput(ctx, at.Runtime, at.Machine, at.Container, ref.ID, from, func(chunk *v1alpha2.OutputChunk) error {
-		output := computerv1alpha1.Output_OUTPUT_STDOUT
+		output := computerv1beta1.Output_OUTPUT_STDOUT
 		if chunk.GetStream() == v1alpha2.OutputStream_OUTPUT_STREAM_STDERR {
-			output = computerv1alpha1.Output_OUTPUT_STDERR
+			output = computerv1beta1.Output_OUTPUT_STDERR
 		}
 		return fn(chunk.GetOffset(), output, chunk.GetData())
 	})
@@ -300,19 +300,19 @@ func (r *runtimeProcesses) Output(ctx context.Context, ref ProcessRef, from uint
 	return endOf(record)
 }
 
-func endOf(record *v1alpha2.ExecRecord) (*computerv1alpha1.ProcessEnd, error) {
+func endOf(record *v1alpha2.ExecRecord) (*computerv1beta1.ProcessEnd, error) {
 	switch record.GetStatus() {
 	case v1alpha2.ExecStatus_EXEC_STATUS_EXITED:
 		if signal := record.GetTermSignal(); signal != 0 {
-			return &computerv1alpha1.ProcessEnd{Code: 128 + signal, Signal: signal}, nil
+			return &computerv1beta1.ProcessEnd{Code: 128 + signal, Signal: signal}, nil
 		}
-		return &computerv1alpha1.ProcessEnd{Code: record.GetExitCode()}, nil
+		return &computerv1beta1.ProcessEnd{Code: record.GetExitCode()}, nil
 	case v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED:
-		return &computerv1alpha1.ProcessEnd{Code: 127, Reason: "the command did not start"}, nil
+		return &computerv1beta1.ProcessEnd{Code: 127, Reason: "the command did not start"}, nil
 	case v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
 		reason := record.GetReason()
 		reason = strings.ToValidUTF8(reason[:min(len(reason), reasonBytes)], "")
-		return &computerv1alpha1.ProcessEnd{Code: 128 + sigKill, Signal: sigKill, Reason: reason}, nil
+		return &computerv1beta1.ProcessEnd{Code: 128 + sigKill, Signal: sigKill, Reason: reason}, nil
 	}
 	return nil, errors.New("the output ended without the command's end")
 }

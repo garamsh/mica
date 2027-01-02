@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 // memory is a Store in memory. fails keeps it from saving.
@@ -171,13 +171,13 @@ func TestWhatIsNotKnownOfTheInputAfterARestartIsNotTold(t *testing.T) {
 		require.EqualValues(t, 2, m.taken())
 
 		after, guest := restarted(t, c, p, func(f *commands) { f.silent = true })
-		for _, asked := range []func(lease string) *computerv1alpha1.ControlRequest{
-			func(lease string) *computerv1alpha1.ControlRequest { return attach(lease, "k") },
-			func(lease string) *computerv1alpha1.ControlRequest { return start(lease, "k") },
+		for _, asked := range []func(lease string) *computerv1beta1.ControlRequest{
+			func(lease string) *computerv1beta1.ControlRequest { return attach(lease, "k") },
+			func(lease string) *computerv1beta1.ControlRequest { return start(lease, "k") },
 			list,
 		} {
 			again := runs(t, after, anAgent)
-			again.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, asked(again.l))
+			again.refused(computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY, asked(again.l))
 		}
 		again := runs(t, after, anAgent)
 		attaches := again.send(attach(again.l, "k"))
@@ -312,7 +312,7 @@ func TestAReadBeyondTheEndOfARestoredProcessIsRefusedOnceItEnded(t *testing.T) {
 		again.must(attach(again.l, "k"))
 		m := again.media()
 		m.read(again.l, id, 9)
-		guest.set(func() { guest.order[0].end = &computerv1alpha1.ProcessEnd{} })
+		guest.set(func() { guest.order[0].end = &computerv1beta1.ProcessEnd{} })
 		assert.Equal(t, reasonInvalid, m.refusal().GetReason())
 	})
 }

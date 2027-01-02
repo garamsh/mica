@@ -42,7 +42,7 @@ The present Computer contract is the capability specification, garam's [`specs/s
 |---|---|
 | `describe` | the only thing every computer must answer: who it is, its capabilities with versions, sizes, formats, state; everything else is a capability. A client needs a URL and a credential; a `Sandbox` annotation and a `RuntimeClass` are how Kubernetes hands those out, not part of the contract |
 | Base capabilities | `exec`, `terminal`, `files`, `ports`, `sleep` (wake and pause), as in node API v1. MICA has them |
-| `session/v1alpha1`, `session/v1beta1` in MICA v0.5.0 (§Compatibility and conformance) | the client acquires devices for watching or for control and gets a lease; observations, actions, results and stop then flow. Protobuf, two bindings |
+| `session/v1beta1` | the client acquires devices for watching or for control and gets a lease; observations, actions, results and stop then flow. Protobuf, two bindings |
 | `process` (in the session) | start a command with a key, write its input, read its output from a cursor, signal its group, attach again after a lost connection, and say at the start whether it ends with the lease. It is the main hand of a brain that works by commands; `exec` stays as the short form |
 | Devices | `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements` (the tree of the buttons and text that the screen shows, read over AT-SPI: [ADR 0257](./adr/0257-the-elements-of-a-screen-are-what-it-shows-read-over-at-spi-from-every-program-the-browser-too-and-a-tree-is-an-observation-for-the-pointer-as-well-as-for-its-nodes.md)), each its own capability and version. MICA v0.5.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. The list of picture formats is part of `monitor` |
 | States | `snapshot`, `restore`, `copy` (many computers from one saved state) |
@@ -182,7 +182,7 @@ What the measurements decided for MICA, with the numbers in [evidence/drivers.md
 ### Compatibility and conformance
 
 - Protobuf with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking: `make breaking`, against the commit a branch left. An unknown field is refused in an action and in a request, and ignored in an observation and in an answer. Unknown names are ignored in observations and answers. The present v1 capabilities keep today's rules: the node API already refuses an unknown field in an exec request and a file patch.
-- Each capability has its own version, and its name carries its stage: a new contract or capability begins as `v1alpha1`, becomes `v1beta1` in MICA v0.5.0 and `v1` in 1.0.0. The session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.5.0, and the protobuf packages of the Driver and Computer contracts are named the same way ([ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md)).
+- Each capability has its own version, and its name carries its stage: a new contract or capability begins as `v1alpha1`, becomes `v1beta1` in MICA v0.5.0 and `v1` in 1.0.0. The session is `session/v1beta1`, and the protobuf packages of the Driver and Computer contracts are named the same way ([ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md)).
 
 | Name | What may change |
 |---|---|

@@ -14,7 +14,7 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/driver"
 	"github.com/garamsh/mica/host/internal/devices/outbox"
 	"github.com/garamsh/mica/lib/computerapi"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -124,7 +124,7 @@ func TestRecord_KnowsThePictureOfATime(t *testing.T) {
 		assert.Zero(t, r.asOf(before))
 		time.Sleep(time.Second)
 		for range 3 {
-			r.add(&monitorv1alpha1.Frame{Size: &monitorv1alpha1.Size{Width: 1, Height: 1}}, false, 1, 1)
+			r.add(&monitorv1beta1.Frame{Size: &monitorv1beta1.Size{Width: 1, Height: 1}}, false, 1, 1)
 			time.Sleep(time.Second)
 		}
 		assert.Zero(t, r.asOf(before), "none had come")
@@ -137,15 +137,15 @@ func TestRecord_KnowsThePictureOfATime(t *testing.T) {
 }
 
 func TestRecord(t *testing.T) {
-	rect := func(x, y, w, h uint32) *monitorv1alpha1.Rect {
-		return &monitorv1alpha1.Rect{X: x, Y: y, Width: w, Height: h}
+	rect := func(x, y, w, h uint32) *monitorv1beta1.Rect {
+		return &monitorv1beta1.Rect{X: x, Y: y, Width: w, Height: h}
 	}
-	size := &monitorv1alpha1.Size{Width: 100, Height: 100}
-	show := func(r *record, size *monitorv1alpha1.Size, skipped uint64, damage ...*monitorv1alpha1.Rect) uint64 {
-		r.add(&monitorv1alpha1.Frame{Size: size, Damage: damage, Skipped: skipped}, false, 1, 1)
+	size := &monitorv1beta1.Size{Width: 100, Height: 100}
+	show := func(r *record, size *monitorv1beta1.Size, skipped uint64, damage ...*monitorv1beta1.Rect) uint64 {
+		r.add(&monitorv1beta1.Frame{Size: size, Damage: damage, Skipped: skipped}, false, 1, 1)
 		return r.last
 	}
-	is := func(r *record, number uint64, area *monitorv1alpha1.Rect, same, known bool) {
+	is := func(r *record, number uint64, area *monitorv1beta1.Rect, same, known bool) {
 		t.Helper()
 		gotSame, gotKnown := r.unchanged(number, area)
 		assert.Equal(t, []bool{same, known}, []bool{gotSame, gotKnown})
@@ -173,7 +173,7 @@ func TestRecord(t *testing.T) {
 	damage, _ = r.between(0, r.last)
 	assert.Empty(t, damage, "all of it may have changed")
 
-	show(&r, &monitorv1alpha1.Size{Width: 50, Height: 100}, 0, rect(0, 0, 1, 1))
+	show(&r, &monitorv1beta1.Size{Width: 50, Height: 100}, 0, rect(0, 0, 1, 1))
 	is(&r, second, rect(40, 40, 1, 1), false, true)
 
 	last := r.last
@@ -184,15 +184,15 @@ func TestRecord(t *testing.T) {
 	is(&r, last+1, rect(5, 5, 1, 1), true, true)
 
 	before := show(&r, size, 1<<63)
-	r.add(&monitorv1alpha1.Frame{Size: size, Skipped: 1 << 63}, true, 1, 1)
+	r.add(&monitorv1beta1.Frame{Size: size, Skipped: 1 << 63}, true, 1, 1)
 	is(&r, before, rect(0, 0, 100, 100), true, true)
-	r.add(&monitorv1alpha1.Frame{Size: size, Damage: []*monitorv1alpha1.Rect{rect(1, 1, 1, 1)}, Skipped: 1 << 63}, true, 1, 1)
+	r.add(&monitorv1beta1.Frame{Size: size, Damage: []*monitorv1beta1.Rect{rect(1, 1, 1, 1)}, Skipped: 1 << 63}, true, 1, 1)
 	is(&r, before, rect(1, 1, 1, 1), false, true)
 	is(&r, before, rect(2, 2, 1, 1), true, true)
 	damage, skipped = r.between(before, r.last)
 	assert.Len(t, damage, 1, "one of the same pixels adds nothing")
 	assert.Equal(t, uint64(2<<32+1), skipped, "what the driver says it left out does not run over")
-	r.add(&monitorv1alpha1.Frame{Size: &monitorv1alpha1.Size{Width: 1, Height: 1}}, true, 1, 1)
+	r.add(&monitorv1beta1.Frame{Size: &monitorv1beta1.Size{Width: 1, Height: 1}}, true, 1, 1)
 	is(&r, before, rect(2, 2, 1, 1), false, true)
 
 	many := show(&r, size, 0)
@@ -204,8 +204,8 @@ func TestRecord(t *testing.T) {
 	damage, _ = r.between(many, r.last)
 	assert.Empty(t, damage, "more parts than are told apart")
 
-	r.add(&monitorv1alpha1.Frame{Size: size}, false, 9, 7)
-	r.add(&monitorv1alpha1.Frame{Size: size}, false, 9, 8)
+	r.add(&monitorv1beta1.Frame{Size: size}, false, 9, 7)
+	r.add(&monitorv1beta1.Frame{Size: size}, false, 9, 8)
 	p, number, there := r.of(9)
 	assert.Equal(t, []any{uint64(8), r.last, true}, []any{p.at, number, there}, "the latest")
 	_, _, there = r.of(10)

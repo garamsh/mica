@@ -1,0 +1,680 @@
+// The session of the Computer contract, version v1beta1: leases on devices and processes, actions,
+// events and stop. A session has a control connection, whose messages are ControlRequest and
+// ControlMessage, and at most one media connection, whose messages are MediaRequest and
+// MediaMessage. docs/architecture/computer.md states the rules.
+syntax = "proto3";
+
+package mica.computer.v1beta1;
+
+import "google/protobuf/duration.proto";
+import "mica/computer/v1beta1/computer.proto";
+import "mica/elements/v1beta1/elements.proto";
+import "mica/keyboard/v1beta1/keyboard.proto";
+import "mica/microphone/v1beta1/microphone.proto";
+import "mica/monitor/v1beta1/monitor.proto";
+import "mica/pointer/v1beta1/pointer.proto";
+import "mica/speaker/v1beta1/speaker.proto";
+
+option go_package = "github.com/garamsh/mica/lib/computerapi/computer/v1beta1;computerv1beta1";
+
+// ControlRequest is a client's message on the control connection. Each is answered by one Answer
+// with its id.
+message ControlRequest {
+  // Chosen by the client; not 0, and not one that still waits for its answer.
+  uint64 id = 1;
+  oneof request {
+    Acquire acquire = 2;
+    Renew renew = 3;
+    ReleaseLease release_lease = 4;
+    SetReaders set_readers = 5;
+    Act act = 6;
+    Cancel cancel = 7;
+    Halt halt = 8;
+    Resume resume = 9;
+    StartProcess start_process = 10;
+    AttachProcess attach_process = 11;
+    SignalProcess signal_process = 12;
+    ListProcesses list_processes = 13;
+  }
+}
+
+// ControlMessage is a computer's message on the control connection. The first is Welcome.
+message ControlMessage {
+  oneof message {
+    Welcome welcome = 1;
+    Answer answer = 2;
+    ControlEvent event = 3;
+  }
+}
+
+// Welcome opens a session.
+message Welcome {
+  string session = 1;
+  // Opens the session's media connection. It is a secret of the session.
+  string media_token = 2;
+  // The session's epoch, which every action carries.
+  uint64 epoch = 3;
+  State state = 4;
+  // The computer's clock now, which every _ns field of the session is on but a guest's own. It is
+  // the host's: it never goes back, and goes on while the computer sleeps.
+  uint64 now_ns = 5;
+  // The challenge of the next renewal's proof of possession.
+  string nonce = 6;
+  // How long the session lasts without a renewal.
+  google.protobuf.Duration session_ttl = 7;
+}
+
+// Answer answers one ControlRequest.
+message Answer {
+  uint64 id = 1;
+  oneof answer {
+    Refusal refusal = 2;
+    Acquired acquired = 3;
+    Renewed renewed = 4;
+    LeaseReleased lease_released = 5;
+    ReadersSet readers_set = 6;
+    Accepted accepted = 7;
+    CancelTaken cancel_taken = 8;
+    Halted halted = 9;
+    Resumed resumed = 10;
+    ProcessStatus process = 11;
+    SignalSent signal_sent = 12;
+    ProcessList processes = 13;
+  }
+}
+
+// Refusal says why a request was not taken. Nothing was done.
+message Refusal {
+  RefusalReason reason = 1;
+  // For a person to read. It carries no credential.
+  string detail = 2;
+  // With REFUSAL_REASON_EXPIRED on output that is no longer kept: the earliest offset that is.
+  uint64 earliest_offset = 3;
+}
+
+// RefusalReason is what a client may decide by. A client takes a value it does not know as a
+// refusal it cannot help.
+enum RefusalReason {
+  REFUSAL_REASON_UNSPECIFIED = 0;
+  // The request breaks the contract: a missing field, a value out of range.
+  REFUSAL_REASON_INVALID = 1;
+  // The request carries a field this computer does not know.
+  REFUSAL_REASON_UNKNOWN_FIELD = 2;
+  // The computer does not have the capability, or this part of it.
+  REFUSAL_REASON_UNSUPPORTED = 3;
+  // The policy refuses the caller.
+  REFUSAL_REASON_FORBIDDEN = 4;
+  // No decision could be had from the policy; the client may ask again.
+  REFUSAL_REASON_POLICY_UNAVAILABLE = 5;
+  // Another client of the same role holds the device, or a person has the devices.
+  REFUSAL_REASON_HELD = 6;
+  // As many actions of the lease are pending as it allows; ask again after one ends.
+  REFUSAL_REASON_BUSY = 7;
+  // The lease, action or process named does not exist or has ended.
+  REFUSAL_REASON_GONE = 8;
+  // The computer sleeps.
+  REFUSAL_REASON_ASLEEP = 9;
+  // The session or the computer is halted, or the action's epoch is from before a halt.
+  REFUSAL_REASON_HALTED = 10;
+  // The action came after its expiry, or the output asked for is no longer kept.
+  REFUSAL_REASON_EXPIRED = 11;
+  // The action needs an observation and names none, or one this session was not given.
+  REFUSAL_REASON_OBSERVATION_REQUIRED = 12;
+  // The observation is of an earlier generation or a tree older than 60 seconds, or its region
+  // changed or may have.
+  REFUSAL_REASON_OBSERVATION_STALE = 13;
+  // The key was used for something else.
+  REFUSAL_REASON_KEY_REUSED = 14;
+  // The computer keeps as many leases, requests, processes or pools as it allows; the client gives
+  // one up first.
+  REFUSAL_REASON_LIMIT = 15;
+  // The device's program ended and is being started again; ask again shortly.
+  REFUSAL_REASON_DEVICE_DOWN = 16;
+  // The credential last given has expired; a Renew with a valid one comes first.
+  REFUSAL_REASON_CREDENTIAL_EXPIRED = 17;
+}
+
+// Mode is what a lease lets its holder do.
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  // Receive what the device observes. Any number of clients may watch.
+  MODE_WATCH = 1;
+  // Act on the device, and receive its state. One client of each role holds it.
+  MODE_CONTROL = 2;
+}
+
+// Acquire asks for a lease on one device, or on processes.
+message Acquire {
+  // The capability and its version, as describe names it.
+  string capability = 1;
+  // The session's role: the first request that names one sets it.
+  Role role = 2;
+  // Required for a device; unspecified for process.
+  Mode mode = 3;
+  // How long the lease lasts without a renewal, from 1 to 60 seconds; a value outside that is taken
+  // as the nearest end of it. Absent is 10 seconds.
+  google.protobuf.Duration ttl = 4;
+  // For a person who controls: how long after their last action an agent may act again. Absent
+  // means only once the person releases the lease.
+  google.protobuf.Duration still = 5;
+  // What a watch of the device needs.
+  oneof watch {
+    mica.monitor.v1beta1.Watch monitor = 6;
+    mica.speaker.v1beta1.Watch speaker = 7;
+    mica.elements.v1beta1.Watch elements = 8;
+  }
+}
+
+// Acquired answers Acquire.
+message Acquired {
+  // Names the lease within the session, and the stream its events are on.
+  string lease = 1;
+  google.protobuf.Duration ttl = 2;
+  // The most actions of the lease that may be pending; more are refused as busy.
+  uint32 max_pending = 3;
+  // The format the computer chose, for a watch of the monitor.
+  mica.monitor.v1beta1.Format format = 4;
+}
+
+// Renew extends the session, and every lease of it by its ttl. The policy is asked again for the
+// session and for each lease. A session with no lease is renewed too.
+message Renew {
+  // The caller's token now, when the session was opened with one; it names the same caller and
+  // the same actor. Empty when the session was opened with a certificate or a scoped socket.
+  string token = 1;
+  // The DPoP proof (RFC 9449) for a token bound to a key; computer.md states its claims.
+  string proof = 2;
+}
+
+// Renewed answers Renew. A lease that was refused is not among leases, and ends with a LeaseLost.
+message Renewed {
+  repeated string leases = 1;
+  uint64 now_ns = 2;
+  // The challenge of the next renewal's proof.
+  string nonce = 3;
+}
+
+// ReleaseLease gives a lease up. Its device goes neutral when the lease controlled it.
+message ReleaseLease {
+  string lease = 1;
+}
+
+// LeaseReleased answers ReleaseLease.
+message LeaseReleased {}
+
+// SetReaders states a new number of readers for a watch of the monitor. The computer makes a new
+// pool, whatever the number, and writes no more to the old one.
+message SetReaders {
+  string lease = 1;
+  uint32 readers = 2;
+}
+
+// ReadersSet answers SetReaders.
+message ReadersSet {
+  // The pool the next frames are in.
+  uint64 pool = 1;
+}
+
+// Act asks a device to do one thing.
+message Act {
+  string lease = 1;
+  // Names the action within the session. The same action under the same key is done once.
+  string key = 2;
+  // The epoch the client was last given.
+  uint64 epoch = 3;
+  // When the action may no longer begin, on the computer's clock.
+  uint64 expires_ns = 4;
+  // The observation it was decided from; 0 is none.
+  uint64 observation = 5;
+  oneof action {
+    mica.monitor.v1beta1.Action monitor = 6;
+    mica.pointer.v1beta1.Action pointer = 7;
+    mica.keyboard.v1beta1.Action keyboard = 8;
+    mica.microphone.v1beta1.Action microphone = 9;
+    mica.elements.v1beta1.Action elements = 10;
+  }
+}
+
+// Accepted answers Act: the action's ActionEnd will come.
+message Accepted {
+  // True when the key was accepted before. The action is not done again; its end is sent again
+  // when it has one.
+  bool repeated = 1;
+}
+
+// Cancel asks that one action stop. It may come too late, which the action's end shows.
+message Cancel {
+  string key = 1;
+}
+
+// CancelTaken answers Cancel.
+message CancelTaken {}
+
+// Scope is how far a halt reaches.
+enum Scope {
+  SCOPE_UNSPECIFIED = 0;
+  SCOPE_SESSION = 1;
+  SCOPE_COMPUTER = 2;
+}
+
+// Halt stops everything in its scope. It needs no lease. A computer a person halted stays halted by
+// a person when an agent halts it after.
+message Halt {
+  Scope scope = 1;
+  // Who halts, for SCOPE_COMPUTER; the policy has to grant it.
+  Role role = 2;
+}
+
+// Halted answers Halt: nothing in the scope is begun any more. DeviceNeutral follows for each
+// device.
+message Halted {
+  // The session's epoch now.
+  uint64 epoch = 1;
+}
+
+// Resume ends a halt of the same scope. It does not raise the epoch.
+message Resume {
+  Scope scope = 1;
+  // Who resumes, for SCOPE_COMPUTER; the policy has to grant it.
+  Role role = 2;
+}
+
+// Resumed answers Resume.
+message Resumed {
+  uint64 epoch = 1;
+}
+
+// EndOfLife is what ends a process besides itself.
+enum EndOfLife {
+  END_OF_LIFE_UNSPECIFIED = 0;
+  // It is ended with the lease it was started under.
+  END_OF_LIFE_LEASE = 1;
+  // It goes on when the lease ends, and a later session of the caller may attach to it.
+  END_OF_LIFE_ITSELF = 2;
+}
+
+// StartProcess starts a command in a process group of its own.
+message StartProcess {
+  // A lease on the capability process.
+  string lease = 1;
+  // Names the process among the caller's on this computer. The same start under the same key is
+  // done once, in a later session too.
+  string key = 2;
+  uint64 epoch = 3;
+  // The program and its arguments.
+  repeated string command = 4;
+  // Added over the container's environment by name.
+  map<string, string> env = 5;
+  // Absolute; empty is the container's.
+  string working_dir = 6;
+  // In the OCI image-config form; empty is the container's.
+  string user = 7;
+  // The container it runs in, as the container parameter of exec; empty is the main one.
+  string container = 8;
+  EndOfLife end_of_life = 9;
+  // False gives the command an input that is at its end.
+  bool takes_input = 10;
+}
+
+// AttachProcess finds a process of the caller's that an earlier lease started.
+message AttachProcess {
+  string lease = 1;
+  oneof process {
+    string id = 2;
+    string key = 3;
+  }
+}
+
+// ListProcesses asks for the caller's processes on this computer that are kept, running or ended.
+message ListProcesses {
+  // A lease on the capability process.
+  string lease = 1;
+}
+
+// ProcessList answers ListProcesses.
+message ProcessList {
+  repeated ProcessStatus processes = 1;
+}
+
+// ProcessStatus answers StartProcess and AttachProcess.
+message ProcessStatus {
+  string process = 1;
+  // The output that is kept: from the earliest offset to the next one to be written.
+  uint64 earliest_offset = 2;
+  uint64 next_offset = 3;
+  // The offset of the first byte of input the computer was not sent yet.
+  uint64 input_offset = 4;
+  // The most bytes of input that may be sent beyond input_taken.
+  uint64 input_window = 5;
+  // Set once it has ended.
+  ProcessEnd end = 6;
+  // The offset up to which the command took its input.
+  uint64 input_taken = 7;
+  // The key it was started under.
+  string key = 8;
+}
+
+// ProcessEnd is how a process ended.
+message ProcessEnd {
+  // The exit code, or 128 plus the signal that ended it.
+  int32 code = 1;
+  // The signal that ended it; 0 when it exited.
+  int32 signal = 2;
+  // Set when it did not run to its end by itself: it did not start, or the computer stopped
+  // under it.
+  string reason = 3;
+  // Where its output ends.
+  uint64 end_offset = 4;
+}
+
+// SignalProcess sends a signal to a process's whole group.
+message SignalProcess {
+  string lease = 1;
+  string process = 2;
+  // The Linux number, such as 15 (SIGTERM).
+  int32 signal = 3;
+}
+
+// SignalSent answers SignalProcess.
+message SignalSent {}
+
+// Clock is whose clock a time is on.
+enum Clock {
+  CLOCK_UNSPECIFIED = 0;
+  // The computer's, which Welcome.now_ns reads.
+  CLOCK_COMPUTER = 1;
+  // The guest's monotonic clock, comparable only within one generation.
+  CLOCK_GUEST = 2;
+}
+
+// Trust is who says so.
+enum Trust {
+  TRUST_UNSPECIFIED = 0;
+  // The computer's host, outside the guest.
+  TRUST_HOST = 1;
+  // The guest or what it shows. It is a claim, not proof.
+  TRUST_GUEST = 2;
+}
+
+// EventHeader is what every event carries.
+message EventHeader {
+  // The lease the event is on, or "computer".
+  string stream = 1;
+  // Counts the stream's events on this connection from 1. A number left out is an event the
+  // client was not given.
+  uint64 sequence = 2;
+  uint64 happened_ns = 3;
+  Clock happened_clock = 4;
+  // On the computer's clock.
+  uint64 arrived_ns = 5;
+  uint64 generation = 6;
+  // What led to it, as far as the computer knows.
+  repeated Cause causes = 7;
+  // The capability it came from, or "computer".
+  string source = 8;
+  Trust trust = 9;
+}
+
+// Cause is something that led to an event.
+message Cause {
+  oneof cause {
+    // The key of an action.
+    string action = 1;
+    // The id of an observation.
+    uint64 observation = 2;
+  }
+}
+
+// ControlEvent is an event of the classes control, action, result and state.
+message ControlEvent {
+  EventHeader header = 1;
+  oneof event {
+    // On the stream "computer": the state, whenever it changes.
+    State state = 2;
+    Holders holders = 3;
+    LeaseLost lease_lost = 4;
+    DeviceNeutral device_neutral = 5;
+    ActionProgress action_progress = 6;
+    ActionEnd action_end = 7;
+    mica.pointer.v1beta1.State pointer = 8;
+    mica.keyboard.v1beta1.State keyboard = 9;
+    ProcessEnded process_ended = 10;
+    EpochRaised epoch_raised = 11;
+    SessionEnded session_ended = 12;
+  }
+}
+
+// EpochRaised tells a session that a halt of the computer, which another session asked for, raised
+// its epoch. It is on the stream "computer".
+message EpochRaised {
+  uint64 epoch = 1;
+}
+
+// SessionEnded is the last message of a session the computer ends, on the stream "computer". A client
+// that lost its connection, or does not read it, does not get one.
+message SessionEnded {
+  SessionEndReason reason = 1;
+}
+
+// SessionEndReason is why the computer ended a session.
+enum SessionEndReason {
+  SESSION_END_REASON_UNSPECIFIED = 0;
+  // It was not renewed within Welcome.session_ttl.
+  SESSION_END_REASON_NOT_RENEWED = 1;
+  // The policy refused sandbox.describe, or the role the upgrade named.
+  SESSION_END_REASON_FORBIDDEN = 2;
+  // The computer is being removed, or the program that serves it stops.
+  SESSION_END_REASON_COMPUTER_GONE = 3;
+  // Its caller opened a newer session as a person, which got the room that is kept for one.
+  SESSION_END_REASON_REPLACED = 4;
+}
+
+// Holders is who controls a device now, on the stream "computer".
+message Holders {
+  string capability = 1;
+  repeated Role roles = 2;
+}
+
+// LeaseLost ends a lease its holder did not release.
+message LeaseLost {
+  string lease = 1;
+  LeaseLostReason reason = 2;
+}
+
+// LeaseLostReason is why a lease ended.
+enum LeaseLostReason {
+  LEASE_LOST_REASON_UNSPECIFIED = 0;
+  // It was not renewed in time.
+  LEASE_LOST_REASON_EXPIRED = 1;
+  // The policy refused its renewal.
+  LEASE_LOST_REASON_FORBIDDEN = 2;
+  // The device was turned off.
+  LEASE_LOST_REASON_DEVICE_GONE = 3;
+}
+
+// DeviceNeutral says a device was told to let everything go: after a halt, a lost or released
+// lease, a person taking over, or the end of its program. Every session is told, on the stream
+// "computer".
+message DeviceNeutral {
+  string capability = 1;
+  // True when the device said it is neutral; false when it did not answer, which a dead or
+  // stopped device does not.
+  bool confirmed = 2;
+}
+
+// ActionProgress is how far a running action got.
+message ActionProgress {
+  string key = 1;
+  Applied applied = 2;
+}
+
+// ActionEnd is the one end of an accepted action.
+message ActionEnd {
+  string key = 1;
+  Outcome outcome = 2;
+  // What was really done, as the guest says; with OUTCOME_CANCELLED or OUTCOME_FAILED, the part
+  // that was.
+  Applied applied = 3;
+  // For a person to read, with OUTCOME_FAILED.
+  string detail = 4;
+}
+
+// Outcome is how an action ended.
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_DONE = 1;
+  OUTCOME_FAILED = 2;
+  // Stopped by a Cancel, a halt, the end of its lease or a person taking over.
+  OUTCOME_CANCELLED = 3;
+  // Its expiry passed while it waited. Nothing was done.
+  OUTCOME_EXPIRED = 4;
+  // It may or may not have been done. The client looks again and does not repeat it.
+  OUTCOME_UNCERTAIN = 5;
+}
+
+// Applied is what an action did, for its device.
+message Applied {
+  oneof applied {
+    mica.monitor.v1beta1.Applied monitor = 1;
+    mica.pointer.v1beta1.Applied pointer = 2;
+    mica.keyboard.v1beta1.Applied keyboard = 3;
+    mica.microphone.v1beta1.Applied microphone = 4;
+    mica.elements.v1beta1.Applied elements = 5;
+  }
+}
+
+// ProcessEnded is the end of a process the session started or attached to.
+message ProcessEnded {
+  string process = 1;
+  ProcessEnd end = 2;
+}
+
+// MediaRequest is a client's message on the media connection. The first is OpenMedia. Only a
+// refused one is answered.
+message MediaRequest {
+  // Chosen by the client, for a MediaRefused to name.
+  uint64 id = 1;
+  oneof request {
+    OpenMedia open_media = 2;
+    ReleaseSlot release_slot = 3;
+    MicrophoneSound microphone_sound = 4;
+    ProcessInput process_input = 5;
+    ReadProcess read_process = 6;
+  }
+}
+
+// OpenMedia joins the connection to a session.
+message OpenMedia {
+  string session = 1;
+  string media_token = 2;
+}
+
+// ReleaseSlot gives a slot back once no reader of the client uses it. Each frame that names a slot
+// is given back once.
+message ReleaseSlot {
+  uint64 pool = 1;
+  uint32 slot = 2;
+}
+
+// MicrophoneSound is sound for a Speak.
+message MicrophoneSound {
+  // The key of the Act that carried the Speak.
+  string action = 1;
+  uint64 epoch = 2;
+  mica.microphone.v1beta1.Sound sound = 3;
+}
+
+// ProcessInput is input for a process.
+message ProcessInput {
+  string lease = 1;
+  string process = 2;
+  uint64 epoch = 3;
+  // Where data begins in the whole input. What was sent before is not written again, and a piece
+  // that would leave a gap is refused.
+  uint64 offset = 4;
+  bytes data = 5;
+  // True ends the input after data.
+  bool end = 6;
+}
+
+// ReadProcess asks for a process's output from an offset until its end. It takes the place of an
+// earlier read of the process on this connection.
+message ReadProcess {
+  string lease = 1;
+  string process = 2;
+  uint64 offset = 3;
+}
+
+// MediaMessage is a computer's message on the media connection. The first is MediaOpened.
+message MediaMessage {
+  oneof message {
+    MediaOpened media_opened = 1;
+    MediaRefused media_refused = 2;
+    PoolOpened pool_opened = 3;
+    PoolClosed pool_closed = 4;
+    MediaEvent event = 5;
+    ProcessInputTaken process_input_taken = 6;
+  }
+}
+
+// MediaOpened answers OpenMedia.
+message MediaOpened {}
+
+// MediaRefused answers a MediaRequest that was not taken.
+message MediaRefused {
+  uint64 id = 1;
+  Refusal refusal = 2;
+}
+
+// PoolOpened hands over a pool of frame slots. On the Unix socket its descriptor, sealed and
+// read-only, comes with the message's first byte. There is no pool over WebSocket.
+message PoolOpened {
+  uint64 pool = 1;
+  // The lease whose frames are in it.
+  string lease = 2;
+  uint32 slots = 3;
+  uint64 slot_bytes = 4;
+}
+
+// PoolClosed says no later frame is in the pool. The client unmaps it and closes its descriptor.
+message PoolClosed {
+  uint64 pool = 1;
+}
+
+// MediaEvent is an event of the classes state and stream that carries or refers to large data.
+message MediaEvent {
+  EventHeader header = 1;
+  // Names a frame or a tree within the session, for an action to be decided from; 0 for the
+  // others.
+  uint64 observation = 2;
+  oneof event {
+    mica.monitor.v1beta1.Frame frame = 3;
+    mica.elements.v1beta1.Tree tree = 4;
+    mica.speaker.v1beta1.Sound sound = 5;
+    ProcessOutput process_output = 6;
+  }
+}
+
+// Output is which output of a process bytes were written to.
+enum Output {
+  OUTPUT_UNSPECIFIED = 0;
+  OUTPUT_STDOUT = 1;
+  OUTPUT_STDERR = 2;
+}
+
+// ProcessOutput is a piece of a process's output.
+message ProcessOutput {
+  string process = 1;
+  // Where data begins in the whole output, both kinds counted together in the order they were
+  // read. An offset above the end of the piece before it is a gap.
+  uint64 offset = 2;
+  Output output = 3;
+  bytes data = 4;
+}
+
+// ProcessInputTaken says how much of a process's input its command took, so the window moves.
+message ProcessInputTaken {
+  string process = 1;
+  // The offset up to which it was taken.
+  uint64 offset = 2;
+}

@@ -7,7 +7,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mica/host/internal/devices/driver"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 // screen is this process's own copy of the newest picture, which the guest cannot reach. What every
 // pool is given and what changed both come from it, so a client is told of the change it sees.
 type screen struct {
-	size *monitorv1alpha1.Size
+	size *monitorv1beta1.Size
 	// pixels are the picture in rows with nothing between them, and band the rows that are compared.
 	pixels, band []byte
 }
@@ -30,7 +30,7 @@ type screen struct {
 // take copies a picture out of the guest's memory, and answers the parts whose pixels are not those of
 // the picture before. None are answered when all of it may have changed, and same when nothing has.
 // After an error there is no picture.
-func (s *screen) take(m *driver.Memory, f *monitorv1alpha1.Frame) (changed []*monitorv1alpha1.Rect, same bool, err error) {
+func (s *screen) take(m *driver.Memory, f *monitorv1beta1.Frame) (changed []*monitorv1beta1.Rect, same bool, err error) {
 	before := s.size
 	s.size = nil
 	w, h := int(f.GetSize().GetWidth()), int(f.GetSize().GetHeight())
@@ -63,7 +63,7 @@ func (s *screen) take(m *driver.Memory, f *monitorv1alpha1.Frame) (changed []*mo
 				changed[last].Width += uint32(width)
 				continue
 			}
-			changed = append(changed, &monitorv1alpha1.Rect{X: uint32(x), Y: uint32(y), Width: uint32(width), Height: uint32(rows)})
+			changed = append(changed, &monitorv1beta1.Rect{X: uint32(x), Y: uint32(y), Width: uint32(width), Height: uint32(rows)})
 		}
 		copy(was, now)
 	}

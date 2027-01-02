@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 )
 
 // ofWayland are the processes of the wayland plugin's screen and drivers.
@@ -39,7 +39,7 @@ func (m *machine) shows(program string) {
 func TestTheWaylandPluginServesItsScreenAndItsDrivers(t *testing.T) {
 	for _, b := range plugins(t, input(t, "WAYLAND_LAYOUT")) {
 		t.Run(b.config.Base.OSID+"-"+b.config.Base.OSVersionID, func(t *testing.T) {
-			declared, others, err := driverv1alpha1.ParseDeclarations(b.config.Drivers)
+			declared, others, err := driverv1beta1.ParseDeclarations(b.config.Drivers)
 			require.NoError(t, err)
 			require.Empty(t, others)
 			require.Len(t, declared, 3)

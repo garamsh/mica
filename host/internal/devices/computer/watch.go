@@ -12,9 +12,9 @@ import (
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 const (
@@ -40,7 +40,7 @@ type screenWatch struct {
 	done done
 	// format is what its frames are in: those in H.264 come in no pool. waits says of such a watch that it
 	// is given nothing before a whole one.
-	format monitorv1alpha1.Format
+	format monitorv1beta1.Format
 	waits  bool
 }
 
@@ -58,8 +58,8 @@ type pool struct {
 
 type soundWatch struct {
 	c      *Computer
-	format *speakerv1alpha1.Format
-	fn     func(*speakerv1alpha1.Sound)
+	format *speakerv1beta1.Format
+	fn     func(*speakerv1beta1.Sound)
 	closed bool
 }
 
@@ -122,7 +122,7 @@ func (c *Computer) watch(closed *bool, f func()) {
 
 // WatchMonitor implements devices.Computer.
 func (c *Computer) WatchMonitor(o devices.MonitorOptions, fn func(devices.Frame)) (devices.MonitorWatch, error) {
-	i := slices.IndexFunc(o.Formats, func(f monitorv1alpha1.Format) bool { return slices.Contains(formats, f) })
+	i := slices.IndexFunc(o.Formats, func(f monitorv1beta1.Format) bool { return slices.Contains(formats, f) })
 	if i < 0 {
 		return nil, devices.ErrFormat
 	}
@@ -133,7 +133,7 @@ func (c *Computer) WatchMonitor(o devices.MonitorOptions, fn func(devices.Frame)
 		return nil, err
 	}
 	w := &screenWatch{c: c, opts: o, fn: fn, format: o.Formats[i], waits: true}
-	if w.format == monitorv1alpha1.Format_FORMAT_XRGB8888 {
+	if w.format == monitorv1beta1.Format_FORMAT_XRGB8888 {
 		if w.share, err = c.openShare(o); err != nil {
 			return nil, err
 		}
@@ -158,14 +158,14 @@ func (c *Computer) openShare(o devices.MonitorOptions) (*share, error) {
 
 // WatchSpeaker implements devices.Computer. A driver plays one format at a time, so while one is
 // watched another is refused.
-func (c *Computer) WatchSpeaker(f *speakerv1alpha1.Format, fn func(*speakerv1alpha1.Sound)) (devices.Watch, error) {
+func (c *Computer) WatchSpeaker(f *speakerv1beta1.Format, fn func(*speakerv1beta1.Sound)) (devices.Watch, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d, err := c.upDevice(computerapi.CapabilitySpeaker)
 	if err != nil {
 		return nil, err
 	}
-	is := func(o *speakerv1alpha1.Format) bool { return proto.Equal(o, f) }
+	is := func(o *speakerv1beta1.Format) bool { return proto.Equal(o, f) }
 	if !slices.ContainsFunc(d.desc.GetSpeaker().GetFormats(), is) || len(c.sounds) > 0 && !is(c.sounds[0].format) {
 		return nil, devices.ErrFormat
 	}
@@ -197,21 +197,21 @@ func (c *Computer) WatchElements(fn func(devices.Tree)) (devices.Watch, error) {
 
 // observe has a device that is up observe or not, by whether it is watched. c.mu is held.
 func (c *Computer) observe(d *device) {
-	w := &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}}
+	w := &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Off{Off: &driverv1beta1.Off{}}}
 	switch d.Capability {
 	case computerapi.CapabilityMonitor:
 		if len(c.screens) > 0 {
-			w.Watch = &driverv1alpha1.Watch_Monitor{Monitor: &monitorv1alpha1.Watch{}}
+			w.Watch = &driverv1beta1.Watch_Monitor{Monitor: &monitorv1beta1.Watch{}}
 		} else {
 			c.record.forget()
 		}
 	case computerapi.CapabilitySpeaker:
 		if len(c.sounds) > 0 {
-			w.Watch = &driverv1alpha1.Watch_Speaker{Speaker: &speakerv1alpha1.Watch{Format: c.sounds[0].format}}
+			w.Watch = &driverv1beta1.Watch_Speaker{Speaker: &speakerv1beta1.Watch{Format: c.sounds[0].format}}
 		}
 	case computerapi.CapabilityElements:
 		if len(c.trees) > 0 {
-			w.Watch = &driverv1alpha1.Watch_Elements{}
+			w.Watch = &driverv1beta1.Watch_Elements{}
 		}
 	default:
 		return
@@ -298,7 +298,7 @@ func checkPool(f *os.File, bytes uint64) error {
 }
 
 // resized notes the size of the screen. c.mu is held.
-func (c *Computer) resized(d *device, size *monitorv1alpha1.Size) {
+func (c *Computer) resized(d *device, size *monitorv1beta1.Size) {
 	if proto.Equal(d.desc.GetMonitor().GetSize(), size) {
 		return
 	}
@@ -310,19 +310,19 @@ func (c *Computer) resized(d *device, size *monitorv1alpha1.Size) {
 }
 
 // observed takes an event that was checked. c.mu is held.
-func (c *Computer) observed(d *device, e *driverv1alpha1.DriverEvent, same bool) error {
+func (c *Computer) observed(d *device, e *driverv1beta1.DriverEvent, same bool) error {
 	if e.GetSequence() > maxSequence {
 		return broken("an event has the number %d", e.GetSequence())
 	}
 	switch o := e.GetEvent().(type) {
-	case *driverv1alpha1.DriverEvent_Frame:
+	case *driverv1beta1.DriverEvent_Frame:
 		c.resized(d, o.Frame.GetSize())
 		c.record.add(o.Frame, same, e.GetSequence(), e.GetHappenedNs())
-	case *driverv1alpha1.DriverEvent_Sound:
+	case *driverv1beta1.DriverEvent_Sound:
 		for _, w := range c.sounds {
 			c.watch(&w.closed, func() { w.fn(o.Sound) })
 		}
-	case *driverv1alpha1.DriverEvent_Tree:
+	case *driverv1beta1.DriverEvent_Tree:
 		d.lastTree = d.trees + e.GetSequence()
 		c.taking += len(o.Tree.GetNodes()) * nodeCost
 		picture := c.record.asOf(time.Now().Add(-time.Duration(o.Tree.GetReadNs())))
@@ -371,9 +371,9 @@ func (c *Computer) poolFrame(m *readerapi.PoolFrame) error {
 	p.busy[slot] = true
 
 	w := p.w
-	f := devices.Frame{Picture: c.record.last, After: w.done.ids, Before: w.done.before, GuestNs: c.record.pictures[len(c.record.pictures)-1].at, Message: &monitorv1alpha1.Frame{
-		Size: size, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: uint32(stride), Whole: true,
-		Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: p.id, Slot: slot, Length: length}},
+	f := devices.Frame{Picture: c.record.last, After: w.done.ids, Before: w.done.before, GuestNs: c.record.pictures[len(c.record.pictures)-1].at, Message: &monitorv1beta1.Frame{
+		Size: size, Format: monitorv1beta1.Format_FORMAT_XRGB8888, Stride: uint32(stride), Whole: true,
+		Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{Pool: p.id, Slot: slot, Length: length}},
 	}}
 	f.Message.Damage, f.Message.Skipped = c.record.between(w.sent, c.record.last)
 	w.sent, w.done = c.record.last, done{}
@@ -411,7 +411,7 @@ func (c *Computer) name() {
 	}
 }
 
-func (w *screenWatch) Format() monitorv1alpha1.Format { return w.format }
+func (w *screenWatch) Format() monitorv1beta1.Format { return w.format }
 
 // Whole implements devices.Watch. Every picture in a pool is whole, so the one there is comes again.
 func (w *screenWatch) Whole() {

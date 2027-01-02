@@ -1,6 +1,6 @@
 {
   "id": "wayland",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Wayland display",
   "description": "A virtual screen of Wayland, the compositor sway, on which programs for X run too, and the drivers of the screen, its pointer and its keyboard. None of them runs as root. It takes the place of the plugin display.",
   "options": {
@@ -19,14 +19,14 @@
     "mica": {
       "drivers": [
         {
-          "kind": "monitor/v1alpha1",
-          "contract": "v1alpha1",
+          "kind": "monitor/v1beta1",
+          "contract": "v1beta1",
           "service": "mica-wayland-monitor",
           "port": 1101,
           "sharedMemory": { "slots": 3, "slotBytes": 8294400 }
         },
-        { "kind": "pointer/v1alpha1", "contract": "v1alpha1", "service": "mica-wayland-pointer", "port": 1102 },
-        { "kind": "keyboard/v1alpha1", "contract": "v1alpha1", "service": "mica-wayland-keyboard", "port": 1103 }
+        { "kind": "pointer/v1beta1", "contract": "v1beta1", "service": "mica-wayland-pointer", "port": 1102 },
+        { "kind": "keyboard/v1beta1", "contract": "v1beta1", "service": "mica-wayland-keyboard", "port": 1103 }
       ],
       "restart": { "mica-wayland-screen": "always" }
     }

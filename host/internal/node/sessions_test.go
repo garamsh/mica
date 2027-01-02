@@ -17,8 +17,8 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices/devicestest"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
@@ -26,12 +26,12 @@ import (
 )
 
 const (
-	roleAgent   = computerv1alpha1.Role_ROLE_AGENT
-	rolePerson  = computerv1alpha1.Role_ROLE_PERSON
-	ofComputer  = computerv1alpha1.Scope_SCOPE_COMPUTER
-	ofSession   = computerv1alpha1.Scope_SCOPE_SESSION
-	withLease   = computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE
-	byItself    = computerv1alpha1.EndOfLife_END_OF_LIFE_ITSELF
+	roleAgent   = computerv1beta1.Role_ROLE_AGENT
+	rolePerson  = computerv1beta1.Role_ROLE_PERSON
+	ofComputer  = computerv1beta1.Scope_SCOPE_COMPUTER
+	ofSession   = computerv1beta1.Scope_SCOPE_SESSION
+	withLease   = computerv1beta1.EndOfLife_END_OF_LIFE_LEASE
+	byItself    = computerv1beta1.EndOfLife_END_OF_LIFE_ITSELF
 	sessionWait = 30 * time.Second
 )
 
@@ -41,7 +41,7 @@ type sessionClient struct {
 	at      wire.Endpoint
 	token   string
 	conn    *wire.Conn
-	welcome *computerv1alpha1.Welcome
+	welcome *computerv1beta1.Welcome
 	last    uint64
 	lease   string
 }
@@ -55,7 +55,7 @@ func openSession(t *testing.T, at wire.Endpoint, token string) *sessionClient {
 	conn, err := at.Dial(ctx, computerapi.PathControl, bearer(token), wire.MaxControl)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	first := &computerv1alpha1.ControlMessage{}
+	first := &computerv1beta1.ControlMessage{}
 	_, err = conn.Receive(first)
 	require.NoError(t, err)
 	require.NotNil(t, first.GetWelcome())
@@ -63,13 +63,13 @@ func openSession(t *testing.T, at wire.Endpoint, token string) *sessionClient {
 }
 
 // ask answers what the computer answers r, past the events before it.
-func (c *sessionClient) ask(r *computerv1alpha1.ControlRequest) *computerv1alpha1.Answer {
+func (c *sessionClient) ask(r *computerv1beta1.ControlRequest) *computerv1beta1.Answer {
 	c.t.Helper()
 	c.last++
 	r.Id = c.last
 	require.NoError(c.t, c.conn.Send(r))
 	for {
-		m := &computerv1alpha1.ControlMessage{}
+		m := &computerv1beta1.ControlMessage{}
 		_, err := c.conn.Receive(m)
 		require.NoError(c.t, err)
 		if m.GetAnswer().GetId() == r.GetId() {
@@ -78,37 +78,37 @@ func (c *sessionClient) ask(r *computerv1alpha1.ControlRequest) *computerv1alpha
 	}
 }
 
-func (c *sessionClient) must(r *computerv1alpha1.ControlRequest) *computerv1alpha1.Answer {
+func (c *sessionClient) must(r *computerv1beta1.ControlRequest) *computerv1beta1.Answer {
 	c.t.Helper()
 	a := c.ask(r)
 	require.Nil(c.t, a.GetRefusal())
 	return a
 }
 
-func (c *sessionClient) halt(scope computerv1alpha1.Scope, role computerv1alpha1.Role) {
+func (c *sessionClient) halt(scope computerv1beta1.Scope, role computerv1beta1.Role) {
 	c.t.Helper()
-	c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Halt{Halt: &computerv1alpha1.Halt{Scope: scope, Role: role}}})
+	c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Halt{Halt: &computerv1beta1.Halt{Scope: scope, Role: role}}})
 }
 
-func (c *sessionClient) resume(scope computerv1alpha1.Scope, role computerv1alpha1.Role) {
+func (c *sessionClient) resume(scope computerv1beta1.Scope, role computerv1beta1.Role) {
 	c.t.Helper()
-	c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Resume{Resume: &computerv1alpha1.Resume{Scope: scope, Role: role}}})
+	c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Resume{Resume: &computerv1beta1.Resume{Scope: scope, Role: role}}})
 }
 
-func (c *sessionClient) acquire() *computerv1alpha1.Answer {
+func (c *sessionClient) acquire() *computerv1beta1.Answer {
 	c.t.Helper()
-	a := c.ask(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{Capability: computerapi.CapabilityProcess, Role: roleAgent}}})
+	a := c.ask(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{Capability: computerapi.CapabilityProcess, Role: roleAgent}}})
 	c.lease = a.GetAcquired().GetLease()
 	return a
 }
 
 // start starts a shell script under key, which takes input.
-func (c *sessionClient) start(key, script string, life computerv1alpha1.EndOfLife) *computerv1alpha1.ProcessStatus {
+func (c *sessionClient) start(key, script string, life computerv1beta1.EndOfLife) *computerv1beta1.ProcessStatus {
 	c.t.Helper()
 	if c.lease == "" {
 		require.Nil(c.t, c.acquire().GetRefusal())
 	}
-	return c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_StartProcess{StartProcess: &computerv1alpha1.StartProcess{
+	return c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_StartProcess{StartProcess: &computerv1beta1.StartProcess{
 		Lease: c.lease, Key: key, Epoch: c.welcome.GetEpoch(), Command: []string{"sh", "-c", script}, EndOfLife: life, TakesInput: true,
 	}}}).GetProcess()
 }
@@ -127,21 +127,21 @@ func (c *sessionClient) media() *sessionMedia {
 	require.NoError(c.t, err)
 	c.t.Cleanup(func() { _ = conn.Close() })
 	m := &sessionMedia{c: c, conn: conn}
-	m.send(&computerv1alpha1.MediaRequest{Id: 1, Request: &computerv1alpha1.MediaRequest_OpenMedia{
-		OpenMedia: &computerv1alpha1.OpenMedia{Session: c.welcome.GetSession(), MediaToken: c.welcome.GetMediaToken()},
+	m.send(&computerv1beta1.MediaRequest{Id: 1, Request: &computerv1beta1.MediaRequest_OpenMedia{
+		OpenMedia: &computerv1beta1.OpenMedia{Session: c.welcome.GetSession(), MediaToken: c.welcome.GetMediaToken()},
 	}})
 	require.NotNil(c.t, m.receive().GetMediaOpened())
 	return m
 }
 
-func (m *sessionMedia) send(r *computerv1alpha1.MediaRequest) {
+func (m *sessionMedia) send(r *computerv1beta1.MediaRequest) {
 	m.c.t.Helper()
 	require.NoError(m.c.t, m.conn.Send(r))
 }
 
-func (m *sessionMedia) receive() *computerv1alpha1.MediaMessage {
+func (m *sessionMedia) receive() *computerv1beta1.MediaMessage {
 	m.c.t.Helper()
-	got := &computerv1alpha1.MediaMessage{}
+	got := &computerv1beta1.MediaMessage{}
 	_, err := m.conn.Receive(got)
 	require.NoError(m.c.t, err)
 	require.Nil(m.c.t, got.GetMediaRefused())
@@ -150,15 +150,15 @@ func (m *sessionMedia) receive() *computerv1alpha1.MediaMessage {
 
 func (m *sessionMedia) read(process string, from uint64) {
 	m.c.t.Helper()
-	m.send(&computerv1alpha1.MediaRequest{Id: 2, Request: &computerv1alpha1.MediaRequest_ReadProcess{
-		ReadProcess: &computerv1alpha1.ReadProcess{Lease: m.c.lease, Process: process, Offset: from},
+	m.send(&computerv1beta1.MediaRequest{Id: 2, Request: &computerv1beta1.MediaRequest_ReadProcess{
+		ReadProcess: &computerv1beta1.ReadProcess{Lease: m.c.lease, Process: process, Offset: from},
 	}})
 }
 
 // input sends data as the input from offset on, and ends the input after it where end is true.
 func (m *sessionMedia) input(process string, offset uint64, data string, end bool) {
 	m.c.t.Helper()
-	m.send(&computerv1alpha1.MediaRequest{Id: 3, Request: &computerv1alpha1.MediaRequest_ProcessInput{ProcessInput: &computerv1alpha1.ProcessInput{
+	m.send(&computerv1beta1.MediaRequest{Id: 3, Request: &computerv1beta1.MediaRequest_ProcessInput{ProcessInput: &computerv1beta1.ProcessInput{
 		Lease: m.c.lease, Process: process, Epoch: m.c.welcome.GetEpoch(), Offset: offset, Data: []byte(data), End: end,
 	}}})
 }
@@ -188,13 +188,13 @@ func callComputer(t *testing.T, at wire.Endpoint, token, method, path, body stri
 	return resp
 }
 
-func describeComputer(t *testing.T, at wire.Endpoint) *computerv1alpha1.Description {
+func describeComputer(t *testing.T, at wire.Endpoint) *computerv1beta1.Description {
 	t.Helper()
 	resp := callComputer(t, at, suitePerson, http.MethodGet, computerapi.PathDescribe, "")
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", data)
-	d := &computerv1alpha1.Description{}
+	d := &computerv1beta1.Description{}
 	require.NoError(t, protojson.Unmarshal(data, d))
 	return d
 }
@@ -223,8 +223,8 @@ func checkRestart(t *testing.T, at wire.Endpoint, restart func() wire.Endpoint) 
 	m.input(goesOn, 0, "one\ntwo\n", true)
 	m.prints("began\ngot one\ngot two\nover\n")
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		ends := map[string]*computerv1alpha1.ProcessEnd{}
-		for _, p := range c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_ListProcesses{ListProcesses: &computerv1alpha1.ListProcesses{Lease: c.lease}}}).GetProcesses().GetProcesses() {
+		ends := map[string]*computerv1beta1.ProcessEnd{}
+		for _, p := range c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_ListProcesses{ListProcesses: &computerv1beta1.ListProcesses{Lease: c.lease}}}).GetProcesses().GetProcesses() {
 			ends[p.GetKey()] = p.GetEnd()
 		}
 		if assert.NotNil(collect, ends["goes-on"]) {
@@ -281,9 +281,9 @@ func TestDescribeWakesNoComputer(t *testing.T) {
 	s := newServedComputer(t, true)
 	at := s.listen(t, false)
 	assert.Equal(t, "team-a/ws-1", describeComputer(t, at).GetId())
-	assert.Equal(t, computerv1alpha1.Power_POWER_RUNNING.String(), describeComputer(t, at).GetState().GetPower().String())
+	assert.Equal(t, computerv1beta1.Power_POWER_RUNNING.String(), describeComputer(t, at).GetState().GetPower().String())
 	require.Equal(t, http.StatusOK, callComputer(t, at, suitePerson, http.MethodPost, "pause", "").StatusCode)
-	assert.Equal(t, computerv1alpha1.Power_POWER_ASLEEP.String(), describeComputer(t, at).GetState().GetPower().String())
+	assert.Equal(t, computerv1beta1.Power_POWER_ASLEEP.String(), describeComputer(t, at).GetState().GetPower().String())
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, s.rt.state("pod-1"))
 }
 
@@ -318,11 +318,11 @@ func TestTheSessionsOfAVMEndWithIt(t *testing.T) {
 	require.NoError(t, err)
 
 	for {
-		m := &computerv1alpha1.ControlMessage{}
+		m := &computerv1beta1.ControlMessage{}
 		_, err := c.conn.Receive(m)
 		require.NoError(t, err)
 		if ended := m.GetEvent().GetSessionEnded(); ended != nil {
-			assert.Equal(t, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE.String(), ended.GetReason().String())
+			assert.Equal(t, computerv1beta1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE.String(), ended.GetReason().String())
 			break
 		}
 	}
@@ -359,7 +359,7 @@ func TestASessionRunsNoCommandInAPodThatACallMayNotEnter(t *testing.T) {
 	pod.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "KEY", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{}}}}
 	s.shim.sessions.pods = newPodPolicy(secret)
 	c := openSession(t, s.listen(t, false), suiteAgent)
-	assert.Equal(t, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN.String(), c.acquire().GetRefusal().GetReason().String())
+	assert.Equal(t, computerv1beta1.RefusalReason_REFUSAL_REASON_FORBIDDEN.String(), c.acquire().GetRefusal().GetReason().String())
 }
 
 func TestARunningCommandKeepsItsVMAwakeAndAnOpenSessionDoesNot(t *testing.T) {
@@ -406,17 +406,17 @@ func TestAnActionOfADeviceIsAUseOfItsVM(t *testing.T) {
 	s.desk = devicestest.NewDesk(t)
 	s.serve(t, shim, true)
 	c := openSession(t, s.listen(t, false), suiteAgent)
-	lease := c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
-		Capability: computerapi.CapabilityKeyboard, Role: roleAgent, Mode: computerv1alpha1.Mode_MODE_CONTROL,
+	lease := c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{
+		Capability: computerapi.CapabilityKeyboard, Role: roleAgent, Mode: computerv1beta1.Mode_MODE_CONTROL,
 	}}}).GetAcquired().GetLease()
 	clock := newTestClock()
 	shim.sleep.now = clock.now
 	shim.sleep.use("pod-1")()
 	clock.advance(time.Hour)
 	require.Equal(t, time.Hour, shim.sleep.idleFor("pod-1"), "a lease alone is no use")
-	c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Act{Act: &computerv1alpha1.Act{
+	c.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Act{Act: &computerv1beta1.Act{
 		Lease: lease, Key: "k", Epoch: c.welcome.GetEpoch(), ExpiresNs: c.welcome.GetNowNs() + uint64(sessionWait),
-		Action: &computerv1alpha1.Act_Keyboard{Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: "a"}}}},
+		Action: &computerv1beta1.Act_Keyboard{Keyboard: &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Type{Type: &keyboardv1beta1.Type{Text: "a"}}}},
 	}}})
 	assert.Zero(t, shim.sleep.idleFor("pod-1"))
 }

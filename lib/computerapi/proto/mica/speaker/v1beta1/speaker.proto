@@ -1,0 +1,33 @@
+// The device speaker, version v1beta1: the sound a computer plays, which a client watches. Both
+// the Computer contract and the Driver contract carry these messages. docs/architecture/computer.md
+// states their rules.
+syntax = "proto3";
+
+package mica.speaker.v1beta1;
+
+option go_package = "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1;speakerv1beta1";
+
+// Format is PCM: signed 16-bit little-endian samples, the channels interleaved.
+message Format {
+  uint32 rate = 1;
+  uint32 channels = 2;
+}
+
+// Description is what the speaker of one computer offers.
+message Description {
+  repeated Format formats = 1;
+}
+
+// Watch is what a client asks for when it acquires the speaker.
+message Watch {
+  // One of Description.formats.
+  Format format = 1;
+}
+
+// Sound is a piece of what the computer plays.
+message Sound {
+  // The first sample of this piece, counted for one channel from the stream's start. A position
+  // above the end of the piece before it is a gap.
+  uint64 position = 1;
+  bytes samples = 2;
+}

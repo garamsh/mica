@@ -1,4 +1,4 @@
-// Package session serves the sessions of one computer by the Computer contract, version v1alpha1,
+// Package session serves the sessions of one computer by the Computer contract, version v1beta1,
 // as message values: what carries them is a binding's. docs/architecture/computer.md states the
 // rules, and the CC tags here are its requirements.
 package session
@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 const (
-	roleAgent  = computerv1alpha1.Role_ROLE_AGENT
-	rolePerson = computerv1alpha1.Role_ROLE_PERSON
+	roleAgent  = computerv1beta1.Role_ROLE_AGENT
+	rolePerson = computerv1beta1.Role_ROLE_PERSON
 )
 
 // Principal is who a session's credential speaks for.
@@ -42,7 +42,7 @@ func (p Principal) caller() caller { return caller{name: p.Name, actor: p.Actor}
 type Ask struct {
 	Action computerapi.Action
 	// Role is set with ActionRoleAssume.
-	Role computerv1alpha1.Role
+	Role computerv1beta1.Role
 	// Device is set with ActionDeviceWatch and ActionDeviceControl, such as "monitor".
 	Device string
 	// Fresh asks past any cached decision.
@@ -132,7 +132,7 @@ type Computer struct {
 	// caller's work delays another's halt.
 	mu     sync.Mutex
 	closed bool
-	power  computerv1alpha1.Power
+	power  computerv1beta1.Power
 	// departed is true from Depart to Wake.
 	departed bool
 	// roused is closed once the guest runs after a sleep, and woken once the computer is awake for
@@ -140,7 +140,7 @@ type Computer struct {
 	roused, woken chan struct{}
 	generation    uint64
 	sessions      map[*Session]struct{}
-	haltedBy      computerv1alpha1.Role
+	haltedBy      computerv1beta1.Role
 	last          uint64
 	procs         map[string]*process
 	calls         map[*baseCall]struct{}
@@ -194,7 +194,7 @@ func (c *Computer) Close() {
 	c.mu.Lock()
 	c.closed = true
 	for _, s := range slices.Collect(maps.Keys(c.sessions)) {
-		c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE)
+		c.end(s, computerv1beta1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE)
 	}
 	var stops []<-chan struct{}
 	for _, p := range c.procs {
@@ -225,12 +225,12 @@ func (c *Computer) Close() {
 
 // Open opens a session for p, which ctx bounds the asking for. role is the one the upgrade names,
 // or unspecified when it names none.
-func (c *Computer) Open(ctx context.Context, p Principal, role computerv1alpha1.Role) (*Session, error) {
+func (c *Computer) Open(ctx context.Context, p Principal, role computerv1beta1.Role) (*Session, error) {
 	if p.Name == "" {
 		return nil, ErrForbidden
 	}
 	asks := []Ask{{Action: computerapi.ActionDescribe}}
-	if role != computerv1alpha1.Role_ROLE_UNSPECIFIED {
+	if role != computerv1beta1.Role_ROLE_UNSPECIFIED {
 		if !validRole(role) {
 			return nil, ErrRole
 		}
@@ -248,7 +248,7 @@ func (c *Computer) Open(ctx context.Context, p Principal, role computerv1alpha1.
 
 // admit adds a session of p where there is room for it. It is called once everything the upgrade
 // needs was allowed, so that no refused upgrade replaces a session.
-func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, error) {
+func (c *Computer) admit(p Principal, role computerv1beta1.Role) (*Session, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -273,7 +273,7 @@ func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, err
 		return nil, ErrLimit
 	}
 	if full && kept != nil {
-		c.end(kept, computerv1alpha1.SessionEndReason_SESSION_END_REASON_REPLACED)
+		c.end(kept, computerv1beta1.SessionEndReason_SESSION_END_REASON_REPLACED)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
@@ -285,7 +285,7 @@ func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, err
 	}
 	s.timer = time.AfterFunc(sessionTTL, s.expire)
 	c.sessions[s] = struct{}{}
-	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Welcome{Welcome: s.welcome()}}, "")
+	s.push(&computerv1beta1.ControlMessage{Message: &computerv1beta1.ControlMessage_Welcome{Welcome: s.welcome()}}, "")
 	go s.work()
 	return s, nil
 }
@@ -316,21 +316,21 @@ func (c *Computer) decideOnce(ctx context.Context, p Principal, known map[Ask]De
 }
 
 // Description is what describe answers of the sessions: the computer's id, its state, and
-// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls, and then the
+// session/v1beta1 and process/v1beta1, after base, the capabilities of the base calls, and then the
 // devices (CC-7). onHost says that who asks is on this host, on the Unix binding. It wakes no computer
 // and keeps none awake (CC-8).
-func (c *Computer) Description(id string, base []string, onHost bool) *computerv1alpha1.Description {
+func (c *Computer) Description(id string, base []string, onHost bool) *computerv1beta1.Description {
 	c.mu.Lock()
-	d := &computerv1alpha1.Description{Id: id, State: c.state()}
+	d := &computerv1beta1.Description{Id: id, State: c.state()}
 	on := c.capabilities(onHost)
 	c.mu.Unlock()
 	for _, name := range append(slices.Clone(base), computerapi.CapabilitySession) {
-		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
+		d.Capabilities = append(d.Capabilities, &computerv1beta1.Capability{Name: name})
 	}
-	d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{
+	d.Capabilities = append(d.Capabilities, &computerv1beta1.Capability{
 		Name: computerapi.CapabilityProcess,
-		Detail: &computerv1alpha1.Capability_Process{
-			Process: &computerv1alpha1.ProcessDescription{KeptOutputBytes: c.processes.KeptBytes()},
+		Detail: &computerv1beta1.Capability_Process{
+			Process: &computerv1beta1.ProcessDescription{KeptOutputBytes: c.processes.KeptBytes()},
 		},
 	})
 	d.Capabilities = append(d.Capabilities, on...)
@@ -339,12 +339,12 @@ func (c *Computer) Description(id string, base []string, onHost bool) *computerv
 
 func (c *Computer) nowNS() uint64 { return uint64(time.Since(c.made)) }
 
-func (c *Computer) state() *computerv1alpha1.State {
-	return &computerv1alpha1.State{Power: c.power, Generation: c.generation, HaltedBy: c.haltedBy, PersonActive: c.person.active}
+func (c *Computer) state() *computerv1beta1.State {
+	return &computerv1beta1.State{Power: c.power, Generation: c.generation, HaltedBy: c.haltedBy, PersonActive: c.person.active}
 }
 
 func (c *Computer) tellState() {
 	for s := range c.sessions {
-		s.event(ofComputer, false, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_State{State: c.state()}}, "state")
+		s.event(ofComputer, false, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_State{State: c.state()}}, "state")
 	}
 }

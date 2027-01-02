@@ -30,13 +30,13 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/devicestest"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
@@ -66,22 +66,22 @@ type (
 	up      string
 	down    string
 	neutral string
-	state   *driverv1alpha1.DriverEvent
-	resized *monitorv1alpha1.Size
+	state   *driverv1beta1.DriverEvent
+	resized *monitorv1beta1.Size
 )
 
-func (l *told) Progressed(uint64, *driverv1alpha1.Applied) {}
-func (l *told) Ended(e devices.End)                        { l.ch <- e }
-func (l *told) State(_ string, e *driverv1alpha1.DriverEvent) {
+func (l *told) Progressed(uint64, *driverv1beta1.Applied) {}
+func (l *told) Ended(e devices.End)                       { l.ch <- e }
+func (l *told) State(_ string, e *driverv1beta1.DriverEvent) {
 	l.ch <- state(e)
 }
-func (l *told) WentNeutral(c string)            { l.ch <- neutral(c) }
-func (l *told) Up(c string)                     { l.ch <- up(c) }
-func (l *told) Resized(s *monitorv1alpha1.Size) { l.ch <- resized(s) }
-func (l *told) Down(c string)                   { l.ch <- down(c); l.hold.Lock(); l.hold.Unlock() } //nolint:staticcheck // It waits.
-func (l *told) frame(f devices.Frame)           { l.ch <- f }
-func (l *told) tree(t devices.Tree)             { l.ch <- t }
-func (l *told) sound(s *speakerv1alpha1.Sound)  { l.ch <- s }
+func (l *told) WentNeutral(c string)           { l.ch <- neutral(c) }
+func (l *told) Up(c string)                    { l.ch <- up(c) }
+func (l *told) Resized(s *monitorv1beta1.Size) { l.ch <- resized(s) }
+func (l *told) Down(c string)                  { l.ch <- down(c); l.hold.Lock(); l.hold.Unlock() } //nolint:staticcheck // It waits.
+func (l *told) frame(f devices.Frame)          { l.ch <- f }
+func (l *told) tree(t devices.Tree)            { l.ch <- t }
+func (l *told) sound(s *speakerv1beta1.Sound)  { l.ch <- s }
 
 // next waits for the next thing told that is a T.
 func next[T any](l *told) T {
@@ -179,19 +179,19 @@ func each(t *testing.T, on []string, test func(t *testing.T, x *fixture)) {
 }
 
 func press(id uint64) devices.Action {
-	return devices.Action{Capability: keyboard, ID: id, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Keyboard{
-		Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: 30}}}},
+	return devices.Action{Capability: keyboard, ID: id, Expires: time.Now().Add(time.Minute), Request: &computerv1beta1.Act{Action: &computerv1beta1.Act_Keyboard{
+		Keyboard: &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Press{Press: &keyboardv1beta1.Press{Key: &keyboardv1beta1.Key{Code: 30}}}},
 	}}}
 }
 
 func resize(id uint64, w, h uint32) devices.Action {
-	return devices.Action{Capability: monitor, ID: id, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Monitor{
-		Monitor: &monitorv1alpha1.Action{Action: &monitorv1alpha1.Action_Resize{Resize: &monitorv1alpha1.Resize{Size: &monitorv1alpha1.Size{Width: w, Height: h}}}},
+	return devices.Action{Capability: monitor, ID: id, Expires: time.Now().Add(time.Minute), Request: &computerv1beta1.Act{Action: &computerv1beta1.Act_Monitor{
+		Monitor: &monitorv1beta1.Action{Action: &monitorv1beta1.Action_Resize{Resize: &monitorv1beta1.Resize{Size: &monitorv1beta1.Size{Width: w, Height: h}}}},
 	}}}
 }
 
 func options(readers uint32) devices.MonitorOptions {
-	return devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, Readers: readers, Caller: "agent", Session: "1"}
+	return devices.MonitorOptions{Formats: []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_XRGB8888}, Readers: readers, Caller: "agent", Session: "1"}
 }
 
 // pixels maps a frame's pool as a client does and answers the picture.
@@ -213,7 +213,7 @@ func (x *fixture) release(w devices.MonitorWatch, in devices.Frame) {
 
 func TestComputer_TheScreen(t *testing.T) {
 	each(t, []string{monitor, keyboard}, func(t *testing.T, x *fixture) {
-		_, err := x.WatchMonitor(devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_UNSPECIFIED}, Readers: 1}, x.frame)
+		_, err := x.WatchMonitor(devices.MonitorOptions{Formats: []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_UNSPECIFIED}, Readers: 1}, x.frame)
 		require.ErrorIs(t, err, devices.ErrFormat)
 		for _, readers := range []uint32{0, 5} {
 			_, err = x.WatchMonitor(options(readers), x.frame)
@@ -230,7 +230,7 @@ func TestComputer_TheScreen(t *testing.T) {
 		defer mine.File.Close()
 
 		require.NoError(t, x.Perform(press(1)))
-		assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_DONE, next[devices.End](x.told).Outcome)
+		assert.Equal(t, computerv1beta1.Outcome_OUTCOME_DONE, next[devices.End](x.told).Outcome)
 		x.guest.Fake(monitor).Change()
 		second := next[devices.Frame](x.told)
 		assert.Nil(t, second.Pool)
@@ -242,7 +242,7 @@ func TestComputer_TheScreen(t *testing.T) {
 
 		same, known := x.Unchanged(first.Picture, r)
 		assert.Equal(t, []bool{false, true}, []bool{same, known})
-		same, known = x.Unchanged(first.Picture, &monitorv1alpha1.Rect{X: 0, Y: 100, Width: 300, Height: 50})
+		same, known = x.Unchanged(first.Picture, &monitorv1beta1.Rect{X: 0, Y: 100, Width: 300, Height: 50})
 		assert.Equal(t, []bool{true, true}, []bool{same, known})
 
 		// Two slots are held of three. The third is written, and then the newest waits.
@@ -258,7 +258,7 @@ func TestComputer_TheScreen(t *testing.T) {
 		x.release(w, first)
 		require.NoError(t, x.Perform(resize(2, 100, 80)))
 		size := next[resized](x.told)
-		assert.Equal(t, uint32(100), (*monitorv1alpha1.Size)(size).GetWidth())
+		assert.Equal(t, uint32(100), (*monitorv1beta1.Size)(size).GetWidth())
 		for f := next[devices.Frame](x.told); f.Message.GetSize().GetWidth() != 100; {
 			f = next[devices.Frame](x.told)
 		}
@@ -298,33 +298,33 @@ func TestComputer_TheOtherDevices(t *testing.T) {
 		x.Hold(keyboard, true)
 		require.NoError(t, x.Perform(press(1)))
 		e := next[devices.End](x.told)
-		assert.Equal(t, devices.End{ID: 1, Outcome: computerv1alpha1.Outcome_OUTCOME_DONE, Applied: e.Applied, FromGuest: true}, e)
-		assert.NotEmpty(t, (*driverv1alpha1.DriverEvent)(next[state](x.told)).GetKeyboard().GetHeld())
+		assert.Equal(t, devices.End{ID: 1, Outcome: computerv1beta1.Outcome_OUTCOME_DONE, Applied: e.Applied, FromGuest: true}, e)
+		assert.NotEmpty(t, (*driverv1beta1.DriverEvent)(next[state](x.told)).GetKeyboard().GetHeld())
 		require.Error(t, x.Perform(press(1)), "an ID comes once")
 		late := press(2)
 		late.Expires = time.Now().Add(-time.Second)
 		require.NoError(t, x.Perform(late))
-		assert.Equal(t, devices.End{ID: 2, Outcome: computerv1alpha1.Outcome_OUTCOME_EXPIRED}, next[devices.End](x.told))
+		assert.Equal(t, devices.End{ID: 2, Outcome: computerv1beta1.Outcome_OUTCOME_EXPIRED}, next[devices.End](x.told))
 
 		confirmed, err := x.Neutral(t.Context(), keyboard)
 		require.NoError(t, err)
 		assert.True(t, confirmed)
 		require.NoError(t, x.Perform(press(3)))
-		assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_DONE, next[devices.End](x.told).Outcome)
+		assert.Equal(t, computerv1beta1.Outcome_OUTCOME_DONE, next[devices.End](x.told).Outcome)
 
-		require.NoError(t, x.Perform(devices.Action{Capability: microphone, ID: 4, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Microphone{
-			Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: 48000, Channels: 1}}}},
+		require.NoError(t, x.Perform(devices.Action{Capability: microphone, ID: 4, Expires: time.Now().Add(time.Minute), Request: &computerv1beta1.Act{Action: &computerv1beta1.Act_Microphone{
+			Microphone: &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: 48000, Channels: 1}}}},
 		}}}))
-		require.NoError(t, x.Sound(4, &microphonev1alpha1.Sound{Samples: make([]byte, 960)}))
+		require.NoError(t, x.Sound(4, &microphonev1beta1.Sound{Samples: make([]byte, 960)}))
 		x.Cancel(4)
-		assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_CANCELLED, next[devices.End](x.told).Outcome)
-		require.NoError(t, x.Sound(4, &microphonev1alpha1.Sound{Samples: make([]byte, 960)}), "what comes late is left out")
+		assert.Equal(t, computerv1beta1.Outcome_OUTCOME_CANCELLED, next[devices.End](x.told).Outcome)
+		require.NoError(t, x.Sound(4, &microphonev1beta1.Sound{Samples: make([]byte, 960)}), "what comes late is left out")
 
-		_, err = x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 1, Channels: 1}, x.sound)
+		_, err = x.WatchSpeaker(&speakerv1beta1.Format{Rate: 1, Channels: 1}, x.sound)
 		require.ErrorIs(t, err, devices.ErrFormat)
-		s, err := x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 2}, x.sound)
+		s, err := x.WatchSpeaker(&speakerv1beta1.Format{Rate: 48000, Channels: 2}, x.sound)
 		require.NoError(t, err)
-		assert.NotEmpty(t, next[*speakerv1alpha1.Sound](x.told).GetSamples())
+		assert.NotEmpty(t, next[*speakerv1beta1.Sound](x.told).GetSamples())
 		s.Close()
 
 		el, err := x.WatchElements(x.tree)
@@ -332,8 +332,8 @@ func TestComputer_TheOtherDevices(t *testing.T) {
 		tree := next[devices.Tree](x.told)
 		el.Whole()
 		assert.Greater(t, next[devices.Tree](x.told).ID, tree.ID)
-		focus := devices.Action{Capability: elements, ID: 5, Tree: tree.ID, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Elements{
-			Elements: &elementsv1alpha1.Action{Node: tree.Message.GetNodes()[0].GetId(), Action: &elementsv1alpha1.Action_Focus{Focus: &elementsv1alpha1.Focus{}}},
+		focus := devices.Action{Capability: elements, ID: 5, Tree: tree.ID, Expires: time.Now().Add(time.Minute), Request: &computerv1beta1.Act{Action: &computerv1beta1.Act_Elements{
+			Elements: &elementsv1beta1.Action{Node: tree.Message.GetNodes()[0].GetId(), Action: &elementsv1beta1.Action_Focus{Focus: &elementsv1beta1.Focus{}}},
 		}}}
 		require.NoError(t, x.Perform(focus))
 		assert.Equal(t, uint64(5), next[devices.End](x.told).ID)
@@ -348,15 +348,15 @@ func TestComputer_ADriverThatEndsComesAgain(t *testing.T) {
 		_, err := x.WatchMonitor(options(1), x.frame)
 		require.NoError(t, err)
 		first := next[devices.Frame](x.told)
-		speak := devices.Action{Capability: microphone, ID: 1, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Microphone{
-			Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: 48000, Channels: 1}}}},
+		speak := devices.Action{Capability: microphone, ID: 1, Expires: time.Now().Add(time.Minute), Request: &computerv1beta1.Act{Action: &computerv1beta1.Act_Microphone{
+			Microphone: &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: 48000, Channels: 1}}}},
 		}}}
 		require.NoError(t, x.Perform(speak))
 
 		x.hold.Lock()
 		x.guest.Fake(microphone).Close()
 		end := next[devices.End](x.told)
-		assert.Equal(t, []any{uint64(1), computerv1alpha1.Outcome_OUTCOME_UNCERTAIN, false}, []any{end.ID, end.Outcome, end.FromGuest})
+		assert.Equal(t, []any{uint64(1), computerv1beta1.Outcome_OUTCOME_UNCERTAIN, false}, []any{end.ID, end.Outcome, end.FromGuest})
 		require.Equal(t, down(microphone), next[down](x.told))
 		require.ErrorIs(t, x.Perform(press(2)), devices.ErrDown, "no action of any device goes while the Listener is told of a change")
 		x.hold.Unlock()
@@ -365,7 +365,7 @@ func TestComputer_ADriverThatEndsComesAgain(t *testing.T) {
 
 		x.guest.Fake(monitor).Close()
 		require.Equal(t, down(monitor), next[down](x.told))
-		_, known := x.Unchanged(first.Picture, &monitorv1alpha1.Rect{Width: 1, Height: 1})
+		_, known := x.Unchanged(first.Picture, &monitorv1beta1.Rect{Width: 1, Height: 1})
 		assert.False(t, known)
 		require.Equal(t, up(monitor), next[up](x.told))
 		again := next[devices.Frame](x.told)
@@ -493,20 +493,20 @@ func raw(t *testing.T, m proto.Message) []byte {
 	return b
 }
 
-func ready(device string) *driverv1alpha1.Ready {
-	r := &driverv1alpha1.Ready{MaxSilence: durationpb.New(time.Second)}
+func ready(device string) *driverv1beta1.Ready {
+	r := &driverv1beta1.Ready{MaxSilence: durationpb.New(time.Second)}
 	if device == monitor {
-		r.Description = &driverv1alpha1.Ready_Monitor{Monitor: &monitorv1alpha1.Description{Size: &monitorv1alpha1.Size{Width: 256, Height: 64}, MaxSize: &monitorv1alpha1.Size{Width: 256, Height: 128}}}
+		r.Description = &driverv1beta1.Ready_Monitor{Monitor: &monitorv1beta1.Description{Size: &monitorv1beta1.Size{Width: 256, Height: 64}, MaxSize: &monitorv1beta1.Size{Width: 256, Height: 128}}}
 	} else {
-		r.Description = &driverv1alpha1.Ready_Keyboard{Keyboard: &keyboardv1alpha1.Description{}}
+		r.Description = &driverv1beta1.Ready_Keyboard{Keyboard: &keyboardv1beta1.Description{}}
 	}
 	switch device {
 	case speaker:
-		r.Description = &driverv1alpha1.Ready_Speaker{Speaker: &speakerv1alpha1.Description{Formats: []*speakerv1alpha1.Format{{Rate: 48000, Channels: 2}, {Rate: 48000, Channels: 1}}}}
+		r.Description = &driverv1beta1.Ready_Speaker{Speaker: &speakerv1beta1.Description{Formats: []*speakerv1beta1.Format{{Rate: 48000, Channels: 2}, {Rate: 48000, Channels: 1}}}}
 	case microphone:
-		r.Description = &driverv1alpha1.Ready_Microphone{Microphone: &microphonev1alpha1.Description{}}
+		r.Description = &driverv1beta1.Ready_Microphone{Microphone: &microphonev1beta1.Description{}}
 	case elements:
-		r.Description = &driverv1alpha1.Ready_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 16384}}
+		r.Description = &driverv1beta1.Ready_Elements{Elements: &elementsv1beta1.Description{MaxNodes: 16384}}
 	}
 	return r
 }
@@ -534,10 +534,10 @@ const allSeals = unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_FUTURE_WRIT
 
 // A process a guest broke into says anything. What it says wrong ends it, and nobody is told of it.
 func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
-	frame := func(size *monitorv1alpha1.Size, sequence, pool uint64) *driverv1alpha1.DriverEvent {
-		return &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Frame{Frame: &monitorv1alpha1.Frame{
-			Size: size, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: size.GetWidth() * 4, Whole: true,
-			Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: pool, Slot: 0, Length: uint64(size.GetWidth()) * uint64(size.GetHeight()) * 4}},
+	frame := func(size *monitorv1beta1.Size, sequence, pool uint64) *driverv1beta1.DriverEvent {
+		return &driverv1beta1.DriverEvent{Sequence: sequence, Event: &driverv1beta1.DriverEvent_Frame{Frame: &monitorv1beta1.Frame{
+			Size: size, Format: monitorv1beta1.Format_FORMAT_XRGB8888, Stride: size.GetWidth() * 4, Whole: true,
+			Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{Pool: pool, Slot: 0, Length: uint64(size.GetWidth()) * uint64(size.GetHeight()) * 4}},
 		}}}
 	}
 	// at is where a case begins: both devices up, action 1 performed, the monitor watched, and pool asked for.
@@ -545,7 +545,7 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 		k            *taken
 		pool, memory uint64
 	}
-	event := func(a at, e *driverv1alpha1.DriverEvent) *readerapi.Event {
+	event := func(a at, e *driverv1beta1.DriverEvent) *readerapi.Event {
 		return &readerapi.Event{Device: monitor, Event: raw(t, e)}
 	}
 	opened := func(a at) {
@@ -553,7 +553,7 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 	}
 	shown := func(a at) {
 		opened(a)
-		a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 128}, 1, a.memory)))
+		a.k.say(event(a, frame(&monitorv1beta1.Size{Width: 256, Height: 128}, 1, a.memory)))
 	}
 	good := func(a at) {
 		shown(a)
@@ -576,21 +576,21 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 		{"a pool nobody asked for", "which nobody asked for", func(a at) { shown(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool + 1}) }},
 		{"a frame without a picture", "nobody saw", func(a at) { opened(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool}) }},
 		{"a frame before its pool", "before it opened it", func(a at) {
-			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 128}, 1, a.memory)))
+			a.k.say(event(a, frame(&monitorv1beta1.Size{Width: 256, Height: 128}, 1, a.memory)))
 			a.k.say(&readerapi.PoolFrame{Pool: a.pool})
 		}},
 		{"a picture above the largest", "above the monitor's largest", func(a at) {
-			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 129}, 1, a.memory)))
+			a.k.say(event(a, frame(&monitorv1beta1.Size{Width: 256, Height: 129}, 1, a.memory)))
 		}},
 		{"a picture past the guest's slot", "does not fit", func(a at) {
-			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 1 << 14, Height: 1 << 14}, 1, a.memory)))
+			a.k.say(event(a, frame(&monitorv1beta1.Size{Width: 1 << 14, Height: 1 << 14}, 1, a.memory)))
 		}},
 		{"an event again", "came after", func(a at) {
 			shown(a)
-			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 64}, 1, a.memory)))
+			a.k.say(event(a, frame(&monitorv1beta1.Size{Width: 256, Height: 64}, 1, a.memory)))
 		}},
 		{"a number that would run over", "has the number", func(a at) {
-			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 64}, 1<<64-1, a.memory)))
+			a.k.say(event(a, frame(&monitorv1beta1.Size{Width: 256, Height: 64}, 1<<64-1, a.memory)))
 		}},
 		{"a pool that can shrink", "the seals", func(a at) {
 			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_SHRINK))
@@ -646,18 +646,18 @@ func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
 			a.k.say(&readerapi.Down{Device: monitor}, sealed(t, 1, allSeals))
 		}},
 		{"an end of no action", "does not run", func(a at) {
-			a.k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 9, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+			a.k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1beta1.ActionEnd{Id: 9, Outcome: driverv1beta1.Outcome_OUTCOME_DONE})})
 		}},
 		{"an end by another device", "does not run", func(a at) {
-			a.k.say(&readerapi.End{Device: monitor, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+			a.k.say(&readerapi.End{Device: monitor, End: raw(t, &driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE})})
 		}},
 		{"an end twice", "does not run", func(a at) {
 			for range 2 {
-				a.k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+				a.k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE})})
 			}
 		}},
 		{"progress of no action", "does not run", func(a at) {
-			a.k.say(&readerapi.Progress{Device: keyboard, Progress: raw(t, &driverv1alpha1.ActionProgress{Id: 7})})
+			a.k.say(&readerapi.Progress{Device: keyboard, Progress: raw(t, &driverv1beta1.ActionProgress{Id: 7})})
 		}},
 		{"a device that went down again", "is not attached", func(a at) {
 			a.k.say(&readerapi.Down{Device: monitor})
@@ -740,10 +740,10 @@ func TestComputer_SaysWhetherTheGuestKnewTheEnd(t *testing.T) {
 	x, k := started(t, keyboard)
 	settled(t, func() error { return x.Perform(press(1)) })
 	require.NoError(t, x.Perform(press(2)))
-	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1})})
-	assert.Equal(t, devices.End{ID: 1, Outcome: computerv1alpha1.Outcome_OUTCOME_UNCERTAIN}, next[devices.End](x.told))
-	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 2, Outcome: driverv1alpha1.Outcome_OUTCOME_FAILED})})
-	assert.Equal(t, devices.End{ID: 2, Outcome: computerv1alpha1.Outcome_OUTCOME_FAILED, FromGuest: true}, next[devices.End](x.told))
+	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1beta1.ActionEnd{Id: 1})})
+	assert.Equal(t, devices.End{ID: 1, Outcome: computerv1beta1.Outcome_OUTCOME_UNCERTAIN}, next[devices.End](x.told))
+	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1beta1.ActionEnd{Id: 2, Outcome: driverv1beta1.Outcome_OUTCOME_FAILED})})
+	assert.Equal(t, devices.End{ID: 2, Outcome: computerv1beta1.Outcome_OUTCOME_FAILED, FromGuest: true}, next[devices.End](x.told))
 }
 
 func TestNeutral_IsConfirmedByTheDriverAlone(t *testing.T) {
@@ -777,7 +777,7 @@ func TestWatch_IsToldNothingAfterItsClose(t *testing.T) {
 	})
 	asked[*readerapi.ToReader_Observe](k)
 	for n := range uint64(2) {
-		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: n + 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{}}})})
+		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1beta1.DriverEvent{Sequence: n + 1, Event: &driverv1beta1.DriverEvent_Tree{Tree: &elementsv1beta1.Tree{}}})})
 	}
 	<-during
 	// The second is read once what follows it is.
@@ -807,7 +807,7 @@ func TestWatch_TakesTwoAnswersToOneSendWhole(t *testing.T) {
 	w.Whole()
 	asked[*readerapi.ToReader_SendWhole](k)
 	for n := range uint64(2) {
-		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: 2*n + 1, Answers: 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: uint32(n + 1)}}}}})})
+		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1beta1.DriverEvent{Sequence: 2*n + 1, Answers: 1, Event: &driverv1beta1.DriverEvent_Tree{Tree: &elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: uint32(n + 1)}}}}})})
 		assert.EqualValues(t, n+1, next[devices.Tree](x.told).Message.GetNodes()[0].GetId())
 	}
 	select {
@@ -825,7 +825,7 @@ func TestWatch_LeavesOutTheTreesFromBeforeAWhole(t *testing.T) {
 	sequence := uint64(0)
 	tell := func(node uint32, answers uint64, after ...uint64) {
 		sequence++
-		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: sequence, Answers: answers, After: after, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: node}}}}})})
+		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1beta1.DriverEvent{Sequence: sequence, Answers: answers, After: after, Event: &driverv1beta1.DriverEvent_Tree{Tree: &elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: node}}}}})})
 	}
 	tell(1, 0)
 	assert.EqualValues(t, 1, next[devices.Tree](x.told).Message.GetNodes()[0].GetId())
@@ -856,12 +856,12 @@ func TestWatch_LeavesOutTheTreesFromBeforeAWhole(t *testing.T) {
 func TestWatch_OneFormatOfTheSpeakerAtATime(t *testing.T) {
 	x, _ := started(t, speaker)
 	settled(t, func() error {
-		_, err := x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 2}, x.sound)
+		_, err := x.WatchSpeaker(&speakerv1beta1.Format{Rate: 48000, Channels: 2}, x.sound)
 		return err
 	})
-	_, err := x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 1}, x.sound)
+	_, err := x.WatchSpeaker(&speakerv1beta1.Format{Rate: 48000, Channels: 1}, x.sound)
 	require.ErrorIs(t, err, devices.ErrFormat)
-	_, err = x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 2}, x.sound)
+	_, err = x.WatchSpeaker(&speakerv1beta1.Format{Rate: 48000, Channels: 2}, x.sound)
 	require.NoError(t, err)
 }
 
@@ -889,9 +889,9 @@ func TestWatch_GivesASlotBackOnce(t *testing.T) {
 
 func TestComputer_RefusesWhatIsTooMuch(t *testing.T) {
 	x, k := started(t, microphone, keyboard)
-	speak := devices.Action{Capability: microphone, ID: 1, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Microphone{Microphone: &microphonev1alpha1.Action{}}}}
+	speak := devices.Action{Capability: microphone, ID: 1, Expires: time.Now().Add(time.Minute), Request: &computerv1beta1.Act{Action: &computerv1beta1.Act_Microphone{Microphone: &microphonev1beta1.Action{}}}}
 	settled(t, func() error { return x.Perform(speak) })
-	require.ErrorIs(t, x.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 1<<20)}), devices.ErrTooLong)
+	require.ErrorIs(t, x.Sound(1, &microphonev1beta1.Sound{Samples: make([]byte, 1<<20)}), devices.ErrTooLong)
 
 	// It reads no more, so what it is sent waits here.
 	for len(k.got) < cap(k.got) {
@@ -906,12 +906,12 @@ func TestComputer_RefusesWhatIsTooMuch(t *testing.T) {
 	var err error
 	n := 0
 	for ; err == nil && n < 32; n++ {
-		err = x.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 1<<20-100)})
+		err = x.Sound(1, &microphonev1beta1.Sound{Samples: make([]byte, 1<<20-100)})
 	}
 	require.ErrorIs(t, err, devices.ErrBusy)
 	typing := func(id uint64) devices.Action {
 		a := press(id)
-		a.Request.GetKeyboard().Action = &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: strings.Repeat("a", 1<<20-100)}}
+		a.Request.GetKeyboard().Action = &keyboardv1beta1.Action_Type{Type: &keyboardv1beta1.Type{Text: strings.Repeat("a", 1<<20-100)}}
 		return a
 	}
 	for n, err = 0, nil; err == nil && n < 32; n++ {
@@ -932,14 +932,14 @@ func TestComputer_ReadsNoMoreThanTheListenerTakes(t *testing.T) {
 		_, err := x.WatchElements(func(devices.Tree) { <-goes })
 		return err
 	})
-	tree := &elementsv1alpha1.Tree{}
+	tree := &elementsv1beta1.Tree{}
 	for id := range 16384 {
-		tree.Nodes = append(tree.Nodes, &elementsv1alpha1.Node{Id: uint32(id + 1)})
+		tree.Nodes = append(tree.Nodes, &elementsv1beta1.Node{Id: uint32(id + 1)})
 	}
 	var sent atomic.Int32
 	go func() {
 		for n := range uint64(60) {
-			e := &driverv1alpha1.DriverEvent{Sequence: n + 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}}
+			e := &driverv1beta1.DriverEvent{Sequence: n + 1, Event: &driverv1beta1.DriverEvent_Tree{Tree: tree}}
 			if k.conn.Send(&readerapi.FromReader{Message: &readerapi.FromReader_Event{Event: &readerapi.Event{Device: elements, Event: raw(t, e)}}}) != nil {
 				return
 			}
@@ -1069,7 +1069,7 @@ func TestNeutral_DoesNotWaitForAProcessThatHangs(t *testing.T) {
 	assert.GreaterOrEqual(t, time.Since(start), 1400*time.Millisecond)
 	assert.Less(t, time.Since(start), 5*time.Second)
 	e := next[devices.End](x.told)
-	assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN, e.Outcome, "it was told before Neutral returned")
+	assert.Equal(t, computerv1beta1.Outcome_OUTCOME_UNCERTAIN, e.Outcome, "it was told before Neutral returned")
 	assert.Equal(t, down(keyboard), next[down](x.told))
 	<-k.Over
 }
@@ -1083,11 +1083,11 @@ func TestComputer_ReadsAProcessNoFasterThanTheBound(t *testing.T) {
 	x.wait(keyboard)
 	require.Eventually(t, func() bool { return x.Perform(press(1)) == nil }, slow, time.Millisecond)
 	start := time.Now()
-	progress := raw(t, &driverv1alpha1.ActionProgress{Id: 1})
+	progress := raw(t, &driverv1beta1.ActionProgress{Id: 1})
 	for range 50_000 {
 		k.say(&readerapi.Progress{Device: keyboard, Progress: progress})
 	}
-	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1beta1.ActionEnd{Id: 1, Outcome: driverv1beta1.Outcome_OUTCOME_DONE})})
 	assert.Equal(t, uint64(1), next[devices.End](x.told).ID)
 	assert.GreaterOrEqual(t, time.Since(start), 1500*time.Millisecond)
 }
@@ -1097,7 +1097,7 @@ func TestComputer_ReadsAProcessNoMoreBytesThanTheBound(t *testing.T) {
 	_, k := started(t, speaker)
 	start := time.Now()
 	for n := range uint64(40) {
-		k.say(&readerapi.Event{Device: speaker, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: n + 1, Event: &driverv1alpha1.DriverEvent_Sound{Sound: &speakerv1alpha1.Sound{Samples: make([]byte, 1<<20)}}})})
+		k.say(&readerapi.Event{Device: speaker, Event: raw(t, &driverv1beta1.DriverEvent{Sequence: n + 1, Event: &driverv1beta1.DriverEvent_Sound{Sound: &speakerv1beta1.Sound{Samples: make([]byte, 1<<20)}}})})
 	}
 	assert.GreaterOrEqual(t, time.Since(start), 800*time.Millisecond)
 }

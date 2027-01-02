@@ -2,7 +2,7 @@
 // what that side tells them (docs/architecture/device-driver.md §Who reads the guest's messages).
 // Sessions, leases and roles are the caller's; connections to the guest, its memory and the epoch of
 // each device are the implementation's. A device is named by its capability, such as
-// "monitor/v1alpha1".
+// "monitor/v1beta1".
 //
 // An implementation reads the guest in a process of the computer's own and is itself in mica-node.
 // It trusts neither: before a Listener or a watch is given anything, it has checked, on mica-node's
@@ -18,12 +18,12 @@ import (
 	"os"
 	"time"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 var (
@@ -47,7 +47,7 @@ var (
 type Computer interface {
 	// Capabilities describes the devices that are turned on, also one whose driver is being started
 	// again.
-	Capabilities() []*computerv1alpha1.Capability
+	Capabilities() []*computerv1beta1.Capability
 
 	// Perform hands an action to its device and does not wait for it. Every action it took has one
 	// Listener.Ended; one it refuses, as with ErrDown, has none. The caller checked the action, keeps
@@ -61,7 +61,7 @@ type Computer interface {
 	// Cancel asks that an action stop; its end shows whether it came in time.
 	Cancel(id uint64)
 	// Sound gives samples to a Speak that Perform took, or answers ErrBusy or ErrTooLong.
-	Sound(id uint64, sound *microphonev1alpha1.Sound) error
+	Sound(id uint64, sound *microphonev1beta1.Sound) error
 	// Neutral has the device let everything go. It returns when every action given to it before has
 	// ended, by a driver's answer or, after a second without one, by taking the driver as ended.
 	// An action for the device that comes while it runs is refused with ErrDown, and those given after
@@ -77,12 +77,12 @@ type Computer interface {
 	// WatchMonitor, WatchSpeaker and WatchElements begin a watch, which goes on until its Close or
 	// Close of the computer, through sleep too. A device observes only while it is watched.
 	WatchMonitor(MonitorOptions, func(Frame)) (MonitorWatch, error)
-	WatchSpeaker(*speakerv1alpha1.Format, func(*speakerv1alpha1.Sound)) (Watch, error)
+	WatchSpeaker(*speakerv1beta1.Format, func(*speakerv1beta1.Sound)) (Watch, error)
 	WatchElements(func(Tree)) (Watch, error)
 
 	// Unchanged answers whether the pixels of area are now as Frame.Picture showed them. known is
 	// false when the record does not go back so far.
-	Unchanged(picture uint64, area *monitorv1alpha1.Rect) (same, known bool)
+	Unchanged(picture uint64, area *monitorv1beta1.Rect) (same, known bool)
 
 	// SessionEnded says that a session is over, so the pools it closed count against its Caller no
 	// longer. It is called once, after every watch of the session was closed; a WatchMonitor for that
@@ -103,7 +103,7 @@ type Action struct {
 	Expires time.Time
 	// Request holds the action of the capability. Its positions are pixels of the screen now. Its
 	// lease, key, epoch, observation and expiry are the caller's to check and are not read.
-	Request *computerv1alpha1.Act
+	Request *computerv1beta1.Act
 	// Tree is Tree.ID of the tree an action on an element names a node of.
 	Tree uint64
 }
@@ -113,10 +113,10 @@ type Action struct {
 // returned before a watch is given a frame or a tree made after the change they tell of.
 type Listener interface {
 	// Progressed and Ended tell of an action. What applied says is the guest's word.
-	Progressed(id uint64, applied *driverv1alpha1.Applied)
+	Progressed(id uint64, applied *driverv1beta1.Applied)
 	Ended(End)
 	// State is a pointer's or a keyboard's, in the event the driver sent.
-	State(capability string, e *driverv1alpha1.DriverEvent)
+	State(capability string, e *driverv1beta1.DriverEvent)
 	// WentNeutral is a device that let everything go by itself. It takes no action until Neutral.
 	WentNeutral(capability string)
 	// Down comes after the Ended of every action of a device whose driver ended, and Up when it is
@@ -126,14 +126,14 @@ type Listener interface {
 	Down(capability string)
 	Up(capability string)
 	// Resized is a screen that has another size. The caller raises the generation.
-	Resized(*monitorv1alpha1.Size)
+	Resized(*monitorv1beta1.Size)
 }
 
 // End is the one end of an action.
 type End struct {
 	ID      uint64
-	Outcome computerv1alpha1.Outcome
-	Applied *driverv1alpha1.Applied
+	Outcome computerv1beta1.Outcome
+	Applied *driverv1beta1.Applied
 	Detail  string
 	// FromGuest is false where the host knew the end by itself: an uncertain one, or one that
 	// expired before the driver had it.
@@ -153,7 +153,7 @@ type MonitorOptions struct {
 	// Formats are in the client's order. Only a client on this host may be given FORMAT_XRGB8888,
 	// which comes in a pool. A frame in FORMAT_H264 has its bytes, which every watch shares and none
 	// changes, and one that is not whole is of the one before it: a watch gets each, from a whole one on.
-	Formats []monitorv1alpha1.Format
+	Formats []monitorv1beta1.Format
 	// Readers is how many slots the client holds at once, 1 or more; for a pool.
 	Readers uint32
 	// Caller is the subject and actor whose share of the memory a pool counts against, and Session
@@ -171,7 +171,7 @@ type MonitorOptions struct {
 // MonitorWatch is a watch of the monitor.
 type MonitorWatch interface {
 	Watch
-	Format() monitorv1alpha1.Format
+	Format() monitorv1beta1.Format
 	// SetReaders makes a new pool and answers its ID, which the first frame in it has too. It answers
 	// ErrLimit, or ErrDown while the monitor is down, and leaves the old one as it is. A watch in H.264
 	// has none.
@@ -202,7 +202,7 @@ type Frame struct {
 	Pool *Pool
 	// Message is as a client gets it. Its slot was copied from the guest's memory and checked. What
 	// is in H.264 nobody checked, and only a client decodes it.
-	Message *monitorv1alpha1.Frame
+	Message *monitorv1beta1.Frame
 	// After are the IDs of the actions done since the frame before it. When Before is not 0 there were
 	// more, and the frame shows every action with a lower ID that has ended too.
 	After  []uint64
@@ -218,7 +218,7 @@ type Tree struct {
 	// Unchanged. It is 0 where nobody watched the monitor then.
 	Picture uint64
 	// Message is shared by every watch, so nobody changes it.
-	Message *elementsv1alpha1.Tree
+	Message *elementsv1beta1.Tree
 	// After and Before are as a Frame's.
 	After   []uint64
 	Before  uint64

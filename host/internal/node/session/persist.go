@@ -12,7 +12,7 @@ import (
 
 	"github.com/garamsh/mica/lib/atomicfile"
 
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 // Store keeps what of a computer outlives the program that serves it: who halted it, and its
@@ -89,23 +89,23 @@ func (f fileStore) Save(data []byte) error { return atomicfile.Write(string(f), 
 const savedVersion = 1
 
 type savedComputer struct {
-	Version   int                   `json:"version"`
-	HaltedBy  computerv1alpha1.Role `json:"haltedBy,omitempty"`
-	Processes []savedProcess        `json:"processes,omitempty"`
+	Version   int                  `json:"version"`
+	HaltedBy  computerv1beta1.Role `json:"haltedBy,omitempty"`
+	Processes []savedProcess       `json:"processes,omitempty"`
 }
 
 type savedProcess struct {
-	ID         string                     `json:"id"`
-	Container  string                     `json:"container,omitempty"`
-	Caller     string                     `json:"caller"`
-	Actor      string                     `json:"actor,omitempty"`
-	Key        string                     `json:"key"`
-	Digest     []byte                     `json:"digest"`
-	Role       computerv1alpha1.Role      `json:"role"`
-	EndOfLife  computerv1alpha1.EndOfLife `json:"endOfLife"`
-	TakesInput bool                       `json:"takesInput,omitempty"`
-	Stopping   bool                       `json:"stopping,omitempty"`
-	End        *savedEnd                  `json:"end,omitempty"`
+	ID         string                    `json:"id"`
+	Container  string                    `json:"container,omitempty"`
+	Caller     string                    `json:"caller"`
+	Actor      string                    `json:"actor,omitempty"`
+	Key        string                    `json:"key"`
+	Digest     []byte                    `json:"digest"`
+	Role       computerv1beta1.Role      `json:"role"`
+	EndOfLife  computerv1beta1.EndOfLife `json:"endOfLife"`
+	TakesInput bool                      `json:"takesInput,omitempty"`
+	Stopping   bool                      `json:"stopping,omitempty"`
+	End        *savedEnd                 `json:"end,omitempty"`
 }
 
 // savedEnd is how a command ended, which the guest need not know any more after a restart.
@@ -233,14 +233,14 @@ func (c *Computer) restore() error {
 		copy(p.digest[:], r.Digest)
 		c.procs[p.ref.ID] = p
 		if e := r.End; e != nil {
-			p.end = &computerv1alpha1.ProcessEnd{Code: e.Code, Signal: e.Signal, Reason: e.Reason, EndOffset: e.EndOffset}
+			p.end = &computerv1beta1.ProcessEnd{Code: e.Code, Signal: e.Signal, Reason: e.Reason, EndOffset: e.EndOffset}
 			p.ended, p.next = e.At, e.EndOffset
 			c.dropLater(p)
 		} else {
 			c.processes.Adopt(p.ref)
 		}
-		if r.Stopping || r.EndOfLife == computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE ||
-			(c.haltedBy != computerv1alpha1.Role_ROLE_UNSPECIFIED && r.Role == roleAgent) {
+		if r.Stopping || r.EndOfLife == computerv1beta1.EndOfLife_END_OF_LIFE_LEASE ||
+			(c.haltedBy != computerv1beta1.Role_ROLE_UNSPECIFIED && r.Role == roleAgent) {
 			c.stopProcess(p)
 		}
 		if p.inputUnknown {

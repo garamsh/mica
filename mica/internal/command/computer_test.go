@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computerfake"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computerfake"
 	"github.com/garamsh/mica/mica/internal/command"
 )
 
@@ -30,7 +30,7 @@ func write(t *testing.T, name, text string) string {
 }
 
 func TestComputerScreen_ServesThePageUntilItIsInterrupted(t *testing.T) {
-	roles := make(chan computerv1alpha1.Role, 16)
+	roles := make(chan computerv1beta1.Role, 16)
 	computer := computerfake.New(computerfake.Options{Callers: map[string]computerfake.Caller{"secret": {Name: "alice", Actor: "bot"}}, Policy: func(a computerfake.Ask) computerfake.Decision {
 		if a.Action == computerapi.ActionRoleAssume {
 			roles <- a.Role
@@ -68,7 +68,7 @@ func TestComputerScreen_ServesThePageUntilItIsInterrupted(t *testing.T) {
 	kind, _, err := ws.Read(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, websocket.MessageBinary, kind, "it is a picture")
-	assert.Equal(t, computerv1alpha1.Role_ROLE_AGENT, <-roles)
+	assert.Equal(t, computerv1beta1.Role_ROLE_AGENT, <-roles)
 
 	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGINT))
 	assert.NoError(t, <-ended)

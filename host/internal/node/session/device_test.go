@@ -17,14 +17,14 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
-	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	pointerv1beta1 "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 const (
@@ -36,16 +36,16 @@ const (
 	microphone = computerapi.CapabilityMicrophone
 	elements   = computerapi.CapabilityElements
 
-	reasonHeld     = computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD
-	reasonDown     = computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN
-	reasonBusy     = computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY
-	reasonStale    = computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE
-	reasonRequired = computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED
-	reasonReused   = computerv1alpha1.RefusalReason_REFUSAL_REASON_KEY_REUSED
+	reasonHeld     = computerv1beta1.RefusalReason_REFUSAL_REASON_HELD
+	reasonDown     = computerv1beta1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN
+	reasonBusy     = computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY
+	reasonStale    = computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE
+	reasonRequired = computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED
+	reasonReused   = computerv1beta1.RefusalReason_REFUSAL_REASON_KEY_REUSED
 
-	done      = computerv1alpha1.Outcome_OUTCOME_DONE
-	cancelled = computerv1alpha1.Outcome_OUTCOME_CANCELLED
-	uncertain = computerv1alpha1.Outcome_OUTCOME_UNCERTAIN
+	done      = computerv1beta1.Outcome_OUTCOME_DONE
+	cancelled = computerv1beta1.Outcome_OUTCOME_CANCELLED
+	uncertain = computerv1beta1.Outcome_OUTCOME_UNCERTAIN
 
 	// letsGo is how long the devices take to be neutral.
 	letsGo = 100 * time.Millisecond
@@ -70,28 +70,28 @@ type driven struct {
 	sounds   *drivenSounds
 	// busy has Sound take nothing. spoken is what it took.
 	busy     bool
-	spoken   []*microphonev1alpha1.Sound
+	spoken   []*microphonev1beta1.Sound
 	pools    uint64
 	pictures uint64
 	changed  bool
 }
 
-func (d *driven) Capabilities() []*computerv1alpha1.Capability {
-	return []*computerv1alpha1.Capability{
-		{Name: keyboard, Detail: &computerv1alpha1.Capability_Keyboard{Keyboard: &keyboardv1alpha1.Description{MaxTextBytes: 8}}},
-		{Name: monitor, Detail: &computerv1alpha1.Capability_Monitor{Monitor: &monitorv1alpha1.Description{
-			Size: size(100, 50), MaxSize: size(200, 100), Formats: []monitorv1alpha1.Format{raw, film}, MaxReaders: 4,
+func (d *driven) Capabilities() []*computerv1beta1.Capability {
+	return []*computerv1beta1.Capability{
+		{Name: keyboard, Detail: &computerv1beta1.Capability_Keyboard{Keyboard: &keyboardv1beta1.Description{MaxTextBytes: 8}}},
+		{Name: monitor, Detail: &computerv1beta1.Capability_Monitor{Monitor: &monitorv1beta1.Description{
+			Size: size(100, 50), MaxSize: size(200, 100), Formats: []monitorv1beta1.Format{raw, film}, MaxReaders: 4,
 		}}},
-		{Name: pointer, Detail: &computerv1alpha1.Capability_Pointer{Pointer: &pointerv1alpha1.Description{Buttons: []uint32{1}}}},
+		{Name: pointer, Detail: &computerv1beta1.Capability_Pointer{Pointer: &pointerv1beta1.Description{Buttons: []uint32{1}}}},
 		{Name: "scent/v1alpha1"},
-		{Name: speaker, Detail: &computerv1alpha1.Capability_Speaker{Speaker: &speakerv1alpha1.Description{Formats: []*speakerv1alpha1.Format{heard}}}},
-		{Name: microphone, Detail: &computerv1alpha1.Capability_Microphone{Microphone: &microphonev1alpha1.Description{Formats: []*microphonev1alpha1.Format{spoken}, MaxAhead: 1 << 40}}},
-		{Name: elements, Detail: &computerv1alpha1.Capability_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 100}}},
+		{Name: speaker, Detail: &computerv1beta1.Capability_Speaker{Speaker: &speakerv1beta1.Description{Formats: []*speakerv1beta1.Format{heard}}}},
+		{Name: microphone, Detail: &computerv1beta1.Capability_Microphone{Microphone: &microphonev1beta1.Description{Formats: []*microphonev1beta1.Format{spoken}, MaxAhead: 1 << 40}}},
+		{Name: elements, Detail: &computerv1beta1.Capability_Elements{Elements: &elementsv1beta1.Description{MaxNodes: 100}}},
 	}
 }
 
-func size(width, height uint32) *monitorv1alpha1.Size {
-	return &monitorv1alpha1.Size{Width: width, Height: height}
+func size(width, height uint32) *monitorv1beta1.Size {
+	return &monitorv1beta1.Size{Width: width, Height: height}
 }
 
 func (d *driven) Perform(a devices.Action) error {
@@ -129,7 +129,7 @@ func (d *driven) Hold(capability string, held bool) {
 	d.held[capability] = held
 }
 
-func (d *driven) Unchanged(picture uint64, _ *monitorv1alpha1.Rect) (same, known bool) {
+func (d *driven) Unchanged(picture uint64, _ *monitorv1beta1.Rect) (same, known bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return !d.changed, picture > 0
@@ -148,7 +148,7 @@ func (d *driven) keys(capability string) []string {
 	return keys
 }
 
-func (d *driven) end(applied *driverv1alpha1.Applied) {
+func (d *driven) end(applied *driverv1beta1.Applied) {
 	d.mu.Lock()
 	id := d.given[len(d.given)-1].ID
 	d.mu.Unlock()
@@ -194,11 +194,11 @@ func (d *driven) WatchMonitor(o devices.MonitorOptions, show func(devices.Frame)
 }
 
 const (
-	raw  = monitorv1alpha1.Format_FORMAT_XRGB8888
-	film = monitorv1alpha1.Format_FORMAT_H264
+	raw  = monitorv1beta1.Format_FORMAT_XRGB8888
+	film = monitorv1beta1.Format_FORMAT_H264
 )
 
-func (w *drivenWatch) Format() monitorv1alpha1.Format {
+func (w *drivenWatch) Format() monitorv1beta1.Format {
 	if w.film {
 		return film
 	}
@@ -220,10 +220,10 @@ func (w *drivenWatch) Release(pool uint64, at uint32) {
 }
 
 // picture shows one in a slot of the watch's pool, of the actions done since the one before.
-func (w *drivenWatch) picture(t *testing.T, at uint32, of *monitorv1alpha1.Size, damage []*monitorv1alpha1.Rect, after ...uint64) {
+func (w *drivenWatch) picture(t *testing.T, at uint32, of *monitorv1beta1.Size, damage []*monitorv1beta1.Rect, after ...uint64) {
 	w.d.pictures++
-	f := devices.Frame{Picture: w.d.pictures, After: after, Message: &monitorv1alpha1.Frame{
-		Size: of, Whole: true, Damage: damage, Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: w.pool, Slot: at}},
+	f := devices.Frame{Picture: w.d.pictures, After: after, Message: &monitorv1beta1.Frame{
+		Size: of, Whole: true, Damage: damage, Pixels: &monitorv1beta1.Frame_Slot{Slot: &monitorv1beta1.Slot{Pool: w.pool, Slot: at}},
 	}}
 	if !w.told {
 		w.told = true
@@ -262,16 +262,16 @@ func onHost(t *testing.T, c *Computer, who Principal) *client {
 	return cl
 }
 
-func controls(capability string, role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
-		Capability: capability, Role: role, Mode: computerv1alpha1.Mode_MODE_CONTROL, Ttl: durationpb.New(time.Minute),
+func controls(capability string, role computerv1beta1.Role) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{
+		Capability: capability, Role: role, Mode: computerv1beta1.Mode_MODE_CONTROL, Ttl: durationpb.New(time.Minute),
 	}}}
 }
 
-func watches(role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Acquire{Acquire: &computerv1alpha1.Acquire{
-		Capability: monitor, Role: role, Mode: computerv1alpha1.Mode_MODE_WATCH, Ttl: durationpb.New(time.Minute),
-		Watch: &computerv1alpha1.Acquire_Monitor{Monitor: &monitorv1alpha1.Watch{Formats: []monitorv1alpha1.Format{raw, film}}},
+func watches(role computerv1beta1.Role) *computerv1beta1.ControlRequest {
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{
+		Capability: monitor, Role: role, Mode: computerv1beta1.Mode_MODE_WATCH, Ttl: durationpb.New(time.Minute),
+		Watch: &computerv1beta1.Acquire_Monitor{Monitor: &monitorv1beta1.Watch{Formats: []monitorv1beta1.Format{raw, film}}},
 	}}}
 }
 
@@ -281,57 +281,57 @@ func (c *client) controls(capability string) string {
 }
 
 // act asks for an action that holds for 30 seconds, in the epoch the session has.
-func (c *client) act(lease, key string, action any, edit ...func(*computerv1alpha1.Act)) *computerv1alpha1.ControlRequest {
+func (c *client) act(lease, key string, action any, edit ...func(*computerv1beta1.Act)) *computerv1beta1.ControlRequest {
 	c.s.c.mu.Lock()
-	a := &computerv1alpha1.Act{Lease: lease, Key: key, Epoch: c.s.epoch, ExpiresNs: c.s.c.nowNS() + uint64(30*time.Second)}
+	a := &computerv1beta1.Act{Lease: lease, Key: key, Epoch: c.s.epoch, ExpiresNs: c.s.c.nowNS() + uint64(30*time.Second)}
 	c.s.c.mu.Unlock()
 	switch action := action.(type) {
-	case *keyboardv1alpha1.Action:
-		a.Action = &computerv1alpha1.Act_Keyboard{Keyboard: action}
-	case *pointerv1alpha1.Action:
-		a.Action = &computerv1alpha1.Act_Pointer{Pointer: action}
-	case *monitorv1alpha1.Action:
-		a.Action = &computerv1alpha1.Act_Monitor{Monitor: action}
-	case *elementsv1alpha1.Action:
-		a.Action = &computerv1alpha1.Act_Elements{Elements: action}
-	case *microphonev1alpha1.Action:
-		a.Action = &computerv1alpha1.Act_Microphone{Microphone: action}
+	case *keyboardv1beta1.Action:
+		a.Action = &computerv1beta1.Act_Keyboard{Keyboard: action}
+	case *pointerv1beta1.Action:
+		a.Action = &computerv1beta1.Act_Pointer{Pointer: action}
+	case *monitorv1beta1.Action:
+		a.Action = &computerv1beta1.Act_Monitor{Monitor: action}
+	case *elementsv1beta1.Action:
+		a.Action = &computerv1beta1.Act_Elements{Elements: action}
+	case *microphonev1beta1.Action:
+		a.Action = &computerv1beta1.Act_Microphone{Microphone: action}
 	}
 	for _, e := range edit {
 		e(a)
 	}
-	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Act{Act: a}}
+	return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Act{Act: a}}
 }
 
-func typing(text string) *keyboardv1alpha1.Action {
-	return &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: text}}}
+func typing(text string) *keyboardv1beta1.Action {
+	return &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Type{Type: &keyboardv1beta1.Type{Text: text}}}
 }
 
-func moving(x, y uint32) *pointerv1alpha1.Action {
-	return &pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Move{Move: &pointerv1alpha1.Move{To: &pointerv1alpha1.Position{X: x, Y: y}}}}
+func moving(x, y uint32) *pointerv1beta1.Action {
+	return &pointerv1beta1.Action{Action: &pointerv1beta1.Action_Move{Move: &pointerv1beta1.Move{To: &pointerv1beta1.Position{X: x, Y: y}}}}
 }
 
-func resizing(width, height uint32) *monitorv1alpha1.Action {
-	return &monitorv1alpha1.Action{Action: &monitorv1alpha1.Action_Resize{Resize: &monitorv1alpha1.Resize{Size: size(width, height)}}}
+func resizing(width, height uint32) *monitorv1beta1.Action {
+	return &monitorv1beta1.Action{Action: &monitorv1beta1.Action_Resize{Resize: &monitorv1beta1.Resize{Size: size(width, height)}}}
 }
 
-func from(observation uint64) func(*computerv1alpha1.Act) {
-	return func(a *computerv1alpha1.Act) { a.Observation = observation }
+func from(observation uint64) func(*computerv1beta1.Act) {
+	return func(a *computerv1beta1.Act) { a.Observation = observation }
 }
 
 // end waits for the end of an action and answers its outcome.
-func (c *client) end(key string) computerv1alpha1.Outcome {
+func (c *client) end(key string) computerv1beta1.Outcome {
 	c.t.Helper()
-	return c.next(func(e *computerv1alpha1.ControlEvent) bool { return e.GetActionEnd().GetKey() == key }).GetActionEnd().GetOutcome()
+	return c.next(func(e *computerv1beta1.ControlEvent) bool { return e.GetActionEnd().GetKey() == key }).GetActionEnd().GetOutcome()
 }
 
-func (c *client) stateIs(is func(*computerv1alpha1.State) bool) *computerv1alpha1.State {
+func (c *client) stateIs(is func(*computerv1beta1.State) bool) *computerv1beta1.State {
 	c.t.Helper()
-	return c.next(func(e *computerv1alpha1.ControlEvent) bool { return e.GetState() != nil && is(e.GetState()) }).GetState()
+	return c.next(func(e *computerv1beta1.ControlEvent) bool { return e.GetState() != nil && is(e.GetState()) }).GetState()
 }
 
-func neutralOf(capability string) func(*computerv1alpha1.ControlEvent) bool {
-	return func(e *computerv1alpha1.ControlEvent) bool { return e.GetDeviceNeutral().GetCapability() == capability }
+func neutralOf(capability string) func(*computerv1beta1.ControlEvent) bool {
+	return func(e *computerv1beta1.ControlEvent) bool { return e.GetDeviceNeutral().GetCapability() == capability }
 }
 
 func TestAPersonTakesTheDevices(t *testing.T) {
@@ -348,7 +348,7 @@ func TestAPersonTakesTheDevices(t *testing.T) {
 		assert.Equal(t, []string{"runs"}, d.keys(keyboard), "the person's waits until the devices are neutral")
 		agent.refused(reasonHeld, agent.act(agents, "late", typing("a")))
 		assert.Equal(t, cancelled, agent.end("waits"))
-		state := agent.stateIs((*computerv1alpha1.State).GetPersonActive)
+		state := agent.stateIs((*computerv1beta1.State).GetPersonActive)
 		assert.Equal(t, before+1, state.GetGeneration())
 		assert.Equal(t, cancelled, agent.end("runs"))
 		synctest.Wait()
@@ -362,7 +362,7 @@ func TestAPersonTakesTheDevices(t *testing.T) {
 
 		person.must(release(persons))
 		agent.refused(reasonHeld, agent.act(agents, "early", typing("a")))
-		state = agent.stateIs(func(s *computerv1alpha1.State) bool { return !s.GetPersonActive() })
+		state = agent.stateIs(func(s *computerv1beta1.State) bool { return !s.GetPersonActive() })
 		assert.Equal(t, before+2, state.GetGeneration())
 		assert.ElementsMatch(t, controlled, d.takeNeutrals(), "nothing the person held down passes to the agent")
 		agent.must(agent.act(agents, "now", typing("a")))
@@ -433,13 +433,13 @@ func TestADeviceThatCannotTakeAnActionYet(t *testing.T) {
 		agent.refused(reasonInvalid, agent.act(lease, "long", typing("a")))
 		// It knows of a change it did not tell yet.
 		d.set(func() { d.refuse = devices.ErrDown })
-		agent.must(agent.act(lease, "1", typing("a"), func(a *computerv1alpha1.Act) { a.ExpiresNs = c.nowNS() + uint64(time.Second) }))
+		agent.must(agent.act(lease, "1", typing("a"), func(a *computerv1beta1.Act) { a.ExpiresNs = c.nowNS() + uint64(time.Second) }))
 		agent.must(agent.act(lease, "2", typing("a")))
 		agent.must(agent.act(lease, "3", typing("a")))
-		agent.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Cancel{Cancel: &computerv1alpha1.Cancel{Key: "2"}}})
+		agent.must(&computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_Cancel{Cancel: &computerv1beta1.Cancel{Key: "2"}}})
 		assert.Equal(t, cancelled, agent.end("2"))
 		time.Sleep(2 * time.Second)
-		assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_EXPIRED, agent.end("1"))
+		assert.Equal(t, computerv1beta1.Outcome_OUTCOME_EXPIRED, agent.end("1"))
 		d.set(func() { d.refuse = nil })
 		time.Sleep(pumpAgain)
 		agent.must(agent.act(lease, "4", typing("a")))
@@ -460,9 +460,9 @@ func TestADeviceThatWentNeutralIsAskedToBe(t *testing.T) {
 		agent := open(t, c, anAgent)
 		agent.controls(pointer)
 		held := func() []uint32 {
-			return agent.next(func(e *computerv1alpha1.ControlEvent) bool { return e.GetPointer() != nil }).GetPointer().GetHeld()
+			return agent.next(func(e *computerv1beta1.ControlEvent) bool { return e.GetPointer() != nil }).GetPointer().GetHeld()
 		}
-		d.to.State(pointer, &driverv1alpha1.DriverEvent{HappenedNs: 7, Event: &driverv1alpha1.DriverEvent_Pointer{Pointer: &pointerv1alpha1.State{Held: []uint32{1}}}})
+		d.to.State(pointer, &driverv1beta1.DriverEvent{HappenedNs: 7, Event: &driverv1beta1.DriverEvent_Pointer{Pointer: &pointerv1beta1.State{Held: []uint32{1}}}})
 		assert.Equal(t, []uint32{1}, held())
 		d.to.WentNeutral(pointer)
 		assert.True(t, agent.next(neutralOf(pointer)).GetDeviceNeutral().GetConfirmed())
@@ -484,7 +484,7 @@ func TestTheDevicesAreTurnedOff(t *testing.T) {
 		for _, lease := range []string{agents, watched} {
 			l := agent.next(lost).GetLeaseLost()
 			assert.Equal(t, lease, l.GetLease())
-			assert.Equal(t, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_DEVICE_GONE, l.GetReason())
+			assert.Equal(t, computerv1beta1.LeaseLostReason_LEASE_LOST_REASON_DEVICE_GONE, l.GetReason())
 		}
 		assert.True(t, d.watch.closed)
 		agent.refused(reasonUnsupported, controls(keyboard, roleAgent))
@@ -543,15 +543,15 @@ func TestAnActionIsChecked(t *testing.T) {
 		agent.refused(reasonHeld, controls(keyboard, roleAgent))
 		watched := agent.must(watches(roleAgent)).GetAcquired().GetLease()
 		m := agent.media()
-		press := func(code uint32, text string) *keyboardv1alpha1.Action {
-			return &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: code, Text: text}}}}
+		press := func(code uint32, text string) *keyboardv1beta1.Action {
+			return &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Press{Press: &keyboardv1beta1.Press{Key: &keyboardv1beta1.Key{Code: code, Text: text}}}}
 		}
-		clicking := func(button, count uint32) *pointerv1alpha1.Action {
-			return &pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Click{Click: &pointerv1alpha1.Click{At: &pointerv1alpha1.Position{X: 1}, Button: button, Count: count}}}
+		clicking := func(button, count uint32) *pointerv1beta1.Action {
+			return &pointerv1beta1.Action{Action: &pointerv1beta1.Action_Click{Click: &pointerv1beta1.Click{At: &pointerv1beta1.Position{X: 1}, Button: button, Count: count}}}
 		}
-		unchanged := func(x, y, width, height uint32) *pointerv1alpha1.Action {
+		unchanged := func(x, y, width, height uint32) *pointerv1beta1.Action {
 			a := moving(1, 1)
-			a.Unchanged = &monitorv1alpha1.Rect{X: x, Y: y, Width: width, Height: height}
+			a.Unchanged = &monitorv1beta1.Rect{X: x, Y: y, Width: width, Height: height}
 			return a
 		}
 		agent.refused(reasonRequired, agent.act(points, "k", moving(1, 1)))
@@ -559,27 +559,27 @@ func TestAnActionIsChecked(t *testing.T) {
 		d.watch.picture(t, 0, size(100, 50), nil)
 		seen := m.picture().GetObservation()
 		time.Sleep(time.Second)
-		late := func(a *computerv1alpha1.Act) { a.ExpiresNs = c.nowNS() }
+		late := func(a *computerv1beta1.Act) { a.ExpiresNs = c.nowNS() }
 		for what, tc := range map[string]struct {
-			reason computerv1alpha1.RefusalReason
-			act    *computerv1alpha1.ControlRequest
+			reason computerv1beta1.RefusalReason
+			act    *computerv1beta1.ControlRequest
 		}{
 			"no key":              {reasonInvalid, agent.act(keys, "", typing("a"))},
 			"no lease":            {reasonGone, agent.act("lease", "k", typing("a"))},
 			"another device":      {reasonInvalid, agent.act(points, "k", typing("a"))},
 			"a watch":             {reasonInvalid, agent.act(watched, "k", resizing(10, 10))},
-			"an old epoch":        {reasonHalted, agent.act(keys, "k", typing("a"), func(a *computerv1alpha1.Act) { a.Epoch-- })},
-			"no expiry":           {reasonInvalid, agent.act(keys, "k", typing("a"), func(a *computerv1alpha1.Act) { a.ExpiresNs = 0 })},
-			"a far expiry":        {reasonInvalid, agent.act(keys, "k", typing("a"), func(a *computerv1alpha1.Act) { a.ExpiresNs += uint64(maxValidity) })},
-			"a past expiry":       {computerv1alpha1.RefusalReason_REFUSAL_REASON_EXPIRED, agent.act(keys, "k", typing("a"), late)},
-			"nothing":             {reasonInvalid, agent.act(keys, "k", &keyboardv1alpha1.Action{})},
+			"an old epoch":        {reasonHalted, agent.act(keys, "k", typing("a"), func(a *computerv1beta1.Act) { a.Epoch-- })},
+			"no expiry":           {reasonInvalid, agent.act(keys, "k", typing("a"), func(a *computerv1beta1.Act) { a.ExpiresNs = 0 })},
+			"a far expiry":        {reasonInvalid, agent.act(keys, "k", typing("a"), func(a *computerv1beta1.Act) { a.ExpiresNs += uint64(maxValidity) })},
+			"a past expiry":       {computerv1beta1.RefusalReason_REFUSAL_REASON_EXPIRED, agent.act(keys, "k", typing("a"), late)},
+			"nothing":             {reasonInvalid, agent.act(keys, "k", &keyboardv1beta1.Action{})},
 			"no text":             {reasonInvalid, agent.act(keys, "k", typing(""))},
 			"a long text":         {reasonInvalid, agent.act(keys, "k", typing("123456789"))},
 			"no such key":         {reasonInvalid, agent.act(keys, "k", press(maxCode+1, ""))},
 			"a key's long text":   {reasonInvalid, agent.act(keys, "k", press(1, "123456789"))},
 			"a large size":        {reasonInvalid, agent.act(screen, "k", resizing(201, 10))},
 			"no size":             {reasonInvalid, agent.act(screen, "k", resizing(0, 10))},
-			"no action":           {reasonInvalid, agent.act(points, "k", &pointerv1alpha1.Action{})},
+			"no action":           {reasonInvalid, agent.act(points, "k", &pointerv1beta1.Action{})},
 			"no such button":      {reasonInvalid, agent.act(points, "k", clicking(2, 1), from(seen))},
 			"four clicks":         {reasonInvalid, agent.act(points, "k", clicking(1, 4), from(seen))},
 			"beside the frame":    {reasonInvalid, agent.act(points, "k", moving(100, 1), from(seen))},
@@ -608,12 +608,12 @@ func TestAnActionIsChecked(t *testing.T) {
 func TestAWatchThatIsRefused(t *testing.T) {
 	onDevices(t, func(t *testing.T, c *Computer, d *driven) {
 		agent := onHost(t, c, anAgent)
-		for what, change := range map[string]func(*computerv1alpha1.Acquire){
-			"no mode":          func(a *computerv1alpha1.Acquire) { a.Mode = 0 },
-			"no formats":       func(a *computerv1alpha1.Acquire) { a.Watch = nil },
-			"too many readers": func(a *computerv1alpha1.Acquire) { a.GetMonitor().Readers = 5 },
-			"stillness":        func(a *computerv1alpha1.Acquire) { a.Still = durationpb.New(time.Second) },
-			"a control":        func(a *computerv1alpha1.Acquire) { a.Mode = computerv1alpha1.Mode_MODE_CONTROL },
+		for what, change := range map[string]func(*computerv1beta1.Acquire){
+			"no mode":          func(a *computerv1beta1.Acquire) { a.Mode = 0 },
+			"no formats":       func(a *computerv1beta1.Acquire) { a.Watch = nil },
+			"too many readers": func(a *computerv1beta1.Acquire) { a.GetMonitor().Readers = 5 },
+			"stillness":        func(a *computerv1beta1.Acquire) { a.Still = durationpb.New(time.Second) },
+			"a control":        func(a *computerv1beta1.Acquire) { a.Mode = computerv1beta1.Mode_MODE_CONTROL },
 		} {
 			r := watches(roleAgent)
 			change(r.GetAcquire())
@@ -621,7 +621,7 @@ func TestAWatchThatIsRefused(t *testing.T) {
 			agent.refused(reasonInvalid, r)
 		}
 		other := watches(roleAgent)
-		other.GetAcquire().GetMonitor().Formats = []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_UNSPECIFIED}
+		other.GetAcquire().GetMonitor().Formats = []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_UNSPECIFIED}
 		agent.refused(reasonUnsupported, other)
 		other = watches(roleAgent)
 		other.GetAcquire().Capability = keyboard
@@ -640,13 +640,13 @@ func TestAWatchThatIsRefused(t *testing.T) {
 
 		network := open(t, c, anAgent)
 		other = watches(roleAgent)
-		other.GetAcquire().GetMonitor().Formats = []monitorv1alpha1.Format{raw}
+		other.GetAcquire().GetMonitor().Formats = []monitorv1beta1.Format{raw}
 		network.refused(reasonUnsupported, other)
-		formats := func(onHost bool) []monitorv1alpha1.Format {
+		formats := func(onHost bool) []monitorv1beta1.Format {
 			return c.Description("c", nil, onHost).GetCapabilities()[2].GetMonitor().GetFormats()
 		}
-		assert.Equal(t, []monitorv1alpha1.Format{raw, film}, formats(true))
-		assert.Equal(t, []monitorv1alpha1.Format{film}, formats(false))
+		assert.Equal(t, []monitorv1beta1.Format{raw, film}, formats(true))
+		assert.Equal(t, []monitorv1beta1.Format{film}, formats(false))
 	})
 }
 
@@ -656,7 +656,7 @@ func (c *client) media() media {
 }
 
 // picture waits for the next picture.
-func (m media) picture() *computerv1alpha1.MediaEvent {
+func (m media) picture() *computerv1beta1.MediaEvent {
 	m.t.Helper()
 	for {
 		if msg := m.receive(); msg.GetEvent().GetFrame() != nil {
@@ -666,7 +666,7 @@ func (m media) picture() *computerv1alpha1.MediaEvent {
 }
 
 func (m media) gives(pool uint64, at uint32) {
-	m.m.Handle(&computerv1alpha1.MediaRequest{Id: 3, Request: &computerv1alpha1.MediaRequest_ReleaseSlot{ReleaseSlot: &computerv1alpha1.ReleaseSlot{Pool: pool, Slot: at}}})
+	m.m.Handle(&computerv1beta1.MediaRequest{Id: 3, Request: &computerv1beta1.MediaRequest_ReleaseSlot{ReleaseSlot: &computerv1beta1.ReleaseSlot{Pool: pool, Slot: at}}})
 }
 
 func TestAWatchOfASlowClient(t *testing.T) {
@@ -675,13 +675,13 @@ func TestAWatchOfASlowClient(t *testing.T) {
 		keys := agent.controls(keyboard)
 		lease := agent.must(watches(roleAgent)).GetAcquired().GetLease()
 		w := d.watch
-		at := func(x uint32) []*monitorv1alpha1.Rect { return []*monitorv1alpha1.Rect{{X: x, Width: 1, Height: 1}} }
+		at := func(x uint32) []*monitorv1beta1.Rect { return []*monitorv1beta1.Rect{{X: x, Width: 1, Height: 1}} }
 		w.picture(t, 0, size(100, 50), nil)
 		m := agent.media()
 		assert.Equal(t, []slot{{1, 0}}, w.freed, "a new connection begins with a picture from now")
 		w.picture(t, 1, size(100, 50), at(1))
 		opened := m.receive().GetPoolOpened()
-		assert.True(t, proto.Equal(&computerv1alpha1.PoolOpened{Pool: 1, Lease: lease, Slots: 3, SlotBytes: 1 << 16}, opened), "%v", opened)
+		assert.True(t, proto.Equal(&computerv1beta1.PoolOpened{Pool: 1, Lease: lease, Slots: 3, SlotBytes: 1 << 16}, opened), "%v", opened)
 		first := m.picture()
 		assert.Empty(t, first.GetFrame().GetDamage(), "the first is all new")
 		assert.Equal(t, uint64(1), first.GetFrame().GetSkipped())
@@ -719,8 +719,8 @@ func TestAWatchOfASlowClient(t *testing.T) {
 		assert.Equal(t, uint64(1), m.receive().GetPoolOpened().GetPool())
 		assert.Empty(t, m.picture().GetFrame().GetDamage())
 
-		readers := func(n uint32) *computerv1alpha1.ControlRequest {
-			return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_SetReaders{SetReaders: &computerv1alpha1.SetReaders{Lease: lease, Readers: n}}}
+		readers := func(n uint32) *computerv1beta1.ControlRequest {
+			return &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_SetReaders{SetReaders: &computerv1beta1.SetReaders{Lease: lease, Readers: n}}}
 		}
 		agent.refused(reasonInvalid, readers(5))
 		agent.refused(reasonLimit, readers(3))
@@ -742,10 +742,10 @@ func TestTheScreenHasAnotherSize(t *testing.T) {
 		screen, points := agent.controls(monitor), agent.controls(pointer)
 		agent.must(watches(roleAgent))
 		m := agent.media()
-		resized := func(width, height uint32) *driverv1alpha1.Applied {
-			return &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Monitor{Monitor: &monitorv1alpha1.Applied{Size: size(width, height)}}}
+		resized := func(width, height uint32) *driverv1beta1.Applied {
+			return &driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Monitor{Monitor: &monitorv1beta1.Applied{Size: size(width, height)}}}
 		}
-		see := func(of *monitorv1alpha1.Size) uint64 {
+		see := func(of *monitorv1beta1.Size) uint64 {
 			d.watch.picture(t, 0, of, nil)
 			return m.picture().GetObservation()
 		}
@@ -809,7 +809,7 @@ func TestAHaltOfTheComputerLetsTheDevicesGo(t *testing.T) {
 		agent.must(renew(""))
 		agent.refused(reasonHalted, agent.act(agents, "halted", typing("a")))
 
-		press := &pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Press{Press: &pointerv1alpha1.Press{Button: 1}}}
+		press := &pointerv1beta1.Action{Action: &pointerv1beta1.Action_Press{Press: &pointerv1beta1.Press{Button: 1}}}
 		person.must(person.act(persons, "holds", press))
 		time.Sleep(2 * letsGo)
 		d.takeNeutrals()
@@ -861,7 +861,7 @@ func TestADeviceOfAComputerThatSleeps(t *testing.T) {
 		}
 		c.wake = func(context.Context) error { c.Wake(); go up(pointer); return nil }
 		agent.controls(pointer)
-		assert.True(t, agent.next(func(e *computerv1alpha1.ControlEvent) bool {
+		assert.True(t, agent.next(func(e *computerv1beta1.ControlEvent) bool {
 			return neutralOf(pointer)(e) && e.GetDeviceNeutral().GetConfirmed()
 		}) != nil, "its driver let everything go")
 		assert.Greater(t, c.generation, before)
@@ -873,10 +873,10 @@ func TestADeviceOfAComputerThatSleeps(t *testing.T) {
 }
 
 // films shows a picture in H.264 of so many bytes, of the action of an ID.
-func (w *drivenWatch) films(whole bool, of *monitorv1alpha1.Size, bytes int, after uint64) {
+func (w *drivenWatch) films(whole bool, of *monitorv1beta1.Size, bytes int, after uint64) {
 	w.d.pictures++
-	w.show(devices.Frame{Picture: w.d.pictures, After: []uint64{after}, Message: &monitorv1alpha1.Frame{
-		Size: of, Format: film, Whole: whole, Damage: []*monitorv1alpha1.Rect{{Width: 1, Height: 1}}, Pixels: &monitorv1alpha1.Frame_Data{Data: make([]byte, bytes)},
+	w.show(devices.Frame{Picture: w.d.pictures, After: []uint64{after}, Message: &monitorv1beta1.Frame{
+		Size: of, Format: film, Whole: whole, Damage: []*monitorv1beta1.Rect{{Width: 1, Height: 1}}, Pixels: &monitorv1beta1.Frame_Data{Data: make([]byte, bytes)},
 	}})
 }
 
@@ -886,7 +886,7 @@ func TestAWatchOverTheNetwork(t *testing.T) {
 		keys, points := agent.controls(keyboard), agent.controls(pointer)
 		got := agent.must(watches(roleAgent)).GetAcquired()
 		assert.Equal(t, film, got.GetFormat())
-		agent.refused(reasonUnsupported, &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_SetReaders{SetReaders: &computerv1alpha1.SetReaders{Lease: got.GetLease(), Readers: 1}}})
+		agent.refused(reasonUnsupported, &computerv1beta1.ControlRequest{Request: &computerv1beta1.ControlRequest_SetReaders{SetReaders: &computerv1beta1.SetReaders{Lease: got.GetLease(), Readers: 1}}})
 		m := agent.media()
 		screen, w := size(100, 50), d.watch
 		w.films(false, screen, 1, 0)
@@ -938,7 +938,7 @@ func TestAWatchOverTheNetwork(t *testing.T) {
 		seen := next.GetObservation()
 		agent.must(agent.act(sizes, "resizes", resizing(50, 20)))
 		wholes := w.wholes
-		d.end(&driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Monitor{Monitor: &monitorv1alpha1.Applied{Size: size(50, 20)}}})
+		d.end(&driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Monitor{Monitor: &monitorv1beta1.Applied{Size: size(50, 20)}}})
 		assert.Greater(t, w.wholes, wholes)
 		w.films(true, screen, 1, 0)
 		assert.Equal(t, 2, w.behinds)

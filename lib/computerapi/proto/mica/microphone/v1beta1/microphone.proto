@@ -1,0 +1,52 @@
+// The device microphone, version v1beta1: the sound a computer hears, which a client sends. Both
+// the Computer contract and the Driver contract carry these messages. docs/architecture/computer.md
+// states their rules.
+syntax = "proto3";
+
+package mica.microphone.v1beta1;
+
+option go_package = "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1;microphonev1beta1";
+
+// Format is PCM: signed 16-bit little-endian samples, the channels interleaved.
+message Format {
+  uint32 rate = 1;
+  uint32 channels = 2;
+}
+
+// Description is what the microphone of one computer offers.
+message Description {
+  repeated Format formats = 1;
+  // The most samples of one channel a client may send ahead of what was heard.
+  uint64 max_ahead = 2;
+}
+
+// Action is one thing done with the microphone. It needs no observation.
+message Action {
+  oneof action {
+    Speak speak = 1;
+  }
+}
+
+// Speak opens one flow of sound. The action runs until its last sample was heard or it is
+// cancelled, halted or lost; its samples follow as Sound, and its progress and its end say how
+// much was heard.
+message Speak {
+  // One of Description.formats.
+  Format format = 1;
+}
+
+// Sound is a piece of one Speak.
+message Sound {
+  // The first sample of this piece, counted for one channel from the start of the Speak. A piece
+  // that does not begin where the one before it ended is refused.
+  uint64 position = 1;
+  bytes samples = 2;
+  // True on the last piece, which may be empty.
+  bool last = 3;
+}
+
+// Applied is how far a Speak got.
+message Applied {
+  // The samples of one channel that programs in the computer were given.
+  uint64 heard = 1;
+}

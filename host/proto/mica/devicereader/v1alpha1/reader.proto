@@ -76,7 +76,7 @@ message Memory {
 // Observe turns what a device observes on or off.
 message Observe {
   string device = 1;
-  // mica.driver.v1alpha1.Watch.
+  // mica.driver.v1beta1.Watch.
   bytes watch = 2;
 }
 
@@ -88,7 +88,7 @@ message SendWhole {
 // Perform gives a device an action.
 message Perform {
   string device = 1;
-  // mica.driver.v1alpha1.Perform; its epoch is the process's to set.
+  // mica.driver.v1beta1.Perform; its epoch is the process's to set.
   bytes perform = 2;
 }
 
@@ -102,7 +102,7 @@ message Cancel {
 message MicrophoneSound {
   string device = 1;
   uint64 id = 2;
-  // mica.microphone.v1alpha1.Sound.
+  // mica.microphone.v1beta1.Sound.
   bytes sound = 3;
 }
 
@@ -160,7 +160,7 @@ message Hello {}
 // Up is a device whose driver is ready.
 message Up {
   string device = 1;
-  // mica.driver.v1alpha1.Ready.
+  // mica.driver.v1beta1.Ready.
   bytes ready = 2;
 }
 
@@ -174,14 +174,14 @@ message Down {
 // Progress is how far an action got.
 message Progress {
   string device = 1;
-  // mica.driver.v1alpha1.ActionProgress.
+  // mica.driver.v1beta1.ActionProgress.
   bytes progress = 2;
 }
 
 // End is the one end of an action.
 message End {
   string device = 1;
-  // mica.driver.v1alpha1.ActionEnd; its outcome is unspecified when no driver answered.
+  // mica.driver.v1beta1.ActionEnd; its outcome is unspecified when no driver answered.
   bytes end = 2;
 }
 
@@ -203,7 +203,7 @@ message IsNeutral {
 // whether or not a pool had a slot for it.
 message Event {
   string device = 1;
-  // mica.driver.v1alpha1.DriverEvent. A frame's slot is of the guest's memory and says nothing. Its
+  // mica.driver.v1beta1.DriverEvent. A frame's slot is of the guest's memory and says nothing. Its
   // damage is what the process found to differ from the picture before. Several may answer the same
   // SendWhole, since the process asks for a whole one by itself after a stop left some out.
   bytes event = 2;

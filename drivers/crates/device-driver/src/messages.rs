@@ -11,13 +11,13 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/contract.rs"));
 }
 
-pub use generated::mica::driver::v1alpha1 as driver;
-pub use generated::mica::elements::v1alpha1 as elements;
-pub use generated::mica::keyboard::v1alpha1 as keyboard;
-pub use generated::mica::microphone::v1alpha1 as microphone;
-pub use generated::mica::monitor::v1alpha1 as monitor;
-pub use generated::mica::pointer::v1alpha1 as pointer;
-pub use generated::mica::speaker::v1alpha1 as speaker;
+pub use generated::mica::driver::v1beta1 as driver;
+pub use generated::mica::elements::v1beta1 as elements;
+pub use generated::mica::keyboard::v1beta1 as keyboard;
+pub use generated::mica::microphone::v1beta1 as microphone;
+pub use generated::mica::monitor::v1beta1 as monitor;
+pub use generated::mica::pointer::v1beta1 as pointer;
+pub use generated::mica::speaker::v1beta1 as speaker;
 
 /// The longest message of either side.
 const LONGEST: usize = 1 << 20;
@@ -25,7 +25,7 @@ const LONGEST: usize = 1 << 20;
 static HOST_MESSAGE: LazyLock<Option<MessageDescriptor>> = LazyLock::new(|| {
     DescriptorPool::decode(include_bytes!(concat!(env!("OUT_DIR"), "/descriptors.bin")).as_slice())
         .ok()?
-        .get_message_by_name("mica.driver.v1alpha1.HostMessage")
+        .get_message_by_name("mica.driver.v1beta1.HostMessage")
 });
 
 /// Reads one message's bytes.

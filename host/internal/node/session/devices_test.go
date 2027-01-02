@@ -14,7 +14,7 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/devicestest"
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 )
 
 var onDevices = []string{

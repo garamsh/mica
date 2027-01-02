@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 )
 
 // The errors of Processes. ErrAsleep, ErrTooMany, ErrUnsupported and ErrNotStarted from Start say
@@ -54,7 +54,7 @@ type Processes interface {
 	// Start starts the command of spec in a process group of its own. An error that is none of those
 	// above says nothing about whether the command started. Once Start returned, ErrNoProcess from
 	// Signal or Output says that it does not run and will not.
-	Start(ctx context.Context, ref ProcessRef, spec *computerv1alpha1.StartProcess) error
+	Start(ctx context.Context, ref ProcessRef, spec *computerv1beta1.StartProcess) error
 	// Signal sends the signal of this number to the command's whole group.
 	Signal(ctx context.Context, ref ProcessRef, signal int32) error
 	// WriteInput writes data that begins at offset of the whole input, and ends the input after it if
@@ -64,7 +64,7 @@ type Processes interface {
 	WriteInput(ctx context.Context, ref ProcessRef, offset uint64, data []byte, end bool) (uint64, error)
 	// Output calls fn with each piece of output from offset on until the command ends, and answers how
 	// it ended. A *NotKeptError says the output at from is gone.
-	Output(ctx context.Context, ref ProcessRef, from uint64, fn func(offset uint64, output computerv1alpha1.Output, data []byte) error) (*computerv1alpha1.ProcessEnd, error)
+	Output(ctx context.Context, ref ProcessRef, from uint64, fn func(offset uint64, output computerv1beta1.Output, data []byte) error) (*computerv1beta1.ProcessEnd, error)
 	// Adopt takes up a command an earlier run of this program asked Start for, which may not have
 	// been answered.
 	Adopt(ref ProcessRef)
@@ -107,7 +107,7 @@ const (
 type inputPiece struct {
 	data []byte
 	by   *Session
-	role computerv1alpha1.Role
+	role computerv1beta1.Role
 	// end says that the input ends after data.
 	end bool
 	// dropped is set by a halt. The piece leaves once no write holds it.
@@ -119,12 +119,12 @@ type process struct {
 	ref        ProcessRef
 	owner      caller
 	key        string
-	endOfLife  computerv1alpha1.EndOfLife
+	endOfLife  computerv1beta1.EndOfLife
 	takesInput bool
 	// digest tells whether another start under the key asks for the same thing.
 	digest [sha256.Size]byte
 	// role is the one it was started in, which outlives the session (CC-27).
-	role computerv1alpha1.Role
+	role computerv1beta1.Role
 	// lease is the one it was started under, and starter the session that started it.
 	lease   *lease
 	starter *Session
@@ -151,7 +151,7 @@ type process struct {
 	gone bool
 	// departed is true while the group is being ended in the guest that the computer departs from.
 	departed bool
-	end      *computerv1alpha1.ProcessEnd
+	end      *computerv1beta1.ProcessEnd
 	ended    time.Time
 	// next is the offset of the next byte of output.
 	next uint64
@@ -221,8 +221,8 @@ func (p *process) consume(n uint64) {
 	}
 }
 
-func (c *Computer) status(p *process) *computerv1alpha1.ProcessStatus {
-	return &computerv1alpha1.ProcessStatus{
+func (c *Computer) status(p *process) *computerv1beta1.ProcessStatus {
+	return &computerv1beta1.ProcessStatus{
 		Process: p.ref.ID, EarliestOffset: c.earliest(p), NextOffset: p.next, InputOffset: p.sent,
 		InputWindow: inputWindow, InputTaken: p.taken, End: p.end, Key: p.key,
 	}
@@ -233,23 +233,23 @@ func (c *Computer) earliest(p *process) uint64 {
 }
 
 func (s *Session) answerStatus(id uint64, p *process) {
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Process{Process: s.c.status(p)}})
+	s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_Process{Process: s.c.status(p)}})
 }
 
 // processLease answers the lease on processes that name names, or why there is none.
-func (s *Session) processLease(name string) (*lease, *computerv1alpha1.Refusal) {
+func (s *Session) processLease(name string) (*lease, *computerv1beta1.Refusal) {
 	l := s.leases[name]
 	if l == nil {
-		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
+		return nil, refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "no such lease")
 	}
 	if l.capability != computerapi.CapabilityProcess {
-		return nil, refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the lease is not on processes")
+		return nil, refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "the lease is not on processes")
 	}
 	return l, nil
 }
 
-func refusal(reason computerv1alpha1.RefusalReason, detail string) *computerv1alpha1.Refusal {
-	return &computerv1alpha1.Refusal{Reason: reason, Detail: detail}
+func refusal(reason computerv1beta1.RefusalReason, detail string) *computerv1beta1.Refusal {
+	return &computerv1beta1.Refusal{Reason: reason, Detail: detail}
 }
 
 // stops answers whether a halt stops what is done under l with the epoch a request names.
@@ -258,21 +258,21 @@ func (s *Session) stops(l *lease, epoch uint64) bool {
 }
 
 // digest is the same for two starts that ask for the same thing (CC-35).
-func digest(r *computerv1alpha1.StartProcess) ([sha256.Size]byte, error) {
+func digest(r *computerv1beta1.StartProcess) ([sha256.Size]byte, error) {
 	r = proto.CloneOf(r)
 	r.Lease, r.Epoch = "", 0
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(r)
 	return sha256.Sum256(data), err
 }
 
-func checkStart(r *computerv1alpha1.StartProcess) string {
+func checkStart(r *computerv1beta1.StartProcess) string {
 	life := r.GetEndOfLife()
 	switch {
 	case r.GetKey() == "" || len(r.GetKey()) > maxKeyBytes:
 		return "a key of at most 128 bytes is required"
 	case len(r.GetCommand()) == 0 || r.GetCommand()[0] == "":
 		return "command is required"
-	case life != computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE && life != computerv1alpha1.EndOfLife_END_OF_LIFE_ITSELF:
+	case life != computerv1beta1.EndOfLife_END_OF_LIFE_LEASE && life != computerv1beta1.EndOfLife_END_OF_LIFE_ITSELF:
 		return "end_of_life is required"
 	case r.GetWorkingDir() != "" && !path.IsAbs(r.GetWorkingDir()):
 		return "working_dir is not absolute"
@@ -284,13 +284,13 @@ func checkStart(r *computerv1alpha1.StartProcess) string {
 
 // startProcess records the start and leaves the guest to another goroutine, so that no request waits
 // for the guest behind it.
-func (s *Session) startProcess(id uint64, r *computerv1alpha1.StartProcess) {
+func (s *Session) startProcess(id uint64, r *computerv1beta1.StartProcess) {
 	if p := s.newProcess(id, r); p != nil {
 		go s.c.start(s, id, p, proto.CloneOf(r))
 	}
 }
 
-func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alpha1.StartProcess) {
+func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1beta1.StartProcess) {
 	// The computer's context, not the session's: a session that ends here leaves the command known.
 	ctx, cancel := context.WithTimeout(c.ctx, startTimeout)
 	defer cancel()
@@ -309,7 +309,7 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	notStarted := &computerv1alpha1.ProcessEnd{Code: 127, Reason: "the command did not start"}
+	notStarted := &computerv1beta1.ProcessEnd{Code: 127, Reason: "the command did not start"}
 	if refused := startRefusal(err); refused != nil {
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
 		// Another session may have attached to it meanwhile, and is told that it ended.
@@ -361,21 +361,21 @@ func (c *Computer) mayStart(p *process, cancel func()) bool {
 }
 
 // startRefusal is the refusal of a start that failed with err, or nil when it is not refused.
-func startRefusal(err error) *computerv1alpha1.Refusal {
+func startRefusal(err error) *computerv1beta1.Refusal {
 	switch {
 	case errors.Is(err, ErrAsleep):
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 	case errors.Is(err, ErrTooMany):
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many processes run")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_LIMIT, "too many processes run")
 	case errors.Is(err, ErrUnsupported):
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the computer's guest runs no process")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the computer's guest runs no process")
 	}
 	return nil
 }
 
 // newProcess makes the record of a start that is to be done. It answers the request and returns nil
 // when nothing is to be started.
-func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *process {
+func (s *Session) newProcess(id uint64, r *computerv1beta1.StartProcess) *process {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	l, refused := s.processLease(r.GetLease())
@@ -384,17 +384,17 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		return nil
 	}
 	if why := checkStart(r); why != "" {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, why)
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, why)
 		return nil
 	}
 	sum, err := digest(r)
 	if err != nil {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the request cannot be encoded")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "the request cannot be encoded")
 		return nil
 	}
 	if p := s.c.find(s.principal.caller(), "", r.GetKey()); p != nil {
 		if p.digest != sum {
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_KEY_REUSED, "")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_KEY_REUSED, "")
 			return nil
 		}
 		s.reach(l, p)
@@ -402,11 +402,11 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		return nil
 	}
 	if s.stops(l, r.GetEpoch()) {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_HALTED, "")
 		return nil
 	}
 	if s.c.power == asleep {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 		return nil
 	}
 	own, role := 0, 0
@@ -423,7 +423,7 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		}
 	}
 	if own >= runningPerCaller || role >= runningPerRole {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many processes run")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_LIMIT, "too many processes run")
 		return nil
 	}
 	s.c.last++
@@ -455,7 +455,7 @@ func (s *Session) reach(l *lease, p *process) {
 	p.reached[s] = l
 }
 
-func (s *Session) attachProcess(id uint64, r *computerv1alpha1.AttachProcess) {
+func (s *Session) attachProcess(id uint64, r *computerv1beta1.AttachProcess) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	l, refused := s.processLease(r.GetLease())
@@ -464,11 +464,11 @@ func (s *Session) attachProcess(id uint64, r *computerv1alpha1.AttachProcess) {
 	case refused != nil:
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
 	case r.GetId() == "" && r.GetKey() == "":
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the process is required")
+		s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "the process is required")
 	default:
 		p := s.c.find(s.principal.caller(), r.GetId(), r.GetKey())
 		if p == nil {
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "no such process")
 			return
 		}
 		s.reach(l, p)
@@ -476,7 +476,7 @@ func (s *Session) attachProcess(id uint64, r *computerv1alpha1.AttachProcess) {
 	}
 }
 
-func (s *Session) listProcesses(id uint64, r *computerv1alpha1.ListProcesses) {
+func (s *Session) listProcesses(id uint64, r *computerv1beta1.ListProcesses) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	if _, refused := s.processLease(r.GetLease()); refused != nil {
@@ -491,11 +491,11 @@ func (s *Session) listProcesses(id uint64, r *computerv1alpha1.ListProcesses) {
 	}
 	slices.SortFunc(own, func(a, b *process) int { return strings.Compare(a.ref.ID, b.ref.ID) })
 	s.whenKnown(id, own, func() {
-		list := &computerv1alpha1.ProcessList{}
+		list := &computerv1beta1.ProcessList{}
 		for _, p := range own {
 			list.Processes = append(list.Processes, s.c.status(p))
 		}
-		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
+		s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_Processes{Processes: list}})
 	})
 }
 
@@ -524,7 +524,7 @@ func (s *Session) whenKnown(id uint64, processes []*process, answer func()) {
 		s.c.mu.Lock()
 		defer s.c.mu.Unlock()
 		if !known {
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_BUSY, "the input taken is not known yet")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_BUSY, "the input taken is not known yet")
 			return
 		}
 		answer()
@@ -532,7 +532,7 @@ func (s *Session) whenKnown(id uint64, processes []*process, answer func()) {
 }
 
 // signalProcess asks the guest apart from the queue, and answers when it did.
-func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
+func (s *Session) signalProcess(id uint64, r *computerv1beta1.SignalProcess) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	l, refused := s.processLease(r.GetLease())
@@ -542,15 +542,15 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 		return
 	case refused != nil:
 	case p == nil || p.end != nil:
-		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process, or it ended")
+		refused = refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "no such process, or it ended")
 	case r.GetSignal() < 1 || r.GetSignal() > 64:
-		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "no such signal")
+		refused = refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_INVALID, "no such signal")
 	case s.stops(l, s.epoch):
-		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+		refused = refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_HALTED, "")
 	case s.c.power == asleep:
-		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+		refused = refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 	case s.signals >= waitingRequests:
-		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many signals wait")
+		refused = refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_LIMIT, "too many signals wait")
 	}
 	if refused != nil {
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
@@ -564,13 +564,13 @@ func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 		s.signals--
 		switch {
 		case errors.Is(err, ErrAsleep):
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 			return
 		case err != nil:
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "the signal was not delivered")
+			s.refuse(id, computerv1beta1.RefusalReason_REFUSAL_REASON_GONE, "the signal was not delivered")
 			return
 		}
-		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_SignalSent{SignalSent: &computerv1alpha1.SignalSent{}}})
+		s.answer(id, &computerv1beta1.Answer{Answer: &computerv1beta1.Answer_SignalSent{SignalSent: &computerv1beta1.SignalSent{}}})
 	}()
 }
 
@@ -685,7 +685,7 @@ func (c *Computer) askGone(p *process) {
 func (c *Computer) follow(p *process) {
 	from := uint64(0)
 	for {
-		end, err := c.processes.Output(c.ctx, p.ref, from, func(offset uint64, _ computerv1alpha1.Output, data []byte) error {
+		end, err := c.processes.Output(c.ctx, p.ref, from, func(offset uint64, _ computerv1beta1.Output, data []byte) error {
 			from = offset + uint64(len(data))
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -697,7 +697,7 @@ func (c *Computer) follow(p *process) {
 			continue
 		}
 		if errors.Is(err, ErrNoProcess) {
-			end, err = &computerv1alpha1.ProcessEnd{Code: 127, Reason: "the computer has no such process"}, nil
+			end, err = &computerv1beta1.ProcessEnd{Code: 127, Reason: "the computer has no such process"}, nil
 		}
 		if err == nil {
 			c.mu.Lock()
@@ -712,7 +712,7 @@ func (c *Computer) follow(p *process) {
 }
 
 // finish records how the process ended and tells who reaches it.
-func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
+func (c *Computer) finish(p *process, end *computerv1beta1.ProcessEnd) {
 	end.EndOffset = p.next
 	p.end, p.ended, p.input = end, time.Now(), nil
 	c.changed()
@@ -725,8 +725,8 @@ func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
 	}
 	for s, l := range p.reached {
 		if s.leases[l.id] == l {
-			s.event(l.id, true, &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_ProcessEnded{
-				ProcessEnded: &computerv1alpha1.ProcessEnded{Process: p.ref.ID, End: end},
+			s.event(l.id, true, &computerv1beta1.ControlEvent{Event: &computerv1beta1.ControlEvent_ProcessEnded{
+				ProcessEnded: &computerv1beta1.ProcessEnded{Process: p.ref.ID, End: end},
 			}}, "")
 		}
 	}

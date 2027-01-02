@@ -3,7 +3,7 @@ package node
 import (
 	"testing"
 
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 

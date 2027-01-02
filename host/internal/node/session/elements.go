@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/host/internal/devices"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
 )
 
 // elementsWatch is a lease that watches the elements. c.mu guards it.
@@ -20,7 +20,7 @@ type elementsWatch struct {
 	// since the one the client was given last.
 	newest *devices.Tree
 	came   time.Time
-	causes []*computerv1alpha1.Cause
+	causes []*computerv1beta1.Cause
 }
 
 func (s *Session) watchElements(l *lease) (watch, error) {
@@ -47,18 +47,18 @@ func (w *elementsWatch) told(t devices.Tree) {
 	w.s.media.look()
 }
 
-func (w *elementsWatch) next(m *Media) (*computerv1alpha1.MediaMessage, *os.File) {
+func (w *elementsWatch) next(m *Media) (*computerv1beta1.MediaMessage, *os.File) {
 	t := w.newest
 	if t == nil {
 		return nil, nil
 	}
 	tree := t.Message
 	// It waited here too since its reading began.
-	message := &elementsv1alpha1.Tree{Nodes: tree.GetNodes(), Cut: tree.GetCut(), ReadNs: tree.GetReadNs() + uint64(time.Since(w.came))}
+	message := &elementsv1beta1.Tree{Nodes: tree.GetNodes(), Cut: tree.GetCut(), ReadNs: tree.GetReadNs() + uint64(time.Since(w.came))}
 	causes := w.causes
 	w.newest, w.causes = nil, nil
-	return m.observed(w.l, t.GuestNs, causes, &computerv1alpha1.MediaEvent{
-		Observation: w.s.seen.tree(t), Event: &computerv1alpha1.MediaEvent_Tree{Tree: message},
+	return m.observed(w.l, t.GuestNs, causes, &computerv1beta1.MediaEvent{
+		Observation: w.s.seen.tree(t), Event: &computerv1beta1.MediaEvent_Tree{Tree: message},
 	}), nil
 }
 
@@ -79,7 +79,7 @@ func (w *elementsWatch) close() {
 }
 
 // checkElements answers why the action is not done to a node of the observation, or nil.
-func (s *Session) checkElements(l *lease, observation uint64, a *elementsv1alpha1.Action) *computerv1alpha1.Refusal {
+func (s *Session) checkElements(l *lease, observation uint64, a *elementsv1beta1.Action) *computerv1beta1.Refusal {
 	if a.GetAction() == nil {
 		return invalidAct("the action is empty")
 	}
@@ -89,7 +89,7 @@ func (s *Session) checkElements(l *lease, observation uint64, a *elementsv1alpha
 	t, tree := s.seen.treeOf(observation)
 	switch {
 	case !tree:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED, "an element is named in a tree")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED, "an element is named in a tree")
 	case !t.has(a.GetNode()):
 		return invalidAct("the tree has no such node")
 	}

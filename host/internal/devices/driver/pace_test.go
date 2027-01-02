@@ -11,20 +11,20 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices/driver"
 	"github.com/garamsh/mica/lib/computerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
-	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
-	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	keyboardv1beta1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1beta1"
+	microphonev1beta1 "github.com/garamsh/mica/lib/computerapi/microphone/v1beta1"
+	speakerv1beta1 "github.com/garamsh/mica/lib/computerapi/speaker/v1beta1"
 )
 
 // counted is a Listener that counts.
 type counted struct{ events, ends, progress, neutral atomic.Int64 }
 
-func (c *counted) Progressed(uint64, *driverv1alpha1.Applied)   { c.progress.Add(1) }
-func (c *counted) Ended(*driverv1alpha1.ActionEnd)              { c.ends.Add(1) }
-func (c *counted) WentNeutral()                                 { c.neutral.Add(1) }
-func (c *counted) Observed(*driverv1alpha1.DriverEvent, uint64) { c.events.Add(1) }
+func (c *counted) Progressed(uint64, *driverv1beta1.Applied)   { c.progress.Add(1) }
+func (c *counted) Ended(*driverv1beta1.ActionEnd)              { c.ends.Add(1) }
+func (c *counted) WentNeutral()                                { c.neutral.Add(1) }
+func (c *counted) Observed(*driverv1beta1.DriverEvent, uint64) { c.events.Add(1) }
 
 // counting answers a link in a bubble, whose clock a busy machine does not hurry.
 func counting(t *testing.T, kind string) (*driver.Link, *counted, *guest) {
@@ -48,8 +48,8 @@ func releases(link *driver.Link, slots ...uint32) {
 	}
 }
 
-func state(sequence uint64) *driverv1alpha1.DriverMessage {
-	return says(&driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Keyboard{Keyboard: &keyboardv1alpha1.State{}}})
+func state(sequence uint64) *driverv1beta1.DriverMessage {
+	return says(&driverv1beta1.DriverEvent{Sequence: sequence, Event: &driverv1beta1.DriverEvent_Keyboard{Keyboard: &keyboardv1beta1.State{}}})
 }
 
 func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
@@ -63,7 +63,7 @@ func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			link, c, g := counting(t, keyboard)
 			go func() {
-				for n := uint64(1); g.actions.Send(state(n)) == nil && g.actions.Send(says(&driverv1alpha1.WentNeutral{Epoch: 1})) == nil; n++ {
+				for n := uint64(1); g.actions.Send(state(n)) == nil && g.actions.Send(says(&driverv1beta1.WentNeutral{Epoch: 1})) == nil; n++ {
 				}
 			}()
 			time.Sleep(during)
@@ -80,7 +80,7 @@ func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
 			link, c, g := counting(t, keyboard)
 			require.NoError(t, link.Perform(numbered(1, action(keyboard)), time.Minute))
 			go func() {
-				for g.actions.Send(says(&driverv1alpha1.ActionProgress{Id: 1})) == nil {
+				for g.actions.Send(says(&driverv1beta1.ActionProgress{Id: 1})) == nil {
 				}
 			}()
 			time.Sleep(during)
@@ -92,11 +92,11 @@ func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			link, c, g := counting(t, computerapi.CapabilitySpeaker)
-			require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Speaker{}}))
+			require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Speaker{}}))
 			go func() {
 				for n := uint64(1); ; n++ {
-					s := &speakerv1alpha1.Sound{Position: n, Samples: make([]byte, 512<<10)}
-					if g.actions.Send(says(&driverv1alpha1.DriverEvent{Sequence: n, Event: &driverv1alpha1.DriverEvent_Sound{Sound: s}})) != nil {
+					s := &speakerv1beta1.Sound{Position: n, Samples: make([]byte, 512<<10)}
+					if g.actions.Send(says(&driverv1beta1.DriverEvent{Sequence: n, Event: &driverv1beta1.DriverEvent_Sound{Sound: s}})) != nil {
 						return
 					}
 				}
@@ -112,7 +112,7 @@ func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			link, c, g := counting(t, monitor)
-			require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+			require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
 			g.listen()
 			e := frame(nil)
 			show := func(slot uint32) {
@@ -148,7 +148,7 @@ func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			link, c, g := counting(t, monitor)
-			require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Monitor{}}))
+			require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Monitor{}}))
 			g.listen()
 			go releases(link, 2)
 			go func() {
@@ -171,28 +171,28 @@ func TestLink_AGuestSaysABoundedAmountInASecond(t *testing.T) {
 }
 
 func TestLink_AnActionDidNoMoreThanWasAsked(t *testing.T) {
-	typed := func(n uint32) *driverv1alpha1.Applied {
-		return &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Keyboard{Keyboard: &keyboardv1alpha1.Applied{TextBytes: n}}}
+	typed := func(n uint32) *driverv1beta1.Applied {
+		return &driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Keyboard{Keyboard: &keyboardv1beta1.Applied{TextBytes: n}}}
 	}
 	link, l, g := opened(t, keyboard)
-	text := &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: "né"}}}
-	require.NoError(t, link.Perform(&driverv1alpha1.Perform{Id: 1, Action: &driverv1alpha1.Perform_Keyboard{Keyboard: text}}, time.Minute))
-	g.say(says(&driverv1alpha1.ActionProgress{Id: 1, Applied: typed(3)}))
-	next[*driverv1alpha1.ActionProgress](t, l)
-	g.say(says(&driverv1alpha1.ActionProgress{Id: 1, Applied: typed(4)}))
+	text := &keyboardv1beta1.Action{Action: &keyboardv1beta1.Action_Type{Type: &keyboardv1beta1.Type{Text: "né"}}}
+	require.NoError(t, link.Perform(&driverv1beta1.Perform{Id: 1, Action: &driverv1beta1.Perform_Keyboard{Keyboard: text}}, time.Minute))
+	g.say(says(&driverv1beta1.ActionProgress{Id: 1, Applied: typed(3)}))
+	next[*driverv1beta1.ActionProgress](t, l)
+	g.say(says(&driverv1beta1.ActionProgress{Id: 1, Applied: typed(4)}))
 	require.ErrorContains(t, ended(t, link), "entered 4 bytes of a text of 3")
 
-	heard := func(n uint64) *driverv1alpha1.Applied {
-		return &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Microphone{Microphone: &microphonev1alpha1.Applied{Heard: n}}}
+	heard := func(n uint64) *driverv1beta1.Applied {
+		return &driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Microphone{Microphone: &microphonev1beta1.Applied{Heard: n}}}
 	}
 	link, l, g = opened(t, computerapi.CapabilityMicrophone)
-	speak := &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: 48000, Channels: 2}}}}
-	require.NoError(t, link.Perform(&driverv1alpha1.Perform{Id: 1, Action: &driverv1alpha1.Perform_Microphone{Microphone: speak}}, time.Minute))
-	require.NoError(t, link.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 40)}))
-	require.NoError(t, link.Sound(1, &microphonev1alpha1.Sound{Position: 10, Samples: make([]byte, 40)}))
-	g.say(says(&driverv1alpha1.ActionProgress{Id: 1, Applied: heard(20)}))
-	next[*driverv1alpha1.ActionProgress](t, l)
-	g.say(says(&driverv1alpha1.ActionProgress{Id: 1, Applied: heard(21)}))
+	speak := &microphonev1beta1.Action{Action: &microphonev1beta1.Action_Speak{Speak: &microphonev1beta1.Speak{Format: &microphonev1beta1.Format{Rate: 48000, Channels: 2}}}}
+	require.NoError(t, link.Perform(&driverv1beta1.Perform{Id: 1, Action: &driverv1beta1.Perform_Microphone{Microphone: speak}}, time.Minute))
+	require.NoError(t, link.Sound(1, &microphonev1beta1.Sound{Samples: make([]byte, 40)}))
+	require.NoError(t, link.Sound(1, &microphonev1beta1.Sound{Position: 10, Samples: make([]byte, 40)}))
+	g.say(says(&driverv1beta1.ActionProgress{Id: 1, Applied: heard(20)}))
+	next[*driverv1beta1.ActionProgress](t, l)
+	g.say(says(&driverv1beta1.ActionProgress{Id: 1, Applied: heard(21)}))
 	require.ErrorContains(t, ended(t, link), "21 samples were heard of 20")
 }
 
@@ -204,12 +204,12 @@ func TestLink_WhatTheHostAskedForIsNotReadLate(t *testing.T) {
 		start := time.Now()
 		for id := uint64(1); id <= 3000; id++ {
 			require.NoError(t, link.Perform(numbered(id, action(keyboard)), time.Minute))
-			m := &driverv1alpha1.HostMessage{}
+			m := &driverv1beta1.HostMessage{}
 			for m.GetPerform() == nil {
 				_, err := g.actions.Receive(m)
 				require.NoError(t, err)
 			}
-			g.say(says(&driverv1alpha1.ActionEnd{Id: id, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE}))
+			g.say(says(&driverv1beta1.ActionEnd{Id: id, Outcome: driverv1beta1.Outcome_OUTCOME_DONE}))
 			g.say(state(id))
 		}
 		require.Eventually(t, func() bool { return c.events.Load() == 3000 }, slow, time.Millisecond)
@@ -220,17 +220,17 @@ func TestLink_WhatTheHostAskedForIsNotReadLate(t *testing.T) {
 
 func TestLink_AStopDoesNotWaitForWhatIsReadLate(t *testing.T) {
 	t.Parallel()
-	tree := &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Name: string(make([]byte, 1<<20-100))}}}
+	tree := &elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1, Name: string(make([]byte, 1<<20-100))}}}
 	for _, c := range []struct {
 		name, kind string
-		says       func(sequence uint64) *driverv1alpha1.DriverMessage
+		says       func(sequence uint64) *driverv1beta1.DriverMessage
 		// second is how many are taken in one.
 		second float64
 	}{
 		{"many", keyboard, state, 400},
 		// Each has the link wait a quarter of a second.
-		{"long", computerapi.CapabilityElements, func(sequence uint64) *driverv1alpha1.DriverMessage {
-			return says(&driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}})
+		{"long", computerapi.CapabilityElements, func(sequence uint64) *driverv1beta1.DriverMessage {
+			return says(&driverv1beta1.DriverEvent{Sequence: sequence, Event: &driverv1beta1.DriverEvent_Tree{Tree: tree}})
 		}, 4},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -238,13 +238,13 @@ func TestLink_AStopDoesNotWaitForWhatIsReadLate(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				link, got, g := counting(t, c.kind)
 				if c.kind != keyboard {
-					require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+					require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
 				}
 				var latest atomic.Uint64
 				go func() {
 					for n := uint64(1); g.actions.Send(c.says(n)) == nil; n++ {
 						// The end of the action a stop cancelled comes behind all that was said before it.
-						if id := latest.Swap(0); id != 0 && g.actions.Send(says(&driverv1alpha1.ActionEnd{Id: id, Outcome: driverv1alpha1.Outcome_OUTCOME_CANCELLED})) != nil {
+						if id := latest.Swap(0); id != 0 && g.actions.Send(says(&driverv1beta1.ActionEnd{Id: id, Outcome: driverv1beta1.Outcome_OUTCOME_CANCELLED})) != nil {
 							return
 						}
 					}
@@ -257,7 +257,7 @@ func TestLink_AStopDoesNotWaitForWhatIsReadLate(t *testing.T) {
 					go func() {
 						epoch := g.asked()
 						latest.Store(id)
-						_ = g.stop.Send(&driverv1alpha1.StopAnswer{Epoch: epoch})
+						_ = g.stop.Send(&driverv1beta1.StopAnswer{Epoch: epoch})
 					}()
 					time.Sleep(20 * time.Millisecond) // The link waits by then, before it takes more.
 					at := time.Now()
@@ -279,14 +279,14 @@ func TestLink_ADriverThatIsReadLateGoesOn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		link, c, g := counting(t, computerapi.CapabilityElements)
-		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+		require.NoError(t, link.Watch(&driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{}}))
 		link.Hold(true)
 		g.listen()
-		tree := &elementsv1alpha1.Tree{Nodes: []*elementsv1alpha1.Node{{Id: 1, Name: string(make([]byte, 900_000))}}}
+		tree := &elementsv1beta1.Tree{Nodes: []*elementsv1beta1.Node{{Id: 1, Name: string(make([]byte, 900_000))}}}
 		silent, heard := time.Duration(0), time.Now()
 		start := time.Now()
 		for n := uint64(1); time.Since(start) < 6*time.Second; n++ {
-			g.say(says(&driverv1alpha1.DriverEvent{Sequence: n, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}}))
+			g.say(says(&driverv1beta1.DriverEvent{Sequence: n, Event: &driverv1beta1.DriverEvent_Tree{Tree: tree}}))
 			for more := true; more; {
 				select {
 				case m := <-g.heard:

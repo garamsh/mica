@@ -22,8 +22,8 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/devicestest"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/computertest"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
@@ -188,8 +188,8 @@ func (p *suitePolicy) Authorize(_ context.Context, access Access) (bool, error) 
 	actor := access.Caller.Actor.Subject
 	asked := computertest.Right{Action: computerapi.Action(access.Action), Person: actor == ""}
 	if name := access.Resource.Role; name != "" {
-		asked.Role = map[string]computerv1alpha1.Role{
-			computerapi.RolePerson: computerv1alpha1.Role_ROLE_PERSON, computerapi.RoleAgent: computerv1alpha1.Role_ROLE_AGENT,
+		asked.Role = map[string]computerv1beta1.Role{
+			computerapi.RolePerson: computerv1beta1.Role_ROLE_PERSON, computerapi.RoleAgent: computerv1beta1.Role_ROLE_AGENT,
 		}[name]
 	}
 	asked.Device = access.ActionProperties[computerapi.PropertyDevice]
@@ -205,7 +205,7 @@ func (p *suitePolicy) Authorize(_ context.Context, access Access) (bool, error) 
 	switch {
 	case p.down:
 		return false, errors.New("no decision server")
-	case access.Caller.Name == "outsider", asked.Role == computerv1alpha1.Role_ROLE_PERSON && !asked.Person, theirs && slices.Contains(p.revoked, asked):
+	case access.Caller.Name == "outsider", asked.Role == computerv1beta1.Role_ROLE_PERSON && !asked.Person, theirs && slices.Contains(p.revoked, asked):
 		return false, nil
 	case theirs && slices.Contains(p.undecided, asked):
 		return false, errors.New("no decision")

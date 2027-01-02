@@ -16,9 +16,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/drivertest"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1beta1/drivertest"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
 )
 
 // ofElements are the processes of the elements plugin: each is started with a path of the plugin's, or is
@@ -29,28 +29,28 @@ const ofElements = `*/lib/mica-elements/* | "at-spi2-registryd "*`
 const ofWindow = `"python3 /tmp/window.py "*`
 
 // does performs an action on a node of a tree and waits until it is done.
-func (d device) does(t *testing.T, id, tree uint64, action *elementsv1alpha1.Action) {
+func (d device) does(t *testing.T, id, tree uint64, action *elementsv1beta1.Action) {
 	t.Helper()
-	require.NoError(t, d.actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Perform{Perform: &driverv1alpha1.Perform{
+	require.NoError(t, d.actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Perform{Perform: &driverv1beta1.Perform{
 		Id: id, Epoch: 1, ValidFor: durationpb.New(10 * time.Second),
-		Action: &driverv1alpha1.Perform_Elements{Elements: &driverv1alpha1.ElementsAction{Tree: tree, Action: action}},
+		Action: &driverv1beta1.Perform_Elements{Elements: &driverv1beta1.ElementsAction{Tree: tree, Action: action}},
 	}}}))
-	d.ended(t, id, driverv1alpha1.Outcome_OUTCOME_DONE)
+	d.ended(t, id, driverv1beta1.Outcome_OUTCOME_DONE)
 }
 
 // node answers the first node of a role in the tree of an event, or nil.
-func node(event *driverv1alpha1.DriverEvent, role string) *elementsv1alpha1.Node {
+func node(event *driverv1beta1.DriverEvent, role string) *elementsv1beta1.Node {
 	nodes := event.GetTree().GetNodes()
-	if i := slices.IndexFunc(nodes, func(n *elementsv1alpha1.Node) bool { return n.GetRole() == role }); i >= 0 {
+	if i := slices.IndexFunc(nodes, func(n *elementsv1beta1.Node) bool { return n.GetRole() == role }); i >= 0 {
 		return nodes[i]
 	}
 	return nil
 }
 
 // shows waits for a tree whose first node of the role has the value.
-func (d device) shows(t *testing.T, role, value string) (event *driverv1alpha1.DriverEvent) {
+func (d device) shows(t *testing.T, role, value string) (event *driverv1beta1.DriverEvent) {
 	t.Helper()
-	d.until(t, func(said *driverv1alpha1.DriverMessage) bool {
+	d.until(t, func(said *driverv1beta1.DriverMessage) bool {
 		event = said.GetEvent()
 		n := node(event, role)
 		return n != nil && n.GetValue() == value
@@ -60,16 +60,16 @@ func (d device) shows(t *testing.T, role, value string) (event *driverv1alpha1.D
 
 func (d device) watches(t *testing.T, on bool) {
 	t.Helper()
-	w := &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{Elements: &elementsv1alpha1.Watch{}}}
+	w := &driverv1beta1.Watch{Watch: &driverv1beta1.Watch_Elements{Elements: &elementsv1beta1.Watch{}}}
 	if !on {
-		w.Watch = &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}
+		w.Watch = &driverv1beta1.Watch_Off{Off: &driverv1beta1.Off{}}
 	}
-	require.NoError(t, d.actions.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: w}}))
+	require.NoError(t, d.actions.Send(&driverv1beta1.HostMessage{Message: &driverv1beta1.HostMessage_Watch{Watch: w}}))
 }
 
 // whatTheElementsCost says how long the host waits for a tree, and what the driver and its bus take of the
 // VM. The event is of a tree with a text field.
-func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEvent) {
+func (m *machine) whatTheElementsCost(d device, event *driverv1beta1.DriverEvent) {
 	t := m.t
 	t.Helper()
 	var changes, reads []time.Duration
@@ -92,7 +92,7 @@ func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEven
 		time.Sleep(200 * time.Millisecond)
 		d.watches(t, true)
 		begun := time.Now()
-		d.until(t, func(said *driverv1alpha1.DriverMessage) bool { return said.GetEvent().GetTree() != nil })
+		d.until(t, func(said *driverv1beta1.DriverMessage) bool { return said.GetEvent().GetTree() != nil })
 		firsts = append(firsts, time.Since(begun))
 	}
 	t.Logf("from the watch until its first tree: %s", spread(firsts))
@@ -110,7 +110,7 @@ func (m *machine) whatTheElementsCost(d device, event *driverv1alpha1.DriverEven
 
 // whatAChangeCosts says what processor time the elements, and the program that shows them, take while the
 // program changes its text `times` times, at most once a second, with a host that watches and with none.
-func (m *machine) whatAChangeCosts(declared driverv1alpha1.Declaration, asks func(string) func(), nodes, times int) {
+func (m *machine) whatAChangeCosts(declared driverv1beta1.Declaration, asks func(string) func(), nodes, times int) {
 	t := m.t
 	t.Helper()
 	for _, watched := range []bool{false, true} {
@@ -135,20 +135,20 @@ func (m *machine) whatAChangeCosts(declared driverv1alpha1.Declaration, asks fun
 }
 
 // whatAFullTreeCosts says what a window with more elements than one tree holds costs.
-func (m *machine) whatAFullTreeCosts(declared driverv1alpha1.Declaration, asks func(string) func()) {
+func (m *machine) whatAFullTreeCosts(declared driverv1beta1.Declaration, asks func(string) func()) {
 	t := m.t
 	t.Helper()
 	asks("fill")()
 	time.Sleep(5 * time.Second)
 	var firsts, reads []time.Duration
-	var last *elementsv1alpha1.Tree
+	var last *elementsv1beta1.Tree
 	// Each reading has a connection of its own, which ends a minute after its start.
 	for range 10 {
 		m.hangUp()
 		d := m.open(declared)
 		begun := time.Now()
 		d.watches(t, true)
-		d.until(t, func(said *driverv1alpha1.DriverMessage) bool {
+		d.until(t, func(said *driverv1beta1.DriverMessage) bool {
 			last = said.GetEvent().GetTree()
 			return last != nil
 		})
@@ -162,10 +162,10 @@ func (m *machine) whatAFullTreeCosts(declared driverv1alpha1.Declaration, asks f
 	m.whatAChangeCosts(declared, asks, len(last.GetNodes()), 3)
 }
 
-func tree(said *driverv1alpha1.DriverMessage) bool { return said.GetEvent().GetTree() != nil }
+func tree(said *driverv1beta1.DriverMessage) bool { return said.GetEvent().GetTree() != nil }
 
-func setting(node uint32, value string) *elementsv1alpha1.Action {
-	return &elementsv1alpha1.Action{Node: node, Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: value}}}
+func setting(node uint32, value string) *elementsv1beta1.Action {
+	return &elementsv1beta1.Action{Node: node, Action: &elementsv1beta1.Action_SetValue{SetValue: &elementsv1beta1.SetValue{Value: value}}}
 }
 
 func TestTheElementsPluginReadsAndPressesWhatTheScreenShows(t *testing.T) {
@@ -174,7 +174,7 @@ func TestTheElementsPluginReadsAndPressesWhatTheScreenShows(t *testing.T) {
 	require.NoError(t, err)
 	for _, b := range plugins(t, input(t, "ELEMENTS_LAYOUT")) {
 		t.Run(b.config.Base.OSID+"-"+b.config.Base.OSVersionID, func(t *testing.T) {
-			declared, others, err := driverv1alpha1.ParseDeclarations(b.config.Drivers)
+			declared, others, err := driverv1beta1.ParseDeclarations(b.config.Drivers)
 			require.NoError(t, err)
 			require.Empty(t, others)
 			require.Len(t, declared, 1)
@@ -218,7 +218,7 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 					require.NoError(t, err)
 				}
 			}
-			t.Run("elements-v1alpha1", func(t *testing.T) {
+			t.Run("elements-v1beta1", func(t *testing.T) {
 				drivertest.Run(t, drivertest.Config{
 					Kind: declared[0].Kind, Change: asks("change"), Fill: asks("fill"),
 					// A reading takes up to 2 seconds while the program fills its window. The driver then rests
@@ -240,7 +240,7 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 			event := d.shows(t, "textbox", "")
 			d.does(t, 1, event.GetSequence(), setting(node(event, "textbox").GetId(), "of the host"))
 			event = d.shows(t, "textbox", "of the host")
-			d.does(t, 2, event.GetSequence(), &elementsv1alpha1.Action{Node: node(event, "button").GetId(), Action: &elementsv1alpha1.Action_Invoke{Invoke: &elementsv1alpha1.Invoke{}}})
+			d.does(t, 2, event.GetSequence(), &elementsv1beta1.Action{Node: node(event, "button").GetId(), Action: &elementsv1beta1.Action_Invoke{Invoke: &elementsv1beta1.Invoke{}}})
 			shows.wrote(t, "pressed")
 			m.whatTheElementsCost(d, event)
 			m.whatAChangeCosts(declared[0], asks, len(event.GetTree().GetNodes()), 10)

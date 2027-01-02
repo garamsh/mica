@@ -15,7 +15,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node/session"
 	"github.com/garamsh/mica/lib/computerapi"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
@@ -59,7 +59,7 @@ func (v *recordingTokens) VerifyToken(_ context.Context, proof string, r dpop.Re
 }
 
 func upgrade(token string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "https://node/v1/namespaces/team-a/sandboxes/ws-1/session/v1alpha1/control?role=agent", nil)
+	r := httptest.NewRequest(http.MethodGet, "https://node/v1/namespaces/team-a/sandboxes/ws-1/session/v1beta1/control?role=agent", nil)
 	r.TLS = &tls.ConnectionState{}
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -79,7 +79,7 @@ func TestSessionAuthority_AsksForEachRightAsItsCaller(t *testing.T) {
 	a := newAuthority(authz, nil, cleanPods())
 	p := principalOf(upgrade("t"), caller)
 
-	require.Equal(t, session.Allow, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionRoleAssume, Role: computerv1alpha1.Role_ROLE_PERSON, Fresh: true}))
+	require.Equal(t, session.Allow, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionRoleAssume, Role: computerv1beta1.Role_ROLE_PERSON, Fresh: true}))
 	require.Equal(t, session.Allow, a.Decide(t.Context(), p, session.Ask{Action: computerapi.ActionProcess}))
 	require.Len(t, authz.asked, 2)
 	role, process := authz.asked[0], authz.asked[1]
@@ -149,7 +149,7 @@ func TestSessionAuthority_RenewsByTheTokenGivenNow(t *testing.T) {
 	now, err := a.Renew(t.Context(), p, session.Renewal{Token: "new", Proof: "proof", Nonce: "n1"})
 	require.NoError(t, err)
 	assert.Equal(t, "proof", tokens.proof)
-	assert.Equal(t, dpop.Request{Method: "GET", URL: "https://node/v1/namespaces/team-a/sandboxes/ws-1/session/v1alpha1/control", Token: "new", Nonce: "n1"}, tokens.asked)
+	assert.Equal(t, dpop.Request{Method: "GET", URL: "https://node/v1/namespaces/team-a/sandboxes/ws-1/session/v1beta1/control", Token: "new", Nonce: "n1"}, tokens.asked)
 	assert.Equal(t, p.Name, now.Name)
 	assert.Equal(t, tokens.caller.Expires, now.Expires)
 	assert.Equal(t, tokens.caller, now.Credential.(credential).caller, "the policy is asked with what the token says now")

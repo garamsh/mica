@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/host/internal/devices"
-	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
-	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
+	elementsv1beta1 "github.com/garamsh/mica/lib/computerapi/elements/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 const (
@@ -31,7 +31,7 @@ type observations struct {
 	latest, present, solid uint64
 	// frames are the last ones, and frameSize the size of the last.
 	frames    []observedFrame
-	frameSize *monitorv1alpha1.Size
+	frameSize *monitorv1beta1.Size
 	// trees are those that are not too old, and spans how many they have in all.
 	trees []observedTree
 	spans int
@@ -109,27 +109,27 @@ func (o *observations) pictureOf(observation uint64) (uint64, bool) {
 }
 
 // refused answers why an action in a role may not name the observation, or nil (CC-18).
-func (o *observations) refused(role computerv1alpha1.Role, observation uint64) *computerv1alpha1.Refusal {
+func (o *observations) refused(role computerv1beta1.Role, observation uint64) *computerv1beta1.Refusal {
 	first := o.present
 	if role == rolePerson {
 		first = o.solid
 	}
 	switch {
 	case observation == 0 || observation > o.latest:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_REQUIRED, "")
 	case observation < first:
-		return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "")
+		return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "")
 	}
 	if isTree(observation) {
 		if _, kept := o.treeOf(observation); !kept {
-			return refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "the tree is too old")
+			return refusal(computerv1beta1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, "the tree is too old")
 		}
 	}
 	return nil
 }
 
 // spansOf answers the ids of the nodes, in order.
-func spansOf(nodes []*elementsv1alpha1.Node) []span {
+func spansOf(nodes []*elementsv1beta1.Node) []span {
 	ids := make([]uint32, 0, len(nodes))
 	for _, n := range nodes {
 		ids = append(ids, n.GetId())

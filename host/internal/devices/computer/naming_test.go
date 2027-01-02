@@ -9,14 +9,14 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/host/internal/devices/readerapi"
-	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
-	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
 )
 
 // ended says that an action was done.
-func (k *taken) ended(device string, e *driverv1alpha1.ActionEnd) {
+func (k *taken) ended(device string, e *driverv1beta1.ActionEnd) {
 	k.t.Helper()
-	e.Outcome = driverv1alpha1.Outcome_OUTCOME_DONE
+	e.Outcome = driverv1beta1.Outcome_OUTCOME_DONE
 	k.say(&readerapi.End{Device: device, End: raw(k.t, e)})
 }
 
@@ -76,7 +76,7 @@ func TestWatch_AFrameNamesAnActionWhosePictureCameBeforeItsEnd(t *testing.T) {
 
 			// Nothing came since it was begun: what it does is to come, and nobody asks for more.
 			require.NoError(t, x.Perform(press(1)))
-			k.ended(keyboard, &driverv1alpha1.ActionEnd{Id: 1})
+			k.ended(keyboard, &driverv1beta1.ActionEnd{Id: 1})
 			next[devices.End](x.told)
 			k.asksForNoPicture()
 
@@ -84,7 +84,7 @@ func TestWatch_AFrameNamesAnActionWhosePictureCameBeforeItsEnd(t *testing.T) {
 			k.pictured(2, 256)
 			shows(2)
 			assert.Equal(t, []uint64{1}, shown().After)
-			k.ended(keyboard, &driverv1alpha1.ActionEnd{Id: 2})
+			k.ended(keyboard, &driverv1beta1.ActionEnd{Id: 2})
 			again()
 			shows(2)
 			f := shown()
@@ -97,8 +97,8 @@ func TestWatch_AFrameNamesAnActionWhosePictureCameBeforeItsEnd(t *testing.T) {
 			k.pictured(3, 256)
 			shows(3)
 			assert.Empty(t, shown().After)
-			k.ended(keyboard, &driverv1alpha1.ActionEnd{Id: 3})
-			k.ended(keyboard, &driverv1alpha1.ActionEnd{Id: 4})
+			k.ended(keyboard, &driverv1beta1.ActionEnd{Id: 3})
+			k.ended(keyboard, &driverv1beta1.ActionEnd{Id: 4})
 			again()
 			shows(3)
 			assert.Equal(t, []uint64{3, 4}, shown().After)
@@ -109,7 +109,7 @@ func TestWatch_AFrameNamesAnActionWhosePictureCameBeforeItsEnd(t *testing.T) {
 			k.pictured(4, 256)
 			shows(4)
 			shown()
-			k.ended(keyboard, &driverv1alpha1.ActionEnd{Id: 5})
+			k.ended(keyboard, &driverv1beta1.ActionEnd{Id: 5})
 			k.pictured(5, 256)
 			shows(5)
 			assert.Equal(t, []uint64{5}, shown().After)
@@ -131,7 +131,7 @@ func TestWatch_IsGivenNoPictureOfTheScreenBefore(t *testing.T) {
 	next[devices.Frame](x.told)
 
 	require.NoError(t, x.Perform(resize(1, 128, 64)))
-	k.ended(monitor, &driverv1alpha1.ActionEnd{Id: 1, Applied: &driverv1alpha1.Applied{Applied: &driverv1alpha1.Applied_Monitor{Monitor: &monitorv1alpha1.Applied{Size: &monitorv1alpha1.Size{Width: 128, Height: 64}}}}})
+	k.ended(monitor, &driverv1beta1.ActionEnd{Id: 1, Applied: &driverv1beta1.Applied{Applied: &driverv1beta1.Applied_Monitor{Monitor: &monitorv1beta1.Applied{Size: &monitorv1beta1.Size{Width: 128, Height: 64}}}}})
 	k.say(&readerapi.PoolFrame{Pool: id, Slot: 1})
 	r, _ := asked[*readerapi.ToReader_ReleaseSlots](k)
 	assert.Equal(t, []uint32{1}, r.ReleaseSlots.GetSlots(), "it is written again")
