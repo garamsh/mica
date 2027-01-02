@@ -21,8 +21,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/lib/computerapi"
+	computerv1beta1 "github.com/garamsh/mica/lib/computerapi/computer/v1beta1"
 	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
+	monitorv1beta1 "github.com/garamsh/mica/lib/computerapi/monitor/v1beta1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/plugin"
 )
 
@@ -66,9 +69,35 @@ func monitorPlugin(t *testing.T, n *node, osID, osVersionID string) string {
 	return n.registry.host + "/plugins/e2e-monitor@" + digest
 }
 
-// A computer of one host has the devices of the plugins that its Sandbox lists, and a client reaches them
-// on its socket: they pass what the Computer contract's suite asks of a monitor, and are there again after
-// the computer was suspended and after its VM ended.
+// watchesMonitor asks for the computer's monitor in a session of its own, and answers why it was not given.
+func watchesMonitor(ctx context.Context, cfg computertest.Config) error {
+	at := cfg.Endpoint
+	at.Socket = cfg.Agent.Socket
+	conn, err := at.Dial(ctx, computerapi.PathControl, nil, wire.MaxControl)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	err = conn.Send(&computerv1beta1.ControlRequest{Id: 1, Request: &computerv1beta1.ControlRequest_Acquire{Acquire: &computerv1beta1.Acquire{
+		Capability: computerapi.CapabilityMonitor, Role: computerv1beta1.Role_ROLE_AGENT, Mode: computerv1beta1.Mode_MODE_WATCH,
+		Watch: &computerv1beta1.Acquire_Monitor{Monitor: &monitorv1beta1.Watch{Formats: []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_XRGB8888}}},
+	}}})
+	for err == nil {
+		m := &computerv1beta1.ControlMessage{}
+		if _, err = conn.Receive(m); err != nil || m.GetAnswer().GetId() != 1 {
+			continue
+		}
+		if refusal := m.GetAnswer().GetRefusal(); refusal != nil {
+			return fmt.Errorf("refused: %s %s", refusal.GetReason(), refusal.GetDetail())
+		}
+		return nil
+	}
+	return err
+}
+
+// A computer of one host has the devices of the plugins that its Sandbox lists, and a client reads them on
+// its socket: the whole frames of a monitor here, which come again after the computer was suspended and
+// after its VM ended.
 func TestE2E_AComputerOfOneHostHasTheDevicesOfItsPlugins(t *testing.T) {
 	var state string
 	n := startNodeWith(t, func(n *node, config map[string]any) {
@@ -113,16 +142,18 @@ func TestE2E_AComputerOfOneHostHasTheDevicesOfItsPlugins(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code)
 	cfg := h.suite(t, "desk")
 	shows := func(when string) {
-		// The capability is there while the device is up.
-		require.Eventually(t, func() bool { return slices.Contains(described(t, cfg), computerapi.CapabilityMonitor) }, 2*time.Minute, 200*time.Millisecond, "the monitor %s", when)
-		ran := 0
-		for _, scenario := range computertest.Scenarios(computertest.PartSession) {
-			if scenario.Applies(cfg, []string{computerapi.CapabilitySession, computerapi.CapabilityMonitor}) && slices.Equal(scenario.Needs, []string{computerapi.CapabilityMonitor}) {
-				t.Run(when+"/"+scenario.Name, func(t *testing.T) { scenario.Check(t, cfg) })
-				ran++
+		// A client asks again while a device comes back, as after a wake.
+		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(200 * time.Millisecond) {
+			err := watchesMonitor(ctx, cfg)
+			if err == nil {
+				break
 			}
+			require.True(t, time.Now().Before(deadline), "the monitor %s: %v", when, err)
 		}
-		require.Greater(t, ran, 4)
+		// The other scenarios want a pointer too, or a computer no pool was opened of in the last minute.
+		frames := slices.IndexFunc(computertest.Scenarios(computertest.PartSession), func(s computertest.Scenario) bool { return s.Name == "WholeFrames" })
+		require.GreaterOrEqual(t, frames, 0)
+		t.Run(when, func(t *testing.T) { computertest.Scenarios(computertest.PartSession)[frames].Check(t, cfg) })
 	}
 	h.waitCondition(t, ctx, "desk", "sandbox.garam.sh/Plugins")
 	shows("at the start")

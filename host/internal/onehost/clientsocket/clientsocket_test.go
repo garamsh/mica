@@ -34,8 +34,6 @@ var (
 	two = hostapi.Computer{Namespace: "default", Name: "two"}
 )
 
-func ptr(id uint32) *uint32 { return &id }
-
 // host is a directory of sockets, and where they are served. Its calls answer
 // the caller's name; /take takes the connection and repeats what it reads, and
 // /hold answers once released is closed.
@@ -228,8 +226,8 @@ func TestPut_RefusesWhatNoSocketCouldBe(t *testing.T) {
 		"a pattern":         {func(s *hostapi.Socket) { s.Computers[0].Name = "*" }, "computers[0]: "},
 		"no namespace":      {func(s *hostapi.Socket) { s.Computers[0].Namespace = "" }, "computers[0]: "},
 		"another role":      {func(s *hostapi.Socket) { s.Roles = []string{computerapi.RolePerson, "root"} }, `roles[1]: "root"`},
-		"no user's id":      {func(s *hostapi.Socket) { s.User = ptr(math.MaxUint32) }, "user: 4294967295 is no id"},
-		"no group's id":     {func(s *hostapi.Socket) { s.Group = ptr(math.MaxUint32) }, "group: 4294967295 is no id"},
+		"no user's id":      {func(s *hostapi.Socket) { s.User = new(uint32(math.MaxUint32)) }, "user: 4294967295 is no id"},
+		"no group's id":     {func(s *hostapi.Socket) { s.Group = new(uint32(math.MaxUint32)) }, "group: 4294967295 is no id"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			socket := hostapi.Socket{Name: "box", Computers: []hostapi.Computer{one}}
@@ -257,10 +255,10 @@ func TestPut_LetsOnlyItsUserAndGroupOpenTheSocket(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, mode, info.Mode().Perm(), path)
 	}
-	socket.User = ptr(1234)
+	socket.User = new(uint32(1234))
 	h.put(socket)
 	h.owned("box", 0o600, 1234, 0)
-	socket.Group = ptr(2345)
+	socket.Group = new(uint32(2345))
 	h.put(socket)
 	h.owned("box", 0o660, 1234, 2345)
 	assert.Equal(t, "HTTP/1.1 box", h.ask("box"))
@@ -321,7 +319,7 @@ func TestPut_EndsTheConnectionsWhereAnotherMayOpenTheSocket(t *testing.T) {
 	h := newHost(t)
 	socket := hostapi.Socket{Name: "box", Computers: []hostapi.Computer{one}}
 	h.put(socket)
-	for _, change := range []func(){func() { socket.User = ptr(1234) }, func() { socket.Group = ptr(2345) }} {
+	for _, change := range []func(){func() { socket.User = new(uint32(1234)) }, func() { socket.Group = new(uint32(2345)) }} {
 		conns := h.connections("box")
 		change()
 		_, made, err := h.sockets.Put(socket)
@@ -401,7 +399,7 @@ func TestAuthorize_OpensTheComputersAndTheRolesOfTheSocket(t *testing.T) {
 
 func TestServe_ServesAgainWhatWasKeptAndClearsTheRest(t *testing.T) {
 	h := newHost(t)
-	socket := hostapi.Socket{Name: "box", Computers: []hostapi.Computer{one}, Group: ptr(uint32(os.Getgid()))}
+	socket := hostapi.Socket{Name: "box", Computers: []hostapi.Computer{one}, Group: new(uint32(os.Getgid()))}
 	h.put(socket)
 	before, err := os.Stat(filepath.Join(h.served, "box"))
 	require.NoError(t, err)
@@ -452,7 +450,7 @@ func TestPut_LeavesTheSocketAsItWasWhereItCannotBeWritten(t *testing.T) {
 	// No file takes the place of a directory.
 	require.NoError(t, os.Remove(filepath.Join(h.dir, "box.json")))
 	require.NoError(t, os.MkdirAll(filepath.Join(h.dir, "box.json", "x"), 0o700))
-	socket.User = ptr(uint32(os.Getuid()))
+	socket.User = new(uint32(os.Getuid()))
 	_, _, err := h.sockets.Put(socket)
 	require.Error(t, err)
 	got, err := h.sockets.Get("box")
