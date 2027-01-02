@@ -387,8 +387,12 @@ func TestReadFile(t *testing.T) {
 	requireKind(t, e.svc.ReadFile(ctx, "m", "/missing", noop), machine.ErrNotFound)
 	requireKind(t, e.svc.ReadFile(ctx, "m", "/dev/x", noop), machine.ErrInvalid)
 	requireKind(t, e.svc.ReadFile(ctx, "m", "", noop), machine.ErrInvalid)
+	e.guest.FailAt("read-file", fmt.Errorf("%w: /f", machine.ErrFileChanged))
+	require.ErrorIs(t, e.svc.ReadFile(ctx, "m", "/f", noop), machine.ErrFileChanged, "a change is told from any other failure")
 	e.guest.FailAt("read-file", errBoom)
-	requireKind(t, e.svc.ReadFile(ctx, "m", "/f", noop), machine.ErrFailed)
+	err := e.svc.ReadFile(ctx, "m", "/f", noop)
+	requireKind(t, err, machine.ErrFailed)
+	require.NotErrorIs(t, err, machine.ErrFileChanged)
 	e.requireState(t, "m", machine.StateRunning)
 }
 
@@ -879,6 +883,28 @@ func TestExec_InputAndTimeoutAreInTheRepeatKey(t *testing.T) {
 	requireKind(t, err, machine.ErrConflict)
 }
 
+// A command with a process group of its own is refused, and not run, where the
+// guest's agent would ignore the field.
+func TestExec_AsksAProcessGroupOnlyOfAnAgentThatServesIt(t *testing.T) {
+	ctx := context.Background()
+	for name, features := range map[string][]string{"served": {machine.FeatureProcessGroup}, "not served": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv()
+			e.guest.SetAgent(machine.GuestAgent{Version: "x", Features: features})
+			e.inState(t, "m", machine.StateRunning)
+
+			_, err := e.svc.Exec(ctx, "m", "x", "r", machine.ExecSpec{Command: []string{"cat"}, ProcessGroup: true})
+			if features == nil {
+				requireKind(t, err, machine.ErrPreconditionFailed)
+				_, err = e.svc.ReadExecOutput(ctx, "m", "x", 0, 0, func(machine.OutputChunk) error { return nil })
+				requireKind(t, err, machine.ErrNotFound)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 // A held command is asked of the guest only where its agent serves the hold,
 // and runs all the same where it does not. Its reads are the held ones either
 // way, and a repeat is compared by what was asked.
@@ -914,5 +940,54 @@ func TestExec_HoldsItsOutputWhereTheAgentCan(t *testing.T) {
 			_, err = e.svc.Exec(ctx, "m", "x", "r", other)
 			requireKind(t, err, machine.ErrConflict)
 		})
+	}
+}
+
+// RA-212: a restored Machine's guest is asked of a command micad has no record of, and any other
+// Machine's is not.
+func TestRestoredMachine_AnswersForTheCommandsOfItsSnapshot(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(snapshotCaps...)
+	e.inState(t, "source", machine.StateRunning)
+	_, err := e.svc.Exec(ctx, "source", "cmd", "r", machine.ExecSpec{Command: []string{"cat"}, Stdin: true})
+	require.NoError(t, err)
+	_, err = e.svc.Exec(ctx, "source", "tty", "r", machine.ExecSpec{Command: []string{"sh"}, Terminal: &machine.TerminalSize{Rows: 24, Columns: 80}})
+	require.NoError(t, err)
+	e.guest.Emit("cmd", machine.OutputStdout, "said before")
+	require.NoError(t, e.svc.Snapshot(ctx, "source", "snap", "r-snap"))
+	e.inState(t, "other", machine.StateRunning)
+
+	require.NoError(t, e.svc.RestoreSnapshot(ctx, "restored", "r-restored", "snap", narrowPolicy))
+	calls := map[string]func(machine.MachineID, machine.ExecID) error{
+		"read": func(id machine.MachineID, exec machine.ExecID) error {
+			_, err := e.svc.ReadExecOutput(ctx, id, exec, 0, 0, collect(new([]machine.OutputChunk)))
+			return err
+		},
+		"signal": func(id machine.MachineID, exec machine.ExecID) error { return e.svc.SignalExec(ctx, id, exec, 15) },
+		"input": func(id machine.MachineID, exec machine.ExecID) error {
+			_, err := e.svc.WriteExecInput(ctx, id, exec, 0, []byte("x"), false)
+			return err
+		},
+		"resize": func(id machine.MachineID, _ machine.ExecID) error {
+			return e.svc.ResizeTerminal(ctx, id, "tty", machine.TerminalSize{Rows: 30, Columns: 90})
+		},
+	}
+	for name, call := range calls {
+		require.NoError(t, call("restored", "cmd"), name)
+		requireKind(t, call("other", "cmd"), machine.ErrNotFound)
+	}
+	for _, name := range []string{"read", "signal", "input"} {
+		requireKind(t, calls[name]("restored", "never"), machine.ErrNotFound)
+	}
+	var got []machine.OutputChunk
+	e.guest.Finish("cmd", 4)
+	record, err := e.svc.ReadExecOutput(ctx, "restored", "cmd", 0, 0, collect(&got))
+	require.NoError(t, err)
+	assert.Equal(t, []machine.OutputChunk{{Stream: machine.OutputStdout, Data: []byte("said before")}}, got)
+	assert.Equal(t, machine.ExecRecord{ID: "cmd", Status: machine.ExecExited, ExitCode: 4}, record)
+
+	require.NoError(t, e.svc.Pause(ctx, "restored"))
+	for _, call := range calls {
+		requireKind(t, call("restored", "cmd"), machine.ErrPreconditionFailed)
 	}
 }

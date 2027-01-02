@@ -105,7 +105,11 @@ func TestE2E_APodFormMachineRunsAnInitContainerAMainContainerAndASidecarOverShar
 
 	// Then the sidecar and the main container start, one after the other.
 	for _, name := range []string{"sidecar", "main"} {
-		_, err := n.client.CreateContainer(ctx, container(name, "append-wait", "/shared/order", name))
+		req := container(name, "append-wait", "/shared/order", name)
+		if name == "main" {
+			req.AdditionalGids = []uint32{0, 4000}
+		}
+		_, err := n.client.CreateContainer(ctx, req)
 		require.NoError(t, err)
 		start(name)
 		await(name, v1alpha2.ContainerState_CONTAINER_STATE_RUNNING)
@@ -129,6 +133,17 @@ func TestE2E_APodFormMachineRunsAnInitContainerAMainContainerAndASidecarOverShar
 		require.EqualValues(t, 0, code, out)
 		assert.Equal(t, "uid=65532 gid=65532\n", out, "a command in %s runs as the image's user", name)
 	}
+
+	// A container has the additional groups its request names, root's among them, and a command
+	// that names no user has them too. A container whose request names none has none.
+	for id, command := range map[string]string{"main-groups": "/proc/1/status", "main-exec-groups": "/proc/self/status"} {
+		out, code = execIn("main", id, "/bin/entry", "cat", command)
+		require.EqualValues(t, 0, code, out)
+		assert.Contains(t, out, "Groups:\t0 4000 \n", "main's %s", id)
+	}
+	out, code = execIn("sidecar", "sidecar-groups", "/bin/entry", "cat", "/proc/1/status")
+	require.EqualValues(t, 0, code, out)
+	assert.NotContains(t, out, "4000", "another container's groups are not the sidecar's")
 
 	// The emptyDir is one directory to every container, and the guest's own root has none of it.
 	out, code = execIn("sidecar", "shared-write", "/bin/entry", "append", "/shared/note", "from the sidecar")

@@ -1,6 +1,3 @@
 {{- with include "mica.tokenBrokerCAWarning" . }}
 WARNING: {{ . }}
 {{- end }}
-{{- with include "mica.gatewayTagWarning" . }}
-WARNING: {{ . }}
-{{- end }}

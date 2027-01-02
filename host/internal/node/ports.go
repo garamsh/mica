@@ -319,6 +319,7 @@ func (a *NodeAPI) proxyPort(w http.ResponseWriter, r *http.Request, t *callTarge
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = ""
 			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del("DPoP")
 			pr.Out.Header.Del("Proxy-Authorization")
 			for _, h := range forwardedHeaders {
 				if v, ok := pr.In.Header[h]; ok {

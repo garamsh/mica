@@ -1,4 +1,4 @@
-// Package cloudhypervisor is the VMM Driver for Cloud Hypervisor v54.0
+// Package cloudhypervisor is the VMM Driver for Cloud Hypervisor v54.2
 // (driver.md). It describes the process the supervisor starts, which carries
 // the whole VM configuration on its command line, and drives the started VMM
 // through its API socket in the Machine's run directory.
@@ -42,10 +42,13 @@ type Config struct {
 	Initrd       string
 	InitrdSHA256 string
 	Dirs         RunDirs
+	// Restores are the VMMs of other versions the node restores a snapshot
+	// with (ADR 0234).
+	Restores []vmmconfig.Executable
 }
 
 func (c Config) files() vmmconfig.Files {
-	return vmmconfig.Files{Binary: c.Binary, BinarySHA256: c.BinarySHA256, Kernels: c.Kernels, Initrd: c.Initrd, InitrdSHA256: c.InitrdSHA256}
+	return vmmconfig.Files{Version: Version, Restores: c.Restores, Binary: c.Binary, BinarySHA256: c.BinarySHA256, Kernels: c.Kernels, Initrd: c.Initrd, InitrdSHA256: c.InitrdSHA256}
 }
 
 // Validate refuses a configuration that names no absolute path or no SHA-256
@@ -82,7 +85,7 @@ func (d *Driver) Info() machine.DriverInfo {
 	if resizeCapable(d.goarch) {
 		caps = append(caps, machine.CapabilityCPUResize, machine.CapabilityMemoryResize)
 	}
-	return machine.DriverInfo{Name: release.CloudHypervisor, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256, Capabilities: caps,
+	return machine.DriverInfo{Restores: d.cfg.files().RestoredVersions(), Name: release.CloudHypervisor, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, SharedMemoryFrom: sharedMemoryFrom, GuestAgentDigest: d.cfg.InitrdSHA256, Capabilities: caps,
 		Limits: machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(osParams(d.goarch))}}
 }
 

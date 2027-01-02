@@ -73,10 +73,14 @@ func (s *Shim) onDisk(target *vm) (sleepCause, bool) {
 // node's disk: a snapshot of its Machine, recorded before the Machine is
 // stopped and deleted, so the VMM's memory is freed and the container is not
 // taken as ended. It answers the memory the VM held. Each move is measured
-// on SleepDuration; a VM not paused in memory is no move and is not. A VM
-// whose snapshot the node would refuse to restore is errVMMReplaced and stays.
+// on SleepDuration; a VM not paused in memory, or that something else turns,
+// is no move and is not. A VM whose snapshot the node would refuse to restore is errVMMReplaced and stays.
 func (s *Shim) sleepToDisk(ctx context.Context, key, cause string) (_ uint64, err error) {
-	defer s.sleep.turning(key)()
+	unlock, ok := s.sleep.tryTurning(key)
+	if !ok {
+		return 0, fmt.Errorf("%w: it is being turned", errNotAsleep)
+	}
+	defer unlock()
 	start := time.Now()
 	defer func() {
 		if !errors.Is(err, errNotAsleep) && !errors.Is(err, errVMMReplaced) {
@@ -389,7 +393,7 @@ func (s *Shim) adoptRecorded(ctx context.Context, runtime v1alpha2.RuntimeServic
 			continue
 		}
 		req.MachineId = machineID
-		if _, err := runtime.CreateContainer(ctx, &req); err != nil {
+		if err := s.createInRuntime(ctx, runtime, c.Handler, &req); err != nil {
 			errs = append(errs, runtimeError("create container "+req.GetName()+" in machine "+machineID, err))
 			continue
 		}
@@ -473,6 +477,9 @@ type DiskSleeper struct {
 	// kept holds the Machine of each VM last logged as errVMMReplaced, so
 	// each is logged once.
 	kept map[nodeapi.Sandbox]string
+	// repairs are what is left to finish of a move or a wake, each VM's on
+	// its own.
+	repairs apart[nodeapi.Sandbox]
 }
 
 // NewDiskSleeper answers a DiskSleeper over shim's VMs.
@@ -484,8 +491,9 @@ func NewDiskSleeper(shim *Shim, opts DiskSleeperOptions, log *slog.Logger) *Disk
 }
 
 // Run makes a pass every interval, and after each wake from the disk, until
-// ctx ends.
+// ctx ends, then waits for the repairs it started.
 func (d *DiskSleeper) Run(ctx context.Context) {
+	defer d.repairs.wait()
 	tick := time.NewTicker(d.opts.Interval)
 	defer tick.Stop()
 	for {
@@ -495,42 +503,60 @@ func (d *DiskSleeper) Run(ctx context.Context) {
 		case <-tick.C:
 		case <-d.shim.deepen:
 		}
-		d.pass(ctx)
+		d.repair(ctx)
+		d.look(ctx)
 	}
 }
 
-// pass makes one pass over the node's VMs.
-func (d *DiskSleeper) pass(ctx context.Context) {
-	held := d.shim.heldVMs()
-	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
-		h := held[sandbox]
-		if h.stopped {
+// repair starts, for each VM that needs it, what is left of its move or its
+// wake: the steps a node agent that ended between two left, and the snapshots
+// of its earlier sleeps.
+func (d *DiskSleeper) repair(ctx context.Context) {
+	for sandbox, h := range d.shim.heldVMs() {
+		moving := h.disk != nil && (h.disk.Restoring != "" || !h.disk.Ended)
+		if h.stopped || !moving && len(h.stale) == 0 {
 			continue
 		}
-		if h.disk != nil && h.disk.Restoring != "" {
-			if err := d.adopt(ctx, h); err != nil {
-				d.log.Warn("adopt a VM restored from the node's disk that the records lost", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+		d.repairs.start(sandbox, func() {
+			if h.disk != nil && h.disk.Restoring != "" {
+				if err := d.adopt(ctx, h); err != nil {
+					d.log.Warn("adopt a VM restored from the node's disk that the records lost", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+				}
 			}
-		}
-		if h.disk != nil && !h.disk.Ended {
-			if err := d.finish(ctx, h.key); err != nil {
-				d.log.Warn("end the Machine of a VM snapshotted to the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			if h.disk != nil && !h.disk.Ended {
+				if err := d.finish(ctx, h.key); err != nil {
+					d.log.Warn("end the Machine of a VM snapshotted to the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+				}
 			}
-		}
-		d.dropStale(ctx, sandbox, h)
+			d.dropStale(ctx, sandbox, h)
+		})
 	}
+}
+
+// look makes one pass over the node's VMs. It waits for no guest: which VMs
+// are paused is what micad has recorded, and one that something else turns is
+// left for the next pass.
+func (d *DiskSleeper) look(ctx context.Context) {
+	held := d.shim.heldVMs()
 	maps.DeleteFunc(d.kept, func(sandbox nodeapi.Sandbox, _ string) bool { _, still := held[sandbox]; return !still })
 	if d.opts.After > 0 {
 		d.deepenIdle(ctx, held)
 	}
-	held = d.shim.heldVMs()
 	if d.opts.Pods != nil && d.opts.Resizer != nil {
-		for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
-			d.resize(ctx, sandbox, held[sandbox])
+		// Read before the records: what a repair changed is in them once it
+		// is not busy.
+		repairing := map[nodeapi.Sandbox]bool{}
+		for sandbox := range held {
+			repairing[sandbox] = d.repairs.busy(sandbox)
 		}
 		held = d.shim.heldVMs()
+		for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
+			if h := held[sandbox]; h.disk == nil || !repairing[sandbox] {
+				d.resize(ctx, sandbox, h)
+			}
+		}
 	}
-	d.cover(ctx, held)
+	d.cover(ctx, d.shim.heldVMs())
 }
 
 // adopt takes as the VM the Machine a restore made that the records do not
@@ -565,7 +591,9 @@ func (d *DiskSleeper) adopt(ctx context.Context, h heldVM) error {
 	}
 	if paused {
 		d.shim.sleep.paused(h.key, causeUnknown)
+		return nil
 	}
+	h.vm(d.shim).sessions().wake(h.key)
 	return nil
 }
 
@@ -593,16 +621,11 @@ func (d *DiskSleeper) dropStale(ctx context.Context, sandbox nodeapi.Sandbox, h 
 // use open on it.
 func (d *DiskSleeper) deepenIdle(ctx context.Context, held map[nodeapi.Sandbox]heldVM) {
 	cause := "asleep in memory for " + d.opts.After.String()
-	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
-		h := held[sandbox]
-		if h.stopped || h.disk != nil {
-			continue
+	since := d.pausedSince(ctx, held)
+	for _, sandbox := range slices.SortedFunc(maps.Keys(since), compareSandbox) {
+		if d.shim.sleep.now().Sub(since[sandbox]) >= d.opts.After {
+			d.toDisk(ctx, sandbox, held[sandbox], cause)
 		}
-		asleep, ok := d.pausedSince(ctx, h)
-		if !ok || d.shim.sleep.now().Sub(asleep.since) < d.opts.After {
-			continue
-		}
-		d.toDisk(ctx, sandbox, h, cause)
 	}
 }
 
@@ -625,22 +648,52 @@ func (d *DiskSleeper) toDisk(ctx context.Context, sandbox nodeapi.Sandbox, h hel
 	return 0
 }
 
-// pausedSince answers since when a VM has slept in memory with no use open
-// on it. A VM the book does not know as asleep, such as one paused before
-// the node agent started, is asked of micad and counts from now.
-func (d *DiskSleeper) pausedSince(ctx context.Context, h heldVM) (sleepCause, bool) {
-	asleep, ok, inUse := d.shim.sleep.asleep(h.key)
-	if inUse {
-		return sleepCause{}, false
+// pausedSince answers since when each held VM that sleeps in memory with no use
+// open on it has. A VM the book does not know as asleep, such as one paused
+// before the node agent started, is looked for in what its micad lists, which
+// asks no guest, and counts from now.
+func (d *DiskSleeper) pausedSince(ctx context.Context, held map[nodeapi.Sandbox]heldVM) map[nodeapi.Sandbox]time.Time {
+	since := map[nodeapi.Sandbox]time.Time{}
+	listed := map[v1alpha2.RuntimeServiceClient]map[string]bool{}
+	for sandbox, h := range held {
+		if h.stopped || h.disk != nil {
+			continue
+		}
+		asleep, ok, inUse := d.shim.sleep.asleep(h.key)
+		if inUse {
+			continue
+		}
+		if !ok {
+			paused, read := listed[h.runtime]
+			if !read {
+				paused = d.pausedMachines(ctx, h.runtime)
+				listed[h.runtime] = paused
+			}
+			if !paused[h.machineID] {
+				continue
+			}
+			asleep = d.shim.sleep.paused(h.key, causeUnknown)
+		}
+		since[sandbox] = asleep.since
 	}
-	if ok {
-		return asleep, true
+	return since
+}
+
+// pausedMachines answers the Machines runtime lists as paused, none when it
+// cannot be read.
+func (d *DiskSleeper) pausedMachines(ctx context.Context, runtime v1alpha2.RuntimeServiceClient) map[string]bool {
+	resp, err := runtime.ListMachines(ctx, &v1alpha2.ListMachinesRequest{})
+	if err != nil {
+		d.log.Warn("list the Machines to find the VMs asleep in memory", "error", err)
+		return nil
 	}
-	resp, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
-	if err != nil || resp.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
-		return sleepCause{}, false
+	paused := map[string]bool{}
+	for _, m := range resp.GetMachines() {
+		if m.GetState() == v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+			paused[m.GetId()] = true
+		}
 	}
-	return d.shim.sleep.paused(h.key, causeUnknown), true
+	return paused
 }
 
 // resize shrinks the Pod's memory request of a VM on the disk, and asks for
@@ -906,12 +959,9 @@ func (d *DiskSleeper) cover(ctx context.Context, held map[nodeapi.Sandbox]heldVM
 		since   time.Time
 	}
 	var candidates []candidate
-	for sandbox, h := range held {
-		if h.stopped || h.disk != nil || (h.memory != nil && h.memory.Reserve > 0) {
-			continue
-		}
-		if asleep, ok := d.pausedSince(ctx, h); ok {
-			candidates = append(candidates, candidate{sandbox, asleep.since})
+	for sandbox, since := range d.pausedSince(ctx, held) {
+		if m := held[sandbox].memory; m == nil || m.Reserve == 0 {
+			candidates = append(candidates, candidate{sandbox, since})
 		}
 	}
 	slices.SortFunc(candidates, func(a, b candidate) int {

@@ -35,11 +35,11 @@ const (
 	kubeVersion      = "1.36.0"
 )
 
-// allOnValues turns on every optional part of the chart: egress control with the transparent
-// listeners, the CloudEvents sink, a dns:/// token broker with its CA, the node API's configuration
-// file.
+// allOnValues turns on every optional part of the chart: the operator's own gateway key and
+// address, the CloudEvents sink, a dns:/// token broker with its CA, the node API's configuration
+// file, the containers' gateway sockets.
 var allOnValues = []string{
-	"--set", "gateway.listenAddress=10.77.0.1",
+	"--set", "gateway.listenAddress=10.77.0.1,gateway.keySecretName=sluice-keys",
 	"--set", "gateway.transparent.httpPort=3180,gateway.transparent.tlsPort=3443,gateway.transparent.dnsPort=3053",
 	"--set", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token",
 	"--set", "tokenBroker.address=dns:///broker.example.test:443,tokenBroker.audience=broker.example.test",
@@ -47,6 +47,8 @@ var allOnValues = []string{
 	"--set", "node.nodeAPI.tlsSecretName=node-api-tls,node.metricsAddress=:9090",
 	"--set", "node.nodeAPI.authorization.authzen.url=https://pdp.example.test",
 	"--set", "node.egressForbidden={192.168.0.0/16}",
+	"--set", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824",
+	"--set", "gateway.containerSockets.enabled=true",
 }
 
 // helmTemplate renders the chart with args after the release's, and returns what helm printed and
@@ -122,7 +124,18 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 	}{
 		{"an unknown image cache integrity", "node.imageStore.integrity=none", "node.imageStore.integrity must be fs-verity or digest-at-pull"},
 		{"a relative state directory", "node.stateDir=var/lib/mica", "node.stateDir must be an absolute path"},
-		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
+		{"devices without memory to share", "node.devices.enabled=true", "node.devices.enabled needs node.devices.sharedMemoryBytes"},
+		{"shared memory that is no number of bytes", "node.devices.sharedMemoryBytes=4Gi", "node.devices.sharedMemoryBytes must be a whole number of bytes"},
+		{"device readers that run as a handler's VMMs do", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.first=108191", "node.devices.users and the vmm_uid_range of node.handlers.mica-computer overlap"},
+		{"device readers with a count of users below 1", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.count=-5", `node.devices.users.count must be a whole number of 1 to 4294967294, not "-5"`},
+		{"device readers without users", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.count=0", "node.devices.users.count must be a whole number"},
+		{"device readers that run as root", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.first=0", "node.devices.users.first must be a whole number"},
+		{"a gateway left out", "gateway.enabled=false", "gateway.enabled is no value of the chart any more"},
+		{"a gateway asked for by the value that left it out", "gateway.enabled=true", "Take it out of your values"},
+		{"no gateway address", "gateway.listenAddress=", `gateway.listenAddress must be the IPv4 address on each node the gateway listens on, not ""`},
+		{"a gateway address that is none", "gateway.listenAddress=10.77.0.1/32", "gateway.listenAddress must be the IPv4 address"},
+		{"a gateway without a transparent port", "gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
+		{"containers' sockets of a gateway that is not root", "gateway.containerSockets.enabled=true,gateway.securityContext.runAsUser=65532", `needs a gateway that runs as user 0, not "65532"`},
 		{"an events token from both a Secret and a projected audience", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token,gateway.events.audience=events", "choose one"},
 		{"an events Secret without a sink", "gateway.events.tokenSecretName=events-token", "need gateway.events.sink"},
 		{"an events audience without a sink", "gateway.events.audience=events", "need gateway.events.sink"},
@@ -190,10 +203,9 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 
 // TestChart_RuntimeClassesAreThePackagedOnes holds the default render of the RuntimeClasses to
 // packaging/kubernetes/runtimeclasses.yaml, the chart adding its labels alone. That file knows no
-// installation's ranges, so it announces no internet-egress/v1; the render has no TCP listener,
-// which leaves the entry out as naming no range does.
+// installation's ranges, so it announces no internet-egress/v1, and the render is given none.
 func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
-	objs := render(t, append(slices.Clone(allOnValues), "--set", "gateway.transparent.tcpPort=0")...)
+	objs := render(t, append(slices.Clone(allOnValues), "--set", "node.egressForbidden=null")...)
 	b, err := os.ReadFile(filepath.Join("..", "..", "packaging", "kubernetes", "runtimeclasses.yaml"))
 	require.NoError(t, err)
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
@@ -214,8 +226,8 @@ func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
 }
 
 // TestChart_RuntimeClassesAnnounceWhatTheirNodesServe holds the annotation sandbox.garam.sh/capabilities
-// of each RuntimeClass (ADR 0194 item 6): the node API's and egress's entries only when the node
-// serves them, a value overriding a class's list, an empty one leaving the annotation out, and
+// of each RuntimeClass (ADR 0194 item 6): egress's entry always, the node API's and internet
+// egress's only when the node serves them, a value overriding a class's list, an empty one leaving the annotation out, and
 // grow-disk in none.
 func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 	announced := func(objs []*unstructured.Unstructured, class string) (string, bool) {
@@ -226,7 +238,7 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 	for _, class := range []string{"mica-light", "mica-computer"} {
 		got, ok := announced(render(t), class)
 		require.True(t, ok)
-		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, "no node API and no gateway table: %s", class)
+		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, "no node API and no ranges of the installation's: %s", class)
 		got, _ = announced(render(t, allOnValues...), class)
 		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,internet-egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, class)
 		assert.NotContains(t, got, "grow-disk")
@@ -240,39 +252,83 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 }
 
 // TestChart_NodeAPIClusterRoleIsBoundToNobody holds the ClusterRole sandbox-node-api (NAPI-19 of the
-// sandbox-capabilities specification): the verb on each Sandbox subresource the node API's calls are
+// capability specification, lib/capabilityapi): the verb on each Sandbox subresource the node API's calls are
 // authorized as, and no binding of it, so no one holds the rights until the operator binds them.
 func TestChart_NodeAPIClusterRoleIsBoundToNobody(t *testing.T) {
+	want := []string{"get sandboxes/files", "update sandboxes/files"}
+	for _, sub := range []string{"wake", "pause", "exec", "terminal", "proxy"} {
+		want = append(want, "create sandboxes/"+sub)
+	}
+	for _, verb := range []string{"create", "get", "delete"} {
+		want = append(want, verb+" sandboxes/ports")
+	}
+	requireUnboundClusterRole(t, render(t), "sandbox-node-api", want)
+}
+
+// TestChart_EachRoleOfASessionHasAClusterRoleBoundToNobody holds the rights of computer.md §Rights
+// that the node agent serves, and that neither role's grants the other.
+func TestChart_EachRoleOfASessionHasAClusterRoleBoundToNobody(t *testing.T) {
 	objs := render(t)
-	role := find(t, objs, "ClusterRole", "sandbox-node-api")
-	rules, found, err := unstructured.NestedSlice(role.Object, "rules")
+	for _, role := range []string{"agent", "person"} {
+		requireUnboundClusterRole(t, objs, "sandbox-sessions-"+role, []string{
+			"get sandboxes/describe", "create sandboxes/" + role, "create sandboxes/process", "create sandboxes/halt", "delete sandboxes/halt",
+			"get sandboxes/monitor", "update sandboxes/monitor", "update sandboxes/pointer", "update sandboxes/keyboard",
+			"get sandboxes/elements", "update sandboxes/elements", "get sandboxes/speaker", "update sandboxes/microphone",
+		})
+	}
+}
+
+// requireUnboundClusterRole holds that the ClusterRole grants want, each a verb and a subresource of
+// agents.x-k8s.io, and nothing else, and that no binding of objs names it.
+func requireUnboundClusterRole(t *testing.T, objs []*unstructured.Unstructured, name string, want []string) {
+	t.Helper()
+	rules, found, err := unstructured.NestedSlice(find(t, objs, "ClusterRole", name).Object, "rules")
 	require.NoError(t, err)
 	require.True(t, found)
-	got := map[string]bool{}
+	var got []string
 	for _, r := range rules {
 		rule := r.(map[string]any)
 		assert.Equal(t, []any{"agents.x-k8s.io"}, rule["apiGroups"])
 		for _, res := range rule["resources"].([]any) {
 			for _, verb := range rule["verbs"].([]any) {
-				got[verb.(string)+" "+res.(string)] = true
+				got = append(got, verb.(string)+" "+res.(string))
 			}
 		}
 	}
-	want := map[string]bool{}
-	for _, sub := range []string{"wake", "pause", "exec", "terminal", "proxy"} {
-		want["create sandboxes/"+sub] = true
-	}
-	for _, vs := range []string{"create ports", "get ports", "delete ports", "get files", "update files"} {
-		verb, sub, _ := strings.Cut(vs, " ")
-		want[verb+" sandboxes/"+sub] = true
-	}
-	assert.Equal(t, want, got)
+	assert.ElementsMatch(t, want, got, name)
 	for _, o := range objs {
 		if o.GetKind() == "ClusterRoleBinding" || o.GetKind() == "RoleBinding" {
 			ref, _, _ := unstructured.NestedString(o.Object, "roleRef", "name")
-			assert.NotEqual(t, "sandbox-node-api", ref, "%s %s binds it", o.GetKind(), o.GetName())
+			assert.NotEqual(t, name, ref, "%s %s binds it", o.GetKind(), o.GetName())
 		}
 	}
+}
+
+// TestChart_SessionsAreOffUntilSetAndAChangeRestartsTheNodeAgent holds that the configuration carries
+// nodeAPI.sessions, which mica-node reads when it starts, and that the DaemonSet's Pods change with it
+// and with no other section, which mica-node reads again by itself.
+func TestChart_SessionsAreOffUntilSetAndAChangeRestartsTheNodeAgent(t *testing.T) {
+	node := func(args ...string) (sessions map[string]any, annotations map[string]string) {
+		objs := render(t, append([]string{"--set", "node.nodeAPI.tlsSecretName=tls"}, args...)...)
+		raw, _, err := unstructured.NestedString(find(t, objs, "ConfigMap", "mica-node-config").Object, "data", "config.yaml")
+		require.NoError(t, err)
+		var file struct {
+			NodeAPI struct {
+				Sessions map[string]any `json:"sessions"`
+			} `json:"nodeAPI"`
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(raw), &file))
+		annotations, _, err = unstructured.NestedStringMap(find(t, objs, "DaemonSet", "mica-node").Object, "spec", "template", "metadata", "annotations")
+		require.NoError(t, err)
+		return file.NodeAPI.Sessions, annotations
+	}
+	off, before := node()
+	assert.Equal(t, map[string]any{"enabled": false, "origins": []any{}}, off)
+	on, after := node("--set", "node.nodeAPI.sessions.enabled=true", "--set", "node.nodeAPI.sessions.origins={https://screen.example.com}")
+	assert.Equal(t, map[string]any{"enabled": true, "origins": []any{"https://screen.example.com"}}, on)
+	assert.NotEqual(t, before, after)
+	_, same := node("--set", "node.nodeAPI.authorization.cache.size=10")
+	assert.Equal(t, before, same)
 }
 
 // TestChart_NamespacesCarryPodSecurityLabels holds the Pod Security Admission labels of the two
@@ -893,11 +949,12 @@ func TestChart_NodeAgentMountsContainerdsRunDirectory(t *testing.T) {
 // Secret is mounted apart and an init container copies each key file into a memory volume at
 // /etc/sluice/keys, mode 0400, under the securityContext sluice runs with.
 func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
-	ds := find(t, render(t), "DaemonSet", "sluice")
+	ds := find(t, render(t, "--set", "gateway.keySecretName=sluice-keys"), "DaemonSet", "sluice")
 	spec, _, _ := unstructured.NestedMap(ds.Object, "spec", "template", "spec")
 	containers := spec["containers"].([]any)
 	sluice := containers[0].(map[string]any)
 	assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
+	assert.NotContains(t, sluice["args"], "--create-key", "a gateway with the operator's keys makes none beside them")
 
 	volumes := map[string]map[string]any{}
 	for _, v := range spec["volumes"].([]any) {
@@ -927,25 +984,69 @@ func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
 	assert.Contains(t, init["command"].([]any)[2], "install -m 0400", "install follows the links and sets the mode")
 }
 
-// TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway checks that
-// gateway.listenAddress with no other value gives each handler's micad a network.gateway naming the
-// address, the transparent listeners sluice is started with and its proxy and LLM ports, and that
-// without the address no handler has one.
-func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *testing.T) {
+// TestChart_AGatewayWithNoKeySecretMakesItsKeyInMemory holds ADR 0260 item 2: with no Secret named
+// the gateway makes a key of its own in a memory volume it alone mounts, waits for nothing the
+// operator makes, and no object of the release holds a private key.
+func TestChart_AGatewayWithNoKeySecretMakesItsKeyInMemory(t *testing.T) {
+	emptied := filepath.Join(t.TempDir(), "values.yaml")
+	require.NoError(t, os.WriteFile(emptied, []byte("gateway:\n  keySecretName:\n"), 0o600))
+	for name, args := range map[string][]string{
+		"the chart's own values":           nil,
+		"a values file with the name bare": {"-f", emptied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objs := render(t, args...)
+			spec, _, _ := unstructured.NestedMap(find(t, objs, "DaemonSet", "sluice").Object, "spec", "template", "spec")
+			assert.NotContains(t, spec, "initContainers", "there is no Secret to copy a key from")
+			sluice := spec["containers"].([]any)[0].(map[string]any)
+			assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
+			assert.Contains(t, sluice["args"], "--create-key")
+			assert.Contains(t, sluice["volumeMounts"], map[string]any{"name": "keys", "mountPath": "/etc/sluice/keys", "readOnly": false})
+			assert.Contains(t, spec["volumes"], map[string]any{"name": "keys", "emptyDir": map[string]any{"medium": "Memory"}})
+			for _, v := range spec["volumes"].([]any) {
+				assert.NotContains(t, v, "secret", "the Pod starts with no Secret made")
+			}
+			for _, o := range objs {
+				text, err := yaml.Marshal(o.Object)
+				require.NoError(t, err)
+				if o.GetName() != "mica-controller-tls" {
+					assert.NotContains(t, string(text), "PRIVATE KEY", "%s %s", o.GetKind(), o.GetName())
+				}
+			}
+		})
+	}
+}
+
+// TestChart_EveryHandlersWorkspacesAreSentToTheGateway checks that each handler's micad has a
+// network.gateway naming the gateway's address, the transparent listeners sluice is started with and
+// its proxy and LLM ports, with no value set, and that the node agent sets the table at the same
+// address, which gateway.listenAddress moves in both.
+func TestChart_EveryHandlersWorkspacesAreSentToTheGateway(t *testing.T) {
 	configs := func(args ...string) map[string]string {
 		cm := find(t, render(t, args...), "ConfigMap", "micad-config")
 		data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
 		require.Len(t, data, 2)
 		return data
 	}
-	gateway := regexp.MustCompile(`"gateway": \{\s*"address": "10\.77\.255\.1",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tcp_port": 3181,\s*"tls_port": 3443\s*\}`)
-	for name, doc := range configs("--set", "gateway.listenAddress=10.77.255.1") {
-		assert.Regexp(t, gateway, doc, name)
+	gateway := func(address string) *regexp.Regexp {
+		return regexp.MustCompile(`"gateway": \{\s*"address": "` + regexp.QuoteMeta(address) + `",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tcp_port": 3181,\s*"tls_port": 3443\s*\}`)
 	}
-	for name, doc := range configs() {
-		assert.NotContains(t, doc, `"gateway": {`, name)
+	for _, c := range []struct {
+		address string
+		args    []string
+	}{
+		{"10.77.255.1", nil},
+		{"192.168.200.1", []string{"--set", "gateway.listenAddress=192.168.200.1"}},
+	} {
+		for name, doc := range configs(c.args...) {
+			assert.Regexp(t, gateway(c.address), doc, name)
+		}
+		node, _, _ := unstructured.NestedSlice(find(t, render(t, c.args...), "DaemonSet", "mica-node").Object, "spec", "template", "spec", "containers")
+		args := node[0].(map[string]any)["args"]
+		assert.Contains(t, args, "--egress-listen="+c.address)
+		assert.Contains(t, args, "--egress-control=/run/sluice/control.sock")
 	}
-	sluice := find(t, render(t, "--set", "gateway.listenAddress=10.77.255.1"), "DaemonSet", "sluice")
+	sluice := find(t, render(t), "DaemonSet", "sluice")
 	containers, _, _ := unstructured.NestedSlice(sluice.Object, "spec", "template", "spec", "containers")
 	args := containers[0].(map[string]any)["args"]
 	for _, want := range []string{"--transparent-http-port=3180", "--transparent-tls-port=3443", "--transparent-dns-port=3053", "--transparent-tcp-port=3181"} {
@@ -1049,4 +1150,60 @@ func TestChart_MicadSeesTheKubeletsPods(t *testing.T) {
 	}
 	check("/var/lib/kubelet")
 	check("/data/kubelet", "--set", "node.kubelet.rootDir=/data/kubelet/")
+}
+
+// TestChart_DevicesAreOnlyThereWhenTheOperatorEnablesThem checks that mica-node gets the reader's
+// flags and the cgroups only with node.devices.enabled, and each micad a mount that reaches the node
+// for the memory VMs share, without which a micad that starts again finds none of it, only with
+// node.devices.sharedMemoryBytes. The two are apart so that devices can be turned off while VMs still
+// have shared memory.
+func TestChart_DevicesAreOnlyThereWhenTheOperatorEnablesThem(t *testing.T) {
+	reader := []string{
+		"--device-reader=/usr/libexec/mica/device-reader/mica-device-reader",
+		"--device-reader-cgroup=/sys/fs/cgroup/mica-device-readers",
+		"--device-reader-users=108192:1024",
+		"--device-memory-limit=64Mi",
+		"--device-readers-memory-limit=4Gi",
+	}
+	for _, c := range []struct {
+		name            string
+		args            []string
+		devices, memory bool
+	}{
+		{"by default", nil, false, false},
+		{"enabled", []string{"--set", "node.devices.enabled=true,node.devices.sharedMemoryBytes=4294967296"}, true, true},
+		{"turned off again", []string{"--set", "node.devices.sharedMemoryBytes=4294967296"}, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ds := find(t, render(t, c.args...), "DaemonSet", "mica-node")
+			containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+			require.Len(t, containers, 3)
+			for _, container := range containers {
+				container := container.(map[string]any)
+				mounts, _, _ := unstructured.NestedSlice(container, "volumeMounts")
+				if container["name"] != "mica-node" {
+					want := map[string]any{"name": "shared-memory", "mountPath": "/run/mica-memory", "mountPropagation": "Bidirectional"}
+					assert.Equal(t, c.memory, slices.ContainsFunc(mounts, func(m any) bool { return assert.ObjectsAreEqual(want, m) }), "%s: %v", container["name"], mounts)
+					continue
+				}
+				var got []string
+				args, _, _ := unstructured.NestedStringSlice(container, "args")
+				for _, a := range args {
+					if strings.HasPrefix(a, "--device-") {
+						got = append(got, a)
+					}
+				}
+				cgroup := slices.ContainsFunc(mounts, func(m any) bool { return m.(map[string]any)["mountPath"] == "/sys/fs/cgroup" })
+				assert.Equal(t, c.devices, cgroup, "mica-node makes the readers' cgroups")
+				if c.devices {
+					assert.Equal(t, reader, got)
+				} else {
+					assert.Empty(t, got)
+				}
+			}
+			volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+			want := map[string]any{"name": "shared-memory", "hostPath": map[string]any{"path": "/run/mica-memory", "type": "DirectoryOrCreate"}}
+			assert.Equal(t, c.memory, slices.ContainsFunc(volumes, func(v any) bool { return assert.ObjectsAreEqual(want, v) }))
+		})
+	}
 }

@@ -1,0 +1,93 @@
+# One host without Kubernetes
+
+How to run computers from `Sandbox` objects on a host that is no Kubernetes node: starting `mica-host`, asking it for a computer, and what a restart leaves. Why it works as it does is in [ADR 0265](../architecture/adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md).
+
+It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is not part of MICA v0.5.0; v0.5.1 brings it. Today a computer is made, listed, inspected and deleted. It serves no sessions, does not sleep, and has no way out to a network, and no package holds `mica-host` yet.
+
+## What it needs
+
+- **A running micad** for each kind of VM the host is to run ([install.md](./install.md)). `mica-host` is its only client: a micad that a node agent uses cannot be shared, since each renews the other's fencing deadline.
+- **`mica-host`**, built from a checkout with `cd host && CGO_ENABLED=0 go build -o /usr/local/bin/mica-host ./cmd/mica-host`.
+- **The right to open micad's socket**, which root has.
+
+## The configuration
+
+`/etc/mica/host.json`, or the file that `--config` names. `mica-host` reads it when it starts, and refuses a field it does not know.
+
+```json
+{
+  "runtimes": {
+    "mica-computer": "/run/mica/micad.sock"
+  },
+  "trust_policy": {
+    "requireSignature": false
+  }
+}
+```
+
+| Field | What it is | Without it |
+|---|---|---|
+| `runtimes` | the socket of each micad, by the `runtimeClassName` that names it | refused, and so is a file that lacks the one a kept Sandbox names |
+| `socket.path` | the administration socket | `/run/mica-host/host.sock` |
+| `socket.mode` | its permissions in octal | `0600` |
+| `state_dir` | where the Sandboxes are kept; only `mica-host`'s user reads it | `/var/lib/mica-host` |
+| `trust_policy` | the signers of images, as the `spec` of a `TrustPolicy` has them ([cluster-install.md](./cluster-install.md)) | no signature is required |
+
+Whoever opens the administration socket may make and delete every computer of the host. Give it to another user only where that user may do so.
+
+With `requireSignature`, an image names its registry as well as its digest, and a Sandbox is refused while a registry does not answer.
+
+A kept computer follows the trust policy of now. Its images are checked when `mica-host` starts and before each start of its VM. One that the policy refuses does not run: its VM is stopped, its disk is kept, and its condition `Ready` names each image and why. It runs again on its disk once the policy allows it. While a registry does not answer, a VM that runs runs on, and nothing else of the computer is started.
+
+## Making a computer
+
+```json
+{
+  "apiVersion": "agents.x-k8s.io/v1beta1",
+  "kind": "Sandbox",
+  "spec": {
+    "podTemplate": {
+      "spec": {
+        "runtimeClassName": "mica-computer",
+        "containers": [
+          {
+            "name": "computer",
+            "image": "registry.example/computer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "resources": { "limits": { "cpu": "2", "memory": "4Gi" } }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+```sh
+host() { curl --silent --unix-socket /run/mica-host/host.sock "$@"; }
+sandbox=http://mica/v1alpha1/namespaces/default/sandboxes/first
+
+host --request PUT --data @sandbox.json "$sandbox"
+host "$sandbox"
+host http://mica/v1alpha1/sandboxes
+host --request DELETE "$sandbox"
+```
+
+- The `PUT` answers once the Sandbox is kept. The computer runs when its condition `Ready` is `True`. Until then the condition's message says what is done or what stands in the way, and `mica-host` tries again by itself.
+- A Sandbox with a field that one host cannot serve is refused whole, with each such field and what to write in its place, and nothing is made. Claims, Secrets, Services, service accounts, templates and the kubelet's probes are among them.
+- A second `PUT` changes the labels and annotations alone. For any other change, delete the computer and make another.
+- The `DELETE` answers when the delete has begun. The computer and its disk are gone when a `GET` answers 404.
+
+The calls and their problems are listed in `lib/hostapi`.
+
+## What a restart leaves
+
+| What ended | What becomes of the computers |
+|---|---|
+| `mica-host` | they run on, and the next `mica-host` takes them up. A delete that had begun is finished |
+| a computer's VM | it starts again on its disk. An `emptyDir` with the medium `Memory` is empty then |
+| a container | it starts again as the Pod's `restartPolicy` says |
+| the host | each computer starts again on its disk once micad and `mica-host` run |
+
+A VM that no Sandbox names is left as it is, and named in the log at each start. The other way round, a Sandbox whose VM micad no longer has gets no other, since its disk would be empty: its condition `Ready` says so, and it is yours to delete and make again.
+
+One `mica-host` runs on a state directory; a second one ends with an error.

@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"io"
+	"net"
 	"net/netip"
 	"slices"
 	"sync"
@@ -27,6 +28,12 @@ type Service interface {
 	// call. It waits for VMMs to end no longer than endBy, and leaves one that
 	// has not to Watch.
 	Restore(ctx context.Context, endBy time.Time) error
+	// FindRestored has the guest of each Machine Restore left Running find
+	// again what its VMM has, until ctx ends. It returns at once, holding those
+	// Machines: a call on one waits for its guest, and a stop ends that wait.
+	// The composition site calls it after the fencing Reconcile and before it
+	// serves a call.
+	FindRestored(ctx context.Context)
 	// Create configures a Machine without booting it.
 	Create(ctx context.Context, id MachineID, request RequestID, spec Spec) error
 	Start(ctx context.Context, id MachineID) error
@@ -107,6 +114,13 @@ type Service interface {
 	// ErrNotFound.
 	AttachLayer(ctx context.Context, id MachineID, digest string) error
 	DetachLayer(ctx context.Context, id MachineID, digest string) error
+
+	// AttachSharedMemory gives the Machine memory its guest shares with the host,
+	// and DetachSharedMemory takes it back. OpenSharedMemory opens a Running
+	// Machine's for reading; the caller closes the file.
+	AttachSharedMemory(ctx context.Context, id MachineID, sizeBytes uint64) error
+	DetachSharedMemory(ctx context.Context, id MachineID) error
+	OpenSharedMemory(ctx context.Context, id MachineID) (OpenedMemory, error)
 	// ApplyPlugins has the Running Machine's guest merge the plugins, the
 	// whole list, and returns each service's exec. A layer the Machine has not
 	// attached, a guest that did not name FeaturePlugins at its boot and a
@@ -187,6 +201,12 @@ type Service interface {
 	// Any number of sessions may be open at once and none changes the Machine.
 	// The caller closes the session, and its context ending closes it too.
 	Console(ctx context.Context, id MachineID) (io.ReadWriteCloser, error)
+	// GuestPort opens a connection to a port a program in the guest of a
+	// Running Machine listens on, otherwise ErrPreconditionFailed, as when
+	// nothing listens there. The Guest Agent's port and those below it are
+	// ErrInvalid. The caller closes the connection, which ends with the VMM. It
+	// answers the Machine's run the connection is of (Machine.Run) too.
+	GuestPort(ctx context.Context, id MachineID, port uint32) (net.Conn, string, error)
 
 	// Snapshot holds the Running or Paused Machine's guest paused while the
 	// Driver and the Snapshot Store take it, and returns it to its state.
@@ -247,31 +267,41 @@ type Service interface {
 	CreateDiskFromStream(ctx context.Context, disk DiskID, request RequestID, sizeBytes uint64, filesystem Filesystem, extents DiskExtents) error
 }
 
-// machineLock is one Machine's lock and the number of calls using it, which
-// mu guards.
+// machineLock is one Machine's lock and the number of calls using it, of them
+// the stops that wait for it, and what ends the wait of its holder for them, nil
+// for a holder that gives way to none. mu guards all but the lock.
 type machineLock struct {
 	sync.Mutex
-	users int
+	users   int
+	stops   int
+	giveWay func()
 }
 
 type service struct {
+	// stopWaits holds, under mu, what ends the waits of a Machine's graceful
+	// stops.
+	stopWaits map[MachineID]chan struct{}
 	// layers is nil where the node has no layer directory (ADR 0180).
 	layers Layers
+	// sharedMemory is nil where the node shares no memory with guests.
+	sharedMemory SharedMemory
 	// claims is nil where the node carries no claim volumes (ADR 0221).
 	claims Claims
 	// freezeBound and monotonic bound a pause over frozen claims.
 	freezeBound time.Duration
-	monotonic   func() time.Time
-	driver      Driver
-	supervisor  Supervision
-	network     Network
-	disks       Disk
-	images      ImageStore
-	snapshots   SnapshotStore
-	guest       Guest
-	clock       WallClock
-	store       StateStore
-	permitter   StartPermitter
+	// sharedMemoryAnswer bounds each wait for the guest about its shared memory.
+	sharedMemoryAnswer time.Duration
+	monotonic          func() time.Time
+	driver             Driver
+	supervisor         Supervision
+	network            Network
+	disks              Disk
+	images             ImageStore
+	snapshots          SnapshotStore
+	guest              Guest
+	clock              WallClock
+	store              StateStore
+	permitter          StartPermitter
 	// failedKept is how many failed attempts that left no Machine the node
 	// remembers under their request IDs (ADR 0164).
 	failedKept int
@@ -290,6 +320,13 @@ type service struct {
 	// online in SetResources, and for the guest to see the new size of a disk
 	// in ResizeDisk.
 	resizeTimeout time.Duration
+	// diskAnswer bounds a guest's answer about a disk, containersAnswer its
+	// answers about the containers an Inspect asks for, and pluginsAnswer its
+	// answer about a list of plugins. settleAnswer bounds all a guest is asked
+	// when micad starts.
+	diskAnswer, containersAnswer, pluginsAnswer, settleAnswer time.Duration
+	// snapshotting has a place for each snapshot written at once.
+	snapshotting chan struct{}
 	// vmmEndPoll is how often Watch looks for a VMM that has ended.
 	vmmEndPoll time.Duration
 	// callTimeout bounds an accepted call; callContext applies it, detaching
@@ -335,7 +372,10 @@ type service struct {
 	probeRetry         time.Duration
 	// boot names the host's boot, or is nil where the node names none.
 	boot BootIdentity
-	// restarts counts the restarts, and the ends of VMMs, that Watch has begun and that have not ended.
+	// unfound has what the guest of each Machine is to find again after Restore; mu guards it.
+	unfound map[MachineID]*unfound
+	// restarts counts what Watch has begun and has not ended: restarts, ends of VMMs, and guests asked by
+	// FindRestored.
 	restarts sync.WaitGroup
 	// endWarned is when the log last said that the VMM of a Machine marked
 	// EndPending still does not end; mu guards it.
@@ -492,8 +532,14 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		callTimeout:        DefaultCallTimeout,
 		vmmEndPoll:         DefaultVMMEndPoll,
 		resizeTimeout:      DefaultResizeTimeout,
+		diskAnswer:         diskAnswer,
+		containersAnswer:   containersAnswer,
+		pluginsAnswer:      pluginsAnswer,
+		settleAnswer:       settleAnswer,
+		snapshotting:       make(chan struct{}, snapshotsAtOnce),
 		catalog:            noCatalog{},
 		freezeBound:        freezeBound,
+		sharedMemoryAnswer: sharedMemoryAnswer,
 		monotonic:          time.Now,
 		callContext:        detached,
 		compensate:         detached,
@@ -512,6 +558,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		events:             events,
 		records:            make(map[MachineID]*Record),
 		locks:              make(map[MachineID]*machineLock),
+		unfound:            make(map[MachineID]*unfound),
 		endWarned:          make(map[MachineID]time.Time),
 		held:               make(map[DiskID]MachineID),
 		following:          make(map[MachineID]*probeFollow),

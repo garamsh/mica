@@ -33,13 +33,21 @@ import (
 type fakeRuntime struct {
 	v1alpha2.UnimplementedRuntimeServiceServer
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// silent holds the calls that answer nothing, each by its method and its
+	// machine or, for DeleteSnapshot, its snapshot; asked counts the calls of each since it was last silenced.
+	silent   map[string]chan struct{}
+	asked    map[string]int
 	pulled   []*v1alpha2.ImageRef
 	created  map[string]*v1alpha2.CreateMachineRequest
 	machines map[string]v1alpha2.MachineState
 	inspect  map[string]*v1alpha2.Machine
 	// inspectErr fails InspectMachine while it is set.
 	inspectErr error
+	// inspectHold, when set, keeps InspectMachine from answering until it is closed.
+	inspectHold chan struct{}
+	// inspected counts the calls of InspectMachine.
+	inspected int
 	// inspectFails fails InspectMachine of the machines it names.
 	inspectFails map[string]error
 	execs        map[string]*fakeExec
@@ -60,10 +68,12 @@ type fakeRuntime struct {
 	snapCtrs map[string][]*fakeCtr
 	// vmms is the version of the VMM each machine runs in, where a test sets
 	// it, beside the Driver's, fakeVMM.
-	vmms    map[string]string
-	release uint32
-	files   map[string][]byte
-	patches []*v1alpha2.PatchFileRequest
+	vmms map[string]string
+	// restoredVMMs are the other VMM versions the node restores.
+	restoredVMMs []string
+	release      uint32
+	files        map[string][]byte
+	patches      []*v1alpha2.PatchFileRequest
 	// patchErr, when set, is what a patch of an existing file answers, after
 	// onPatch runs.
 	patchErr error
@@ -92,16 +102,27 @@ type fakeRuntime struct {
 	// PullImage with its repository and each StartMachine and RestoreMachine
 	// with its machine, outside mu, so a test holds the call where it wants.
 	onPull func(repository string)
+	// holdPull, when set, holds each PullImage until it is closed or the call
+	// ends; imagePull is what GetImagePull reports meanwhile.
+	holdPull  chan struct{}
+	imagePull *v1alpha2.ImagePull
 	// pullCreds are the registry credentials of each PullImage, in order.
 	pullCreds []map[string]*v1alpha2.RegistryCredential
 	onStart   func(id string)
 	onRestore func(id string)
+	// onPause, when set, is called first by PauseMachine and may refuse it.
+	onPause func(id string) error
+	// onDetach, when set, is called first by DetachSharedMemory and may refuse it.
+	onDetach func(ctx context.Context) error
 	// onDelete, onExec and onSignal, when set, are called first by each
 	// DeleteMachine, Exec and SignalExec with its machine, outside mu;
 	// onDeleteSnapshot by each DeleteSnapshot with its snapshot.
 	onDelete func(id string)
 	onExec   func(id string)
 	onSignal func(id string)
+	// ignoresTerm names the containers whose processes run on after any
+	// signal but SIGKILL.
+	ignoresTerm map[string]bool
 	// outlives, when set, has a command run on after its signal.
 	outlives         bool
 	onDeleteSnapshot func(id string)
@@ -117,6 +138,9 @@ type fakeRuntime struct {
 	// onReadFile, when set, is called first by each ReadFile with its path,
 	// outside mu.
 	onReadFile func(path string)
+	// readEnd, when set, ends each ReadFile after readBytes of the file.
+	readEnd   error
+	readBytes int
 	// takeInput, when set, answers how much of the bytes a WriteExecInput
 	// brings the command takes, or the call's failure, under mu.
 	takeInput func(data []byte) (int, error)
@@ -139,6 +163,11 @@ type fakeRuntime struct {
 	hardware   map[string]*v1alpha2.Hardware
 	merged     map[string][]*v1alpha2.Plugin
 	applies    map[string]int
+	// mergedIn is merged by machine and container, as "pod-1/ctr-1", by the
+	// plugins' names; cutApplies has each ApplyPlugins of a list with one of
+	// them merge it and answer a failure.
+	mergedIn   map[string][]string
+	cutApplies map[string]bool
 	noPlugins  map[string]bool
 	// noNested, when set, makes the Driver refuse nested virtualization.
 	noNested bool
@@ -150,6 +179,9 @@ type fakeRuntime struct {
 	claimed map[string]bool
 	// prefixes are the Machine prefixes runtime info reports.
 	prefixes []string
+	// drivers are the drivers of the guests' devices, for the calls that reach
+	// them.
+	drivers *fakeDrivers
 }
 
 // fakeMemory is every fake machine's memory.
@@ -175,6 +207,7 @@ type fakeExec struct {
 
 func newFakeRuntime() *fakeRuntime {
 	return &fakeRuntime{
+		silent: map[string]chan struct{}{}, asked: map[string]int{}, mergedIn: map[string][]string{}, cutApplies: map[string]bool{},
 		created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{},
 		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
 		entrypoints: map[string]*fakeExec{}, ctrs: map[string][]*fakeCtr{}, snapCtrs: map[string][]*fakeCtr{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
@@ -195,9 +228,58 @@ type fakeLayer struct {
 // serve serves f in-process and answers a client of it.
 func (f *fakeRuntime) serve(t *testing.T) v1alpha2.RuntimeServiceClient {
 	t.Helper()
+	return serveRuntime(t, f, grpc.UnaryInterceptor(f.answers))
+}
+
+// answers has a call wait while silence holds it.
+func (f *fakeRuntime) answers(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	of := ""
+	switch r := req.(type) {
+	case interface{ GetMachineId() string }:
+		of = r.GetMachineId()
+	case *v1alpha2.DeleteSnapshotRequest:
+		of = r.GetSnapshotId()
+	}
+	if of != "" {
+		call := path.Base(info.FullMethod) + " " + of
+		f.mu.Lock()
+		f.asked[call]++
+		silent := f.silent[call]
+		f.mu.Unlock()
+		if silent != nil {
+			select {
+			case <-silent:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return handler(ctx, req)
+}
+
+// silence has a call, such as "AttachLayer pod-1", answer nothing until its
+// context ends or speak is called.
+func (f *fakeRuntime) silence(call string) (speak func()) {
+	silent := make(chan struct{})
+	f.set(func() { f.silent[call], f.asked[call] = silent, 0 })
+	return func() {
+		f.set(func() { delete(f.silent, call) })
+		close(silent)
+	}
+}
+
+// askedOf answers how often a call was made.
+func (f *fakeRuntime) askedOf(call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked[call]
+}
+
+func serveRuntime(t *testing.T, server v1alpha2.RuntimeServiceServer, opts ...grpc.ServerOption) v1alpha2.RuntimeServiceClient {
+	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer()
-	v1alpha2.RegisterRuntimeServiceServer(srv, f)
+	srv := grpc.NewServer(opts...)
+	v1alpha2.RegisterRuntimeServiceServer(srv, server)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 	conn, err := grpc.NewClient("passthrough:///fake", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -207,6 +289,20 @@ func (f *fakeRuntime) serve(t *testing.T) v1alpha2.RuntimeServiceClient {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return v1alpha2.NewRuntimeServiceClient(conn)
+}
+
+// set has change write what f answers, under f's lock: a call f serves may be reading it.
+func (f *fakeRuntime) set(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
+// current reads a field of f under f's lock, for what a call reads before it takes the lock.
+func current[T any](f *fakeRuntime, field *T) T {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return *field
 }
 
 func (f *fakeRuntime) record(call string) {
@@ -233,7 +329,7 @@ func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
 func (f *fakeRuntime) endContainers(id string) {
 	for _, c := range f.ctrs[id] {
 		if c.exec != nil && c.exec.record == nil {
-			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "the Machine stopped"})
+			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: exitVMFaulted, Reason: "the Machine ended under the container"})
 		}
 	}
 }
@@ -277,7 +373,7 @@ func (f *fakeRuntime) StartContainer(_ context.Context, req *v1alpha2.StartConta
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container not startable")
 	}
 	// A container the Machine's end cut short starts again on its kept layer (RA-195).
-	if c.exec != nil && c.exec.record != nil && c.exec.record.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT {
+	if c.exec != nil && c.exec.record != nil && endedWithVM(c.exec.record) {
 		c.exec = nil
 	}
 	if c.exec != nil {
@@ -325,9 +421,16 @@ func (f *fakeRuntime) callsMade() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
-	if f.onPull != nil {
-		f.onPull(req.GetImage().GetRepository())
+func (f *fakeRuntime) PullImage(ctx context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
+	if hook := current(f, &f.onPull); hook != nil {
+		hook(req.GetImage().GetRepository())
+	}
+	if hold := current(f, &f.holdPull); hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -335,6 +438,12 @@ func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageReques
 	f.pulled = append(f.pulled, req.GetImage())
 	f.pullCreds = append(f.pullCreds, req.GetRegistryCredentials())
 	return &v1alpha2.PullImageResponse{}, nil
+}
+
+func (f *fakeRuntime) GetImagePull(context.Context, *v1alpha2.GetImagePullRequest) (*v1alpha2.GetImagePullResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &v1alpha2.GetImagePullResponse{Pull: f.imagePull}, nil
 }
 
 func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineRequest) (*v1alpha2.CreateMachineResponse, error) {
@@ -381,8 +490,8 @@ func (f *fakeRuntime) transition(call, id string, state v1alpha2.MachineState) (
 }
 
 func (f *fakeRuntime) StartMachine(_ context.Context, req *v1alpha2.StartMachineRequest) (*v1alpha2.StartMachineResponse, error) {
-	if f.onStart != nil {
-		f.onStart(req.GetMachineId())
+	if hook := current(f, &f.onStart); hook != nil {
+		hook(req.GetMachineId())
 	}
 	f.mu.Lock()
 	if h := req.GetHardware(); h != nil {
@@ -408,6 +517,11 @@ func (f *fakeRuntime) StopMachine(_ context.Context, req *v1alpha2.StopMachineRe
 }
 
 func (f *fakeRuntime) PauseMachine(_ context.Context, req *v1alpha2.PauseMachineRequest) (*v1alpha2.PauseMachineResponse, error) {
+	if hook := current(f, &f.onPause); hook != nil {
+		if err := hook(req.GetMachineId()); err != nil {
+			return nil, err
+		}
+	}
 	m, err := f.transition("PauseMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	return &v1alpha2.PauseMachineResponse{Machine: m}, err
 }
@@ -430,7 +544,18 @@ func (f *fakeRuntime) runIn(id, version string) {
 	f.vmms[id] = version
 }
 
-func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
+func (f *fakeRuntime) InspectMachine(ctx context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
+	f.mu.Lock()
+	hold := f.inspectHold
+	f.inspected++
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.inspectErr != nil {
@@ -447,7 +572,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
 		GuestAgent: &v1alpha2.GuestAgent{Version: "fake", Features: []string{"terminal/v1"}},
-		Driver:     &v1alpha2.Driver{Name: "firecracker", Version: fakeVMM}, VmmVersion: f.vmms[req.GetMachineId()],
+		Driver:     &v1alpha2.Driver{Name: "firecracker", Version: fakeVMM, Restores: f.restoredVMMs}, VmmVersion: f.vmms[req.GetMachineId()],
 	}
 	for _, c := range f.ctrs[req.GetMachineId()] {
 		held := &v1alpha2.Container{Name: c.req.GetName(), KubernetesName: c.req.GetKubernetesName(), ImageDigest: c.req.GetImageDigest(), State: v1alpha2.ContainerState_CONTAINER_STATE_CREATED}
@@ -474,6 +599,9 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	for _, c := range f.ctrs[req.GetMachineId()] {
 		probes = append(probes, c.req.GetProbes()...)
 	}
+	if f.drivers != nil {
+		m.SharedMemoryBytes = f.drivers.memory[req.GetMachineId()]
+	}
 	for _, p := range probes {
 		m.Probes = append(m.Probes, &v1alpha2.ProbeResult{Name: p.GetName(), Status: v1alpha2.ProbeStatus_PROBE_STATUS_UNKNOWN})
 	}
@@ -497,8 +625,8 @@ func (f *fakeRuntime) setGuest(id string, agent *v1alpha2.GuestAgent, probes ...
 }
 
 func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachineRequest) (*v1alpha2.DeleteMachineResponse, error) {
-	if f.onDelete != nil {
-		f.onDelete(req.GetMachineId())
+	if hook := current(f, &f.onDelete); hook != nil {
+		hook(req.GetMachineId())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -559,8 +687,8 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 // the snapshotted machine's, with the output it had, and answers it with the
 // addresses Inspect would.
 func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
-	if f.onRestore != nil {
-		f.onRestore(req.GetMachineId())
+	if hook := current(f, &f.onRestore); hook != nil {
+		hook(req.GetMachineId())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -608,8 +736,8 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 }
 
 func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnapshotRequest) (*v1alpha2.DeleteSnapshotResponse, error) {
-	if f.onDeleteSnapshot != nil {
-		f.onDeleteSnapshot(req.GetSnapshotId())
+	if hook := current(f, &f.onDeleteSnapshot); hook != nil {
+		hook(req.GetSnapshotId())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -676,8 +804,8 @@ func (e *fakeExec) finish(r *v1alpha2.ExecRecord) {
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.ExecResponse, error) {
-	if f.onExec != nil {
-		f.onExec(req.GetMachineId())
+	if hook := current(f, &f.onExec); hook != nil {
+		hook(req.GetMachineId())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -695,11 +823,11 @@ func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alp
 }
 
 func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]) error {
-	if f.onRead != nil {
-		f.onRead(req.GetMachineId())
+	if hook := current(f, &f.onRead); hook != nil {
+		hook(req.GetMachineId())
 	}
-	if req.GetExecId() != entrypointExec && f.onExecRead != nil {
-		if err := f.onExecRead(req.GetMachineId()); err != nil {
+	if hook := current(f, &f.onExecRead); req.GetExecId() != entrypointExec && hook != nil {
+		if err := hook(req.GetMachineId()); err != nil {
 			return err
 		}
 	}
@@ -727,7 +855,7 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 	case <-stream.Context().Done():
 		return stream.Context().Err()
 	}
-	size := uint64(cmp.Or(f.chunkBytes, len(e.output)))
+	size := uint64(cmp.Or(current(f, &f.chunkBytes), len(e.output)))
 	for after := req.GetAfterOffset(); after < uint64(len(e.output)); after += size {
 		chunk := &v1alpha2.OutputChunk{Stream: v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, Offset: after, Data: e.output[after:min(after+size, uint64(len(e.output)))]}
 		if err := stream.Send(&v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Chunk{Chunk: chunk}}); err != nil {
@@ -738,13 +866,22 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 }
 
 func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequest) (*v1alpha2.SignalExecResponse, error) {
-	if f.onSignal != nil {
-		f.onSignal(req.GetMachineId())
+	if hook := current(f, &f.onSignal); hook != nil {
+		hook(req.GetMachineId())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("SignalExec " + req.GetExecId())
 	e, ok := f.execs[req.GetExecId()]
+	if req.GetExecId() == entrypointExec {
+		c := f.container(req.GetMachineId(), req.GetContainer())
+		if ok = c != nil && c.exec != nil; ok {
+			e = c.exec
+		}
+		if f.ignoresTerm[req.GetContainer()] && req.GetSignal() != sigKill {
+			return &v1alpha2.SignalExecResponse{}, nil
+		}
+	}
 	if !ok || e.record != nil {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}
@@ -804,12 +941,16 @@ func (f *fakeRuntime) running(id string) error {
 }
 
 func (f *fakeRuntime) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {
-	if f.onReadFile != nil {
-		f.onReadFile(req.GetPath())
+	if hook := current(f, &f.onReadFile); hook != nil {
+		hook(req.GetPath())
 	}
 	f.mu.Lock()
 	err := f.running(req.GetMachineId())
 	data, ok := f.files[req.GetPath()]
+	end := f.readEnd
+	if end != nil {
+		data = data[:min(f.readBytes, len(data))]
+	}
 	f.mu.Unlock()
 	if err != nil {
 		return err
@@ -824,7 +965,7 @@ func (f *fakeRuntime) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.Server
 		}
 		data = data[n:]
 	}
-	return nil
+	return end
 }
 
 func (f *fakeRuntime) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.WriteFileRequest, v1alpha2.WriteFileResponse]) error {
@@ -854,8 +995,8 @@ func (f *fakeRuntime) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.Write
 }
 
 func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileRequest) (*v1alpha2.PatchFileResponse, error) {
-	if f.onPatch != nil {
-		f.onPatch()
+	if hook := current(f, &f.onPatch); hook != nil {
+		hook()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -875,8 +1016,8 @@ func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileReques
 // RemoveFile removes a file, and refuses a path with files below it as a
 // directory that is not empty; a path that names nothing succeeds.
 func (f *fakeRuntime) RemoveFile(_ context.Context, req *v1alpha2.RemoveFileRequest) (*v1alpha2.RemoveFileResponse, error) {
-	if f.onRemove != nil {
-		f.onRemove(req.GetPath())
+	if hook := current(f, &f.onRemove); hook != nil {
+		hook(req.GetPath())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1022,6 +1163,15 @@ func (f *fakeRuntime) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPlugins
 	}
 	f.merged[id] = req.GetPlugins()
 	f.applies[id]++
+	in, cut := id+"/"+req.GetContainer(), false
+	f.mergedIn[in] = nil
+	for _, p := range req.GetPlugins() {
+		f.mergedIn[in] = append(f.mergedIn[in], p.GetName())
+		cut = cut || f.cutApplies[p.GetName()]
+	}
+	if cut {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "apply plugins: context deadline exceeded")
+	}
 	resp := &v1alpha2.ApplyPluginsResponse{}
 	for _, p := range req.GetPlugins() {
 		for _, s := range p.GetServices() {

@@ -257,7 +257,7 @@ func TestAfterASuspendGivesUpThePodIsNotRestoredFromTheSandboxSnapshot(t *testin
 	f := newSuspendFixture(t)
 	f.shim.restores = restoresFrom{ID: "older"}
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
-	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+	f.rt.set(func() { f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full") })
 	for range maxSuspendAttempts {
 		_, _ = f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
 	}

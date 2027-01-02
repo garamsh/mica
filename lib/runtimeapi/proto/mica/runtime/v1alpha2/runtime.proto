@@ -48,6 +48,11 @@ service RuntimeService {
   rpc DetachLayer(DetachLayerRequest) returns (DetachLayerResponse);
   rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
 
+  // Memory a guest shares with the host.
+  rpc AttachSharedMemory(AttachSharedMemoryRequest) returns (AttachSharedMemoryResponse);
+  rpc DetachSharedMemory(DetachSharedMemoryRequest) returns (DetachSharedMemoryResponse);
+  rpc OpenSharedMemory(OpenSharedMemoryRequest) returns (OpenSharedMemoryResponse);
+
   // Network policy (release 3).
   rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse);
 
@@ -70,9 +75,12 @@ service RuntimeService {
   rpc ListFiles(ListFilesRequest) returns (stream ListFilesResponse);
   rpc SearchFiles(SearchFilesRequest) returns (stream SearchFilesResponse);
   rpc Console(stream ConsoleRequest) returns (stream ConsoleResponse);
+  rpc ConnectGuestPort(ConnectGuestPortRequest) returns (ConnectGuestPortResponse);
 
   // Images.
   rpc PullImage(PullImageRequest) returns (PullImageResponse);
+  // Release 21 (runtime-api.md, RA-205).
+  rpc GetImagePull(GetImagePullRequest) returns (GetImagePullResponse);
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
   rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse);
 
@@ -122,6 +130,10 @@ message Failure {
   // since: the volume's name. The Machine can still boot with the claim.
   // Release 16 (runtime-api.md, RA-200).
   string stale_volume = 3;
+  // Set on a Read file that FAILED because the file's content changed while it
+  // was read: the chunks sent are not what the file held at any one moment, and
+  // another read may find it whole. Release 28 (runtime-api.md, RA-103).
+  bool file_changed = 4;
 }
 
 // OutputGone is a status detail of a read of exec output whose offset is older
@@ -153,6 +165,8 @@ enum Capability {
   // The Driver gives a Machine's guest nested virtualization, which a start
   // asks for in Hardware (release 8, ADR 0180 item 7).
   CAPABILITY_NESTED_VIRTUALIZATION = 8;
+  // The node gives a Machine memory its guest shares with the host (release 22).
+  CAPABILITY_SHARED_MEMORY = 9;
 }
 
 // ImageRef locates an image to pull: the repository to fetch it from and the
@@ -165,11 +179,13 @@ message ImageRef {
   string digest = 2;
 }
 
-// NetworkPolicy is the Machine's network policy for its life: an order-free
+// NetworkPolicy is who may open a connection to the Machine: an order-free
 // allow-list of prefix, protocol, and port-range rules (runtime-api.md).
-// An empty policy is the default, which blocks all external traffic.
+// An empty policy is the default, which admits none. What the Machine itself
+// opens goes to the node's egress gateway or nowhere, whatever the policy.
 message NetworkPolicy {
-  repeated NetworkRule egress = 1;
+  // Refused with any rule since release 27 (RA-213), and never reported.
+  repeated NetworkRule egress = 1 [deprecated = true];
   repeated NetworkRule ingress = 2;
 }
 
@@ -189,16 +205,16 @@ enum Protocol {
   PROTOCOL_ANY = 5;
 }
 
-// NetworkRule is one entry in a NetworkPolicy's egress or ingress list.
-// A packet passes if any rule of its direction matches (runtime-api.md).
+// NetworkRule is one entry in a NetworkPolicy's ingress list. A packet passes
+// if any rule matches (runtime-api.md).
 message NetworkRule {
   // An IPv4 prefix (a.b.c.d/n) or an IPv6 prefix (x:x::/n).
   // The prefix's family determines the rule's family.
   string prefix = 1;
   // TCP, UDP, ICMP (IPv4 only), ICMPv6 (IPv6 only), or any protocol.
   Protocol protocol = 2;
-  // Destination ports for egress, the Machine's own ports for ingress.
-  // Empty means every port; only TCP and UDP rules may set it.
+  // The Machine's own ports. Empty means every port; only TCP and UDP rules
+  // may set it.
   repeated PortRange ports = 3;
 }
 
@@ -225,6 +241,10 @@ message DiskAttachment {
 message Driver {
   string name = 1;
   string version = 2;
+  // The other VMM versions whose snapshots the node restores, each with the
+  // VMM of that version (release 18, runtime-api.md, RA-202). Empty for none,
+  // and on the Driver of a snapshot.
+  repeated string restores = 3;
 }
 
 message Machine {
@@ -338,6 +358,9 @@ message Machine {
   // starts and restores Machines with; a snapshot of the Machine then records
   // this one and the node refuses to restore it.
   string vmm_version = 34;
+  // The size of the memory the guest shares with the host (release 22), as
+  // Attach shared memory gave it; 0 for none.
+  uint64 shared_memory_bytes = 35;
 }
 
 // Hardware is what a start gives a Created or Stopped Machine beyond its
@@ -939,6 +962,10 @@ message CreateContainerRequest {
   // guest's default; a non-empty `capabilities` is the set whatever this is.
   // Release 12 (runtime-api.md, RA-194).
   bool capabilities_set = 22;
+  // The process's supplementary groups beside those its user's name brings, as
+  // an OCI process's user.additionalGids: at most 65536, none 4294967295.
+  // Release 25 (runtime-api.md, RA-211).
+  repeated uint32 additional_gids = 23;
 }
 
 message CreateContainerResponse {
@@ -1227,6 +1254,44 @@ message DetachLayerResponse {
   Machine machine = 1;
 }
 
+// AttachSharedMemoryRequest gives a Machine memory its guest shares with the
+// host (release 22, RA-206).
+message AttachSharedMemoryRequest {
+  string machine_id = 1;
+  // How many bytes the guest and the host share. The guest's device may be
+  // larger.
+  uint64 size_bytes = 2;
+}
+
+message AttachSharedMemoryResponse {
+  Machine machine = 1;
+}
+
+message DetachSharedMemoryRequest {
+  string machine_id = 1;
+}
+
+message DetachSharedMemoryResponse {
+  Machine machine = 1;
+}
+
+message OpenSharedMemoryRequest {
+  string machine_id = 1;
+}
+
+// OpenSharedMemoryResponse is a ticket as Connect guest port's, for a
+// descriptor of the memory open for reading alone (release 22, RA-207).
+message OpenSharedMemoryResponse {
+  bytes ticket = 1;
+  // Where the shared bytes begin in the file.
+  uint64 offset_bytes = 2;
+  // The run of the Machine the memory is of, as in ConnectGuestPortResponse.
+  string run = 3;
+  // Which memory it is: one run has another after a detach and an attach, and
+  // two answers with the same value are of the same bytes.
+  string memory = 4;
+}
+
 message ApplyPluginsRequest {
   string machine_id = 1;
   // The plugins to have merged, at most 32, the first lowest; each name is
@@ -1268,10 +1333,28 @@ message PluginService {
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
+  // Optional (release 23, runtime-api.md, RA-209). Whether it is started again
+  // when it ends, each time under a new exec ID. It needs the feature
+  // "drivers/v1" of the Machine's Guest Agent; with an agent that does not
+  // serve it the service runs as without the field.
+  RestartPolicy restart = 3;
+}
+
+// RestartPolicy is when a service that ended is started again, as Docker and
+// Compose name it. One that was stopped, since a list left it out, is not.
+enum RestartPolicy {
+  // As NO.
+  RESTART_POLICY_UNSPECIFIED = 0;
+  // Never.
+  RESTART_POLICY_NO = 1;
+  // When it ended with an exit code other than 0 or by a signal.
+  RESTART_POLICY_ON_FAILURE = 2;
+  // Whenever it ended.
+  RESTART_POLICY_ALWAYS = 3;
 }
 
 message ApplyPluginsResponse {
-  // Each merged plugin's service and the exec ID it runs under, which the
+  // Each merged plugin's service and the exec ID it runs under now, which the
   // exec calls read.
   repeated PluginServiceExec services = 1;
 }
@@ -1280,6 +1363,12 @@ message PluginServiceExec {
   string plugin = 1;
   string service = 2;
   string exec_id = 3;
+  // How many times the guest started it again since the list started it
+  // (release 24); 0 also from a Guest Agent of an earlier release.
+  uint32 restarts = 4;
+  // How the run before this one ended, whose own record the guest let go
+  // (release 24); unset for a service that was not started again.
+  ExecRecord last_end = 5;
 }
 
 message SetResourcesRequest {
@@ -1629,6 +1718,19 @@ message ExecRequest {
   // does not serve it the command runs as without the field. Part of the
   // request's repeat key.
   bool hold_output = 12;
+  // Optional (release 20, runtime-api.md, RA-204). Run the command in a process
+  // group of its own, which SignalExec then signals as a whole, also after the
+  // command has ended while a process of the group lives. A command on a
+  // terminal leads its group already. Such commands are counted apart: at most
+  // 192 run at once, and they take none of the 16 places of the others. It
+  // needs the feature "process-group/v1" of the Machine's Guest Agent, and is
+  // PRECONDITION_FAILED on a Machine whose agent does not serve it. Part of the
+  // request's repeat key.
+  bool process_group = 13;
+  // The command's supplementary groups, as CreateContainerRequest's. With an
+  // empty user and none, the command has the entrypoint's. Part of the
+  // request's repeat key. Release 25 (runtime-api.md, RA-211).
+  repeated uint32 additional_gids = 14;
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -1767,7 +1869,10 @@ message ReadFileRequest {
   string container = 3;
 }
 
-// ReadFileResponse is one chunk of the file, in order.
+// ReadFileResponse is one chunk of the file, in order. A stream that ends
+// cleanly carried what the file held at one moment, where the Machine's Guest
+// Agent serves "whole-read/v1"; one whose file changed ends as a Failure with
+// file_changed, before the last chunk (release 28, runtime-api.md, RA-103).
 message ReadFileResponse {
   bytes chunk = 1;
 }
@@ -1922,6 +2027,26 @@ message ConsoleResponse {
   bytes output = 1;
 }
 
+// ConnectGuestPortRequest names a port a program in the guest of a Running
+// Machine listens on (release 19, RA-203).
+message ConnectGuestPortRequest {
+  string machine_id = 1;
+  // The vsock port, 1025 to 4294967294. The ports below are the guest's own,
+  // the Guest Agent's 1024 among them, and are rejected.
+  uint32 port = 2;
+}
+
+// ConnectGuestPortResponse is the ticket the open connection is given for, as
+// a descriptor, on the socket beside the runtime API's: once, within ten
+// seconds. The package lib/runtimeapi/handover brings it.
+message ConnectGuestPortResponse {
+  bytes ticket = 1;
+  // The run of the Machine the connection is of: another start or a restore
+  // begins another run, a pause none. Two answers with the same run are of one
+  // VMM. Empty for a Machine that was started before release 19.
+  string run = 2;
+}
+
 message PullImageRequest {
   ImageRef image = 1;
   // What the pull may present to a registry, by the registry's host or
@@ -1947,6 +2072,26 @@ message RegistryCredential {
 }
 
 message PullImageResponse {}
+
+message GetImagePullRequest {
+  // The digest of the image, as ImageRef.digest has it.
+  string digest = 1;
+}
+
+message GetImagePullResponse {
+  // The pull of the digest the node is running; unset when it runs none.
+  ImagePull pull = 1;
+}
+
+// ImagePull is how far a running pull is.
+message ImagePull {
+  // The bytes of the image's layers, as the registry holds them, that the pull
+  // has read.
+  uint64 layer_bytes_read = 1;
+  // The bytes of the image's layers, by its manifest; zero until the node has
+  // read the manifest. With every byte read the pull is converting the image.
+  uint64 layer_bytes_total = 2;
+}
 
 // Image is what the node holds of one image, for a client to decide whether to
 // keep it.

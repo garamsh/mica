@@ -61,6 +61,8 @@ type Snapshotter struct {
 	interval  time.Duration
 	log       *slog.Logger
 	now       func() time.Time
+	// works are by the SandboxSnapshot's namespace/name.
+	works apart[string]
 }
 
 // NewSnapshotter answers the Snapshotter of shim's VMs on the node named
@@ -77,12 +79,14 @@ func NewSnapshotter(shim *Shim, snapshots SnapshotResources, sandboxes SandboxWr
 	return s
 }
 
-// Run makes a pass every interval until ctx ends.
+// Run looks every interval until ctx ends, then waits for the snapshots it
+// started.
 func (s *Snapshotter) Run(ctx context.Context) {
+	defer s.works.wait()
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
 	for {
-		if err := s.pass(ctx); err != nil && ctx.Err() == nil {
+		if err := s.look(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("SandboxSnapshot pass", "error", err)
 		}
 		select {
@@ -93,31 +97,37 @@ func (s *Snapshotter) Run(ctx context.Context) {
 	}
 }
 
-// pass takes each SandboxSnapshot this node has to take and releases each
-// one being deleted whose snapshot this node holds. A failure of one does
-// not stop the others; each is looked at again on the next pass.
-func (s *Snapshotter) pass(ctx context.Context) error {
+// look starts the taking of each SandboxSnapshot this node has to take and the
+// release of each one being deleted whose snapshot this node holds. One that
+// failed is looked at again on the next look.
+func (s *Snapshotter) look(ctx context.Context) error {
 	all, err := s.snapshots.SandboxSnapshots(ctx)
 	if err != nil {
 		return fmt.Errorf("list SandboxSnapshots: %w", err)
 	}
-	var errs []error
 	for i := range all {
 		snap := &all[i]
-		var err error
-		switch {
-		case snap.DeletionTimestamp != nil:
-			if snap.HasFinalizer() {
-				err = s.release(ctx, snap)
+		s.works.start(snap.Namespace+"/"+snap.Name, func() {
+			err := s.settle(ctx, snap)
+			if err != nil && !errors.Is(err, ErrSnapshotConflict) && !errors.Is(err, ErrSnapshotNotFound) && ctx.Err() == nil {
+				s.log.Warn("settle a SandboxSnapshot", "namespace", snap.Namespace, "name", snap.Name, "error", err)
 			}
-		case meta.FindStatusCondition(snap.Status.Conditions, workspaceapi.ConditionReady) == nil:
-			err = s.take(ctx, snap)
-		}
-		if err != nil && !errors.Is(err, ErrSnapshotConflict) && !errors.Is(err, ErrSnapshotNotFound) {
-			errs = append(errs, fmt.Errorf("%s/%s: %w", snap.Namespace, snap.Name, err))
-		}
+		})
 	}
-	return errors.Join(errs...)
+	return nil
+}
+
+// settle takes or releases snap as its object calls for.
+func (s *Snapshotter) settle(ctx context.Context, snap *workspaceapi.SandboxSnapshot) error {
+	switch {
+	case snap.DeletionTimestamp != nil:
+		if snap.HasFinalizer() {
+			return s.release(ctx, snap)
+		}
+	case meta.FindStatusCondition(snap.Status.Conditions, workspaceapi.ConditionReady) == nil:
+		return s.take(ctx, snap)
+	}
+	return nil
 }
 
 // snapshotIDOf is the identifier of a SandboxSnapshot's snapshot on micad,
@@ -168,6 +178,13 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 	}
 	if !running {
 		return s.fail(ctx, snap, workspaceapi.ReasonVMNotRunning, "the Sandbox's VM is not running")
+	}
+	obj, err := s.sandboxes.Sandbox(ctx, sandbox)
+	if err != nil {
+		return fmt.Errorf("read the Sandbox: %w", err)
+	}
+	if workspaceapi.EngineInside(obj.Annotations) {
+		return s.fail(ctx, snap, workspaceapi.ReasonEngineInside, "the Sandbox has an engine in it by its annotation "+workspaceapi.AnnotationEngineInside+", and what a person signed in to there is not copied")
 	}
 	runtime, ok := s.shim.runtimes[snap.Status.Handler]
 	if !ok {

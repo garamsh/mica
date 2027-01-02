@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
@@ -33,6 +35,47 @@ var rbacRules = map[nodeapi.Action]rbacRule{
 	nodeapi.ActionPortList:   {"get", "ports"},
 	nodeapi.ActionPortClose:  {"delete", "ports"},
 	nodeapi.ActionPortProxy:  {"create", "proxy"},
+	nodeapi.ActionPrepare:    {"create", "prepare"},
+
+	nodeapi.Action(computerapi.ActionDescribe): {"get", "describe"},
+	nodeapi.Action(computerapi.ActionProcess):  {"create", "process"},
+	nodeapi.Action(computerapi.ActionHalt):     {"create", "halt"},
+	nodeapi.Action(computerapi.ActionResume):   {"delete", "halt"},
+}
+
+// ruleOf answers the rule access is checked as. A role is assumed by create on
+// the subresource of its name, and a device is watched by get and controlled by
+// update on its.
+func ruleOf(access node.Access) (rbacRule, error) {
+	assumed := access.Action == nodeapi.Action(computerapi.ActionRoleAssume)
+	switch role := access.Resource.Role; {
+	case assumed && (role == computerapi.RolePerson || role == computerapi.RoleAgent):
+		return rbacRule{"create", role}, nil
+	case assumed || role != "":
+		return rbacRule{}, fmt.Errorf("the action %s on the role %q has no RBAC verb", access.Action, role)
+	}
+	device := access.ActionProperties[computerapi.PropertyDevice]
+	switch access.Action {
+	case nodeapi.Action(computerapi.ActionDeviceWatch):
+		return deviceRule("get", device)
+	case nodeapi.Action(computerapi.ActionDeviceControl):
+		return deviceRule("update", device)
+	}
+	rule, ok := rbacRules[access.Action]
+	if !ok {
+		return rbacRule{}, fmt.Errorf("the action %s has no RBAC verb", access.Action)
+	}
+	return rule, nil
+}
+
+// deviceNames are the devices whose names are subresources of a Sandbox.
+var deviceNames = []string{"monitor", "pointer", "keyboard", "speaker", "microphone", "elements"}
+
+func deviceRule(verb, device string) (rbacRule, error) {
+	if !slices.Contains(deviceNames, device) {
+		return rbacRule{}, fmt.Errorf("the device %q has no RBAC subresource", device)
+	}
+	return rbacRule{verb, device}, nil
 }
 
 // subjectAccessReview decides by Kubernetes RBAC, the built-in rule when no
@@ -72,9 +115,9 @@ type sarStatus struct {
 }
 
 func (s *subjectAccessReview) decide(ctx context.Context, a node.Access) (bool, error) {
-	rule, ok := rbacRules[a.Action]
-	if !ok {
-		return false, fmt.Errorf("the action %s has no RBAC verb", a.Action)
+	rule, err := ruleOf(a)
+	if err != nil {
+		return false, err
 	}
 	review := sarBody{
 		APIVersion: "authorization.k8s.io/v1",

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // FeaturePlugins is the Guest Agent's feature of ApplyPlugins (guest.md
@@ -78,7 +79,20 @@ type PluginBase struct {
 type PluginService struct {
 	Name string
 	Argv []string
+	// Restart is when the guest starts it again; a Guest Agent without
+	// FeatureDrivers runs it once.
+	Restart RestartPolicy
 }
+
+// RestartPolicy is when a service that ended is started again.
+type RestartPolicy int
+
+// RestartNo is the policy of a service that names none.
+const (
+	RestartNo RestartPolicy = iota
+	RestartOnFailure
+	RestartAlways
+)
 
 // GuestPlugin is a plugin as the guest takes it: its layers by the filesystem
 // UUIDs of the Machine's record, the etc one empty for none.
@@ -95,6 +109,10 @@ type GuestPlugin struct {
 type PluginServiceExec struct {
 	Plugin, Service string
 	Exec            ExecID
+	// Restarts is how many times the guest started it again, and LastEnd how the
+	// run before this one ended, nil when it was not.
+	Restarts uint32
+	LastEnd  *ExecRecord
 }
 
 // PluginRefusedError is a plugin the guest refused for its base, with the
@@ -226,7 +244,7 @@ func (s *service) AttachLayer(ctx context.Context, id MachineID, digest string) 
 // find it. A step that fails is undone and the record set back to without.
 func (s *service) plugLayer(ctx context.Context, rec *Record, f LayerFile, without Machine) error {
 	id, dev := rec.ID, layerDevice(f)
-	if err := s.driver.AttachDisk(ctx, id, dev); err != nil {
+	if err := s.plugDrive(ctx, id, dev); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if cerr := s.commit(ctx, rec, without); cerr != nil {
@@ -234,7 +252,7 @@ func (s *service) plugLayer(ctx context.Context, rec *Record, f LayerFile, witho
 		}
 		return fail(ErrFailed, "attach layer %s: %v", f.Digest, err)
 	}
-	if err := s.guest.FindDisk(ctx, id, layerAttachment(f.Digest)); err != nil {
+	if err := s.guestFindsDisk(ctx, id, layerAttachment(f.Digest)); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if derr := s.driver.DetachDisk(ctx, id, dev.Disk); derr != nil {
@@ -264,7 +282,7 @@ func (s *service) convergeLayer(ctx context.Context, rec *Record, digest string)
 	case DriveAtBoot:
 		return nil
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(ctx, m.ID, layerAttachment(digest)); err != nil {
+		if err := s.guestFindsDisk(ctx, m.ID, layerAttachment(digest)); err != nil {
 			return fail(ErrFailed, "the guest of Machine %q could not find layer %s, which the VMM has: %v", m.ID, digest, err)
 		}
 		return nil
@@ -298,7 +316,7 @@ func (s *service) DetachLayer(ctx context.Context, id MachineID, digest string) 
 	}
 	disk := layerDisk(digest)
 	if m.State == StateRunning {
-		if err := s.guest.ReleaseDisk(ctx, id, disk); err != nil {
+		if err := s.guestReleasesDisk(ctx, id, disk, true); err != nil {
 			switch {
 			case errors.Is(err, ErrDiskInUse):
 				return fail(ErrPreconditionFailed, "the guest of Machine %q is using layer %s: %v", id, digest, err)
@@ -310,7 +328,7 @@ func (s *service) DetachLayer(ctx context.Context, id MachineID, digest string) 
 		if err := s.driver.DetachDisk(ctx, id, disk); err != nil {
 			ctx, cancel := s.compensating(ctx)
 			defer cancel()
-			_ = s.guest.FindDisk(ctx, id, layerAttachment(digest))
+			_ = s.guestFindsDisk(ctx, id, layerAttachment(digest))
 			return fail(ErrFailed, "detach layer %s: %v", digest, err)
 		}
 	}
@@ -342,6 +360,12 @@ func (s *service) plugLayersAtStart(ctx context.Context, m Machine) error {
 	}
 	return nil
 }
+
+// pluginsAnswer is how long a guest may take to merge a list of plugins. It
+// gives each service the list leaves out ten seconds to end, one after another.
+// A change the call did not wait for goes on in the guest, and a repeat of the
+// list answers it.
+const pluginsAnswer = 2 * time.Minute
 
 // ApplyPlugins has the guest of the Running Machine merge the plugins, the
 // whole list, the first lowest (ADR 0180 item 4), and returns each service's
@@ -375,13 +399,22 @@ func (s *service) ApplyPlugins(ctx context.Context, id MachineID, plugins []Plug
 		}
 		return l.UUID
 	}
+	restarts := s.agentServes(id, FeatureDrivers)
 	guest := make([]GuestPlugin, 0, len(plugins))
 	for _, p := range plugins {
-		guest = append(guest, GuestPlugin{Name: p.Name, UsrUUID: uuid(p.UsrLayer), EtcUUID: uuid(p.EtcLayer), Base: p.Base, Services: p.Services})
+		services := slices.Clone(p.Services)
+		for i := range services {
+			if !restarts {
+				services[i].Restart = RestartNo
+			}
+		}
+		guest = append(guest, GuestPlugin{Name: p.Name, UsrUUID: uuid(p.UsrLayer), EtcUUID: uuid(p.EtcLayer), Base: p.Base, Services: services})
 	}
 	if len(missing) > 0 {
 		return nil, fail(ErrPreconditionFailed, "Machine %q has not attached the layers %s", id, strings.Join(missing, ", "))
 	}
+	ctx, cancel := context.WithTimeout(ctx, s.pluginsAnswer)
+	defer cancel()
 	execs, err := s.guest.ApplyPlugins(ctx, id, guest)
 	var refused *PluginRefusedError
 	switch {

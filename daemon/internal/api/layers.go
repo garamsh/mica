@@ -31,6 +31,13 @@ func (s *Server) DetachLayer(ctx context.Context, req *v1alpha2.DetachLayerReque
 	return &v1alpha2.DetachLayerResponse{Machine: m}, err
 }
 
+// restartPolicies has none for UNSPECIFIED, which is RestartNo.
+var restartPolicies = map[v1alpha2.RestartPolicy]machine.RestartPolicy{
+	v1alpha2.RestartPolicy_RESTART_POLICY_NO:         machine.RestartNo,
+	v1alpha2.RestartPolicy_RESTART_POLICY_ON_FAILURE: machine.RestartOnFailure,
+	v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS:     machine.RestartAlways,
+}
+
 func (s *Server) ApplyPlugins(ctx context.Context, req *v1alpha2.ApplyPluginsRequest) (*v1alpha2.ApplyPluginsResponse, error) {
 	id, err := target(req.GetMachineId())
 	if err != nil {
@@ -40,7 +47,7 @@ func (s *Server) ApplyPlugins(ctx context.Context, req *v1alpha2.ApplyPluginsReq
 	for _, p := range req.GetPlugins() {
 		services := make([]machine.PluginService, 0, len(p.GetServices()))
 		for _, svc := range p.GetServices() {
-			services = append(services, machine.PluginService{Name: svc.GetName(), Argv: svc.GetArgv()})
+			services = append(services, machine.PluginService{Name: svc.GetName(), Argv: svc.GetArgv(), Restart: restartPolicies[svc.GetRestart()]})
 		}
 		b := p.GetBase()
 		plugins = append(plugins, machine.Plugin{
@@ -55,7 +62,11 @@ func (s *Server) ApplyPlugins(ctx context.Context, req *v1alpha2.ApplyPluginsReq
 	}
 	resp := &v1alpha2.ApplyPluginsResponse{}
 	for _, e := range execs {
-		resp.Services = append(resp.Services, &v1alpha2.PluginServiceExec{Plugin: e.Plugin, Service: e.Service, ExecId: string(e.Exec)})
+		svc := &v1alpha2.PluginServiceExec{Plugin: e.Plugin, Service: e.Service, ExecId: string(e.Exec), Restarts: e.Restarts}
+		if e.LastEnd != nil {
+			svc.LastEnd = execRecordToWire(*e.LastEnd)
+		}
+		resp.Services = append(resp.Services, svc)
 	}
 	return resp, nil
 }

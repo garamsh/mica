@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mica/daemon/internal/api"
+	"github.com/garamsh/mica/daemon/internal/api/handover"
 	"github.com/garamsh/mica/daemon/internal/boltstore"
 	"github.com/garamsh/mica/daemon/internal/bootclock"
 	"github.com/garamsh/mica/daemon/internal/bootsetstore"
@@ -46,9 +47,11 @@ import (
 	"github.com/garamsh/mica/daemon/internal/nodecapacity"
 	"github.com/garamsh/mica/daemon/internal/nodecapacity/held"
 	capacitymemory "github.com/garamsh/mica/daemon/internal/nodecapacity/memory"
+	"github.com/garamsh/mica/daemon/internal/sharedmemory"
 	"github.com/garamsh/mica/daemon/internal/supervision"
 	"github.com/garamsh/mica/daemon/internal/vmmboot"
 	"github.com/garamsh/mica/lib/metrics"
+	handoverclient "github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/telemetry"
 )
 
@@ -87,6 +90,7 @@ type Substitutes struct {
 	ConversionDriver      *machinememory.Driver
 	ConversionSupervision *machinememory.Supervision
 	Capacity              *capacitymemory.Reader
+	SharedMemory          *machinememory.SharedMemory
 }
 
 // App is the wired daemon.
@@ -99,6 +103,8 @@ type App struct {
 	supervisors fencing.Supervisors
 	images      images
 	server      *api.Server
+	// desk gives the descriptors on the second socket.
+	desk *handover.Desk
 	// registry is what the metrics address serves, and telemetry the
 	// providers that feed it and export to OTLP when the environment says so.
 	registry    *prometheus.Registry
@@ -107,6 +113,8 @@ type App struct {
 	// closeNetwork stops the host network adapter's background work; nil
 	// when the node has no network configured.
 	closeNetwork func()
+	// shared is the node's directory of shared memory; nil when it has none.
+	shared *sharedmemory.Directory
 
 	ready chan struct{}
 	// beforeReconcile, when set, runs before the reconciliation. Tests use it
@@ -181,6 +189,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		Guest:         machinememory.NewGuest(0),
 		Claims:        machinememory.NewClaims(),
 		Supervisors:   fencingmemory.NewSupervisors(nil),
+		SharedMemory:  machinememory.NewSharedMemory(),
 		Capacity:      capacitymemory.NewReader(nodecapacity.Capacity{CPUs: 4, MemoryBytes: 8<<30 + 1, StateTotalBytes: 100<<30 + 1, StateAvailableBytes: 60<<30 + 1}),
 	}
 	var network machine.Network = sub.Network
@@ -288,6 +297,24 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		}
 		machineOpts = append(machineOpts, machine.WithHostDirectories(host))
 	}
+	var reserved uint64
+	var sharedDirectory *sharedmemory.Directory
+	if m := cfg.SharedMemory; m != nil {
+		reserved = m.MaxBytes
+		var shared machine.SharedMemory = sub.SharedMemory
+		if cfg.Driver != DriverMemory {
+			if sharedDirectory, err = sharedmemory.New(m.Directory, cfg.StateDir, m.MaxBytes, hostcapacity.AvailableMemory); err != nil {
+				return nil, err
+			}
+			defer func() {
+				if !built {
+					_ = sharedDirectory.Close()
+				}
+			}()
+			shared, sub.SharedMemory = sharedDirectory, nil
+		}
+		machineOpts = append(machineOpts, machine.WithSharedMemory(shared))
+	}
 	if l := cfg.Layers; l != nil {
 		layers, err := layerdir.New(l.Directory)
 		if err != nil {
@@ -307,6 +334,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		all, err := machines.List(context.Background())
 		return uint32(len(all)), err
 	}
+	desk := handover.New()
 	built = true
 	return &App{
 		cfg:          cfg,
@@ -315,11 +343,13 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		deadline:     deadline,
 		supervisors:  supervisors,
 		images:       imgs,
-		server:       api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
+		server:       api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld, reserved), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...), api.WithDesk(desk)),
+		desk:         desk,
 		registry:     registry,
 		telemetry:    tel,
 		Substitutes:  sub,
 		closeNetwork: closeNetwork,
+		shared:       sharedDirectory,
 		ready:        make(chan struct{}),
 	}, nil
 }
@@ -356,6 +386,9 @@ func (a *App) Serve(ctx context.Context) error {
 	if a.closeNetwork != nil {
 		defer a.closeNetwork()
 	}
+	if a.shared != nil {
+		defer a.shared.Close()
+	}
 	if a.beforeReconcile != nil {
 		a.beforeReconcile()
 	}
@@ -389,6 +422,14 @@ func (a *App) Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	beside := a.cfg.Socket
+	beside.Path = handoverclient.Socket(beside.Path)
+	descriptors, err := listen(beside)
+	if err != nil {
+		_ = l.Close()
+		return err
+	}
+	defer a.desk.Close()
 
 	g := grpc.NewServer(
 		grpc.UnaryInterceptor(api.Interceptor),
@@ -403,6 +444,9 @@ func (a *App) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Before a call is served, so that each waits its turn behind the guest's.
+	a.machines.FindRestored(ctx)
+
 	var wg sync.WaitGroup
 	errs := make(chan error, 3)
 	if addr := a.cfg.MetricsAddress; addr != "" {
@@ -414,6 +458,8 @@ func (a *App) Serve(ctx context.Context) error {
 		})
 	}
 	wg.Go(func() { a.images.service.Watch(ctx) })
+	context.AfterFunc(ctx, func() { _ = descriptors.Close() })
+	wg.Go(func() { a.desk.Serve(descriptors) })
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
@@ -510,10 +556,14 @@ func Main(args []string, stderr io.Writer) int {
 
 // reportedInfo is the Driver's info as the runtime API reports it: a node that
 // allows no host directory does not report the capability, though its Driver
-// has it, so that a client learns the node's answer without a create (ADR 0110).
+// has it, so that a client learns the node's answer without a create (ADR 0110),
+// and one that shares memory with guests reports that it does.
 func reportedInfo(info machine.DriverInfo, cfg Config) machine.DriverInfo {
 	if cfg.HostDirectory == nil {
 		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), func(c machine.Capability) bool { return c == machine.CapabilityHostDirectory })
+	}
+	if cfg.SharedMemory != nil && info.SharesMemory(info.Version) {
+		info.Capabilities = append(slices.Clone(info.Capabilities), machine.CapabilitySharedMemory)
 	}
 	return info
 }

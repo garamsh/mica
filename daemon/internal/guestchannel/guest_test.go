@@ -58,27 +58,30 @@ type state struct {
 	features []string
 	hello    *guestv1alpha1.HelloRequest
 
-	boot       *guestv1alpha1.BootRequest
-	entrypoint *guestv1alpha1.Ids // the user Boot answers it resolved, none when nil
-	catchUp    *guestv1alpha1.CatchUpRequest
-	terminates int
-	disks      []string                         // "find:<id>" and "release:<id>", in the order they arrived
-	finds      []*guestv1alpha1.FindDiskRequest // each FindDisk request as it arrived
-	onlined    []uint32                         // the vCPU counts OnlineVcpus asked for, in order
-	exec       *guestv1alpha1.ExecRequest
-	execStatus guestv1alpha1.ExecStatus
-	endedAt    *timestamppb.Timestamp // the time the exec's records carry
-	outStream  guestv1alpha1.OutputStream
-	outAfter   []uint64
-	outTail    []uint64
-	patchOut   guestv1alpha1.PatchOutcome
-	patch      *guestv1alpha1.PatchFileRequest
-	removes    []string // the path of each RemoveFile, in the order they arrived
-	paths      []string
-	entries    []*guestv1alpha1.FileEntry
-	signals    []*guestv1alpha1.SignalRequest
-	inputs     []*guestv1alpha1.WriteExecInputRequest
-	resizes    []*guestv1alpha1.ResizeTerminalRequest
+	boot         *guestv1alpha1.BootRequest
+	entrypoint   *guestv1alpha1.Ids // the user Boot answers it resolved, none when nil
+	catchUp      *guestv1alpha1.CatchUpRequest
+	terminates   int
+	disks        []string                         // "find:<id>" and "release:<id>", in the order they arrived
+	sharedMemory []string                         // the shared memory calls, in order
+	finds        []*guestv1alpha1.FindDiskRequest // each FindDisk request as it arrived
+	plugins      []*guestv1alpha1.ApplyPluginsRequest
+	running      []*guestv1alpha1.RunningService
+	onlined      []uint32 // the vCPU counts OnlineVcpus asked for, in order
+	exec         *guestv1alpha1.ExecRequest
+	execStatus   guestv1alpha1.ExecStatus
+	endedAt      *timestamppb.Timestamp // the time the exec's records carry
+	outStream    guestv1alpha1.OutputStream
+	outAfter     []uint64
+	outTail      []uint64
+	patchOut     guestv1alpha1.PatchOutcome
+	patch        *guestv1alpha1.PatchFileRequest
+	removes      []string // the path of each RemoveFile, in the order they arrived
+	paths        []string
+	entries      []*guestv1alpha1.FileEntry
+	signals      []*guestv1alpha1.SignalRequest
+	inputs       []*guestv1alpha1.WriteExecInputRequest
+	resizes      []*guestv1alpha1.ResizeTerminalRequest
 
 	// output is the exec's bytes, sent in chunks of 100 bytes, and the
 	// connection numbered 1 stops after holdAfter chunks until it is closed.
@@ -239,6 +242,13 @@ func (a *agent) FindDisk(_ context.Context, r *guestv1alpha1.FindDiskRequest) (*
 	return &guestv1alpha1.FindDiskResponse{Device: "/dev/vdb"}, nil
 }
 
+func (a *agent) ApplyPlugins(_ context.Context, r *guestv1alpha1.ApplyPluginsRequest) (*guestv1alpha1.ApplyPluginsResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.plugins = append(a.plugins, r)
+	return &guestv1alpha1.ApplyPluginsResponse{Services: a.running}, nil
+}
+
 func (a *agent) GrowDisk(_ context.Context, r *guestv1alpha1.GrowDiskRequest) (*guestv1alpha1.GrowDiskResponse, error) {
 	a.mu.Lock()
 	a.disks = append(a.disks, "grow:"+r.GetDiskId())
@@ -267,6 +277,26 @@ func (a *agent) ReleaseDisk(_ context.Context, r *guestv1alpha1.ReleaseDiskReque
 		return nil, err
 	}
 	return &guestv1alpha1.ReleaseDiskResponse{}, nil
+}
+
+func (a *agent) FindSharedMemory(context.Context, *guestv1alpha1.FindSharedMemoryRequest) (*guestv1alpha1.FindSharedMemoryResponse, error) {
+	a.mu.Lock()
+	a.sharedMemory = append(a.sharedMemory, "find")
+	a.mu.Unlock()
+	if err := a.failure("FindSharedMemory"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.FindSharedMemoryResponse{Device: "dax0.0"}, nil
+}
+
+func (a *agent) ReleaseSharedMemory(context.Context, *guestv1alpha1.ReleaseSharedMemoryRequest) (*guestv1alpha1.ReleaseSharedMemoryResponse, error) {
+	a.mu.Lock()
+	a.sharedMemory = append(a.sharedMemory, "release")
+	a.mu.Unlock()
+	if err := a.failure("ReleaseSharedMemory"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.ReleaseSharedMemoryResponse{}, nil
 }
 
 func (a *agent) Exec(_ context.Context, r *guestv1alpha1.ExecRequest) (*guestv1alpha1.ExecResponse, error) {
@@ -660,7 +690,7 @@ func TestExec_MapsEachStatus(t *testing.T) {
 			h := newHarness(t)
 			a := h.agentOf(t, "m")
 			a.execStatus = tt.sent
-			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", Stdin: true, TimeoutSeconds: 30, HoldOutput: true})
+			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", AdditionalGIDs: []uint32{0, 2000}, Stdin: true, TimeoutSeconds: 30, HoldOutput: true, ProcessGroup: true})
 			if tt.bad {
 				require.Error(t, err)
 				assert.NotErrorIs(t, err, machine.ErrGuestUnreachable)
@@ -671,11 +701,13 @@ func TestExec_MapsEachStatus(t *testing.T) {
 			assert.Equal(t, "x", a.exec.GetExecId())
 			assert.True(t, a.exec.GetStdin())
 			assert.True(t, a.exec.GetHoldOutput())
+			assert.True(t, a.exec.GetProcessGroup())
 			assert.Equal(t, uint32(30), a.exec.GetTimeoutSeconds())
 			assert.Equal(t, []string{"ls", "-l"}, a.exec.GetArgv())
 			assert.Equal(t, map[string]string{"A": "b"}, a.exec.GetEnv())
 			assert.Equal(t, "/w", a.exec.GetWorkingDir())
 			assert.Equal(t, "app:staff", a.exec.GetUser())
+			assert.Equal(t, []uint32{0, 2000}, a.exec.GetAdditionalGids())
 		})
 	}
 }
@@ -781,7 +813,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1", "shared-memory/v1", "process-group/v1", "drivers/v1", "whole-read/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }
@@ -930,6 +962,50 @@ func TestDisks_SendTheDiskNamed(t *testing.T) {
 	assert.Equal(t, 2, a.connections())
 }
 
+// A connection that breaks before the answer is replaced: the calls repeat safely.
+func TestSharedMemory_IsFoundAndReleased(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+	a.dropOnConnect = func(n int) bool { return n == 1 }
+	require.NoError(t, h.guest.FindSharedMemory(ctx, "m"))
+	require.NoError(t, h.guest.ReleaseSharedMemory(ctx, "m"))
+	assert.Equal(t, []string{"find", "release"}, a.sharedMemory)
+}
+
+func TestApplyPlugins_SendsWhenEachServiceIsStartedAgain(t *testing.T) {
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+	_, err := h.guest.ApplyPlugins(context.Background(), "m", []machine.GuestPlugin{{Name: "p", Services: []machine.PluginService{
+		{Name: "none"}, {Name: "failed", Restart: machine.RestartOnFailure}, {Name: "driver", Restart: machine.RestartAlways},
+	}}})
+	require.NoError(t, err)
+	require.Len(t, a.plugins, 1)
+	var got []guestv1alpha1.RestartPolicy
+	for _, s := range a.plugins[0].GetPlugins()[0].GetServices() {
+		got = append(got, s.GetRestart())
+	}
+	assert.Equal(t, []guestv1alpha1.RestartPolicy{
+		guestv1alpha1.RestartPolicy_RESTART_POLICY_NO, guestv1alpha1.RestartPolicy_RESTART_POLICY_ON_FAILURE, guestv1alpha1.RestartPolicy_RESTART_POLICY_ALWAYS,
+	}, got)
+}
+
+func TestApplyPlugins_ReadsHowOftenEachServiceWasStartedAgainAndHowItEnded(t *testing.T) {
+	h := newHarness(t)
+	h.agentOf(t, "m").running = []*guestv1alpha1.RunningService{
+		{Plugin: "p", Service: "steady", ExecId: "service/p/steady/1"},
+		{Plugin: "p", Service: "screen", ExecId: "service/p/screen/5", Restarts: 3, LastEnd: &guestv1alpha1.ExecRecord{
+			ExecId: "service/p/screen/4", Status: guestv1alpha1.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 7,
+		}},
+	}
+	got, err := h.guest.ApplyPlugins(context.Background(), "m", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []machine.PluginServiceExec{
+		{Plugin: "p", Service: "steady", Exec: "service/p/steady/1"},
+		{Plugin: "p", Service: "screen", Exec: "service/p/screen/5", Restarts: 3, LastEnd: &machine.ExecRecord{ID: "service/p/screen/4", Status: machine.ExecExited, ExitCode: 7}},
+	}, got)
+}
+
 // GrowDisk sends the disk named and returns the size the agent reports, and a
 // connection that breaks before the answer is replaced: the call repeats safely.
 func TestGrowDisk_SendsTheDiskNamedAndReturnsTheDevicesSize(t *testing.T) {
@@ -989,10 +1065,12 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		"Boot": func(h *harness) error {
 			return booted(h.guest.Boot(ctx, "m", machine.GuestBoot{}))
 		},
-		"CatchUp":     func(h *harness) error { return h.guest.CatchUp(ctx, "m", machine.CatchUp{}) },
-		"Terminate":   func(h *harness) error { return h.guest.Terminate(ctx, "m") },
-		"FindDisk":    func(h *harness) error { return h.guest.FindDisk(ctx, "m", machine.DiskAttachment{Disk: "d"}) },
-		"ReleaseDisk": func(h *harness) error { return h.guest.ReleaseDisk(ctx, "m", "d") },
+		"CatchUp":             func(h *harness) error { return h.guest.CatchUp(ctx, "m", machine.CatchUp{}) },
+		"Terminate":           func(h *harness) error { return h.guest.Terminate(ctx, "m") },
+		"FindDisk":            func(h *harness) error { return h.guest.FindDisk(ctx, "m", machine.DiskAttachment{Disk: "d"}) },
+		"ReleaseDisk":         func(h *harness) error { return h.guest.ReleaseDisk(ctx, "m", "d") },
+		"FindSharedMemory":    func(h *harness) error { return h.guest.FindSharedMemory(ctx, "m") },
+		"ReleaseSharedMemory": func(h *harness) error { return h.guest.ReleaseSharedMemory(ctx, "m") },
 		"OnlineVcpus": func(h *harness) error {
 			_, err := h.guest.OnlineVcpus(ctx, "m", 2)
 			return err
@@ -1026,7 +1104,7 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 			return h.guest.SearchFiles(ctx, "m", "/", "*", func([]string) error { return nil })
 		},
 	}
-	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrInputInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid, machine.ErrExecLimit, machine.ErrDirectoryNotEmpty}
+	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrInputInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid, machine.ErrExecLimit, machine.ErrDirectoryNotEmpty, machine.ErrFileChanged}
 	tests := []struct {
 		name   string
 		call   string
@@ -1065,6 +1143,8 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		{name: "a file where a directory is needed", call: "SearchFiles", answer: detailed(codes.InvalidArgument, "x", &guestv1alpha1.WrongFileKind{Path: "/f", Expected: guestv1alpha1.EntryKind_ENTRY_KIND_DIRECTORY}), want: machine.ErrNotDirectory},
 		{name: "the same code with no detail", call: "ReadFile", answer: st(codes.InvalidArgument, "invalid request: /f is not a regular file")},
 		{name: "invalid input is not a missing file", call: "ReadFile", answer: st(codes.InvalidArgument, "invalid request: path f is not absolute")},
+		{name: "a file that changed while it was read", call: "ReadFile", answer: detailed(codes.Aborted, "x", &guestv1alpha1.FileChanged{Path: "/f"}), want: machine.ErrFileChanged},
+		{name: "the same code with no detail is not a change", call: "ReadFile", answer: st(codes.Aborted, "/f changed while it was read")},
 		// Patch: a precondition with no detail is the digests' by its code and
 		// call, whatever its message says; one with NotBooted is not.
 		{name: "a path that names nothing, removed", call: "RemoveFile", answer: st(codes.NotFound, "not found: /f"), want: machine.ErrFileAbsent},
@@ -1086,6 +1166,8 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		{name: "a precondition with no detail, whatever the message says", call: "ReleaseDisk", answer: st(codes.FailedPrecondition, "the disk is in use")},
 		{name: "a disk the guest has no record of", call: "ReleaseDisk", answer: st(codes.NotFound, "not found: disk d"), want: machine.ErrDiskUnknown},
 		{name: "a disk to find that is not found", call: "FindDisk", answer: st(codes.NotFound, "not found: disk d"), want: machine.ErrDiskUnknown},
+		{name: "shared memory that did not appear in the guest", call: "FindSharedMemory", answer: st(codes.Internal, "no shared memory appeared")},
+		{name: "shared memory to release to an agent that is gone", call: "ReleaseSharedMemory", answer: st(codes.Unavailable, "transport is closing"), want: machine.ErrGuestUnreachable},
 		{name: "a find that failed in the guest", call: "FindDisk", answer: st(codes.Internal, "no new device appeared")},
 		{name: "a release to an agent that is gone", call: "ReleaseDisk", answer: st(codes.Unavailable, "transport is closing"), want: machine.ErrGuestUnreachable},
 		// OnlineVcpus: a refusal or a failure in the guest is an answer, and
@@ -1355,38 +1437,44 @@ func TestReadExecOutput_TailIsSentUntilAByteIsPassedOn(t *testing.T) {
 	assert.Equal(t, []uint64{0, 800}, a.outAfter, "the resume began where the first read was cut")
 }
 
-// A file read cut by a reset is read again and the bytes already passed on
-// are skipped, whatever size the chunks of the new connection are.
-func TestReadFile_ResumesAfterAReset(t *testing.T) {
-	h := newHarness(t)
-	a := h.agentOf(t, "m")
-	content := distinct(1000)
-	a.file, a.holdAfter = []byte(content), 4
-	a.fileChunk = func(n int) int {
-		if n == 1 {
-			return 100
-		}
-		return 150 // 400 falls inside the third chunk of the new connection
-	}
+// A file read cut by a reset is read again only while nothing of it was passed
+// on: a second read may find another content, which is not the rest of the first.
+func TestReadFile_IsNotRepeatedOnceAChunkWasSent(t *testing.T) {
+	t.Run("a reset before the first chunk is repeated", func(t *testing.T) {
+		h := newHarness(t)
+		a := h.agentOf(t, "m")
+		a.file = []byte("content")
+		a.dropOnConnect = func(n int) bool { return n == 1 }
 
-	var got []byte
-	half := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- h.guest.ReadFile(context.Background(), "m", "/f", func(c []byte) error {
-			got = append(got, c...)
-			if len(got) == 400 {
-				close(half)
-			}
-			return nil
-		})
-	}()
-	within(t, half)
-	a.closeConn(1)
+		var got []byte
+		require.NoError(t, h.guest.ReadFile(context.Background(), "m", "/f", func(c []byte) error { got = append(got, c...); return nil }))
+		assert.Equal(t, "content", string(got))
+		assert.Equal(t, 2, a.connections())
+	})
 
-	require.NoError(t, within(t, done))
-	assert.Equal(t, content, string(got), "every byte once, in order")
-	assert.Equal(t, 2, a.connections())
+	t.Run("a reset after a chunk is reported, not repeated", func(t *testing.T) {
+		h := newHarness(t)
+		a := h.agentOf(t, "m")
+		a.file, a.holdAfter = []byte(distinct(1000)), 4
+
+		var got []byte
+		half := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- h.guest.ReadFile(context.Background(), "m", "/f", func(c []byte) error {
+				got = append(got, c...)
+				if len(got) == 400 {
+					close(half)
+				}
+				return nil
+			})
+		}()
+		within(t, half)
+		a.closeConn(1)
+
+		require.ErrorIs(t, within(t, done), machine.ErrGuestUnreachable)
+		assert.Equal(t, distinct(400), string(got), "nothing of a second read follows the first")
+	})
 }
 
 // A write sends the digest of what it sent, and a reset after its content was

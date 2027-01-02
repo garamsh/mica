@@ -10,6 +10,9 @@ import (
 // sharedMemoryID names the device of a Machine's shared memory in its VMM.
 const sharedMemoryID = "shared_memory"
 
+// sharedMemoryFrom is the lowest version of Cloud Hypervisor that is given shared memory.
+const sharedMemoryFrom = "54.1"
+
 // AttachSharedMemory implements machine.Driver. It is a virtio-pmem device over the file, added to
 // the running VMM (PUT /vm.add-pmem).
 func (d *Driver) AttachSharedMemory(ctx context.Context, id machine.MachineID) error {

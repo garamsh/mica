@@ -69,13 +69,15 @@ func TestNodeAPITerminalRelaysBothWays(t *testing.T) {
 func TestNodeAPITerminalWhoseOutputWasLostFails(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
 	first := true
-	rt.onExecRead = func(string) error {
-		if !first {
-			return nil
+	rt.set(func() {
+		rt.onExecRead = func(string) error {
+			if !first {
+				return nil
+			}
+			first = false
+			return v1alpha2.NewOutputGone("the output before it was dropped", 9)
 		}
-		first = false
-		return v1alpha2.NewOutputGone("the output before it was dropped", 9)
-	}
+	})
 	body, input := io.Pipe()
 	defer input.Close()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+sandboxPath+"/terminal", body)

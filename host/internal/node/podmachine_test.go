@@ -137,9 +137,9 @@ func TestAContainerWithRunAsNonRootIsRefusedAsRoot(t *testing.T) {
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "sb-1"})
 	require.NoError(t, err)
 	asRoot := func(name string) []byte {
-		return []byte(strings.Replace(string(containerSpec(name)), `"user":{"uid":1000,"gid":1000}`, `"user":{"uid":0,"gid":0}`, 1))
+		return []byte(strings.Replace(string(containerSpec(name)), `"uid":1000,"gid":1000`, `"uid":0,"gid":0`, 1))
 	}
-	require.Contains(t, string(asRoot("ws")), `"user":{"uid":0,"gid":0}`, "the spec runs the process as root")
+	require.Contains(t, string(asRoot("ws")), `"user":{"uid":0,"gid":0,`, "the spec runs the process as root")
 
 	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "c-ws", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: asRoot("ws")})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
@@ -267,7 +267,7 @@ func TestAVMRestartRunsItsRunningContainersAgain(t *testing.T) {
 // would end the Pod's containers at a VM's restart for good, so it makes no Pod's VM.
 func TestAPodNeedsTheReleaseThatRestartsAContainerOnItsKeptLayer(t *testing.T) {
 	rt, _, api := podMachineFixture(t, fourContainerPod())
-	rt.release = podFormRelease - 1
+	rt.set(func() { rt.release = podFormRelease - 1 })
 	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
 	require.Error(t, err)
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))

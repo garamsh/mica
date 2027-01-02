@@ -1,5 +1,5 @@
 // Package command is mica's command line: micad's configuration on a packaged host, the host check,
-// the image cache, the cluster upgrade commands and workspace plugins.
+// the image cache, the cluster upgrade commands, a computer's screen and workspace plugins.
 package command
 
 import (

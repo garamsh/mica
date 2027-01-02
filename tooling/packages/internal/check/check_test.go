@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/tooling/packages/internal/check"
+	"github.com/garamsh/mica/tooling/packages/internal/pkgfile"
 	"github.com/garamsh/mica/tooling/packages/internal/standin"
 )
 
@@ -55,7 +57,7 @@ func write(t *testing.T, name, content string, mode os.FileMode) {
 }
 
 func TestDir_AcceptsEveryPackageTheBuildWrites(t *testing.T) {
-	lines, err := check.Dir(build(t), tag)
+	lines, err := check.Dir(build(t), tag, nil)
 	require.NoError(t, err)
 	require.Len(t, lines, 6)
 	for i, name := range []string{"mica", "mica-guest", "micad", "mica-vmm-firecracker", "mica-vmm-cloud-hypervisor", "mica-node"} {
@@ -68,7 +70,7 @@ func TestBuild_WritesAReleaseInEveryFormatAndRefusesAPreReleasePacmanWouldSortAf
 	// A release's packages pass the check too: every format writes the version with no pre-release.
 	out, b, err := buildTag(t, "v1.2.3")
 	require.NoError(t, err, "%s", b)
-	_, err = check.Dir(out, "v1.2.3")
+	_, err = check.Dir(out, "v1.2.3", nil)
 	require.NoError(t, err)
 	for _, name := range []string{"micad_1.2.3_amd64.deb", "micad-1.2.3-1.x86_64.rpm", "micad-1.2.3-1-x86_64.pkg.tar.zst"} {
 		require.FileExists(t, filepath.Join(out, name))
@@ -84,12 +86,12 @@ func TestBuild_WritesAReleaseInEveryFormatAndRefusesAPreReleasePacmanWouldSortAf
 func TestDir_RefusesAUnitSystemdWarnsAbout(t *testing.T) {
 	built := build(t)
 	// The control: the same packages, unchanged, pass.
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err)
 
 	deb := filepath.Join(built, "micad_0.1.0~rc.1_amd64.deb")
 	rewriteDebFile(t, deb, "./usr/lib/systemd/system/micad.service", func(s string) string { return s + "Bogus=1\n" })
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, nil)
 	require.ErrorContains(t, err, "systemd-analyze verify micad.service")
 	// systemd 255 (Ubuntu 24.04) says "Unknown key name", later releases "Unknown key".
 	require.Regexp(t, `Unknown key (name )?'Bogus'`, err.Error())
@@ -97,35 +99,35 @@ func TestDir_RefusesAUnitSystemdWarnsAbout(t *testing.T) {
 
 func TestDir_RefusesAContainerdDropInThatRunsAnotherShimForAHandler(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err, "the control: the drop-in as built names the package's shim for both handlers")
 
 	deb := filepath.Join(built, "mica-node_0.1.0~rc.1_amd64.deb")
 	rewriteDebFile(t, deb, "./etc/containerd/conf.d/20-mica.toml", func(s string) string {
 		return strings.Replace(s, `runtime_path = "/usr/bin/containerd-shim-mica-v2"`, `runtime_path = "/usr/local/bin/containerd-shim-mica-v2"`, 1)
 	})
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, nil)
 	require.ErrorContains(t, err, `mica-node: /etc/containerd/conf.d/20-mica.toml has no line runtime_path = "/usr/bin/containerd-shim-mica-v2" in [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-light]`)
 	require.NotContains(t, err.Error(), "runtimes.mica-computer]", "the other handler's lines are as built")
 }
 
 func TestDir_RefusesAK3sTemplateWhoseHandlerDoesNotPassTheProbesAnnotation(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err, "the control: the template as built passes the annotation for both handlers")
 
 	deb := filepath.Join(built, "mica-node_0.1.0~rc.1_amd64.deb")
 	rewriteDebFile(t, deb, "./usr/share/mica-node/k3s/config-v3.toml.tmpl", func(s string) string {
 		return strings.Replace(s, `  pod_annotations = ["sandbox.garam.sh/probes"]`+"\n", "", 1)
 	})
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, nil)
 	require.ErrorContains(t, err, `mica-node: /usr/share/mica-node/k3s/config-v3.toml.tmpl has no line pod_annotations = ["sandbox.garam.sh/probes"] in [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-light]`)
 	require.NotContains(t, err.Error(), "runtimes.mica-computer]", "the other handler's lines are as built")
 }
 
 func TestDir_RefusesAnRPMWhoseLicenceIsNotTheOneADR0085Names(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err, "the control: the packages as built")
 
 	// The License tag's string, replaced in place by one of the same length, so the header's
@@ -137,16 +139,16 @@ func TestDir_RefusesAnRPMWhoseLicenceIsNotTheOneADR0085Names(t *testing.T) {
 	require.Equal(t, 1, bytes.Count(b, old), "the .rpm holds the licence once")
 	other := append([]byte("Apache-2.0"), make([]byte, len(old)-len("Apache-2.0"))...)
 	require.NoError(t, os.WriteFile(rpm, bytes.Replace(b, old, other, 1), 0o644))
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, nil)
 	require.EqualError(t, err, `micad 0.1.0~rc.1-1: the .rpm's licence is "Apache-2.0", not "LicenseRef-Proprietary"`)
 }
 
 func TestDir_RefusesADirectoryWithoutEveryPackage(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err, "the control: the directory as built")
 	require.NoError(t, os.Remove(filepath.Join(built, "mica-guest-0.1.0~rc.1-1.x86_64.rpm")))
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, nil)
 	require.EqualError(t, err, "mica-guest-0.1.0~rc.1-1.x86_64.rpm is missing")
 }
 
@@ -214,7 +216,7 @@ func rewriteTar(t *testing.T, gz []byte, member string, edit func(string) string
 
 func TestDir_RefusesAnArchPackageThatIsNotTheDebInAnotherFormat(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err, "the control: the packages as built")
 
 	const micad = "micad-0.1.0rc.1-1-x86_64.pkg.tar.zst"
@@ -242,7 +244,7 @@ func TestDir_RefusesAnArchPackageThatIsNotTheDebInAnotherFormat(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, exec.Command("cp", "-a", built+"/.", dir).Run())
 		rewriteArch(t, filepath.Join(dir, micad), c.member, c.edit)
-		_, err := check.Dir(dir, tag)
+		_, err := check.Dir(dir, tag, nil)
 		require.EqualError(t, err, c.want, "%s edited", c.member)
 	}
 }
@@ -251,7 +253,7 @@ func TestDir_RefusesAnArchPackageThatIsNotTheDebInAnotherFormat(t *testing.T) {
 // package's licence is the upstream one (ADR 0090). The control is the packages as built.
 func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err, "the control: the packages as built")
 
 	const fc = "mica-vmm-firecracker_0.1.0~rc.1_amd64.deb"
@@ -275,7 +277,7 @@ func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) 
 		dir := t.TempDir()
 		require.NoError(t, exec.Command("cp", "-a", built+"/.", dir).Run())
 		rewriteDebFile(t, filepath.Join(dir, fc), manifest, c.edit)
-		_, err := check.Dir(dir, tag)
+		_, err := check.Dir(dir, tag, nil)
 		require.ErrorContains(t, err, c.want)
 	}
 
@@ -284,7 +286,7 @@ func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) 
 	rewriteArch(t, filepath.Join(dir, "mica-vmm-cloud-hypervisor-0.1.0rc.1-1-x86_64.pkg.tar.zst"), ".PKGINFO", func(s string) string {
 		return strings.Replace(s, "license = Apache-2.0 AND BSD-3-Clause\n", "license = LicenseRef-Proprietary\n", 1)
 	})
-	_, err = check.Dir(dir, tag)
+	_, err = check.Dir(dir, tag, nil)
 	require.EqualError(t, err, `mica-vmm-cloud-hypervisor 0.1.0rc.1-1: the Arch package's licence is "LicenseRef-Proprietary", not "Apache-2.0 AND BSD-3-Clause"`)
 
 	// A VMM package whose upgrade would not restart micad leaves micad's configuration naming the
@@ -294,7 +296,7 @@ func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) 
 	rewriteArch(t, filepath.Join(dir, "mica-vmm-firecracker-0.1.0rc.1-1-x86_64.pkg.tar.zst"), ".INSTALL", func(s string) string {
 		return strings.Replace(s, "restarts='micad.service'\n", "restarts=''\n", 1)
 	})
-	_, err = check.Dir(dir, tag)
+	_, err = check.Dir(dir, tag, nil)
 	require.ErrorContains(t, err, `the post-install script does not restart the other units ["micad.service"]`)
 }
 
@@ -307,10 +309,10 @@ func TestBuild_RefusesAVMMVersionThatIsNotATag(t *testing.T) {
 
 func TestDir_RefusesADirectoryWithoutAnArchPackage(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, nil)
 	require.NoError(t, err, "the control: the directory as built")
 	require.NoError(t, os.Remove(filepath.Join(built, "mica-0.1.0rc.1-1-x86_64.pkg.tar.zst")))
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, nil)
 	require.EqualError(t, err, "mica-0.1.0rc.1-1-x86_64.pkg.tar.zst is missing")
 }
 
@@ -350,4 +352,79 @@ func rewriteArch(t *testing.T, pkg, member string, edit func(string) string) {
 	require.NoError(t, w.Close())
 	require.NoError(t, zw.Close())
 	require.NoError(t, os.WriteFile(pkg, b.Bytes(), 0o644))
+}
+
+// A release that restores saved VMs with an earlier VMM version installs that version's binary in
+// the VMM's package and names it in vmm.json (ADR 0234). The control is the manifest as built.
+func TestDir_ChecksTheEarlierVMMVersionsAPackageRestores(t *testing.T) {
+	in := t.TempDir()
+	versions := map[string][]string{"firecracker": {"1.16.2"}}
+	out, b, err := buildIn(t, tag, in, func() {
+		write(t, filepath.Join(in, "vmm/firecracker/restores/v1.16.2/firecracker"), "#!/bin/sh\necho earlier\n", 0o755)
+	})
+	require.NoError(t, err, "%s", b)
+	_, err = check.Dir(out, tag, versions)
+	require.NoError(t, err, "the control: the packages as built")
+
+	deb := filepath.Join(out, "mica-vmm-firecracker_0.1.0~rc.1_amd64.deb")
+	p, err := pkgfile.Read(deb)
+	require.NoError(t, err)
+	const restored = "/usr/lib/mica/vmm/firecracker/restores/v1.16.2/firecracker"
+	require.Contains(t, p.Files, restored)
+	var m struct {
+		Restores []struct{ Version, Path, SHA256 string }
+	}
+	require.NoError(t, json.Unmarshal(p.Files["/usr/lib/mica/vmm/firecracker/vmm.json"].Data, &m))
+	require.Len(t, m.Restores, 1)
+	require.Equal(t, "v1.16.2", m.Restores[0].Version)
+	require.Equal(t, restored, m.Restores[0].Path)
+
+	rewriteDebFile(t, deb, "./usr/lib/mica/vmm/firecracker/vmm.json", func(s string) string {
+		return strings.Replace(s, m.Restores[0].SHA256, strings.Repeat("0", 64), 1)
+	})
+	_, err = check.Dir(out, tag, versions)
+	require.ErrorContains(t, err, restored+" with SHA-256 "+strings.Repeat("0", 64))
+}
+
+// The way make packages takes a release's earlier VMMs, from what tooling/*/fetch.sh wrote through
+// packaging/vmm-inputs.sh and packaging/build.sh into the packages, and the check that they carry
+// every one (ADR 0234).
+func TestDir_RequiresThePackagesToCarryEveryVersionTheReleaseRestores(t *testing.T) {
+	fetched := func(t *testing.T, bin, name, version string, restores ...string) string {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, bin), "#!/bin/sh\necho "+version+"\n", 0o755)
+		write(t, filepath.Join(dir, "inputs.env"), name+"="+filepath.Join(dir, bin)+"\n"+name+"_VERSION="+version+"\n", 0o644)
+		notices := []string{"LICENSE", "NOTICE", "THIRD-PARTY"}
+		if bin == "cloud-hypervisor" {
+			notices = []string{"Apache-2.0.txt", "BSD-3-Clause.txt"}
+		}
+		for _, n := range notices {
+			write(t, filepath.Join(dir, bin+"-notices", n), "stand-in "+n+"\n", 0o644)
+		}
+		for _, v := range restores {
+			write(t, filepath.Join(dir, "restores", v, bin), "#!/bin/sh\necho "+v+"\n", 0o755)
+		}
+		return dir
+	}
+	packages := func(t *testing.T, restores ...string) string {
+		firecracker := fetched(t, "firecracker", "MICA_FIRECRACKER", "v1.17.0", restores...)
+		cloudHypervisor := fetched(t, "cloud-hypervisor", "MICA_CLOUD_HYPERVISOR", "v54.2")
+		in := t.TempDir()
+		out, b, err := buildIn(t, tag, in, func() {
+			b, err := exec.Command("../../../../packaging/vmm-inputs.sh", firecracker, cloudHypervisor, in).CombinedOutput()
+			require.NoError(t, err, "%s", b)
+		})
+		require.NoError(t, err, "%s", b)
+		return out
+	}
+	restored := map[string][]string{"firecracker": {"1.16.1", "1.16.2"}}
+
+	_, err := check.Dir(packages(t, "v1.16.1", "v1.16.2"), tag, restored)
+	require.NoError(t, err, "the control: every version the release restores")
+
+	one := packages(t, "v1.16.2")
+	_, err = check.Dir(one, tag, restored)
+	require.ErrorContains(t, err, `restores the versions ["1.16.2"], and the release restores ["1.16.1" "1.16.2"]`)
+	_, err = check.Dir(one, tag, nil)
+	require.ErrorContains(t, err, `restores the versions ["1.16.2"], and the release restores []`)
 }

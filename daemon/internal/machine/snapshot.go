@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 )
 
 // catchUpEntropy is the bytes of entropy a restore sends its guest, within the
@@ -61,6 +62,9 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	default:
 		return fail(ErrPreconditionFailed, "Machine %q is %s; snapshot needs Running or Paused", id, m.State)
 	}
+	if err := s.requireFound(id); err != nil {
+		return fail(ErrFailed, "snapshot: %v", err)
+	}
 	if m.State != StatePaused && len(m.Pod.claimVolumes()) > 0 {
 		// The VM would run on after the snapshot and write to the claims, which
 		// would leave the snapshot stale at once (ADR 0221).
@@ -69,16 +73,25 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	if m.KernelDigest == "" {
 		return fail(ErrPreconditionFailed, "Machine %q records no kernel digest, so a snapshot of it could not be restored; restart it, which records one", id)
 	}
+	written, err := s.snapshotPlace(ctx, id)
+	if err != nil {
+		return fail(ErrFailed, "wait for the snapshots under way: %v", err)
+	}
+	// The wait is not part of the time the snapshot has.
+	ctx, cancelWriting := s.accepted(ctx, 0)
+	defer cancelWriting()
 	// The guest is held paused for the whole capture, so its memory and its
 	// disk are one pair. The Machine's recorded state does not change: it is
 	// returned to what it was.
 	resume := m.State == StateRunning
 	if resume {
 		if err := s.driver.Pause(ctx, id); err != nil {
+			written()
 			return fail(ErrFailed, "pause for the snapshot: %v", err)
 		}
 	}
 	captured := s.capture(ctx, m, snapshot, request, info)
+	written()
 	if resume {
 		// Returning the guest to Running is compensation for the pause, whatever
 		// became of the capture.
@@ -101,6 +114,27 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 		}
 	}
 	return captured
+}
+
+// snapshotsAtOnce is how many snapshots are written at once. Each writes the
+// whole memory of a Machine and a copy of its root disk, and holds its guest
+// paused meanwhile: many side by side share the node's disk and all take long,
+// while with one a small Machine would wait for a large one.
+const snapshotsAtOnce = 4
+
+// snapshotPlace waits for a place among the snapshots written at once, which
+// written gives back. It is taken before the guest is paused, so that none is
+// paused for the wait, and is held for the writing alone. A stop of the Machine,
+// whose lock the caller holds, ends the wait.
+func (s *service) snapshotPlace(ctx context.Context, id MachineID) (written func(), err error) {
+	ctx, done := s.untilStop(ctx, id)
+	defer done()
+	select {
+	case s.snapshotting <- struct{}{}:
+		return func() { <-s.snapshotting }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
 }
 
 // capture has the Driver write the paused Machine and hands the files, with a
@@ -135,13 +169,14 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 	}
 	record := Snapshot{
 		ID: snapshot, Machine: m.ID, Request: request, Spec: spec, RootDiskUUID: m.RootDiskUUID, MAC: m.Network.MAC, Entrypoint: m.Entrypoint, Agent: m.Agent.clone(),
-		Compat:     SnapshotCompat{Driver: info.Name, Version: m.runningVMM(info), CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
-		Disks:      disks,
-		Layers:     slices.Clone(m.Layers),
-		Images:     slices.Clone(m.Images),
-		Containers: cloneContainers(m.Containers),
-		Claims:     claims,
-		CreatedAt:  s.clock.Now(),
+		Compat:            SnapshotCompat{Driver: info.Name, Version: m.runningVMM(info), CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
+		Disks:             disks,
+		Layers:            slices.Clone(m.Layers),
+		SharedMemoryBytes: m.SharedMemoryBytes,
+		Images:            slices.Clone(m.Images),
+		Containers:        cloneContainers(m.Containers),
+		Claims:            claims,
+		CreatedAt:         s.clock.Now(),
 	}
 	switch err := s.snapshots.Put(ctx, record, SnapshotFiles{State: taken.Files, RootDisk: disk}); {
 	case errors.Is(err, ErrSnapshotExists):
@@ -260,9 +295,9 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	case ref.Digest != "" && held.Digest != ref.Digest:
 		return fail(ErrPreconditionFailed, "snapshot %q is not of digest %s", snapshot, ref.Digest)
 	}
-	if want := (SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel}); !held.Compat.compatible(want) {
+	if !held.Compat.compatible(info) {
 		return fail(ErrPreconditionFailed, "snapshot %q was made by %s %s on %q; this node has %s %s on %q",
-			snapshot, held.Compat.Driver, held.Compat.Version, held.Compat.CPUModel, want.Driver, want.Version, want.CPUModel)
+			snapshot, held.Compat.Driver, held.Compat.Version, held.Compat.CPUModel, info.Name, strings.Join(append([]string{info.Version}, info.Restores...), " or "), info.CPUModel)
 	}
 	if err := s.overLimits(held.Spec.Resources, held.Spec.Ceiling, ErrPreconditionFailed); err != nil {
 		return err
@@ -295,6 +330,9 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return err
 	}
 	layers = append(layers, images...)
+	if held.SharedMemoryBytes != 0 && s.sharedMemory == nil {
+		return fail(ErrPreconditionFailed, "snapshot %q recorded shared memory and the node's configuration has no shared_memory section", snapshot)
+	}
 
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "restoring is not permitted: %v", err)
@@ -355,8 +393,10 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	}
 	t.slots = append(t.slots, RootDiskID(id))
 	spec.Disks = attachments(held.Disks)
-	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: RootDiskID(id), RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: info.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
+	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: RootDiskID(id), RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: held.Compat.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
 	m.Layers = slices.Clone(held.Layers)
+	m.SharedMemoryBytes = held.SharedMemoryBytes
+	m.beginRun()
 	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	if err := s.recordRestoring(ctx, m, asked); err != nil {
 		return fail(err.Kind, "%s", s.giveUp(ctx, t, err.Reason))
@@ -496,9 +536,11 @@ func (s *service) restorePlan(m Machine, request RequestID, files SnapshotFiles)
 		restoredDisks: m.Disks,
 		newIdentity:   m.Hostname != "",
 		describe: func(ctx context.Context, boot BootSpec) (ProcessDescription, error) {
+			boot.VMMVersion = m.VMMVersion
 			return s.driver.DescribeRestore(ctx, id, boot, files.State)
 		},
 		vmm: func(ctx context.Context, boot BootSpec) error {
+			boot.VMMVersion = m.VMMVersion
 			if err := s.driver.Restore(ctx, id, boot); err != nil {
 				return fmt.Errorf("load the snapshot: %w", err)
 			}
@@ -694,11 +736,12 @@ func (s *service) DeleteSnapshotRef(ctx context.Context, ref SnapshotRef) error 
 	return nil
 }
 
-// compatible reports whether a snapshot made on c can be restored on a node
-// that is on. The kernel digest is recorded and not compared: the kernel is in
-// the snapshot's memory (ADR 0209).
-func (c SnapshotCompat) compatible(on SnapshotCompat) bool {
-	return c.Driver == on.Driver && c.Version == on.Version && c.CPUModel == on.CPUModel
+// compatible reports whether a snapshot made on c can be restored by the
+// Driver in service, which restores one of its own version or of one it holds
+// the VMM of (ADR 0234). The kernel digest is recorded and not compared: the
+// kernel is in the snapshot's memory (ADR 0209).
+func (c SnapshotCompat) compatible(on DriverInfo) bool {
+	return c.Driver == on.Name && (c.Version == on.Version || slices.Contains(on.Restores, c.Version)) && c.CPUModel == on.CPUModel
 }
 
 // runningVMM is the version of the VMM a recorded Machine runs in, empty for

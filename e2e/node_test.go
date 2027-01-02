@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,6 +44,9 @@ type node struct {
 
 	// credentialsFile is the registry.credentials_file the node's configuration names, or "".
 	credentialsFile string
+
+	// micad is the daemon binary startDaemon runs.
+	micad string
 
 	// bootIDFile is the file the daemon sees as the host's boot identity, or "" when it sees the
 	// host's own.
@@ -97,7 +101,7 @@ func startNodeWith(t *testing.T, options ...nodeOption) *node {
 	require.NoError(t, err)
 	// The VMMs run as users of the node's UID range, which pass through this directory.
 	require.NoError(t, os.Chmod(work, 0o755))
-	n := &node{t: t, work: work}
+	n := &node{t: t, work: work, micad: os.Getenv(envMicad)}
 	t.Cleanup(n.remove)
 
 	n.stateDir = n.mountVerityExt4()
@@ -189,7 +193,7 @@ func (n *node) startDaemon() {
 	n.t.Helper()
 	// The daemon, its supervisors and their virtiofsd keep only the capabilities micad.service
 	// bounds them to, so a call that needs one the unit leaves out fails here as on a host.
-	args := []string{"--bounding-set", unitBoundingSet(n.t), "--", os.Getenv(envMicad), "-config", n.configFile}
+	args := []string{"--bounding-set", unitBoundingSet(n.t), "--", n.micad, "-config", n.configFile}
 	if n.bootIDFile != "" {
 		// A mount namespace of the daemon's own in which only /proc is private, so that the bind
 		// reaches no other process while every other mount propagates as it does without it. The
@@ -445,9 +449,9 @@ func removeCgroup(path string) {
 		}
 		return nil
 	})
-	for i := len(dirs) - 1; i >= 0; i-- {
+	for _, dir := range slices.Backward(dirs) {
 		for range 40 {
-			err := os.Remove(dirs[i])
+			err := os.Remove(dir)
 			if err == nil || errors.Is(err, fs.ErrNotExist) {
 				break
 			}

@@ -90,7 +90,16 @@ service GuestService {
   // stream ends.
   rpc WatchProbes(WatchProbesRequest) returns (stream WatchProbesResponse);
 
-  // Read a file as a stream of chunks.
+  // Read a file as a stream of chunks, from its start to its end. A stream that
+  // ends cleanly carried what the file held at one moment; a file whose content
+  // changed while it was read ends it as ABORTED with a FileChanged detail,
+  // before the last chunk is sent. Bytes added to the file after its end was
+  // reached, and a change of its name, mode or owner alone, end nothing. A
+  // change is not seen when it is written through a memory mapping, when its
+  // write began before the read did, or when the same bytes are back before
+  // the read ends. A file that grows faster than its chunks are taken has no
+  // end. Feature "whole-read/v1"; an agent without it ends a stream cleanly
+  // whatever changed.
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
   // Write a file atomically: whole old or whole new content. The stream is
   // a start, chunks, then an end that carries the content digest; a stream
@@ -158,6 +167,19 @@ service GuestService {
   // served before Boot has succeeded.
   rpc GrowDisk(GrowDiskRequest) returns (GrowDiskResponse);
 
+  // Find the memory micad has just given the Machine, which the guest and the
+  // host both map: the agent rescans the PCI bus, since a VMM may send no
+  // hotplug notification, and waits for the one device DAX to appear. None
+  // within the agent's bound, or more than one, fails the call. A repeat
+  // returns the same device. It is served before Boot has succeeded. Feature
+  // "shared-memory/v1", as the next.
+  rpc FindSharedMemory(FindSharedMemoryRequest) returns (FindSharedMemoryResponse);
+  // Remove that device from the PCI bus, so that micad can unplug it, and
+  // return when it is gone. The kernel refuses no removal: a program that still
+  // has the memory mapped gets SIGBUS at its next access, so its user is ended
+  // first. With no device there the call does nothing.
+  rpc ReleaseSharedMemory(ReleaseSharedMemoryRequest) returns (ReleaseSharedMemoryResponse);
+
   // Bring vCPUs online up to a target count. The kernel does not bring a
   // hot-added vCPU online, so the agent counts the online CPUs and, while
   // fewer than the target are online, writes 1 to the online file of the
@@ -181,9 +203,10 @@ service GuestService {
   // keeps the files it has open, detaches the layers no plugin names, and
   // starts the services of the plugins that arrive. Writes under the three
   // trees stay in the root disk whatever is merged. A repeat of the list
-  // applied changes nothing; an empty list unmerges every plugin. It is refused
-  // until Boot has succeeded, and the calls are serialised. Feature
-  // "plugins/v1".
+  // applied starts the services that never ran, and changes nothing else; an
+  // empty list unmerges every plugin. A change that has begun runs to its end
+  // when its caller leaves. It is refused until Boot has succeeded, and the
+  // calls are serialised. Feature "plugins/v1".
   rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
 
   // Write out what the guest holds of its claim volumes, however long that
@@ -352,6 +375,8 @@ message CreateContainerRequest {
   bool no_new_privileges = 19;
   // Mount the container's root read-only; its volumes keep their own flag.
   bool read_only_root = 20;
+  // Supplementary groups of the process beside those the user's name brings.
+  repeated uint32 additional_gids = 21;
 }
 
 // Where a container stands.
@@ -726,6 +751,18 @@ message ExecRequest {
   // agent keeps the newest bytes and the command never waits. Feature
   // "hold-output/v1".
   bool hold_output = 10;
+  // Run the command in a process group of its own, which Signal then signals
+  // as a whole, also after the command itself has ended while a process of the
+  // group lives. A command on a terminal leads its group already. Such a
+  // command does not count towards the 16 that run at once: at most 192 of
+  // them run at once, the agent keeps at least 256 KiB of the output of each,
+  // and the output of the oldest ended beyond 128 is dropped. The time limit
+  // ends what is left in the group after the command ended too. Feature
+  // "process-group/v1".
+  bool process_group = 11;
+  // Supplementary groups of the command beside those the user's name brings.
+  // With an empty user and none, the command has the container's.
+  repeated uint32 additional_gids = 12;
 }
 
 // The window size of a terminal, in character cells. Each is 1 to 65535.
@@ -1002,6 +1039,20 @@ message GrowDiskResponse {
   uint64 size_bytes = 1;
 }
 
+message FindSharedMemoryRequest {}
+
+message FindSharedMemoryResponse {
+  // The device's name, for example dax0.0; its node is /dev/<device>, and
+  // with "drivers/v1" /dev/mica/memory too, in each container as well.
+  string device = 1;
+  // How many bytes of it a program can map.
+  uint64 size_bytes = 2;
+}
+
+message ReleaseSharedMemoryRequest {}
+
+message ReleaseSharedMemoryResponse {}
+
 message OnlineVcpusRequest {
   // The number of online vCPUs wanted, at least 1.
   uint32 vcpus = 1;
@@ -1052,17 +1103,34 @@ message PluginBase {
 // A command the agent starts as root, after the plugin's layers are merged,
 // with the run configuration's environment and working directory, and stops
 // with SIGTERM, then SIGKILL after ten seconds, before they are unmerged. It
-// runs as an exec record, read with the exec calls; the agent does not restart
-// it when it ends.
+// runs as an exec record, read with the exec calls. A service that a new list
+// names as it is, of a plugin whose layers stay, goes on running.
 message PluginService {
   // 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
+  // Whether it is started again when it ends, under a new exec ID, until the
+  // container it runs in has ended: after 250 milliseconds, doubled for each end
+  // in a row up to 30 seconds, an end after a minute counting as the first. The
+  // record of the run before is let go. The feature "drivers/v1".
+  RestartPolicy restart = 3;
+}
+
+// When a service that ended is started again. One the agent stopped is not.
+enum RestartPolicy {
+  // As NO.
+  RESTART_POLICY_UNSPECIFIED = 0;
+  // Never.
+  RESTART_POLICY_NO = 1;
+  // When it ended with an exit code other than 0 or by a signal.
+  RESTART_POLICY_ON_FAILURE = 2;
+  // Whenever it ended.
+  RESTART_POLICY_ALWAYS = 3;
 }
 
 message ApplyPluginsResponse {
-  // The service of each merged plugin and the exec ID it runs under, in the
+  // The service of each merged plugin and the exec ID it runs under now, in the
   // order of the request: "service/<plugin>/<service>/<n>", n counting the
   // starts. The agent refuses an Exec whose ID starts with "service/".
   repeated RunningService services = 1;
@@ -1072,6 +1140,11 @@ message RunningService {
   string plugin = 1;
   string service = 2;
   string exec_id = 3;
+  // How many times it was started again since the list started it.
+  uint32 restarts = 4;
+  // How the run before this one ended, whose own record is let go; unset for a
+  // service that was not started again.
+  ExecRecord last_end = 5;
 }
 
 message HealthRequest {}
@@ -1097,8 +1170,12 @@ message HelloResponse {
   // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
   // "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
   // "containers/v1": BootRequest.pod, the container calls and the container
-  // field of the guest access calls; and "hold-output/v1":
-  // ExecRequest.hold_output.
+  // field of the guest access calls; "hold-output/v1":
+  // ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
+  // ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group;
+  // "drivers/v1": PluginService.restart and the shared memory at
+  // /dev/mica/memory; and "whole-read/v1": a ReadFile that ends as ABORTED
+  // when the file changed.
   repeated string features = 3;
 }
 
@@ -1181,6 +1258,14 @@ message NotBooted {
 message DiskInUse {
   // The disk_id the call named.
   string disk_id = 1;
+}
+
+// The detail of an ABORTED status from ReadFile: the file's content changed
+// while it was read, so the chunks sent are not what it held at any one moment.
+// Another read may find it whole.
+message FileChanged {
+  // The path the call named.
+  string path = 1;
 }
 
 // The detail of a FAILED_PRECONDITION status from ApplyPlugins: a plugin was

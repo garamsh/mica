@@ -19,22 +19,22 @@ use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     ApplyPluginsRequest, BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest,
     Container, ContainerState, CreateContainerRequest, DeleteContainerRequest, DiskInUse,
-    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, FreezeClaimsRequest,
-    GrowDiskRequest, GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config,
-    Ipv6Config, ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted,
-    OnlineVcpusRequest, PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService,
-    PodForm, ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig,
-    SearchFilesRequest, SignalRequest, StartContainerRequest, StopContainerRequest,
-    StopContainerResponse, SyncClaimsRequest, TerminateRequest, ThawClaimsRequest,
-    UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount, WatchProbesRequest,
-    WatchProbesResponse, WriteFileRequest, WriteFileStart, read_exec_output_response,
-    write_file_request,
+    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest,
+    FindSharedMemoryRequest, FreezeClaimsRequest, GrowDiskRequest, GuestIdentity as WireIdentity,
+    HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
+    NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest, Plugin,
+    PluginBase, PluginRefused, PluginService, PodForm, ReadExecOutputRequest, ReadFileRequest,
+    ReleaseDiskRequest, ReleaseSharedMemoryRequest, RestartPolicy, RunConfig, SearchFilesRequest,
+    SignalRequest, StartContainerRequest, StopContainerRequest, StopContainerResponse,
+    SyncClaimsRequest, TerminateRequest, ThawClaimsRequest, UpdateNetworkRequest, Volume,
+    VolumeMedium, VolumeMount, WatchProbesRequest, WatchProbesResponse, WriteFileRequest,
+    WriteFileStart, read_exec_output_response, write_file_request,
 };
 use guest_agent::{
     Accounts, BootFile, BootStep, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount,
     Disks, Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity,
-    Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, System, Users, Uuid,
-    VolumeSpec,
+    Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, SharedMemory,
+    SharedMemoryDevice, System, Users, Uuid, VolumeSpec,
 };
 use hyper_util::rt::TokioIo;
 use nix::sys::signal::Signal;
@@ -377,6 +377,36 @@ impl TestDisks {
     }
 }
 
+/// Shared memory that logs each call, and fails while a test says so.
+struct TestSharedMemory {
+    log: Log,
+    fail: AtomicBool,
+}
+
+impl TestSharedMemory {
+    fn call(&self, what: &str) -> io::Result<()> {
+        self.log.push(format!("shared memory {what}"));
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(io::Error::other("injected failure"));
+        }
+        Ok(())
+    }
+}
+
+impl SharedMemory for TestSharedMemory {
+    fn find(&self) -> io::Result<SharedMemoryDevice> {
+        self.call("find")?;
+        Ok(SharedMemoryDevice {
+            name: "dax0.0".into(),
+            size_bytes: 14 << 20,
+        })
+    }
+
+    fn release(&self) -> io::Result<()> {
+        self.call("release")
+    }
+}
+
 impl Disks for TestDisks {
     fn account_for_boot(&self) -> io::Result<()> {
         self.log.push("disk account_for_boot");
@@ -488,6 +518,8 @@ struct TestLayers {
     /// `releases` names the layer.
     dir: PathBuf,
     releases: Mutex<HashMap<String, String>>,
+    /// No tree can be merged.
+    fail_merge: AtomicBool,
 }
 
 impl Layers for TestLayers {
@@ -517,6 +549,9 @@ impl Layers for TestLayers {
     }
 
     fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()> {
+        if self.fail_merge.load(Ordering::Relaxed) {
+            return Err(io::Error::other("no merge"));
+        }
         let names: Vec<String> = lowers
             .iter()
             .map(|lower| {
@@ -567,6 +602,13 @@ impl Pod for TestPod {
         };
         self.log
             .push(format!("pod prepare [{}]{shared}", names.join(" ")));
+        Ok(())
+    }
+
+    fn write_hosts(&self, network: &NetworkConfig) -> io::Result<()> {
+        let address = network.ipv4.map(|own| own.address.to_string());
+        self.log
+            .push(format!("pod hosts {}", address.unwrap_or_default()));
         Ok(())
     }
 
@@ -721,6 +763,7 @@ struct Agent {
     clock: Arc<TestClock>,
     identity: Arc<TestIdentity>,
     disks: Arc<TestDisks>,
+    shared_memory: Arc<TestSharedMemory>,
     resources: Arc<TestResources>,
     mounts: Arc<TestMounts>,
     users: Arc<TestUsers>,
@@ -779,6 +822,10 @@ impl Agent {
             fail_mount: AtomicBool::new(false),
             fail_owner: AtomicBool::new(false),
         });
+        let shared_memory = Arc::new(TestSharedMemory {
+            log: log.clone(),
+            fail: AtomicBool::new(false),
+        });
         let resources = Arc::new(TestResources {
             log: log.clone(),
             failing: AtomicBool::new(false),
@@ -797,6 +844,7 @@ impl Agent {
         });
         let layers = Arc::new(TestLayers {
             log: log.clone(),
+            fail_merge: AtomicBool::new(false),
             os_release: if setup.os_release.is_empty() {
                 DEBIAN_12
             } else {
@@ -826,6 +874,7 @@ impl Agent {
             clock: clock.clone(),
             identity: identity.clone(),
             disks: setup.disks.unwrap_or_else(|| disks.clone()),
+            shared_memory: shared_memory.clone(),
             resources: resources.clone(),
             layers: layers.clone(),
             command_line: Arc::new(TestCommandLine(
@@ -866,6 +915,7 @@ impl Agent {
             clock,
             identity,
             disks,
+            shared_memory,
             resources,
             mounts,
             users,
@@ -2325,6 +2375,45 @@ async fn a_disk_is_found_and_released_before_the_guest_has_booted() -> Result {
     );
     assert_eq!(agent.log.count("disk find data"), 1);
     assert_eq!(agent.log.count("disk release data"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_shared_memory_is_found_and_released_before_the_guest_has_booted() -> Result {
+    let mut agent = Agent::start().await?;
+
+    let found = agent
+        .client
+        .find_shared_memory(FindSharedMemoryRequest {})
+        .await?
+        .into_inner();
+    agent
+        .client
+        .release_shared_memory(ReleaseSharedMemoryRequest {})
+        .await?;
+
+    assert_eq!(
+        (found.device.as_str(), found.size_bytes),
+        ("dax0.0", 14 << 20)
+    );
+    assert_eq!(agent.log.count("shared memory find"), 1);
+    assert_eq!(agent.log.count("shared memory release"), 1);
+
+    agent.shared_memory.fail.store(true, Ordering::SeqCst);
+    let find = agent
+        .client
+        .find_shared_memory(FindSharedMemoryRequest {})
+        .await
+        .unwrap_err();
+    let release = agent
+        .client
+        .release_shared_memory(ReleaseSharedMemoryRequest {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (find.code(), release.code()),
+        (Code::Internal, Code::Internal)
+    );
     Ok(())
 }
 
@@ -3823,6 +3912,27 @@ mod probe_tests {
         )
     }
 
+    #[tokio::test]
+    async fn a_containers_exec_probe_runs_with_the_containers_additional_groups() -> Result {
+        let mut agent = Agent::start().await?;
+        agent.boot_pod().await?;
+        let mut request = container_request("app", IMAGE_A, "sleep 30");
+        request.user = "1000:3000".into();
+        request.additional_gids = vec![2000];
+        request.probes = vec![sh_probe("up", "true")];
+        agent.client.create_container(request).await?;
+
+        agent
+            .client
+            .start_container(StartContainerRequest { name: "app".into() })
+            .await?;
+
+        eventually("the probe to run", || lock(&agent.users.ran_as).len() > 1).await?;
+        let expected = identity(1000, 3000, &[2000], None);
+        assert_eq!(lock(&agent.users.ran_as)[..2], [expected.clone(), expected]);
+        Ok(())
+    }
+
     fn tcp_probe(name: &str, port: u16) -> Probe {
         probe(
             name,
@@ -4357,9 +4467,24 @@ fn plugin(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
             .map(|(service, script)| PluginService {
                 name: (*service).into(),
                 argv: vec![SH.into(), "-c".into(), (*script).into()],
+                restart: RestartPolicy::Unspecified.into(),
             })
             .collect(),
     }
+}
+
+/// `plugin` with every service started again whenever it ends.
+fn restarted(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
+    let mut plugin = plugin(name, n, services);
+    for service in &mut plugin.services {
+        service.set_restart(RestartPolicy::Always);
+    }
+    plugin
+}
+
+/// How many lines the file has, none when it is absent.
+fn lines(file: &Path) -> usize {
+    std::fs::read_to_string(file).map_or(0, |text| text.lines().count())
 }
 
 fn plugins(list: Vec<Plugin>) -> ApplyPluginsRequest {
@@ -4532,6 +4657,334 @@ async fn removing_a_plugin_stops_its_services_before_its_layers_are_unmerged_and
             format!("layers unmount {etc1}"),
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_that_ends_is_started_again_after_a_wait_that_doubles_and_leaves_no_record()
+-> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let (again, once) = (
+        agent.dir.path().join("again"),
+        agent.dir.path().join("once"),
+    );
+    let mut both = restarted(
+        "node",
+        1,
+        &[(
+            "again",
+            &format!("date +%s%N >> {}; exit 7", again.display()),
+        )],
+    );
+    both.services.extend(
+        plugin(
+            "node",
+            1,
+            &[("once", &format!("echo >> {}", once.display()))],
+        )
+        .services,
+    );
+    let request = plugins(vec![both]);
+    agent.client.apply_plugins(request.clone()).await?;
+
+    eventually("the fourth start", || lines(&again) >= 4).await?;
+
+    let at: Vec<u128> = std::fs::read_to_string(&again)?
+        .lines()
+        .map(str::parse)
+        .collect::<std::result::Result<_, _>>()?;
+    for (pair, least) in at.windows(2).zip([250_u128, 500, 1000]) {
+        assert!(pair[1] - pair[0] >= least * 1_000_000, "{at:?}");
+    }
+    // The control: one that does not ask for it is started once.
+    assert_eq!(lines(&once), 1);
+    // A repeat says what it runs as now, and the first run's record is gone.
+    let now = agent.client.apply_plugins(request).await?.into_inner();
+    assert_ne!(now.services[0].exec_id, "service/node/again/1");
+    assert!(now.services[0].restarts >= 3, "{:?}", now.services[0]);
+    let last = now.services[0].last_end.as_ref().ok_or("no last end")?;
+    assert_eq!((last.status(), last.exit_code), (ExecStatus::Exited, 7));
+    assert_ne!(last.exec_id, now.services[0].exec_id);
+    assert_eq!(
+        (now.services[1].restarts, now.services[1].last_end.as_ref()),
+        (0, None)
+    );
+    let first = agent
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "service/node/again/1".into(),
+            ..ReadExecOutputRequest::default()
+        })
+        .await;
+    assert_eq!(
+        first.err().map(|status| status.code()),
+        Some(Code::NotFound)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_restarted_on_failure_is_not_after_an_exit_of_0() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let dir = agent.dir.path().to_owned();
+    let script = |name: &str, end: &str| format!("echo >> {}; {end}", dir.join(name).display());
+    let (succeeds, fails, killed, no) = (
+        script("succeeds", "true"),
+        script("fails", "exit 3"),
+        script("killed", "kill -9 $$"),
+        script("no", "exit 3"),
+    );
+    let mut node = plugin(
+        "node",
+        1,
+        &[
+            ("succeeds", &succeeds),
+            ("fails", &fails),
+            ("killed", &killed),
+            ("no", &no),
+        ],
+    );
+    for service in &mut node.services[..3] {
+        service.set_restart(RestartPolicy::OnFailure);
+    }
+    node.services[3].set_restart(RestartPolicy::No);
+
+    agent.client.apply_plugins(plugins(vec![node])).await?;
+
+    // By the third start of the others the wait of a first end has long passed.
+    eventually("the starts after a failure", || {
+        lines(&dir.join("fails")) >= 3 && lines(&dir.join("killed")) >= 3
+    })
+    .await?;
+    assert_eq!(lines(&dir.join("succeeds")), 1);
+    assert_eq!(lines(&dir.join("no")), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_taken_off_the_list_is_not_started_again() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    for (name, script) in [("ends", "true"), ("runs", "sleep 30")] {
+        let starts = agent.dir.path().join(name);
+        let node = restarted(
+            "node",
+            1,
+            &[("s", &format!("echo >> {}; {script}", starts.display()))],
+        );
+        agent.client.apply_plugins(plugins(vec![node])).await?;
+        eventually("the first start", || lines(&starts) > 0).await?;
+
+        agent.client.apply_plugins(plugins(vec![])).await?;
+
+        let stopped = lines(&starts);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(lines(&starts), stopped, "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_one_service_leaves_the_others_and_the_layers() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let (stays, leaves, comes) = (
+        ("stays", "sleep 30"),
+        ("leaves", "sleep 31"),
+        ("comes", "sleep 32"),
+    );
+    agent
+        .client
+        .apply_plugins(plugins(vec![restarted("node", 1, &[stays, leaves])]))
+        .await?;
+    let calls = agent.layer_calls().len();
+
+    let after = agent
+        .client
+        .apply_plugins(plugins(vec![restarted("node", 1, &[comes, stays])]))
+        .await?
+        .into_inner();
+
+    let ids: Vec<&str> = after.services.iter().map(|s| s.exec_id.as_str()).collect();
+    assert_eq!(ids, ["service/node/comes/3", "service/node/stays/1"]);
+    assert_eq!(agent.layer_calls().len(), calls);
+    let mut left = agent
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "service/node/leaves/2".into(),
+            ..ReadExecOutputRequest::default()
+        })
+        .await?
+        .into_inner();
+    let (_, record) = within(read_to_record(&mut left, None)).await??;
+    assert_eq!(
+        record.ok_or("no record")?.term_signal,
+        Signal::SIGTERM as i32
+    );
+    Ok(())
+}
+
+/// The processes of those that wrote their IDs to `path` that still run.
+fn alive(path: &Path) -> Vec<String> {
+    let ids = fs::read_to_string(path).unwrap_or_default();
+    ids.lines()
+        .filter(|id| Path::new("/proc").join(id).exists())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_change_whose_client_left_part_way_leaves_no_service_behind() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let (old, new) = (agent.dir.path().join("old"), agent.dir.path().join("new"));
+    let both = |ids: &Path| {
+        let id = format!("echo $$ >> {}", ids.display());
+        let (stays, ends) = (
+            format!("trap '' TERM; {id}; while :; do sleep 1; done"),
+            format!("{id}; exec sleep 30"),
+        );
+        plugins(vec![restarted(
+            "node",
+            1,
+            &[("stays", &stays), ("ends", &ends)],
+        )])
+    };
+    agent.client.apply_plugins(both(&old)).await?;
+    eventually("the services", || alive(&old).len() == 2).await?;
+
+    let cut = tokio::time::timeout(
+        Duration::from_secs(1),
+        agent.client.apply_plugins(both(&new)),
+    )
+    .await;
+    assert!(cut.is_err(), "one service takes no SIGTERM: {cut:?}");
+    within(agent.client.apply_plugins(both(&new))).await??;
+
+    eventually("the new services", || alive(&new).len() == 2).await?;
+    assert_eq!(alive(&old), [""; 0]);
+    within(agent.client.apply_plugins(plugins(vec![]))).await??;
+    assert_eq!(alive(&new), [""; 0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn services_start_however_many_commands_run() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    for n in 0..16 {
+        let mut command = exec_request(&format!("c{n}"), "sleep");
+        command.argv.push("30".into());
+        agent.client.exec(command).await?;
+    }
+    let ids = agent.dir.path().join("ids");
+    let daemon = format!("echo $$ >> {}; exec sleep 30", ids.display());
+    let node = plugin("node", 1, &[("daemon", &daemon)]);
+
+    let applied = agent.client.apply_plugins(plugins(vec![node])).await?;
+
+    assert_eq!(applied.into_inner().services.len(), 1);
+    eventually("the service", || alive(&ids).len() == 1).await?;
+    let one_more = agent.client.exec(exec_request("c16", "true")).await;
+    assert_eq!(
+        one_more.err().map(|status| status.code()),
+        Some(Code::ResourceExhausted)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeat_of_the_list_starts_a_service_that_never_ran_and_none_that_ended() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let dir = agent.dir.path();
+    let (program, ended, ids) = (dir.join("program"), dir.join("ended"), dir.join("ids"));
+    let ends = format!("echo >> {}", ended.display());
+    let late = format!("echo $$ >> {}; exec sleep 30", ids.display());
+    let mut node = plugin("node", 1, &[("ends", &ends), ("late", &late)]);
+    node.services[1].argv[0] = program.display().to_string();
+    let list = plugins(vec![node]);
+    agent.client.apply_plugins(list.clone()).await?;
+    eventually("the service that ends", || lines(&ended) == 1).await?;
+    std::os::unix::fs::symlink(SH, &program)?;
+
+    let first = agent.client.apply_plugins(list.clone()).await?.into_inner();
+    eventually("the service that never ran", || alive(&ids).len() == 1).await?;
+    let second = agent.client.apply_plugins(list).await?.into_inner();
+
+    let now: Vec<&str> = first.services.iter().map(|s| s.exec_id.as_str()).collect();
+    assert_eq!(now, ["service/node/ends/1", "service/node/late/3"]);
+    assert_eq!(second, first);
+    assert_eq!((lines(&ended), lines(&ids)), (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_console_says_why_a_change_failed_whose_client_left() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let ids = agent.dir.path().join("ids");
+    let stays = format!(
+        "trap '' TERM; echo $$ >> {}; while :; do sleep 1; done",
+        ids.display()
+    );
+    let node = plugin("node", 1, &[("stays", &stays)]);
+    agent.client.apply_plugins(plugins(vec![node])).await?;
+    eventually("the service", || alive(&ids).len() == 1).await?;
+    agent.layers.fail_merge.store(true, Ordering::Relaxed);
+    let other = plugins(vec![plugin("go", 2, &[])]);
+
+    let cut = tokio::time::timeout(Duration::from_secs(1), agent.client.apply_plugins(other)).await;
+
+    assert!(cut.is_err(), "the service takes no SIGTERM: {cut:?}");
+    // The service is killed after 10 seconds, and the change fails then.
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    eventually("the failure on the console", || {
+        agent.console().iter().any(|line| {
+            line.starts_with("mica-guest-agent: failed to apply the plugins: ")
+                && line.contains("no merge")
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn no_service_is_started_again_in_a_container_that_ended() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let image = agent.dir.path().join("layers").join(IMAGE_A).join("etc");
+    fs::create_dir_all(&image)?;
+    fs::write(image.join("os-release"), DEBIAN_12)?;
+    agent.run_container("main", IMAGE_A, "sleep 30").await?;
+    let starts = agent.dir.path().join("starts");
+    let node = restarted(
+        "node",
+        1,
+        &[("s", &format!("echo >> {}", starts.display()))],
+    );
+    agent
+        .client
+        .apply_plugins(ApplyPluginsRequest {
+            container: "main".into(),
+            plugins: vec![node],
+        })
+        .await?;
+    eventually("a start again", || lines(&starts) >= 2).await?;
+
+    agent
+        .client
+        .stop_container(StopContainerRequest {
+            name: "main".into(),
+            signal: Signal::SIGKILL as i32,
+            ..StopContainerRequest::default()
+        })
+        .await?;
+
+    let stopped = lines(&starts);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(lines(&starts), stopped);
     Ok(())
 }
 
@@ -4774,6 +5227,58 @@ async fn the_claim_volumes_are_written_out_frozen_and_thawed_as_asked() -> Resul
 }
 
 #[tokio::test]
+async fn a_copys_containers_have_its_machine_id_and_its_address_and_a_wakes_its_address_alone()
+-> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    for (name, image) in [("a", IMAGE_A), ("b", IMAGE_B)] {
+        agent.run_container(name, image, "sleep 30").await?;
+        fs::create_dir(agent.container_root(name).join("etc"))?;
+    }
+    let machine_id = |name: &str| agent.container_root(name).join("etc/machine-id");
+    let (a, b) = (machine_id("a"), machine_id("b"));
+    fs::write(&a, "the first computer's\n")?;
+    let before = agent.log.entries().len();
+
+    agent.client.catch_up(catch_up_request("wake")).await?;
+    assert_eq!(
+        agent.log.entries().split_off(before),
+        [
+            "pod thaw claims",
+            "entropy",
+            "clock",
+            "network",
+            "pod hosts 10.9.9.9"
+        ]
+    );
+    assert_eq!(fs::read_to_string(&a)?, "the first computer's\n");
+
+    let mut copy = catch_up_request("copy");
+    copy.identity = Some(WireIdentity {
+        hostname: "ws-b".into(),
+        machine_id: "0123456789abcdef0123456789abcdef".into(),
+    });
+    agent.client.catch_up(copy).await?;
+    for file in [a, b] {
+        assert_eq!(
+            fs::read_to_string(file)?,
+            "0123456789abcdef0123456789abcdef\n"
+        );
+    }
+
+    let before = agent.log.entries().len();
+    let moved = UpdateNetworkRequest {
+        network: Some(network_config("10.9.9.7/32", "fd00::7/128")),
+    };
+    agent.client.update_network(moved).await?;
+    assert_eq!(
+        agent.log.entries().split_off(before),
+        ["network", "pod hosts 10.9.9.7"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_containers_from_two_images_each_run_in_a_root_of_their_own() -> Result {
     let mut agent = Agent::start().await?;
     agent.boot_pod().await?;
@@ -4879,10 +5384,42 @@ async fn stop_signals_the_process_and_kills_the_container_once_the_grace_has_pas
         calls.contains(&"sandbox stubborn kill".to_owned()),
         "{calls:?}"
     );
+    // What a process that ended on its signal left in its cgroup is killed too.
     assert!(
-        !calls.contains(&"sandbox polite kill".to_owned()),
+        calls.contains(&"sandbox polite kill".to_owned()),
         "{calls:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sigkill_kills_the_cgroup_of_an_exited_container_of_a_shared_pid_namespace() -> Result {
+    let mut agent = Agent::start().await?;
+    let mut request = agent.pod_request();
+    if let Some(pod) = request.pod.as_mut() {
+        pod.share_process_namespace = true;
+    }
+    agent.client.boot(request).await?;
+    agent.run_container("code", IMAGE_A, "exit 0").await?;
+    agent.container_output("code").await?;
+    let stop = |signal| StopContainerRequest {
+        name: "code".into(),
+        signal,
+        grace: None,
+    };
+    let kills = |agent: &Agent| {
+        agent
+            .pod_calls()
+            .iter()
+            .filter(|call| *call == "sandbox code kill")
+            .count()
+    };
+
+    agent.client.stop_container(stop(15)).await?;
+    assert_eq!(kills(&agent), 0);
+
+    agent.client.stop_container(stop(9)).await?;
+    assert_eq!(kills(&agent), 1);
     Ok(())
 }
 
@@ -4935,6 +5472,59 @@ async fn exec_output_in(agent: &mut Agent, request: ExecRequest) -> Result<Strin
 }
 
 #[tokio::test]
+async fn a_signal_in_a_container_reaches_the_whole_group_of_a_command_started_with_one() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent.run_container("app", IMAGE_A, "sleep 30").await?;
+    let note = agent.container_root("app").join("child");
+    let request = ExecRequest {
+        exec_id: "g1".into(),
+        argv: vec![
+            SH.into(),
+            "-c".into(),
+            "sleep 30 & echo $! >child; wait".into(),
+        ],
+        container: "app".into(),
+        process_group: true,
+        additional_gids: Vec::new(),
+        ..ExecRequest::default()
+    };
+    agent.client.exec(request).await?;
+    let child = within(async {
+        loop {
+            if let Ok(text) = fs::read_to_string(&note)
+                && let Ok(pid) = text.trim().parse::<u32>()
+            {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+
+    agent
+        .client
+        .signal(SignalRequest {
+            container: "app".into(),
+            exec_id: "g1".into(),
+            signal: 9,
+        })
+        .await?;
+
+    within(async {
+        // A zombie nobody reaped yet has ended.
+        while fs::read_to_string(format!("/proc/{child}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(") ")
+                .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_container_s_user_is_resolved_in_its_own_root() -> Result {
     let mut agent = Agent::start().await?;
     agent.boot_pod().await?;
@@ -4963,6 +5553,68 @@ async fn the_container_s_user_is_resolved_in_its_own_root() -> Result {
     assert_eq!(
         lock(&agent.users.ran_as).clone(),
         [identity(1000, 3000, &[], Some("/home/app"))]
+    );
+    Ok(())
+}
+
+// The groups a call names are the process's beside its user's, root's group among them, and a
+// group no call names is none of its: the guest adds nothing of its own to a numeric user's.
+#[tokio::test]
+async fn a_containers_process_and_its_commands_take_the_additional_groups_named_for_them() -> Result
+{
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let mut request = container_request("app", IMAGE_A, "sleep 30");
+    request.user = "1000:3000".into();
+    request.additional_gids = vec![0, 2000, 2000];
+    agent.client.create_container(request).await?;
+    agent
+        .client
+        .start_container(StartContainerRequest { name: "app".into() })
+        .await?;
+    let exec = |id: &str, user: &str, gids: &[u32]| {
+        let mut exec = sh_exec(id, "true");
+        exec.container = "app".into();
+        exec.user = user.into();
+        exec.additional_gids = gids.to_vec();
+        exec
+    };
+
+    exec_output_in(&mut agent, exec("defaults", "", &[])).await?;
+    exec_output_in(&mut agent, exec("named", "1000:3000", &[])).await?;
+    exec_output_in(&mut agent, exec("added", "1000:3000", &[5])).await?;
+    exec_output_in(&mut agent, exec("groups-alone", "", &[5])).await?;
+
+    assert_eq!(
+        lock(&agent.users.ran_as).clone(),
+        [
+            identity(1000, 3000, &[0, 2000], None),
+            identity(1000, 3000, &[0, 2000], None),
+            identity(1000, 3000, &[], None),
+            identity(1000, 3000, &[5], None),
+            identity(1000, 3000, &[5], None),
+        ]
+    );
+    Ok(())
+}
+
+// A process of no named user is root, and keeps the groups named for it.
+#[tokio::test]
+async fn groups_named_without_a_user_are_given_to_root() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let mut request = container_request("app", IMAGE_A, "true");
+    request.additional_gids = vec![2000];
+    agent.client.create_container(request).await?;
+
+    agent
+        .client
+        .start_container(StartContainerRequest { name: "app".into() })
+        .await?;
+
+    assert_eq!(
+        lock(&agent.users.ran_as).clone(),
+        [identity(0, 0, &[2000], None)]
     );
     Ok(())
 }

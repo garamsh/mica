@@ -8,7 +8,8 @@
 # containerd is 2.3. The GitHub Advisory Database lists no advisory for the version.
 #
 # Moved by: the PM, with tooling/firecracker/fetch.sh's monthly review, and when make
-# test-controller's Kubernetes moves. No bot proposes it.
+# test-controller's Kubernetes moves. No bot proposes it. To look at then: the volume attributes a
+# kubelet adds for podInfoOnMount, which host/internal/node/door/volume.go lists.
 #
 # Usage: fetch.sh <output-dir>
 # <output-dir> receives k3s, k3s-airgap-images-amd64.tar.zst and install.sh. Files already there
@@ -37,7 +38,7 @@ download() {
   local file="$out/$3" got
   if [ -f "$file" ] && [ "$(sha256sum "$file" | cut -d' ' -f1)" = "$2" ]; then return; fi
   rm -f "$file" "$file.part"
-  curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+  curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
     --output "$file.part" "$1" || { echo "fetch.sh: downloading $1 failed" >&2; exit 1; }
   got=$(sha256sum "$file.part" | cut -d' ' -f1)
   if [ "$got" != "$2" ]; then

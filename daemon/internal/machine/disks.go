@@ -514,7 +514,7 @@ func (s *service) locate(ctx context.Context, disk DiskID) (string, error) {
 // happened.
 func (s *service) plug(ctx context.Context, rec *Record, a DiskAttachment, dev BlockDevice, without Machine) error {
 	id, disk := rec.ID, dev.Disk
-	if err := s.driver.AttachDisk(ctx, id, dev); err != nil {
+	if err := s.plugDrive(ctx, id, dev); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if cerr := s.commit(ctx, rec, without); cerr != nil {
@@ -525,7 +525,7 @@ func (s *service) plug(ctx context.Context, rec *Record, a DiskAttachment, dev B
 	// The guest finds the device it is not told of (ADR 0022). A guest
 	// that cannot leaves the disk on the VMM and not in the guest, so it
 	// is taken off again and the attach has not happened.
-	if err := s.guest.FindDisk(ctx, id, a); err != nil {
+	if err := s.guestFindsDisk(ctx, id, a); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if derr := s.driver.DetachDisk(ctx, id, disk); derr != nil {
@@ -557,7 +557,7 @@ func (s *service) converge(ctx context.Context, rec *Record, a DiskAttachment) e
 	case DriveAtBoot:
 		return nil
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(ctx, m.ID, a); err != nil {
+		if err := s.guestFindsDisk(ctx, m.ID, a); err != nil {
 			return fail(ErrFailed, "the guest of Machine %q could not find disk %q, which the VMM has: %v", m.ID, a.Disk, err)
 		}
 		return nil
@@ -599,7 +599,8 @@ func (s *service) DetachDisk(ctx context.Context, id MachineID, disk DiskID) err
 	if err := m.requireBootTime("detach"); err != nil {
 		return err
 	}
-	if _, attached := m.attachment(disk); !attached {
+	att, attached := m.attachment(disk)
+	if !attached {
 		if m.RootDisk == disk {
 			return fail(ErrPreconditionFailed, "disk %q is the root disk of Machine %q and is held for its life", disk, id)
 		}
@@ -616,7 +617,7 @@ func (s *service) DetachDisk(ctx context.Context, id MachineID, disk DiskID) err
 	// released only once the VMM no longer has the disk open. A guest that
 	// refuses or does not answer leaves the disk attached.
 	if hot(m) {
-		if err := s.guest.ReleaseDisk(ctx, id, disk); err != nil {
+		if err := s.guestReleasesDisk(ctx, id, disk, att.ReadOnly); err != nil {
 			switch {
 			case errors.Is(err, ErrDiskInUse):
 				return fail(ErrPreconditionFailed, "the guest of Machine %q is using disk %q: %v", id, disk, err)
@@ -632,8 +633,7 @@ func (s *service) DetachDisk(ctx context.Context, id MachineID, disk DiskID) err
 			// more.
 			ctx, cancel := s.compensating(ctx)
 			defer cancel()
-			att, _ := m.attachment(disk)
-			_ = s.guest.FindDisk(ctx, id, att)
+			_ = s.guestFindsDisk(ctx, id, att)
 			return fail(ErrFailed, "detach disk %q: %v", disk, err)
 		}
 	}

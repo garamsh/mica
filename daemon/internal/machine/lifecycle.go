@@ -452,7 +452,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 		// The Machine's lock is held meanwhile, so a repeated Start waits for the
 		// outcome of this one.
 		guest: func(ctx context.Context, image LocatedImage) error {
-			if len(m.Disks) > 0 || len(m.Layers) > 0 || len(m.Images) > 0 {
+			if len(m.Disks) > 0 || len(m.Layers) > 0 || len(m.Images) > 0 || m.SharedMemoryBytes > 0 {
 				// A find reaches the agent only once it listens, which Boot
 				// waits for itself.
 				if err := s.awaitAgent(ctx, id); err != nil {
@@ -466,6 +466,14 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 			}
 			if err := s.plugLayersAtStart(ctx, m); err != nil {
 				return err
+			}
+			if m.SharedMemoryBytes > 0 {
+				if err := s.driver.AttachSharedMemory(ctx, id); err != nil {
+					return fmt.Errorf("attach the shared memory: %w", err)
+				}
+				if err := s.guest.FindSharedMemory(ctx, id); err != nil {
+					return fmt.Errorf("the guest could not find the shared memory: %w", err)
+				}
 			}
 			description := GuestBoot{RootDiskUUID: m.RootDiskUUID, Network: m.Network.guestNetwork(), HostDirectory: m.HostDirectory, Clock: s.clock}
 			if m.Pod != nil {
@@ -540,6 +548,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	next.BootMemoryBytes = m.Resources.MemoryBytes
 	next.KernelDigest = res.kernelDigest
 	next.VMMVersion = s.driver.Info().Version
+	next.beginRun()
 	next.Entrypoint = booted.Entrypoint
 	if m.OS == nil {
 		// An OS-form Machine has no agent to answer.
@@ -737,7 +746,15 @@ func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) boo
 
 // stop ends a Machine's VMM, asking the guest first only when graceful.
 func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, graceful bool) error {
-	defer s.lock(id)()
+	// A Stop with a grace holds the Machine for as long as it waits for the
+	// guest, so one with none ends that wait before it takes its turn (ADR 0245).
+	var cut <-chan struct{}
+	if grace <= 0 {
+		s.endStopWaits(id)
+	} else {
+		cut = s.stopWait(id)
+	}
+	defer s.lockToStop(id)()
 	ctx, cancel := s.accepted(ctx, grace)
 	defer cancel()
 	rec, err := s.machine(id)
@@ -760,7 +777,16 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 	// A guest cannot be trusted to stop, so its answer to the request does not
 	// decide the outcome: the VMM is ended either way.
 	if graceful {
-		s.askGuest(ctx, id, grace, m.State == StatePaused || m.OS != nil)
+		asking, done := context.WithCancel(ctx)
+		defer done()
+		go func() {
+			select {
+			case <-cut:
+				done()
+			case <-asking.Done():
+			}
+		}()
+		s.askGuest(asking, id, grace, m.State == StatePaused || m.OS != nil)
 	}
 	if err := s.supervisor.Terminate(ctx, id); err != nil {
 		if errors.Is(err, ErrNotAttempted) {
@@ -778,6 +804,30 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 	return s.stopped(ctx, id, rec)
 }
 
+// stopWait answers the channel that is closed when the graceful stops of id
+// are to wait no longer.
+func (s *service) stopWait(id MachineID) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopWaits == nil {
+		s.stopWaits = map[MachineID]chan struct{}{}
+	}
+	if s.stopWaits[id] == nil {
+		s.stopWaits[id] = make(chan struct{})
+	}
+	return s.stopWaits[id]
+}
+
+// endStopWaits closes what stopWait answered for id.
+func (s *service) endStopWaits(id MachineID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wait := s.stopWaits[id]; wait != nil {
+		close(wait)
+		delete(s.stopWaits, id)
+	}
+}
+
 // stopped records the Machine, whose VMM has ended, as Stopped once its tap has
 // gone (ADR 0011).
 func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error {
@@ -785,6 +835,7 @@ func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error 
 	next.State = StateStopped
 	// The VMM is gone by now; what it ended for stays.
 	next.FailureReason, _, _ = strings.Cut(next.FailureReason, vmmNotGone)
+	s.dropSharedMemory(id)
 	if err := s.network.Withdraw(ctx, id); err != nil {
 		next.State = StateFaulted
 		next.FailureReason = fmt.Sprintf("the VMM ended and the network could not be removed: %v", err)
@@ -814,6 +865,7 @@ func (s *service) vacate(ctx context.Context, next *Machine, ended error) {
 		next.FailureReason += vmmNotGone + ended.Error()
 		return
 	}
+	s.dropSharedMemory(next.ID)
 	if err := s.network.Withdraw(ctx, next.ID); err != nil {
 		next.State = StateFaulted
 		next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
@@ -867,6 +919,9 @@ func (s *service) awaitVMMEnd(ctx context.Context, id MachineID) {
 func (s *service) Pause(ctx context.Context, id MachineID) error {
 	caller := ctx
 	return s.move(ctx, id, "pause", StateRunning, StatePaused, func(ctx context.Context, m Machine) error {
+		if err := s.requireFound(id); err != nil {
+			return err
+		}
 		return s.pauseVM(ctx, caller, m)
 	})
 }
@@ -966,6 +1021,9 @@ func (s *service) remove(ctx context.Context, id MachineID, rec *Record, keep *R
 	// Last of the host's state, so that a failure keeps the record and the
 	// Machine's identifier, and a repeat removes the directory again.
 	if err := s.supervisor.RemoveState(ctx, id); err != nil {
+		return fail(ErrFailed, "%v", err)
+	}
+	if err := s.releaseSharedMemory(id); err != nil {
 		return fail(ErrFailed, "%v", err)
 	}
 	var attempt *Record

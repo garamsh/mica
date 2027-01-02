@@ -19,8 +19,9 @@ const AnnotationPrincipal = "sandbox.garam.sh/principal"
 
 // EgressPolicy is what a workspace may reach through the egress gateway (ADR 0118 items 6 and
 // 7): the names it allows, whether it reaches the internet, and the model providers and app
-// connections it takes, each by name. It names no address and no Secret. It is namespaced; a Pod names one of its own namespace with AnnotationEgressPolicy, and
-// the node agent of the Pod's node gives its names to the gateway.
+// connections it takes, each by name. It names no Secret. It is namespaced; a Pod names one of
+// its own namespace with AnnotationEgressPolicy, and the node agent of the Pod's node gives what
+// it names to the gateway.
 type EgressPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata"`
@@ -31,7 +32,8 @@ type EgressPolicy struct {
 // EgressPolicySpec is what an EgressPolicy allows.
 type EgressPolicySpec struct {
 	// Hosts are the destinations the workspace may reach: a lowercase DNS name, led by "*." for
-	// the names one or more labels below it, followed by ":<port>" for a port other than 443.
+	// the names one or more labels below it, followed by ":<port>" for a port other than 443; or
+	// one IP address with its port, in its canonical form.
 	Hosts []string `json:"hosts,omitempty"`
 	// Routes are the names of the ModelProviders the workspace may use.
 	Routes []string `json:"routes,omitempty"`

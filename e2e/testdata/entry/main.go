@@ -6,11 +6,19 @@
 // "head FILE N" prints its first N bytes, "noise N" prints N bytes that math/rand/v2's ChaCha8 makes
 // of a seed of zeros, "now" prints the guest's wall clock in nanoseconds since the epoch, "console WORDS..." writes them to the guest's console, "dial HOST:PORT" opens a TCP
 // connection and prints connected, refused or timeout, and "listen PORT..." accepts TCP connections
-// on each port, prints "listening PORT" once each is bound, and stays running, "serve PORT" answers
+// on each port, prints "listening PORT" once each is bound, and stays running, "greet PORT..." and
+// "greet-udp HOST:PORT..." greet whoever connects or sends a datagram, print "greeting" and what they
+// were given once it is bound, and stay running, "ask HOST:PORT WORDS..." and "ask-udp HOST:PORT" print
+// what the address answers over TCP and UDP, "serve PORT" answers
 // HTTP on the port, 200 to GET /ok, 500 to GET /broken and 404 to any other path, prints "serving
-// PORT" once it is bound, and stays running, "uname" prints the
+// PORT" once it is bound, and stays running, "monitor PORT" is a driver of a monitor whose picture
+// changes five times a second, on the vsock port, prints "monitor PORT" once it is bound, and stays running, "uname" prints the
 // release and the version of the kernel the guest booted, one to a line, "shm" creates a System V
-// shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok", and "ignore-term" ignores
+// shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok",
+// "random" prints 32 bytes of the kernel's random numbers in hex,
+// "timers" prints how finely the kernel's timers fire, in nanoseconds,
+// "map-dax FILE WORDS..." maps the first 2 MiB of a device DAX file, prints the line at its start and
+// writes the words there in its place, and "ignore-term" ignores
 // SIGTERM, prints "ignoring SIGTERM" once it does, and stays running, "probe NAME..." prints one line
 // with the user and group the program runs as, its supplementary groups, and each named environment
 // variable as NAME=value, and stays running, "stat FILE" prints the file's mode, owner and group, and
@@ -21,12 +29,13 @@
 // owners under DIR and syncs none, "list-tree DIR" prints one line for each entry under DIR with its
 // mode, owner, group and content, "fill FILE" writes the file until a write fails and prints how,
 // "remove FILE" removes it, "pwd" prints the working directory the program runs in and stays
-// running, and the programs "copy", "wait", "getenv", "cwd" and "id" that the runtime API's
+// running, and the programs "copy", "wait", "getenv", "cwd", "id", "append", "cut" and "mode" that the runtime API's
 // conformance test runs, whose contract is its Config.ExecPrefix's.
 package main
 
 import (
 	"bufio"
+	crand "crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -181,6 +190,28 @@ func command(name string, args []string) {
 			os.Exit(2)
 		}
 		fmt.Println("shm ok")
+	case "random":
+		var drawn [32]byte
+		if _, err := crand.Read(drawn[:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Printf("%x\n", drawn)
+	case "timers":
+		const clockMonotonic = 1
+		var finest syscall.Timespec
+		if _, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETRES, clockMonotonic, uintptr(unsafe.Pointer(&finest)), 0); errno != 0 {
+			fmt.Fprintln(os.Stderr, errno)
+			os.Exit(2)
+		}
+		fmt.Println(finest.Nano())
+	case "map-dax":
+		was, err := mapDAX(args[0], strings.Join(args[1:], " "))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println(was)
 	case "ignore-term":
 		signal.Ignore(syscall.SIGTERM)
 		fmt.Println("ignoring SIGTERM")
@@ -214,6 +245,24 @@ func command(name string, args []string) {
 		}
 	case "fill":
 		fill(args[0])
+	case "cut":
+		size, err := strconv.ParseInt(args[1], 10, 64)
+		if err == nil {
+			err = os.Truncate(args[0], size)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	case "mode":
+		mode, err := strconv.ParseUint(args[1], 8, 32)
+		if err == nil {
+			err = os.Chmod(args[0], fs.FileMode(mode))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	case "remove":
 		if err := os.Remove(args[0]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -235,8 +284,14 @@ func command(name string, args []string) {
 		greet(args)
 	case "ask":
 		ask(args[0], strings.Join(args[1:], " "))
+	case "greet-udp":
+		greetUDP(args)
+	case "ask-udp":
+		askUDP(args[0])
 	case "serve":
 		serve(args[0])
+	case "monitor":
+		monitor(args[0])
 	default:
 		fmt.Fprintln(os.Stderr, "unknown command", name)
 		os.Exit(2)
@@ -437,7 +492,6 @@ func dial(address string) {
 	}
 }
 
-// serve answers HTTP on the port for good: 200 to /ok, 500 to /broken and 404 to any other path.
 // ask connects to address, sends line and the empty line after it when line is not empty, and
 // prints the first line of the answer, or how the connection ended without one.
 func ask(address, line string) {
@@ -489,6 +543,55 @@ func greet(ports []string) {
 	wg.Wait()
 }
 
+// greetUDP answers each datagram to the addresses with one line, from the address it came to.
+func greetUDP(addresses []string) {
+	var wg sync.WaitGroup
+	for _, address := range addresses {
+		conn, err := net.ListenPacket("udp", address)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println("greeting", address)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, 64)
+			for {
+				_, from, err := conn.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				_, _ = conn.WriteTo([]byte("hello from "+address+"\n"), from)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// askUDP sends the address a datagram and prints the answer's first line, or how it ended without one.
+func askUDP(address string) {
+	conn, err := net.DialTimeout("udp", address, 4*time.Second)
+	if err == nil {
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+		if _, err = conn.Write([]byte("hello?\n")); err == nil {
+			var answer string
+			if answer, err = bufio.NewReader(conn).ReadString('\n'); err == nil {
+				fmt.Println("got", strings.TrimSpace(answer))
+				return
+			}
+		}
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		fmt.Println("timeout")
+		return
+	}
+	fmt.Println("closed", err)
+}
+
+// serve answers HTTP on the port for good: 200 to /ok, 500 to /broken and 404 to any other path.
 func serve(port string) {
 	listener, err := net.Listen("tcp", ":"+port)
 	if err != nil {
@@ -560,7 +663,8 @@ func appendLine(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if err := file.Close(); err != nil {
+	// The line is there after the VM was killed.
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
@@ -592,4 +696,21 @@ func sysvShm() error {
 		return fmt.Errorf("the segment read back %q", got)
 	}
 	return nil
+}
+
+// mapDAX maps the first page of a device DAX file, which is mapped in pages of 2 MiB and has no read
+// or write, puts the line at the page's start and returns the one that was there.
+func mapDAX(path, line string) (string, error) {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	mem, err := syscall.Mmap(int(file.Fd()), 0, 2<<20, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		return "", fmt.Errorf("map %s: %w", path, err)
+	}
+	was, _, _ := strings.Cut(string(mem[:256]), "\n")
+	copy(mem, line+"\n")
+	return strings.TrimRight(was, "\x00"), syscall.Munmap(mem)
 }

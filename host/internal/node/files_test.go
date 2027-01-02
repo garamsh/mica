@@ -35,6 +35,31 @@ func TestNodeAPIFileWriteThenRead(t *testing.T) {
 	assert.Equal(t, content, string(got))
 }
 
+// A file that changed while it was read is file-changed while the answer has not
+// begun, and ends an answer that has begun short, so no client takes it for
+// whole. The control is another failure of the read before the answer.
+func TestNodeAPIFileReadOfAChangingFile(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt", strings.Repeat("x", fileChunkBytes)).StatusCode)
+	read := func(end error, after int) *http.Response {
+		rt.set(func() { rt.readEnd, rt.readBytes = end, after })
+		return send(t, srv, http.MethodGet, "alice", sandboxPath+"/file?path=/work/a.txt", "")
+	}
+	changed := v1alpha2.NewFileChanged("/work/a.txt changed while it was read")
+
+	resp := read(changed, 0)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileChanged.TypeURI(), problemOf(t, resp).Type)
+	resp = read(v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "the disk failed"), 0)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemRuntimeFailed.TypeURI(), problemOf(t, resp).Type)
+
+	resp = read(changed, fileChunkBytes-1)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_, err := io.ReadAll(resp.Body)
+	require.Error(t, err, "the answer has no end")
+}
+
 func TestNodeAPIFileWriteCutShortKeepsTheFile(t *testing.T) {
 	srv, _, _ := newNodeAPI(t)
 	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt", "whole").StatusCode)
@@ -227,10 +252,39 @@ func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemFileNotRemovable.TypeURI(), problemOf(t, resp).Type, "the control: a running VM's refusal is the file's")
 
-	rt.onRemove = func(string) { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	rt.set(func() {
+		rt.onRemove = func(string) { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	})
 	resp = send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/sub/b.txt", "")
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
+}
+
+func TestNodeAPIFilePatchBodyLimit(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	digest := "sha256:" + strings.Repeat("0", 64)
+	body := `{"baseDigest":"` + digest + `","expectedDigest":"` + digest + `","patch":"cGF0Y2g="}`
+	path := sandboxPath + "/file?path=/work/a.go"
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", path, "data").StatusCode)
+	padded := func(n int) string { return body[:len(body)-1] + strings.Repeat(" ", n-len(body)) + "}" }
+
+	resp := send(t, srv, http.MethodPatch, "alice", path, padded(nodeapi.MaxPatchBytes))
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, "control: a body at the limit is taken")
+
+	resp = send(t, srv, http.MethodPatch, "alice", path, padded(nodeapi.MaxPatchBytes+1))
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileTooLarge.TypeURI(), problemOf(t, resp).Type)
+
+	// A body of no stated length is counted as it is read.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, srv.URL+path, io.MultiReader(strings.NewReader(padded(nodeapi.MaxPatchBytes+1))))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer alice")
+	resp, err = srv.Client().Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileTooLarge.TypeURI(), problemOf(t, resp).Type)
+	assert.Len(t, rt.patches, 1, "only the body at the limit reached the runtime")
 }
 
 // A patch whose file is at neither digest is file-conflict, and a patch micad
@@ -240,13 +294,15 @@ func TestNodeAPIFilePatchConflict(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.go", "data").StatusCode)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	body := `{"baseDigest":"` + digest + `","expectedDigest":"` + digest + `","patch":"cGF0Y2g="}`
-	rt.patchErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the file is at neither the base nor the expected digest")
+	rt.set(func() {
+		rt.patchErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the file is at neither the base nor the expected digest")
+	})
 
 	resp := send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemFileConflict.TypeURI(), problemOf(t, resp).Type)
 
-	rt.onPatch = func() { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	rt.set(func() { rt.onPatch = func() { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) } })
 	resp = send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)

@@ -33,12 +33,55 @@ func TellingTimeBy(now func() time.Time) Option {
 	return func(s *service) { s.monotonic = now }
 }
 
+// AskingAboutSharedMemoryFor bounds each wait for the guest about its shared
+// memory by d.
+func AskingAboutSharedMemoryFor(d time.Duration) Option {
+	return func(s *service) { s.sharedMemoryAnswer = d }
+}
+
+// AskingAboutDisksFor bounds each wait for the guest about a disk it does not
+// write to by d.
+func AskingAboutDisksFor(d time.Duration) Option {
+	return func(s *service) { s.diskAnswer = d }
+}
+
+// SettlingFor bounds all the guest of a Machine is asked by Restore by d.
+func SettlingFor(d time.Duration) Option {
+	return func(s *service) { s.settleAnswer = d }
+}
+
+// SnapshotsAtOnce is how many snapshots are written at once.
+const SnapshotsAtOnce = snapshotsAtOnce
+
+// AskingAboutPluginsFor bounds the wait for the guest to merge a list of
+// plugins.
+func AskingAboutPluginsFor(d time.Duration) Option {
+	return func(s *service) { s.pluginsAnswer = d }
+}
+
+// AskingAboutContainersFor bounds the wait for the guest's word on how its
+// containers are by d.
+func AskingAboutContainersFor(d time.Duration) Option {
+	return func(s *service) { s.containersAnswer = d }
+}
+
 // LockCount returns how many per-Machine locks the service holds.
 func LockCount(s Service) int {
 	svc := s.(*service)
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	return len(svc.locks)
+}
+
+// LockUsers returns how many calls hold or wait for the Machine's lock.
+func LockUsers(s Service, id MachineID) int {
+	svc := s.(*service)
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if l := svc.locks[id]; l != nil {
+		return l.users
+	}
+	return 0
 }
 
 // SnapshotLockCount returns how many snapshot locks the service holds.
@@ -57,6 +100,14 @@ func DiskLockUsers(s Service, disk DiskID) int {
 func ObserveEnds(ctx context.Context, s Service) {
 	svc := s.(*service)
 	svc.observeEnds(ctx)
+	svc.restarts.Wait()
+}
+
+// FindRestored has the guests find what they had before a restart, and returns
+// when they are done.
+func FindRestored(ctx context.Context, s Service) {
+	svc := s.(*service)
+	svc.FindRestored(ctx)
 	svc.restarts.Wait()
 }
 

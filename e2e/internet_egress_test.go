@@ -60,8 +60,8 @@ func ip(t *testing.T, args ...string) {
 	require.NoError(t, err, "ip %s: %s", strings.Join(args, " "), out)
 }
 
-// startFarNetwork makes the far network and a listener in it that greets on ports 22, 25 and
-// otherPort of every one of its addresses.
+// startFarNetwork makes the far network and a listener in it that greets over TCP on ports 22, 25
+// and otherPort of every one of its addresses, and over UDP on otherPort of farPublic.
 func startFarNetwork(t *testing.T) {
 	t.Helper()
 	_ = exec.Command("ip", "netns", "del", farNamespace).Run()
@@ -88,18 +88,24 @@ func startFarNetwork(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "greeter")
 	require.NoError(t, os.WriteFile(path, program, 0o700))
-	cmd := exec.Command("ip", "netns", "exec", farNamespace, path, "greet", "22", "25", otherPort)
+	greetFar(t, path, "greet", "22", "25", otherPort)
+	greetFar(t, path, "greet-udp", farPublic+":"+otherPort)
+}
+
+// greetFar runs a greeter of the entry program in the far network and returns once it says that it
+// greets on each of on.
+func greetFar(t *testing.T, program, command string, on ...string) {
+	t.Helper()
+	cmd := exec.Command("ip", append([]string{"netns", "exec", farNamespace, program, command}, on...)...)
 	out, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	var seen strings.Builder
-	buf := make([]byte, 256)
-	for !strings.Contains(seen.String(), "greeting 22") || !strings.Contains(seen.String(), "greeting 25") ||
-		!strings.Contains(seen.String(), "greeting "+otherPort) {
-		n, err := out.Read(buf)
-		require.NoError(t, err, "the greeter said %q", seen.String())
-		seen.Write(buf[:n])
+	said := bufio.NewReader(out)
+	for _, port := range on {
+		line, err := said.ReadString('\n')
+		require.NoError(t, err, "the greeter ended")
+		require.Equal(t, "greeting "+port+"\n", line)
 	}
 }
 
@@ -131,6 +137,23 @@ func greetsNode(address string) bool {
 	}
 	defer func() { _ = conn.Close() }()
 	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return false
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	return err == nil && strings.HasPrefix(line, "hello from ")
+}
+
+// greetsNodeOverUDP reports whether a listener at address answers the node's datagram.
+func greetsNodeOverUDP(address string) bool {
+	conn, err := net.Dial("udp4", address)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return false
+	}
+	if _, err := conn.Write([]byte("hello?\n")); err != nil {
 		return false
 	}
 	line, err := bufio.NewReader(conn).ReadString('\n')

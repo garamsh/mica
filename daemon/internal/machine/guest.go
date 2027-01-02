@@ -22,6 +22,9 @@ type ExecSpec struct {
 	// User is the OCI-form user an exec runs as; empty is the entrypoint's.
 	// The entrypoint's own spec does not set it: Boot carries that user apart.
 	User string
+	// AdditionalGIDs are the command's supplementary groups beside those its
+	// user's name brings; with no User and none, it has the entrypoint's.
+	AdditionalGIDs []uint32
 	// Stdin gives the command an input WriteExecInput writes to, in place of
 	// an empty one.
 	Stdin bool
@@ -40,6 +43,10 @@ type ExecSpec struct {
 	// fills what the guest keeps (OutputRead). A guest whose agent does not serve
 	// FeatureHoldOutput runs it without waiting.
 	HoldOutput bool
+	// ProcessGroup runs the command in a process group of its own, which
+	// Signal then signals as a whole. It needs a guest whose agent serves
+	// FeatureProcessGroup.
+	ProcessGroup bool
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -75,6 +82,25 @@ const FeatureRemoveFile = "remove-file/v1"
 // FeatureHoldOutput is the Guest Agent's feature of ExecSpec.HoldOutput
 // (guest.md §Hello).
 const FeatureHoldOutput = "hold-output/v1"
+
+// FeatureSharedMemory is the Guest Agent's feature of FindSharedMemory and
+// ReleaseSharedMemory (guest.md §Hello).
+const FeatureSharedMemory = "shared-memory/v1"
+
+// FeatureProcessGroup is the Guest Agent's feature of ExecSpec.ProcessGroup
+// (guest.md §Hello). An agent that does not serve it ignores the field and
+// signals the command's first process alone, so it is asked only of a guest
+// that named it at its boot.
+const FeatureProcessGroup = "process-group/v1"
+
+// FeatureDrivers is the Guest Agent's feature of what a device's driver needs:
+// PluginService.Restart, and the shared memory at one path (guest.md §Hello).
+const FeatureDrivers = "drivers/v1"
+
+// FeatureWholeRead is the Guest Agent's feature of a ReadFile that ends as
+// ErrFileChanged when the file changed (guest.md §Hello). An agent that does not
+// serve it ends the read cleanly whatever changed.
+const FeatureWholeRead = "whole-read/v1"
 
 // GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
 // boot: its version, and the features both it and the daemon serve.
@@ -261,6 +287,9 @@ var (
 	// ErrPatchPrecondition is a patch whose file is at neither the base nor the
 	// expected digest.
 	ErrPatchPrecondition = errors.New("the file is at neither the base nor the expected digest")
+	// ErrFileChanged is a file whose content changed while it was read, so the
+	// chunks sent are not what it held at any one moment.
+	ErrFileChanged = errors.New("the file changed while it was read")
 	// ErrDirectoryNotEmpty is a removal of a directory that holds anything.
 	ErrDirectoryNotEmpty = errors.New("the directory is not empty")
 	// ErrDiskInUse is a disk whose device the guest has mounted or holds, so
@@ -437,7 +466,10 @@ type Guest interface {
 	// ErrExecAbsent for an exec the guest does not hold and ErrExecNotRunning
 	// for a command that has ended or was started with no terminal.
 	ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error
-	// ReadFile sends the file's content in chunks.
+	// ReadFile sends the file's content in chunks. A nil error says that they are
+	// what the file held at one moment, where the guest serves FeatureWholeRead;
+	// a file whose content changed ends the read as ErrFileChanged. A connection
+	// that breaks after a chunk was sent ends it as ErrGuestUnreachable.
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile replaces the file with what content yields until io.EOF. Any
 	// other error from content leaves the old content whole. A non-nil owner
@@ -503,4 +535,15 @@ type Guest interface {
 	// the disk. A disk it already released is released again without effect, so
 	// a repeat after a release succeeds.
 	ReleaseDisk(ctx context.Context, id MachineID, disk DiskID) error
+	// FindSharedMemory asks the agent to find the memory the Driver has just
+	// attached (Driver.AttachSharedMemory), and ReleaseSharedMemory to let it go
+	// so that the Driver may detach it; a program of the guest that still has it
+	// mapped is ended by its next access. Both are served before the guest has
+	// booted and are safe to repeat. An agent serves them where it named
+	// FeatureSharedMemory, which the caller checks before it attaches: Firecracker
+	// takes the device back only from a guest that let it go. A find, and that of
+	// a disk too, scans the whole bus, so nothing may come between a release and
+	// its detach.
+	FindSharedMemory(ctx context.Context, id MachineID) error
+	ReleaseSharedMemory(ctx context.Context, id MachineID) error
 }

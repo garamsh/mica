@@ -4,16 +4,21 @@
 //! the one the root's overlay writes it to, so what a user wrote there before stays and what they
 //! write now survives every change. A change mounts the new overlay beneath the one there and
 //! detaches the old one lazily, so the tree is never empty and a process keeps its open files.
+//! What is mounted under the tree is bound again on the new overlay.
 
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nix::errno::Errno;
+use nix::fcntl::{OFlag, OpenHow, ResolveFlag, open, openat2};
 use nix::mount::{MntFlags, MsFlags, mount, umount2};
+use nix::sys::stat::Mode;
 
 use crate::mounts::{create_parents, find_block_device};
 use crate::system::{Layers, MERGED_TREES};
@@ -30,6 +35,8 @@ const LAYERS: &str = "/run/mica/plugins";
 const ON_DISK: &str = "plugins";
 /// `move_mount(2)`'s flag that mounts the source beneath the mount on top of the target.
 const MOVE_MOUNT_BENEATH: nix::libc::c_uint = 0x200;
+/// `move_mount(2)`'s flag that takes the target from its descriptor alone.
+const MOVE_MOUNT_T_EMPTY_PATH: nix::libc::c_uint = 0x40;
 
 /// Where the image, the root disk and the root are at a moment of the guest's life.
 #[derive(Debug, Clone)]
@@ -109,6 +116,17 @@ pub(crate) fn merge_tree(
         create_parents(&empty)?;
         layers.push(&empty);
     }
+    // The tree and what is under it are held open, and mounted on as what was opened.
+    let root = open(
+        &paths.root,
+        OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?;
+    let Some(old) = open_beneath(&root, Path::new(tree))? else {
+        return Ok(());
+    };
+    // Opened before the new overlay covers them.
+    let below = mounts_under(&target, &old)?;
     let work = on_disk.join("work").join(tree).join(generation.to_string());
     create_parents(&work)?;
     let options = tree_options(&layers, &upper, &work);
@@ -123,16 +141,127 @@ pub(crate) fn merge_tree(
         .map_err(io::Error::from)
     };
     if !replace {
-        return overlay(&target);
+        overlay(&fd_path(&old))?;
+        let new = open_beneath(&root, Path::new(tree))?.ok_or(Errno::ENOENT)?;
+        return bind_again(&below, &new);
     }
     let stage = on_disk.join("stage").join(tree);
     create_parents(&stage)?;
     overlay(&stage)?;
-    if let Err(error) = move_beneath(&stage, &target) {
+    let moved = open(&stage, OFlag::O_PATH | OFlag::O_CLOEXEC, Mode::empty())
+        .map_err(io::Error::from)
+        .and_then(|new| bind_again(&below, &new))
+        .and_then(|()| move_beneath(&stage, &old));
+    if let Err(error) = moved {
         let _ = umount2(&stage, MntFlags::MNT_DETACH);
         return Err(error);
     }
-    umount2(&target, MntFlags::MNT_DETACH).map_err(io::Error::from)
+    umount2(&fd_path(&old), MntFlags::MNT_DETACH).map_err(io::Error::from)
+}
+
+/// What `path` names beneath `dir`, held open, reached through no link; none where it names nothing
+/// that way.
+fn open_beneath(dir: &OwnedFd, path: &Path) -> io::Result<Option<OwnedFd>> {
+    let how = OpenHow::new()
+        .flags(OFlag::O_PATH | OFlag::O_CLOEXEC)
+        .resolve(
+            ResolveFlag::RESOLVE_BENEATH
+                | ResolveFlag::RESOLVE_NO_SYMLINKS
+                | ResolveFlag::RESOLVE_NO_MAGICLINKS,
+        );
+    match openat2(dir, path, how) {
+        Ok(held) => Ok(Some(held)),
+        Err(Errno::ENOENT | Errno::ENOTDIR | Errno::ELOOP) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The path that names what `held` has open, whatever its own path has become.
+fn fd_path(held: &OwnedFd) -> PathBuf {
+    format!("/proc/thread-self/fd/{}", held.as_raw_fd()).into()
+}
+
+/// The ID, as `mountinfo` has it, of the mount that `held` was opened in.
+fn mount_of(held: &OwnedFd) -> io::Result<u64> {
+    let info = fs::read_to_string(format!("/proc/thread-self/fdinfo/{}", held.as_raw_fd()))?;
+    info.lines()
+        .find_map(|line| line.strip_prefix("mnt_id:")?.trim().parse().ok())
+        .ok_or_else(|| io::Error::other("fdinfo names no mount"))
+}
+
+/// The mounts under the tree at `at`, held open as `tree`, such as a volume or a file a container
+/// has bound over its `/etc`, each by its path in the tree and held open. A new overlay on the tree
+/// or beneath it shows none of them. One that its path does not lead to any more, as where a folder
+/// above it was moved, is left out.
+fn mounts_under(at: &Path, tree: &OwnedFd) -> io::Result<Vec<(PathBuf, OwnedFd)>> {
+    let mounts = fs::read_to_string("/proc/thread-self/mountinfo")?;
+    let mut points: Vec<(PathBuf, u64)> = mounts
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(' ');
+            let id = fields.next()?.parse().ok()?;
+            let point = unescaped(fields.nth(3)?);
+            let path = Path::new(&point).strip_prefix(at).ok()?.to_owned();
+            (!path.as_os_str().is_empty()).then_some((path, id))
+        })
+        .collect();
+    // A mount comes before those under it, which go with it.
+    points.sort();
+    let mut below: Vec<(PathBuf, OwnedFd)> = Vec::new();
+    for (path, id) in points {
+        if below
+            .last()
+            .is_some_and(|(above, _)| path.starts_with(above))
+        {
+            continue;
+        }
+        if let Some(held) = open_beneath(tree, &path)?
+            && mount_of(&held)? == id
+        {
+            below.push((path, held));
+        }
+    }
+    Ok(below)
+}
+
+/// A path as `mountinfo` writes it, its spaces, tabs, line ends and backslashes as octal escapes.
+fn unescaped(point: &str) -> OsString {
+    let mut bytes = point.bytes();
+    let mut path = Vec::with_capacity(point.len());
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            path.push(byte);
+            continue;
+        }
+        let code = bytes
+            .by_ref()
+            .take(3)
+            .fold(0, |code, digit| code * 8 + u32::from(digit - b'0'));
+        path.extend(u8::try_from(code));
+    }
+    OsString::from_vec(path)
+}
+
+/// Bind each of the mounts `below` at its path in `tree`, with its own flags and what is mounted
+/// under it. One whose path `tree` does not have is left out.
+fn bind_again(below: &[(PathBuf, OwnedFd)], tree: &OwnedFd) -> io::Result<()> {
+    for (path, held) in below {
+        let Some(target) = open_beneath(tree, path)? else {
+            continue;
+        };
+        match mount(
+            Some(&fd_path(held)),
+            &fd_path(&target),
+            None::<&str>,
+            MsFlags::MS_BIND | MsFlags::MS_REC,
+            None::<&str>,
+        ) {
+            // Removed since it was opened.
+            Ok(()) | Err(Errno::ENOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 /// The options of a tree's overlay over `lowers` (the highest first), with `upper` and `work`.
@@ -171,11 +300,10 @@ fn create_upper(upper: &Path, own: Option<&fs::Metadata>) -> io::Result<()> {
     Ok(())
 }
 
-/// Move the mount at `source` beneath the mount on top of `target`, which stays on top.
+/// Move the mount at `source` beneath the mount that `target` was opened on, which stays on top.
 #[expect(unsafe_code, reason = "move_mount has no safe wrapper in a dependency")]
-fn move_beneath(source: &Path, target: &Path) -> io::Result<()> {
+fn move_beneath(source: &Path, target: &OwnedFd) -> io::Result<()> {
     let source = CString::new(source.as_os_str().as_bytes())?;
-    let target = CString::new(target.as_os_str().as_bytes())?;
     // SAFETY: both pointers are to NUL-terminated strings that live through the call, which only
     // reads them.
     let moved = unsafe {
@@ -183,9 +311,9 @@ fn move_beneath(source: &Path, target: &Path) -> io::Result<()> {
             nix::libc::SYS_move_mount,
             nix::libc::AT_FDCWD,
             source.as_ptr(),
-            nix::libc::AT_FDCWD,
-            target.as_ptr(),
-            MOVE_MOUNT_BENEATH,
+            target.as_raw_fd(),
+            c"".as_ptr(),
+            MOVE_MOUNT_BENEATH | MOVE_MOUNT_T_EMPTY_PATH,
         )
     };
     if moved == 0 {
@@ -460,6 +588,144 @@ mod tests {
             .filter(|line| line.split(' ').nth(4) == Some(target.as_str()))
             .count();
         assert_eq!(on_tree, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_keeps_what_is_mounted_under_its_tree() -> io::Result<()> {
+        if !root_or_rerun("a_change_keeps_what_is_mounted_under_its_tree")? {
+            return Ok(());
+        }
+        let guest = Guest::new()?;
+        merge_at_boot(&guest.paths(), MsFlags::empty())?;
+        // A file bound over one of the tree's, as a container's /etc/resolv.conf is, and a volume
+        // with a file of its own mounted in the tree.
+        fs::write(guest.path("given"), "given")?;
+        mount(
+            Some(&guest.path("given")),
+            &guest.path("root/etc/hostname"),
+            None::<&str>,
+            MsFlags::MS_BIND,
+            None::<&str>,
+        )?;
+        create_parents(&guest.path("root/etc/volume"))?;
+        mount(
+            Some("tmpfs"),
+            &guest.path("root/etc/volume"),
+            Some("tmpfs"),
+            MsFlags::empty(),
+            None::<&str>,
+        )?;
+        fs::write(guest.path("root/etc/volume/file"), "kept")?;
+
+        // As a container's tree changes, over the one there, and as the guest's does, beneath it.
+        for (generation, replace) in [(1, false), (2, false), (3, true), (4, true)] {
+            merge_tree(
+                &guest.paths(),
+                "etc",
+                &[],
+                generation,
+                replace,
+                MsFlags::empty(),
+            )?;
+            assert_eq!(guest.read("etc/hostname")?, "given", "change {generation}");
+            assert_eq!(
+                guest.read("etc/volume/file")?,
+                "kept",
+                "change {generation}"
+            );
+        }
+        // The file is the bound one still, so a write in place reaches the tree.
+        fs::write(guest.path("given"), "rewritten")?;
+        assert_eq!(guest.read("etc/hostname")?, "rewritten");
+        Ok(())
+    }
+
+    /// A guest whose `/etc` has a volume at `app/data` and one at `other`, changed once, and whose
+    /// `app` was then removed. The overlay the change hid keeps a volume at `app/data`, which the
+    /// kernel still lists by that path.
+    fn removed_above_a_volume() -> io::Result<Guest> {
+        let guest = Guest::new()?;
+        merge_at_boot(&guest.paths(), MsFlags::empty())?;
+        for volume in ["app/data", "other"] {
+            let at = guest.path("root/etc").join(volume);
+            create_parents(&at)?;
+            mount(
+                Some("tmpfs"),
+                &at,
+                Some("tmpfs"),
+                MsFlags::empty(),
+                None::<&str>,
+            )?;
+            fs::write(at.join("file"), "kept")?;
+        }
+        merge_tree(&guest.paths(), "etc", &[], 1, false, MsFlags::empty())?;
+        umount2(&guest.path("root/etc/app/data"), MntFlags::empty())?;
+        fs::remove_dir(guest.path("root/etc/app/data"))?;
+        fs::remove_dir(guest.path("root/etc/app"))?;
+        Ok(guest)
+    }
+
+    fn mounted_under(dir: &Path) -> io::Result<bool> {
+        Ok(fs::read_to_string("/proc/thread-self/mountinfo")?
+            .lines()
+            .filter_map(|line| line.split(' ').nth(4))
+            .any(|point| Path::new(point).starts_with(dir)))
+    }
+
+    #[test]
+    fn a_change_leaves_out_a_mount_that_its_path_does_not_lead_to() -> io::Result<()> {
+        if !root_or_rerun("a_change_leaves_out_a_mount_that_its_path_does_not_lead_to")? {
+            return Ok(());
+        }
+        let guest = removed_above_a_volume()?;
+
+        merge_tree(&guest.paths(), "etc", &[], 2, false, MsFlags::empty())?;
+        assert_eq!(guest.read("etc/other/file")?, "kept");
+
+        // A folder made at the old path is not the volume, and stays an ordinary folder.
+        create_parents(&guest.path("root/etc/app/data"))?;
+        merge_tree(&guest.paths(), "etc", &[], 3, true, MsFlags::empty())?;
+        assert_eq!(guest.read("etc/other/file")?, "kept");
+        fs::remove_dir(guest.path("root/etc/app/data"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_leaves_out_a_mount_on_a_folder_that_left_with_its_layer() -> io::Result<()> {
+        if !root_or_rerun("a_change_leaves_out_a_mount_on_a_folder_that_left_with_its_layer")? {
+            return Ok(());
+        }
+        let guest = Guest::new()?;
+        merge_at_boot(&guest.paths(), MsFlags::empty())?;
+        guest.merge("opt", &["layer-a"], 1)?;
+        mount(
+            Some("tmpfs"),
+            &guest.path("root/opt/a"),
+            Some("tmpfs"),
+            MsFlags::empty(),
+            None::<&str>,
+        )?;
+
+        guest.merge("opt", &[], 2)?;
+
+        assert!(!guest.path("root/opt/a").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_resolves_each_mount_beneath_its_tree() -> io::Result<()> {
+        if !root_or_rerun("a_change_resolves_each_mount_beneath_its_tree")? {
+            return Ok(());
+        }
+        let guest = removed_above_a_volume()?;
+        create_parents(&guest.path("outside/data"))?;
+        std::os::unix::fs::symlink(guest.path("outside"), guest.path("root/etc/app"))?;
+
+        merge_tree(&guest.paths(), "etc", &[], 2, false, MsFlags::empty())?;
+
+        assert_eq!(guest.read("etc/other/file")?, "kept");
+        assert!(!mounted_under(&guest.path("outside"))?);
         Ok(())
     }
 

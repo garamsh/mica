@@ -59,6 +59,9 @@ const FileContentType = "application/octet-stream"
 // MaxFileBytes bounds a file write's body.
 const MaxFileBytes = 1 << 30
 
+// MaxPatchBytes bounds a file patch's body.
+const MaxPatchBytes = 8 << 20
+
 // QueryOwner is the optional query parameter of a write and a patch that
 // names the owner and group of the file written, as "uid:gid".
 const QueryOwner = "owner"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a virtual screen (Xvfb), a light window manager (Openbox), a VNC server (x11vnc) and
-# websockify from the base's apt packages, the programs of services/ (the four services and the
-# wait two of them share) under the prefix, and the screen's settings in /etc/mica-display.conf, which the services read. A plugin layer keeps
+# websockify from the base's apt packages, the programs of services/ (the seven services and the
+# wait two of them share) and the device driver make device-driver left in bin/ under the prefix, and the screen's settings in /etc/mica-display.conf, which the services read. A plugin layer keeps
 # only /usr, /opt and /etc and a build refuses any other write (ADR 0122 item 5), so what the
 # packages' scripts change elsewhere, such as under /var, is put back as it was.
 set -euo pipefail
@@ -20,6 +20,12 @@ case $depth in 16 | 24) ;; *) fail "the depth $depth is not 16 or 24" ;; esac
 command -v apt-get >/dev/null || fail "the base has no apt-get; the display plugin installs Debian or Ubuntu packages"
 
 here=$(cd "$(dirname "$0")" && pwd)
+driver=$here/bin/mica-device-driver
+[ -f "$driver" ] || fail "$driver is not there; make device-driver builds it"
+# With no arguments it says how it is called and exits with 2, which shows that it runs on this base.
+rc=0
+"$driver" 2>/dev/null || rc=$?
+[ "$rc" -eq 2 ] || fail "$driver does not run on this base: exit status $rc"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -53,7 +59,7 @@ if [ -s "$work/changed" ]; then
 fi
 
 mkdir -p "$prefix/bin"
-for program in "$here"/services/mica-display-*; do
+for program in "$driver" "$here"/services/mica-display-*; do
   install -m 0755 "$program" "$prefix/bin/"
 done
 mkdir -p "$(dirname "$conf")"

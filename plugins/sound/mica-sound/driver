@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# driver <device> --port <vsock port>: a driver of the sound plugin, for the computer's host, and the sound
+# server it needs.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+run=${MICA_SOUND_RUN:-/run/mica-sound}
+mkdir -p "$run"
+# The driver holds the lock as long as it runs.
+exec 9>"$run/drivers"
+flock -s 9
+# A child of the driver would stay as a dead process, since the driver waits for none.
+("$here/server" 9>&- &)
+PULSE_SERVER=unix:$run/native exec "$here/mica-device-driver" "$@"

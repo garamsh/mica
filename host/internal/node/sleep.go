@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -101,6 +102,14 @@ func (b *sleepBook) turning(key string) (unlock func()) {
 	b.mu.Unlock()
 	u.turning.Lock()
 	return u.turning.Unlock
+}
+
+// tryTurning is turning when nothing else holds it, or false.
+func (b *sleepBook) tryTurning(key string) (unlock func(), ok bool) {
+	b.mu.Lock()
+	u := b.entry(key)
+	b.mu.Unlock()
+	return u.turning.Unlock, u.turning.TryLock()
 }
 
 // use opens a use of key, which keeps it from counting as idle until
@@ -205,6 +214,10 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 			if !errors.Is(err, errNotAwake) {
 				target.shim.recordWake(ctx, ReasonNodeSnapshot, start, err)
 			}
+			if err == nil {
+				target.sessions().wake(target.key)
+				target.devices().wake(target.key)
+			}
 			return m, err
 		}
 	}
@@ -215,6 +228,7 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 	m := resp.GetMachine()
 	switch m.GetState() {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
+		target.sessions().wake(target.key)
 		return m, nil
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 		_, err := target.runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: target.machineID})
@@ -223,6 +237,8 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 			return nil, &runtimeCallError{"resume", err}
 		}
 		target.sleep.woke(target.key)
+		target.sessions().wake(target.key)
+		target.devices().wake(target.key)
 		m.State = v1alpha2.MachineState_MACHINE_STATE_RUNNING
 		return m, nil
 	}
@@ -258,11 +274,16 @@ func pauseVMIf(ctx context.Context, target *vm, cause string, still func() bool)
 	}
 	switch s := resp.GetMachine().GetState(); s {
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
+		target.sessions().sleep(target.key)
 		return target.sleep.paused(target.key, causeUnknown), nil
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
+		target.sessions().sleep(target.key)
+		target.devices().sleep(target.key)
 		_, err := target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID})
 		target.shim.recordPause(ctx, start, err)
 		if err != nil {
+			target.sessions().wake(target.key)
+			target.devices().wake(target.key)
 			return sleepCause{}, &runtimeCallError{"pause", err}
 		}
 		return target.sleep.paused(target.key, cause), nil
@@ -288,6 +309,7 @@ type IdlePauser struct {
 	after    time.Duration
 	interval time.Duration
 	log      *slog.Logger
+	pauses   apart[nodeapi.Sandbox]
 }
 
 // NewIdlePauser answers an IdlePauser over shim's VMs that pauses a VM
@@ -299,8 +321,10 @@ func NewIdlePauser(shim *Shim, after, interval time.Duration, log *slog.Logger) 
 	return &IdlePauser{shim: shim, after: after, interval: interval, log: log}
 }
 
-// Run looks for idle VMs every interval until ctx ends.
+// Run looks for idle VMs every interval until ctx ends, then waits for the
+// pauses it started.
 func (p *IdlePauser) Run(ctx context.Context) {
+	defer p.pauses.wait()
 	tick := time.NewTicker(p.interval)
 	defer tick.Stop()
 	for {
@@ -308,13 +332,13 @@ func (p *IdlePauser) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			p.pass(ctx)
+			p.look(ctx)
 		}
 	}
 }
 
-// pass pauses each held VM idle for the idle time.
-func (p *IdlePauser) pass(ctx context.Context) {
+// look starts the pause of each held VM idle for the idle time.
+func (p *IdlePauser) look(ctx context.Context) {
 	held := p.shim.heldVMs()
 	keys := map[string]bool{}
 	for _, h := range held {
@@ -330,8 +354,10 @@ func (p *IdlePauser) pass(ctx context.Context) {
 		// The VM is judged again once no wake can run beside the pause: a
 		// use begun since the first look keeps it running.
 		idle := func() bool { return p.shim.sleep.idleFor(h.key) >= p.after }
-		if _, err := pauseVMIf(ctx, h.vm(p.shim), cause, idle); err != nil && !errors.Is(err, errNotAwake) && !errors.Is(err, errInUse) {
-			p.log.Warn("pause an idle VM", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-		}
+		p.pauses.start(sandbox, func() {
+			if _, err := pauseVMIf(ctx, h.vm(p.shim), cause, idle); err != nil && !errors.Is(err, errNotAwake) && !errors.Is(err, errInUse) {
+				p.log.Warn("pause an idle VM", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			}
+		})
 	}
 }

@@ -3,16 +3,21 @@ package nodeauth
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/computerapi/dpop"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
 
@@ -30,6 +35,9 @@ type Options struct {
 	ConfigPath string
 	// Address is the TCP address the node API listens on.
 	Address string
+	// Endpoint is the node API's URL as Sandboxes are given it, or empty where
+	// it is not known.
+	Endpoint string
 	// NodeName is the node's name, in each decision's context.
 	NodeName string
 	// Shim holds the VMs the node API acts on.
@@ -45,6 +53,9 @@ type Options struct {
 	// mica-node's measure and trace of each call does; nil serves the calls
 	// as they are.
 	Middleware func(http.Handler) http.Handler
+	// SessionsDir keeps what of the sessions of the Computer contract outlives
+	// the node agent, where the configuration has them served.
+	SessionsDir string
 }
 
 // Server serves the node API over TLS 1.3 by its configuration (ADR 0125
@@ -59,6 +70,13 @@ type Server struct {
 	apiErr  error
 	// ports outlives a reload: the exposed ports it has read stay known.
 	ports *node.PortBook
+	// proofs outlives a reload, so that a used proof stays used.
+	proofs *dpop.Verifier
+	// sessions are nil where none are served. They outlive a reload, and ask
+	// the current configuration.
+	sessions *node.Sessions
+	// serves is what the configuration said of them at the start.
+	serves Sessions
 
 	current atomic.Pointer[generation]
 }
@@ -69,18 +87,63 @@ type generation struct {
 	pair    *watchedFiles[*tls.Certificate]
 	handler http.Handler
 	authn   *Authenticator
+	authz   *Authorizer
+	// sessions is what this reading says of them. Only the one at the start
+	// sets whether and to whom they are served.
+	sessions Sessions
 }
 
 // NewServer reads the configuration and builds what it names, failing if it
 // does not load.
 func NewServer(ctx context.Context, opts Options) (*Server, error) {
-	s := &Server{opts: opts}
+	s := &Server{opts: opts, proofs: dpop.NewVerifier()}
+	cfg, err := Load(opts.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	s.serves = cfg.Sessions
+	if cfg.Sessions.Enabled {
+		s.sessions, err = node.NewSessions(opts.Shim, node.SessionOptions{
+			Credentials: s, Authz: s, Pods: opts.Pods, Dir: opts.SessionsDir, Origins: cfg.Sessions.Origins,
+		}, opts.Log)
+		if err != nil {
+			return nil, err
+		}
+	}
 	g, err := s.build(ctx)
 	if err != nil {
+		if s.sessions != nil {
+			s.sessions.Close()
+		}
 		return nil, err
 	}
 	s.current.Store(g)
 	return s, nil
+}
+
+// VerifyCertificate implements node.CredentialVerifier by the current configuration.
+func (s *Server) VerifyCertificate(chain []*x509.Certificate) (node.Caller, error) {
+	return s.current.Load().authn.VerifyCertificate(chain)
+}
+
+// VerifyToken implements node.CredentialVerifier by the current configuration.
+func (s *Server) VerifyToken(ctx context.Context, proof string, r dpop.Request) (node.Caller, error) {
+	return s.current.Load().authn.VerifyToken(ctx, proof, r)
+}
+
+// Authorize implements node.Authorizer by the current configuration.
+func (s *Server) Authorize(ctx context.Context, access node.Access) (bool, error) {
+	return s.current.Load().authz.Authorize(ctx, access)
+}
+
+// servedAs answers whether host names the node agent: its serving certificate
+// is for it, or it is the endpoint's.
+func (s *Server) servedAs(pair *watchedFiles[*tls.Certificate], host string) bool {
+	if at, err := url.Parse(s.opts.Endpoint); err == nil && host != "" && strings.EqualFold(at.Hostname(), host) {
+		return true
+	}
+	cert, err := pair.get()
+	return err == nil && cert.Leaf.VerifyHostname(host) == nil
 }
 
 func (s *Server) apiServer() (*APIServer, error) {
@@ -114,7 +177,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 		return nil, fmt.Errorf("the node API needs the cluster's API server: %w", err)
 	}
 	z := cfg.Authorization.AuthZEN
-	authn, err := NewAuthenticator(ctx, cfg.Authentication, api, s.opts.Log)
+	authn, err := NewAuthenticator(ctx, cfg.Authentication, api, s.proofs, func(host string) bool { return s.servedAs(pair, host) }, s.opts.Log)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +199,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 		pair:    pair,
 		handler: node.NewNodeAPI(s.opts.Shim, authn, authz, s.opts.Pods, node.PortOptions{Book: s.ports, URLs: cfg.Preview.URLs}, s.opts.Log),
 		authn:   authn,
+		authz:   authz, sessions: cfg.Sessions,
 	}, nil
 }
 
@@ -155,6 +219,9 @@ func (s *Server) reload(ctx context.Context) {
 	s.current.Store(g)
 	if err := old.authn.Close(); err != nil {
 		s.opts.Log.Warn("close the old node API authenticator", "error", err)
+	}
+	if g.sessions.Enabled != s.serves.Enabled || !slices.Equal(g.sessions.Origins, s.serves.Origins) {
+		s.opts.Log.Warn("nodeAPI.sessions changed, which holds from the next start of mica-node", "serves", s.serves, "configured", g.sessions)
 	}
 	s.opts.Log.Info("node API configuration reloaded", "path", s.opts.ConfigPath)
 }
@@ -217,6 +284,11 @@ func (s *Server) ServeListener(ctx context.Context, lis net.Listener) error {
 		for {
 			select {
 			case <-ctx.Done():
+				// The sessions end while the guest can still be asked to end what
+				// they held. The time for the open calls begins after it.
+				if s.sessions != nil {
+					s.sessions.Close()
+				}
 				shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 				defer cancel()
 				// Shutdown waits for the open calls, and a call's command may wait

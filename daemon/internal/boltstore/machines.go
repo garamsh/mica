@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -195,6 +196,10 @@ func decode(raw []byte) (machine.Record, error) {
 	spec, err := j.Request.Spec.load()
 	if err != nil {
 		return machine.Record{}, fmt.Errorf("decode the record: %w", err)
+	}
+	if j.Machine != nil && len(j.Machine.Policy.Egress) > 0 {
+		slog.Warn("a Machine was recorded with egress rules, which open nothing any more: what it opens goes to the egress gateway of network.gateway or nowhere",
+			"machine", j.ID, "rules", len(j.Machine.Policy.Egress))
 	}
 	r := machine.Record{ID: j.ID, Machine: m, Request: machine.Request{ID: j.Request.ID, Snapshot: j.Request.Snapshot, Spec: spec, Interrupted: j.Request.Interrupted}}
 	if r.Request.Restoring, err = j.Request.Restoring.load(); err != nil {

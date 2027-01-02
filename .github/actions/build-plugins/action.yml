@@ -1,5 +1,5 @@
-name: Build the default plugins
-description: Installs MICA from the .deb files in packages, starts it with plugins/release.sh node-start, builds the plugins ids names (all when empty) into $RUNNER_TEMP/plugins with plugins/release.sh build, owned by the runner's user, and stops micad whatever happened. It pushes nothing. Run it after the kvm action.
+name: Build the plugins
+description: Installs MICA from the .deb files in packages, starts it and the egress gateway its VMs reach the internet through with plugins/release.sh node-start, builds the plugins ids names (all when empty) into $RUNNER_TEMP/plugins with plugins/release.sh build, owned by the runner's user, and stops both whatever happened. It pushes nothing. Run it after the setup action, whose Rust toolchain builds the device driver of display, sound, elements and wayland, and the kvm action.
 
 inputs:
   packages:
@@ -20,7 +20,7 @@ runs:
       run: |
         set -- "$PACKAGES"/mica_*.deb "$PACKAGES"/mica-guest_*.deb "$PACKAGES"/mica-vmm-firecracker_*.deb "$PACKAGES"/micad_*.deb
         sudo apt-get install -y --no-install-recommends "$(realpath "$1")" "$(realpath "$2")" "$(realpath "$3")" "$(realpath "$4")"
-        curl -fsSL -o "$RUNNER_TEMP/grpcurl.tar.gz" https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+        curl -fsSL --retry 7 --retry-all-errors -o "$RUNNER_TEMP/grpcurl.tar.gz" https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
         echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  $RUNNER_TEMP/grpcurl.tar.gz" | sha256sum -c -
         tar -xzf "$RUNNER_TEMP/grpcurl.tar.gz" -C "$RUNNER_TEMP" grpcurl
 
@@ -28,9 +28,17 @@ runs:
       shell: bash
       run: make erofs-utils
 
-    - name: Start micad
+    - name: Build the device driver
       shell: bash
-      run: sudo GRPCURL="$RUNNER_TEMP/grpcurl" plugins/release.sh node-start "$RUNNER_TEMP/node"
+      run: make device-driver
+
+    - name: Build the egress gateway
+      shell: bash
+      run: cp "$(make -s sluice)" "$RUNNER_TEMP/sluice"
+
+    - name: Start micad and the egress gateway
+      shell: bash
+      run: sudo GRPCURL="$RUNNER_TEMP/grpcurl" SLUICE="$RUNNER_TEMP/sluice" plugins/release.sh node-start "$RUNNER_TEMP/node"
 
     - name: Build the plugins
       shell: bash
@@ -46,4 +54,4 @@ runs:
       shell: bash
       run: |
         sudo plugins/release.sh node-stop "$RUNNER_TEMP/node"
-        sudo tail -n 50 "$RUNNER_TEMP/node/micad.log" || true
+        sudo tail -n 50 "$RUNNER_TEMP/node/micad.log" "$RUNNER_TEMP/node/sluice.log" || true

@@ -15,7 +15,7 @@ use crate::error::{BootStep, Error, Unbooted};
 use crate::exec::Execs;
 use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, Probes};
-use crate::system::{Disks, Pod, Resources, System};
+use crate::system::{Disks, Pod, Resources, SharedMemory, System};
 use crate::uuid::Filesystem;
 use crate::v1alpha1::{ExecRequest, ExecStatus, RunningService};
 
@@ -84,7 +84,7 @@ pub(crate) struct Boot {
     /// The workload's probes, set by the boot step that starts the entrypoint.
     probes: OnceLock<Arc<Probes>>,
     /// The plugins merged now. It is held while a change runs, so changes take turns.
-    plugins: tokio::sync::Mutex<Applied>,
+    plugins: Arc<tokio::sync::Mutex<Applied>>,
     /// The containers of a Pod-form guest.
     containers: Containers,
 }
@@ -99,7 +99,7 @@ impl Boot {
             last_restore: tokio::sync::Mutex::new(None),
             claims: Arc::default(),
             probes: OnceLock::new(),
-            plugins: tokio::sync::Mutex::default(),
+            plugins: Arc::default(),
             containers: Containers::default(),
         }
     }
@@ -113,7 +113,7 @@ impl Boot {
             last_restore: tokio::sync::Mutex::new(None),
             claims: Arc::default(),
             probes: OnceLock::new(),
-            plugins: tokio::sync::Mutex::default(),
+            plugins: Arc::default(),
             containers: Containers::default(),
         }
     }
@@ -155,6 +155,7 @@ impl Boot {
                     pod: system.pod.clone(),
                     layers: system.layers.clone(),
                     execs: self.execs.clone(),
+                    console: system.console.clone(),
                     network: pod.network.clone(),
                     volumes: pod.volumes.clone().into(),
                 }),
@@ -188,6 +189,19 @@ impl Boot {
             .ok_or_else(|| {
                 Error::PreconditionFailed(
                     "this agent is not the guest's init and has no disks".into(),
+                )
+            })
+    }
+
+    /// The memory this guest shares with the host, or why there is none, for the reason `disks`
+    /// gives.
+    pub(crate) fn shared_memory(&self) -> Result<Arc<dyn SharedMemory>, Error> {
+        self.system
+            .as_ref()
+            .map(|system| system.shared_memory.clone())
+            .ok_or_else(|| {
+                Error::PreconditionFailed(
+                    "this agent is not the guest's init and has no shared memory".into(),
                 )
             })
     }
@@ -297,7 +311,17 @@ impl Boot {
             return Err(refusal);
         }
         let network = system.network.clone();
-        Ok(blocking(BootStep::Network, move || network.apply(&config)).await?)
+        let applied = config.clone();
+        blocking(BootStep::Network, move || network.apply(&applied)).await?;
+        self.write_hosts(config).await
+    }
+
+    /// Has the names of a Pod-form guest's containers follow its network and its hostname.
+    async fn write_hosts(&self, network: NetworkConfig) -> Result<(), Error> {
+        match self.pod() {
+            Some(host) => io_step("write /etc/hosts", move || host.pod.write_hosts(&network)).await,
+            None => Ok(()),
+        }
     }
 
     /// Make `wanted` the plugins merged over the booted root, once the guest has booted, and
@@ -324,16 +348,17 @@ impl Boot {
         let run = self.run_config();
         let context = plugins::Context {
             layers: system.layers.clone(),
+            console: system.console.clone(),
             execs: self.execs.clone(),
             env: run.as_ref().map(|run| run.env.clone()).unwrap_or_default(),
             working_dir: run.map(|run| run.working_dir).unwrap_or_default(),
             architecture: plugins::guest_architecture().to_owned(),
         };
-        self.plugins.lock().await.apply(&context, wanted).await
+        plugins::apply(&self.plugins, context, wanted).await
     }
 
     /// Catch a restored guest up: entropy, then the clock, then a new identity when the restore
-    /// gives one, then the network. A call with the
+    /// gives one, then the network, whose addresses the containers' `/etc/hosts` has. A call with the
     /// restore ID of the last one that succeeded has nothing left to do.
     ///
     /// A call dropped part-way leaves the ID unrecorded, so a repeat does every step again,
@@ -364,14 +389,17 @@ impl Boot {
         io_step("set the wall clock", move || clock.set_realtime(nanos)).await?;
         if let Some(given) = request.identity {
             let identity = system.identity.clone();
+            let machine_id = given.machine_id.clone();
             io_step("take the new identity", move || {
                 identity.take(&given.hostname, &given.machine_id)
             })
             .await?;
+            self.containers.take_machine_id(machine_id).await?;
         }
         let network = system.network.clone();
-        let config = request.network;
+        let config = request.network.clone();
         io_step("configure the network", move || network.apply(&config)).await?;
+        self.write_hosts(request.network).await?;
         *last = Some(request.restore_id);
         Ok(())
     }
@@ -558,6 +586,8 @@ impl Boot {
                     terminal: None,
                     container: String::new(),
                     hold_output: false,
+                    process_group: false,
+                    additional_gids: Vec::new(),
                 },
                 identity.as_ref(),
             )

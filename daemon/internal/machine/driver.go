@@ -47,6 +47,9 @@ const (
 	// CapabilityHostDirectory gives a Machine one directory of the host through
 	// virtio-fs (ADR 0110).
 	CapabilityHostDirectory Capability = "host-directory"
+	// CapabilitySharedMemory is the node's more than the Driver's, which all have
+	// it: a node whose configuration has a shared_memory section reports it.
+	CapabilitySharedMemory Capability = "shared-memory"
 	// CapabilityNestedVirtualization gives a Machine's guest nested
 	// virtualization when a start asks for it (ADR 0180 item 7).
 	CapabilityNestedVirtualization Capability = "nested-virtualization"
@@ -59,6 +62,9 @@ type DriverInfo struct {
 	// UnrecordedVersion is the version of the VMM a Running Machine has whose
 	// record was written before Machine.VMMVersion existed.
 	UnrecordedVersion string
+	// Restores are the other versions of the VMM the Driver restores a
+	// snapshot of, each with the VMM of that version (ADR 0234).
+	Restores []string
 	// CPUModel is the host CPU model the Driver's VMM runs guests on, which a
 	// snapshot is only restored on again.
 	CPUModel     string
@@ -70,6 +76,9 @@ type DriverInfo struct {
 	// by chunk from the store, which DescribeRestore is then given as their
 	// StateIndex (ADR 0177).
 	IndexedState []string
+	// SharedMemoryFrom is the lowest version of the Driver's VMM that a Machine
+	// is given shared memory in; empty for any.
+	SharedMemoryFrom string
 	// GuestAgentDigest is the hex SHA-256 of the Guest Agent initrd the Driver
 	// boots every Machine with, which a client keys a template snapshot by
 	// (ADR 0184); empty for a Driver that pins none.
@@ -146,6 +155,10 @@ type BootSpec struct {
 	// Ceiling is the most the guest can have (ADR 0029). A figure left zero is
 	// the figure of Resources.
 	Ceiling Resources
+	// VMMVersion is the version of the VMM a restore runs, the one that made
+	// the snapshot: the Driver's Version or one of its Restores. A boot has
+	// none and runs the Driver's Version.
+	VMMVersion string
 	// RunDir is the Machine's run directory on the host, where micad connects to
 	// the VMM's API socket and vsock socket by path (ADR 0015); the VMM names
 	// them under InRunDir. The Supervision port names it and the supervisor is
@@ -248,6 +261,10 @@ const (
 
 // SharedMemoryFile is the name of a Machine's shared memory in its SharedDir.
 const SharedMemoryFile = "memory"
+
+// SharedMemoryOffset is where the shared bytes begin in the file. The guest's
+// kernel keeps its own header of the device before it.
+const SharedMemoryOffset = 2 << 20
 
 // InDisk is the path of the block device at a position of BootSpec.Devices.
 // For a Machine the positions are its image (0), its root disk (1) and its

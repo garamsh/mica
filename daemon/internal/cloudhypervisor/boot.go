@@ -20,14 +20,14 @@ import (
 // not the release this Driver is written against, and waits for the VM to be
 // Running. The spec is not read: it is what Describe was given.
 func (d *Driver) Boot(ctx context.Context, id machine.MachineID, _ machine.BootSpec) error {
-	return d.awaitState(ctx, id, "Running")
+	return d.awaitState(ctx, id, Version, "Running")
 }
 
 // awaitState is what Boot and Restore both do, since the process of either
 // creates its VM from its own command line: it waits for the API socket,
 // refuses a VMM that is not the release this Driver is written against, and
 // waits for the VM to be in the state want.
-func (d *Driver) awaitState(ctx context.Context, id machine.MachineID, want string) error {
+func (d *Driver) awaitState(ctx context.Context, id machine.MachineID, version, want string) error {
 	sock, err := vmmconfig.RunPath(d.cfg.Dirs, id, vmmconfig.APISocket)
 	if err != nil {
 		return err
@@ -42,9 +42,9 @@ func (d *Driver) awaitState(ctx context.Context, id machine.MachineID, want stri
 	if err := c.do(ctx, "GET", "/vmm.ping", nil, &ping); err != nil {
 		return err
 	}
-	// v54.0 reports "54.0.0": the release with its patch number.
-	if v := strings.TrimPrefix(ping.Version, "v"); v != Version && !strings.HasPrefix(v, Version+".") {
-		return fmt.Errorf("the VMM is Cloud Hypervisor %s, not %s", ping.Version, Version)
+	// A release such as v54.0 reports "54.0.0": with a patch number.
+	if v := strings.TrimPrefix(ping.Version, "v"); v != version && !strings.HasPrefix(v, version+".") {
+		return fmt.Errorf("the VMM is Cloud Hypervisor %s, not %s", ping.Version, version)
 	}
 	for wait := time.Millisecond; ; wait = min(2*wait, 50*time.Millisecond) {
 		state, err := c.state(ctx)

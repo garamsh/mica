@@ -1,6 +1,6 @@
 # ADR 0232: The Computer contract's v1alpha1 is messages over an upgraded HTTP connection, the first holder of a role keeps a device, and the role is asked for as a resource of its own, amending ADR 0125 items 6 and 7
 
-> Status: accepted
+> Status: accepted; item 12 amended by [ADR 0252](./0252-the-node-api-takes-a-token-bound-to-a-key-only-with-a-dpop-proof-for-the-call-each-proof-once-amending-adr-0125-item-3-and-adr-0232-item-12.md)
 > Date: 2026-12-27
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

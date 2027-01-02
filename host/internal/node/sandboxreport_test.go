@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,11 +23,25 @@ import (
 // fakeSandboxes holds Sandboxes in memory, each write bumping its version
 // and one against an older version refused as a conflict.
 type fakeSandboxes struct {
+	mu      sync.Mutex
 	objects map[nodeapi.Sandbox]*SandboxObject
+	reads   map[nodeapi.Sandbox]int
 	writes  int
 }
 
+func (f *fakeSandboxes) readsOf(ref nodeapi.Sandbox) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads[ref]
+}
+
 func (f *fakeSandboxes) Sandbox(_ context.Context, ref nodeapi.Sandbox) (SandboxObject, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reads == nil {
+		f.reads = map[nodeapi.Sandbox]int{}
+	}
+	f.reads[ref]++
 	o, ok := f.objects[ref]
 	if !ok {
 		return SandboxObject{}, ErrSandboxNotFound
@@ -38,6 +53,7 @@ func (f *fakeSandboxes) Sandbox(_ context.Context, ref nodeapi.Sandbox) (Sandbox
 	return out, nil
 }
 
+// bump takes a write of ref. The caller holds f.mu.
 func (f *fakeSandboxes) bump(ref nodeapi.Sandbox, rv string) (*SandboxObject, error) {
 	o, ok := f.objects[ref]
 	if !ok {
@@ -53,6 +69,8 @@ func (f *fakeSandboxes) bump(ref nodeapi.Sandbox, rv string) (*SandboxObject, er
 }
 
 func (f *fakeSandboxes) SetAnnotation(_ context.Context, ref nodeapi.Sandbox, rv, key string, value *string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	o, err := f.bump(ref, rv)
 	if err != nil {
 		return "", err
@@ -66,6 +84,8 @@ func (f *fakeSandboxes) SetAnnotation(_ context.Context, ref nodeapi.Sandbox, rv
 }
 
 func (f *fakeSandboxes) SetConditions(_ context.Context, ref nodeapi.Sandbox, rv string, conditions []metav1.Condition) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	o, err := f.bump(ref, rv)
 	if err != nil {
 		return "", err
@@ -198,6 +218,35 @@ func (conflictOnce) SetAnnotation(context.Context, nodeapi.Sandbox, string, stri
 	return "", ErrSandboxConflict
 }
 
+// A Pod's VM leaves and the next Pod's VM, whose report is the same, comes
+// before the withdrawal is finished: the withdrawal had taken the endpoint off
+// and lost the conditions to another writer.
+func TestReporterWritesAgainAfterAWithdrawalThatStoppedHalfway(t *testing.T) {
+	r, rt, sandboxes, client := newReporter(t)
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1"})
+	r.report(t.Context())
+	require.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
+
+	deletePod(t, client, "pod-1", "ctr-1")
+	r.sandboxes = conflictOnConditions{fakeSandboxes: sandboxes}
+	r.report(t.Context())
+	require.NotContains(t, sandboxes.objects[ws1].Annotations, AnnotationNodeEndpoint, "the setup: the withdrawal took the endpoint off")
+
+	startPod(t, client, "pod-2", "ctr-2")
+	rt.setGuest("pod-2", &v1alpha2.GuestAgent{Version: "1"})
+	r.sandboxes = sandboxes
+	r.report(t.Context())
+	assert.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
+	assert.Equal(t, metav1.ConditionTrue, guestCondition(t, sandboxes).Status)
+}
+
+// conflictOnConditions refuses every write of the conditions as a conflict.
+type conflictOnConditions struct{ *fakeSandboxes }
+
+func (conflictOnConditions) SetConditions(context.Context, nodeapi.Sandbox, string, []metav1.Condition) (string, error) {
+	return "", ErrSandboxConflict
+}
+
 func testLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // deletePod deletes the Pod's container, its VM gone, and its sandbox, as
@@ -267,6 +316,12 @@ func TestReporterSaysAVMRunsInAReplacedVMM(t *testing.T) {
 	rt.runIn("pod-1", fakeVMM)
 	r.report(t.Context())
 	assert.Nil(t, replaced())
+
+	rt.set(func() { rt.restoredVMMs = []string{"1"} })
+	rt.runIn("pod-1", "1")
+	r.report(t.Context())
+	assert.Nil(t, replaced(), "the node holds the VMM of that version")
+	rt.set(func() { rt.restoredVMMs = nil })
 
 	rt.runIn("pod-1", "1")
 	r.report(t.Context())

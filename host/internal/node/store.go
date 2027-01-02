@@ -49,6 +49,9 @@ type stdio struct {
 type exit struct {
 	Status   uint32    `json:"status"`
 	ExitedAt time.Time `json:"exitedAt"`
+	// WithVM says a container ended because its VM did and no call asked for
+	// it, so the VM's next start may run it again on what it wrote (RA-196).
+	WithVM bool `json:"withVM,omitempty"`
 }
 
 // process is a held process: a container's own or an exec of it.
@@ -168,6 +171,9 @@ type container struct {
 	// Suspended says the VM, which has claims, was ended with its suspend
 	// snapshot kept: no Machine runs, and the Pod's processes end at their Kill.
 	Suspended bool `json:"suspended,omitempty"`
+	// takenUp says an earlier node agent left it created, so a start of it may
+	// have been asked and not recorded.
+	takenUp bool
 }
 
 // templateStart is how a container's VM starts from its template's snapshot.
@@ -357,6 +363,11 @@ type suspendSnapshot struct {
 	TakenAt   time.Time `json:"takenAt"`
 	Annotated bool      `json:"annotated,omitempty"`
 	Restored  bool      `json:"restored,omitempty"`
+	// RestoredTo is the sandbox, the Pod's VM, last restored from it.
+	RestoredTo string `json:"restoredTo,omitempty"`
+	// Outdated says the VM it was taken of runs on, its suspend not having
+	// finished, and it is yet to be taken off the Sandbox.
+	Outdated bool `json:"outdated,omitempty"`
 	// AnnotatedAt is when the suspend finished, which a pass keeps the
 	// snapshot for a grace after (ADR 0202); zero in a record written before.
 	AnnotatedAt time.Time `json:"annotatedAt,omitzero"`
@@ -366,6 +377,10 @@ type suspendSnapshot struct {
 	OriginalTerms []corev1.NodeSelectorTerm `json:"originalTerms,omitempty"`
 	TermsKept     bool                      `json:"termsKept,omitempty"`
 }
+
+// unfinished answers whether the suspend that took the snapshot did not
+// finish, so that no Pod is restored from it: it was cut off, or its VM ran on.
+func (r suspendSnapshot) unfinished() bool { return !r.Annotated || r.Outdated }
 
 // suspendFailures counts the suspends of the VM ContainerID that failed, the
 // first at Since; GaveUp says its Pod ends without its memory.

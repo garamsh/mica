@@ -39,6 +39,14 @@ overrides:
   archlinux:
     depends:
       - micad=${ARCH_VERSION}
+# build.sh renders the maintainer scripts into the directory it runs nfpm from. On an upgrade they
+# restart micad.service, which renders its configuration again with the new binary's digest; no
+# script stops a unit, and a running Machine keeps the binary it started from (ADR 0090).
+scripts:
+  postinstall: scripts/postinstall
+  preremove: scripts/preremove
+  postremove: scripts/postremove
+# Last, since build.sh appends the earlier versions the package restores (ADR 0234).
 contents:
   - src: ${INPUTS}/vmm/cloud_hypervisor/cloud-hypervisor
     dst: /usr/lib/mica/vmm/cloud_hypervisor/cloud-hypervisor
@@ -56,10 +64,3 @@ contents:
     dst: /usr/share/doc/mica-vmm-cloud-hypervisor/BSD-3-Clause.txt
     expand: true
     file_info: {mode: 0644}
-# build.sh renders the maintainer scripts into the directory it runs nfpm from. On an upgrade they
-# restart micad.service, which renders its configuration again with the new binary's digest; no
-# script stops a unit, and a running Machine keeps the binary it started from (ADR 0090).
-scripts:
-  postinstall: scripts/postinstall
-  preremove: scripts/preremove
-  postremove: scripts/postremove

@@ -10,36 +10,53 @@
 # Moved by: the PM, who reviews these pins monthly against the project's releases and security
 # advisories, and at once when an advisory names the pinned version (driver.md). No bot proposes it.
 #
-# Usage: fetch.sh <output-dir>
+# Usage: fetch.sh <output-dir> [<version>]
+# <version> is an earlier Cloud Hypervisor this script pins below; without it, the current one is
+# fetched, and every version of CLOUD_HYPERVISOR_RESTORES into <output-dir>/restores/<version>/ beside
+# it. FETCH_DL, in the environment, keeps the downloads of every version in one directory; it is
+# <output-dir>/dl.
 # <output-dir> keeps the downloads in dl/ and receives cloud-hypervisor and inputs.env, which names
 # the binary with the digest pinned here and not the one read back from the file, so a test that
 # checks the file against it checks it against the pin, and names the version. It also receives
-# cloud-hypervisor-notices/, the licence texts of the release's tag that the binary's licence names
-# (LICENSES/Apache-2.0.txt and LICENSES/BSD-3-Clause.txt; cloud-hypervisor/Cargo.toml declares
-# "Apache-2.0 AND BSD-3-Clause"), each verified by its own pin, which the mica-vmm-cloud-hypervisor
-# package installs beside the binary (ADR 0090); the release publishes no notice file of its own. A
-# file already there that matches its pin is not fetched again.
+# cloud-hypervisor-notices/, the licence texts that the binary's licence names
+# (Apache-2.0.txt and BSD-3-Clause.txt; cloud-hypervisor/Cargo.toml declares
+# "Apache-2.0 AND BSD-3-Clause"), which the mica-vmm-cloud-hypervisor package installs beside the
+# binary (ADR 0090); the release publishes no notice file of its own. The texts are not downloaded:
+# LICENSES/ beside this script holds them as they are at the release's tag, and each is verified by
+# its own pin before it is used (ADR 0251). A version that changes a text replaces the file and its
+# pin from https://raw.githubusercontent.com/cloud-hypervisor/cloud-hypervisor/<tag>/LICENSES/.
 set -euo pipefail
 
-# Cloud Hypervisor v54.0, the statically linked build.
-CLOUD_HYPERVISOR_VERSION=v54.0
+# Cloud Hypervisor v54.2, the statically linked build.
+CLOUD_HYPERVISOR_VERSION=v54.2
 CLOUD_HYPERVISOR_URL_BASE=https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/$CLOUD_HYPERVISOR_VERSION
-CLOUD_HYPERVISOR_SHA256_x86_64=4f4f98a3d661a40f3e5272627cc895a1b2e525f2f6bedf5f895f9cd21ba5c65b
-CLOUD_HYPERVISOR_SHA256_aarch64=e8a6d9786ea678e739f1a386682846e93742dcb9c7b6e3e0c62e3bda6cff0ef3
+CLOUD_HYPERVISOR_SHA256_x86_64=44bf32c0806710d3581b3c10f8f9818018f54b3012c4a1a4409550eadcd73839
+CLOUD_HYPERVISOR_SHA256_aarch64=dc77c985f0f5486f8c506442b7c8226727b8ce58cf9315fea4c6afa661b36230
 CLOUD_HYPERVISOR_ASSET_x86_64=cloud-hypervisor-static
 CLOUD_HYPERVISOR_ASSET_aarch64=cloud-hypervisor-static-aarch64
-# The licence texts at the tag, the same for both architectures, as fetched from the tag's tree.
-CLOUD_HYPERVISOR_NOTICE_URL_BASE=https://raw.githubusercontent.com/cloud-hypervisor/cloud-hypervisor/$CLOUD_HYPERVISOR_VERSION/LICENSES
+# The licence texts in LICENSES/, the same for both architectures.
 CLOUD_HYPERVISOR_NOTICES="Apache-2.0.txt BSD-3-Clause.txt"
 CLOUD_HYPERVISOR_APACHE_2_0_TXT_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 CLOUD_HYPERVISOR_BSD_3_CLAUSE_TXT_SHA256=a6d3ebd1c2f37d4fd83d0676621f695fc0cc2d8c6e646cdbb831b46e0650c208
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 <output-dir>" >&2
+# The earlier versions a release restores a saved VM with, separated by spaces: the ones the minor
+# release before it booted and this one does not (ADR 0234). lib/release's restored names the same
+# versions, and its test fails when the two differ. Each has its pins below.
+CLOUD_HYPERVISOR_RESTORES="v54.0"
+
+# Cloud Hypervisor v54.0, which v0.4 booted. Its licence texts are the files pinned above.
+CLOUD_HYPERVISOR_SHA256_x86_64_v54_0=4f4f98a3d661a40f3e5272627cc895a1b2e525f2f6bedf5f895f9cd21ba5c65b
+CLOUD_HYPERVISOR_SHA256_aarch64_v54_0=e8a6d9786ea678e739f1a386682846e93742dcb9c7b6e3e0c62e3bda6cff0ef3
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "usage: $0 <output-dir> [<version>]" >&2
   exit 2
 fi
+notices=$(cd "$(dirname "$0")" && pwd)/LICENSES
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
+mkdir -p "${FETCH_DL:-$out/dl}"
+dl=$(cd "${FETCH_DL:-$out/dl}" && pwd)
 
 case "$(uname -m)" in
   x86_64) arch=x86_64 ;;
@@ -49,7 +66,27 @@ case "$(uname -m)" in
     exit 1
     ;;
 esac
-pin() { local name=$1_$arch; echo "${!name}"; }
+# An earlier version's pins carry its version, v53_1 for v53.1.
+suffix=
+restores=$CLOUD_HYPERVISOR_RESTORES
+if [ -n "${2:-}" ] && [ "$2" != "$CLOUD_HYPERVISOR_VERSION" ]; then
+  CLOUD_HYPERVISOR_VERSION=$2
+  CLOUD_HYPERVISOR_URL_BASE=${CLOUD_HYPERVISOR_URL_BASE%/*}/$2
+  suffix=_${2//./_}
+  restores=
+fi
+pin() {
+  local name=$1_$arch$suffix
+  # The asset's name is the same in every version.
+  if [ "$1" = CLOUD_HYPERVISOR_ASSET ]; then
+    name=$1_$arch
+  fi
+  if [ -z "${!name:-}" ]; then
+    echo "fetch.sh: no pin $name for Cloud Hypervisor $CLOUD_HYPERVISOR_VERSION" >&2
+    return 1
+  fi
+  echo "${!name}"
+}
 
 # digest_is succeeds when the file exists and has the SHA-256.
 digest_is() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
@@ -69,15 +106,16 @@ if digest_is "$out/cloud-hypervisor" "$bin_sha256"; then
   echo "fetch.sh: $out/cloud-hypervisor is the pinned Cloud Hypervisor $CLOUD_HYPERVISOR_VERSION"
 else
   # The download is kept in <output-dir>/dl, which the pipeline keeps between runs. curl retries
-  # at most 5 attempts, waiting 1, 2, 4 and 8 seconds between them, --retry-all-errors including an
-  # HTTP 5xx, which GitHub's release host returns now and then; each attempt gives up connecting
-  # after 30 seconds. The project publishes no second official URL, so there is none to fall back to.
+  # at most 8 attempts, waiting 1 second and then twice as long each time (127 seconds of waiting in
+  # all), --retry-all-errors including an HTTP 5xx, which a release host answers now and then; each
+  # attempt gives up connecting after 30 seconds. The project publishes no second official URL, so
+  # there is none to fall back to.
   asset=$(pin CLOUD_HYPERVISOR_ASSET)
-  mkdir -p "$out/dl"
-  file="$out/dl/$CLOUD_HYPERVISOR_VERSION-$asset"
+  mkdir -p "$dl"
+  file="$dl/$CLOUD_HYPERVISOR_VERSION-$asset"
   if ! digest_is "$file" "$bin_sha256"; then
     rm -f "$file" "$file.part"
-    curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+    curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
       --output "$file.part" "$CLOUD_HYPERVISOR_URL_BASE/$asset" || { echo "fetch.sh: downloading $asset failed" >&2; exit 1; }
     verified "$file.part" "$bin_sha256"
     mv "$file.part" "$file"
@@ -94,23 +132,11 @@ notice_sha256() {
   name=CLOUD_HYPERVISOR_$(printf '%s' "$1" | tr 'a-z.-' 'A-Z__')_SHA256
   echo "${!name}"
 }
-# Each text is kept in dl/ under the version, as the binary is, and is retried as the binary is.
+mkdir -p "$out/cloud-hypervisor-notices"
 for n in $CLOUD_HYPERVISOR_NOTICES; do
   sum=$(notice_sha256 "$n")
-  if digest_is "$out/cloud-hypervisor-notices/$n" "$sum"; then
-    continue
-  fi
-  mkdir -p "$out/dl" "$out/cloud-hypervisor-notices"
-  file="$out/dl/$CLOUD_HYPERVISOR_VERSION-$n"
-  if ! digest_is "$file" "$sum"; then
-    rm -f "$file" "$file.part"
-    curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
-      --output "$file.part" "$CLOUD_HYPERVISOR_NOTICE_URL_BASE/$n" || { echo "fetch.sh: downloading $n failed" >&2; exit 1; }
-    verified "$file.part" "$sum"
-    mv "$file.part" "$file"
-  fi
-  install -m 0644 "$file" "$out/cloud-hypervisor-notices/$n"
-  echo "fetch.sh: fetched Cloud Hypervisor's $n, SHA-256 $sum"
+  verified "$notices/$n" "$sum"
+  install -m 0644 "$notices/$n" "$out/cloud-hypervisor-notices/$n"
 done
 
 cat >"$out/inputs.env" <<EOT
@@ -118,3 +144,9 @@ MICA_CLOUD_HYPERVISOR=$out/cloud-hypervisor
 MICA_CLOUD_HYPERVISOR_SHA256=$bin_sha256
 MICA_CLOUD_HYPERVISOR_VERSION=$CLOUD_HYPERVISOR_VERSION
 EOT
+
+# What a restore directory holds is what this release restores and no more.
+rm -rf "$out/restores"
+for v in $restores; do
+  FETCH_DL=$dl "$0" "$out/restores/$v" "$v"
+done

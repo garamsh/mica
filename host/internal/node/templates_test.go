@@ -366,5 +366,6 @@ func TestPodsDifferingOnlyInHostnameShareATemplate(t *testing.T) {
 // pass makes one pass of each of Run's two loops.
 func (t *Templates) pass(ctx context.Context) {
 	t.wakeClaimed(ctx)
+	t.wakes.wait()
 	t.makeSnapshots(ctx)
 }

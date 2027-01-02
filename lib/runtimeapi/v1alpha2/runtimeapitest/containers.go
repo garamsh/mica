@@ -154,6 +154,7 @@ func Containers(t *testing.T, cfg Config) {
 
 	web.Env = []*v1alpha2.EnvVar{{Name: "ROLE", Value: "web"}}
 	web.NoNewPrivileges, web.ReadOnlyRoot = true, true
+	web.AdditionalGids = []uint32{0, 2000}
 	web.Capabilities, web.CapabilitiesSet = nil, true // none kept, which is not the guest's default
 	web.Mounts = []*v1alpha2.ContainerMount{{Volume: "shared", Path: "/data", SubPath: "web"}}
 	web.Probes = []*v1alpha2.Probe{{Name: "up", Kind: &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{Port: 8080}}}}
@@ -247,13 +248,28 @@ func Containers(t *testing.T, cfg Config) {
 		assert.NotNil(t, done.GetEndedAt())
 		_, err = r.c.StartContainer(r.ctx(), &v1alpha2.StartContainerRequest{MachineId: id, Name: "quick"})
 		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "start a container that has exited")
-		record := r.containerEntrypoint(id, "quick")
+		_, record := r.containerEntrypoint(id, "quick")
 		assert.EqualValues(t, 3, record.GetExitCode(), "the exec entrypoint of an exited container is read as its end")
 		_, err = r.c.DeleteContainer(r.ctx(), &v1alpha2.DeleteContainerRequest{MachineId: id, Name: "quick"})
 		require.NoError(t, err, "delete a container that has exited")
 		_, err = r.c.DeleteContainer(r.ctx(), &v1alpha2.DeleteContainerRequest{MachineId: id, Name: "quick"})
 		require.NoError(t, err, "delete it again")
 		assert.Len(t, r.inspect(id).GetContainers(), 1, "the deleted container is gone from the report")
+	})
+
+	t.Run("output of an ended container", func(t *testing.T) {
+		brief := r.containerRequest(id, "brief", "brief")
+		brief.Command = r.program("echo", "said")
+		_, err := r.c.CreateContainer(r.ctx(), brief)
+		require.NoError(t, err)
+		_, err = r.c.StartContainer(r.ctx(), &v1alpha2.StartContainerRequest{MachineId: id, Name: "brief"})
+		require.NoError(t, err)
+		r.awaitContainer(id, "brief", v1alpha2.ContainerState_CONTAINER_STATE_EXITED)
+		out, record := r.containerEntrypoint(id, "brief")
+		assert.Equal(t, "said\n", out, "what a container printed before it ended is read after its end is reported")
+		assert.Zero(t, record.GetExitCode())
+		_, err = r.c.DeleteContainer(r.ctx(), &v1alpha2.DeleteContainerRequest{MachineId: id, Name: "brief"})
+		require.NoError(t, err)
 	})
 
 	if r.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {
@@ -311,6 +327,7 @@ func Containers(t *testing.T, cfg Config) {
 		r.stop(id)
 		done := r.awaitContainer(id, "tail", v1alpha2.ContainerState_CONTAINER_STATE_EXITED)
 		assert.EqualValues(t, 255, done.GetExit().GetExitCode(), "a container in a VM that ended under it is 255")
+		assert.NotEmpty(t, done.GetExit().GetReason(), "and says why, which a process that ended with 255 does not")
 		if r.info().GetRelease() >= 14 {
 			t.Run("restart", func(t *testing.T) {
 				r.start(id)
@@ -396,16 +413,18 @@ func (r *run) containerExec(id, container, exec string, command []string) string
 	}
 }
 
-// containerEntrypoint reads the end of a container's process as the exec "entrypoint".
-func (r *run) containerEntrypoint(id, container string) *v1alpha2.ExecRecord {
+// containerEntrypoint reads the output and the end of a container's process, the exec "entrypoint".
+func (r *run) containerEntrypoint(id, container string) (string, *v1alpha2.ExecRecord) {
 	r.t.Helper()
 	stream, err := r.c.ReadExecOutput(r.ctx(), &v1alpha2.ReadExecOutputRequest{MachineId: id, Container: container, ExecId: "entrypoint"})
 	require.NoError(r.t, err)
+	var out []byte
 	for {
 		msg, err := stream.Recv()
 		require.NoError(r.t, err, "read the output of the entrypoint of %s", container)
+		out = append(out, msg.GetChunk().GetData()...)
 		if rec := msg.GetRecord(); rec != nil {
-			return rec
+			return string(out), rec
 		}
 	}
 }
