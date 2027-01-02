@@ -177,11 +177,12 @@ kubectl -n computers patch sandbox desktop --type=merge -p '{"spec": {"operating
 kubectl -n computers wait --for=delete pod/desktop --timeout=300s
 ```
 
-Wake it, and it goes on where it was, with an open menu still open. Run the command of step 6 again to see it:
+Wake it, and it goes on where it was, with an open menu still open. It is awake once it is ready, and its screen, pointer and keyboard are up again a few seconds later, which the second wait is for. Then run the command of step 6 again to see it:
 
 ```sh
 kubectl -n computers patch sandbox desktop --type=merge -p '{"spec": {"operatingMode": "Running"}}'
 kubectl -n computers wait --for=condition=Ready sandbox/desktop --timeout=300s
+kubectl -n computers wait --for=condition=sandbox.garam.sh/Plugins sandbox/desktop --timeout=300s
 ```
 
 ## 8. Remove it

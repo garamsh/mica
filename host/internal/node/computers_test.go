@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/reader"
@@ -93,6 +95,8 @@ func newFakeDrivers(t *testing.T) *fakeDrivers {
 func (d *fakeDrivers) listen(port uint32, kind, service string) {
 	fake := driverfake.New(driverfake.Options{Kind: kind})
 	d.t.Cleanup(fake.Close)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.at[port] = &fakeDriver{fake, service}
 }
 
@@ -371,7 +375,7 @@ func TestDevices_RefusesADeviceAndMergesItsPlugin(t *testing.T) {
 		state         PluginState
 		reason, why   string
 	}{
-		"nothing wrong":                    {pointerd, keyboardd, aKeyboard, nil, PluginApplied, ReasonPluginApplied, aKeyboard + " is"},
+		"nothing wrong":                    {pointerd, keyboardd, aKeyboard, nil, PluginApplied, ReasonPluginApplied, aKeyboard + " is up"},
 		"the device of an earlier plugin":  {pointerd, strings.Replace(pointerd, "5001", "5009", 1), aPointer, nil, PluginFailed, ReasonDeviceRefused, "the plugins first and second both have a driver of the pointer"},
 		"the port of an earlier plugin":    {pointerd, strings.Replace(keyboardd, "5002", "5001", 1), aKeyboard, nil, PluginFailed, ReasonDeviceRefused, "the plugins first and second both have a driver on the port 5001"},
 		"more memory than the node allows": {pointerd, wide, aMonitor, nil, PluginFailed, ReasonDeviceRefused, "its shared memory is 1310720 bytes, above the 1048576"},
@@ -394,6 +398,9 @@ func TestDevices_RefusesADeviceAndMergesItsPlugin(t *testing.T) {
 			}
 			f.want(t, listed("first", first, wantedDevices{aPointer: map[string]any{}}), listed("second", second, wantedDevices{c.on: map[string]any{}}))
 			s := f.state(t, "second")
+			if c.state == PluginApplied {
+				s = f.eventually(t, "second", c.why)
+			}
 			assert.Equal(t, []any{c.state, c.reason}, []any{s.State, s.Reason}, s.Message)
 			assert.Contains(t, s.Message, c.why)
 			assert.Contains(t, s.Message, "second 1.0.0 merged")
@@ -904,4 +911,45 @@ func TestDevices_AreThoseOfTheVMsSessions(t *testing.T) {
 	assert.Equal(t, []string{aPointer, aKeyboard}, devices())
 	f.want(t, listed("input", p, nil))
 	assert.Empty(t, devices())
+}
+
+// Who waits for the condition uses the devices next, at the address the Sandbox names.
+func TestDevices_TheConditionIsTrueOnceTheyAreUp(t *testing.T) {
+	f := newDevices(t)
+	p := withDrivers(t, f, "input", "["+pointerd+"]", "/bin/pointerd")
+	f.want(t, listed("input", p, wantedDevices{aPointer: map[string]any{}}))
+	starting := f.condition(t, ws1)
+	assert.Equal(t, metav1.ConditionUnknown, starting.Status)
+	assert.Equal(t, ReasonDeviceStarting, starting.Reason)
+	assert.Contains(t, starting.Message, aPointer+" is ")
+	assert.Equal(t, PluginApplied, f.state(t, "input").State, "it is merged")
+	assert.NotContains(t, f.sandboxes.objects[ws1].Annotations, AnnotationNodeEndpoint)
+
+	f.drivers.listen(5001, aPointer, "pointerd")
+	f.eventually(t, "input", "is up")
+	assert.Equal(t, metav1.ConditionTrue, f.condition(t, ws1).Status)
+	assert.Equal(t, "https://10.0.0.5:7443", f.sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
+}
+
+// A Sandbox suspended and resumed between two passes has the status of the VM before, which none of them took off.
+func TestDevices_TheConditionOfAVMBeforeIsNotThatOfTheNext(t *testing.T) {
+	f := newDevices(t)
+	f.drivers.listen(5001, aPointer, "pointerd")
+	p := withDrivers(t, f, "input", "["+pointerd+"]", "/bin/pointerd")
+	f.want(t, listed("input", p, wantedDevices{aPointer: map[string]any{}}))
+	f.eventually(t, "input", "is up")
+	require.Equal(t, metav1.ConditionTrue, f.condition(t, ws1).Status)
+	agent := &v1alpha2.GuestAgent{Version: "fake", Features: []string{featurePlugins, featureDrivers, featureSharedMemory}}
+
+	deletePod(t, f.client, "pod-1", "ctr-1")
+	startPod(t, f.client, "pod-1b", "ctr-1b")
+
+	assert.Nil(t, meta.FindStatusCondition(f.sandboxes.objects[ws1].Conditions, ConditionPlugins), "as the Pod is ready")
+	assert.NotContains(t, f.sandboxes.objects[ws1].Annotations, AnnotationPluginsStatus)
+	assert.NotNil(t, meta.FindStatusCondition(f.sandboxes.objects[ws1].Conditions, "Ready"), "the others stay")
+	f.rt.setGuest(f.machine(t, ws1), agent)
+	f.plugins.pass(t.Context())
+	assert.Equal(t, metav1.ConditionUnknown, f.condition(t, ws1).Status, "its own devices start")
+	f.eventually(t, "input", "is up")
+	assert.Equal(t, metav1.ConditionTrue, f.condition(t, ws1).Status)
 }
