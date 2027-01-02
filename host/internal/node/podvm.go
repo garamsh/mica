@@ -246,9 +246,6 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 		if err := s.wakeFor(ctx, key); err != nil {
 			return err
 		}
-	} else {
-		// The devices are opened again once the plugins are merged again.
-		s.computers.sleep(id)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -271,6 +268,7 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	s.busy[k] = "starting"
 	s.mu.Unlock()
 	if c.Kind == kindSandbox {
+		s.computers.end(id)
 		err = startMachineAgain(ctx, runtime, machineID)
 	} else {
 		err = startContainerAgain(ctx, runtime, machineID, name)

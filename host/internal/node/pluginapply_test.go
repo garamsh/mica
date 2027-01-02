@@ -227,7 +227,7 @@ func TestPlugins_AVMStartedAgainMergesItsListAgain(t *testing.T) {
 	f.settle(t)
 	assert.NotContains(t, f.sandboxes.objects[ws1].Annotations, AnnotationPluginsStatus, "one host has no SandboxTemplate to take a list from")
 
-	f.sandboxes.objects[ws1].Annotations = listOf(`{"name": "node", "container": "ws", "ref": "registry.test/plugins/node@`+node.manifest+`"}`)
+	f.sandboxes.objects[ws1].Annotations = listOf(`{"name": "node", "container": "ws", "ref": "registry.test/plugins/node@` + node.manifest + `"}`)
 	f.settle(t)
 	require.Equal(t, PluginApplied, f.state(t, "node").State, f.state(t, "node").Message)
 	f.settle(t)
