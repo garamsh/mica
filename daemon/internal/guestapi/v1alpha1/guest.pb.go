@@ -6121,9 +6121,10 @@ type HelloResponse struct {
 	// "containers/v1": BootRequest.pod, the container calls and the container
 	// field of the guest access calls; "hold-output/v1":
 	// ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
-	// ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group; and
+	// ReleaseSharedMemory; "process-group/v1": ExecRequest.process_group;
 	// "drivers/v1": PluginService.restart and the shared memory at
-	// /dev/mica/memory.
+	// /dev/mica/memory; and "whole-read/v1": a ReadFile that ends as ABORTED
+	// when the file changed.
 	Features      []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6432,6 +6433,54 @@ func (x *DiskInUse) GetDiskId() string {
 	return ""
 }
 
+// The detail of an ABORTED status from ReadFile: the file's content changed
+// while it was read, so the chunks sent are not what it held at any one moment.
+// Another read may find it whole.
+type FileChanged struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The path the call named.
+	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileChanged) Reset() {
+	*x = FileChanged{}
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileChanged) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileChanged) ProtoMessage() {}
+
+func (x *FileChanged) ProtoReflect() protoreflect.Message {
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileChanged.ProtoReflect.Descriptor instead.
+func (*FileChanged) Descriptor() ([]byte, []int) {
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *FileChanged) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 // The detail of a FAILED_PRECONDITION status from ApplyPlugins: a plugin was
 // built for another base than the guest's, and nothing was changed.
 type PluginRefused struct {
@@ -6446,7 +6495,7 @@ type PluginRefused struct {
 
 func (x *PluginRefused) Reset() {
 	*x = PluginRefused{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[97]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6458,7 +6507,7 @@ func (x *PluginRefused) String() string {
 func (*PluginRefused) ProtoMessage() {}
 
 func (x *PluginRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[97]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6471,7 +6520,7 @@ func (x *PluginRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginRefused.ProtoReflect.Descriptor instead.
 func (*PluginRefused) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{97}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *PluginRefused) GetPlugin() string {
@@ -6857,7 +6906,9 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\tNotBooted\x124\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1e.mica.guest.v1alpha1.BootStateR\x05state\"$\n" +
 	"\tDiskInUse\x12\x17\n" +
-	"\adisk_id\x18\x01 \x01(\tR\x06diskId\"?\n" +
+	"\adisk_id\x18\x01 \x01(\tR\x06diskId\"!\n" +
+	"\vFileChanged\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"?\n" +
 	"\rPluginRefused\x12\x16\n" +
 	"\x06plugin\x18\x01 \x01(\tR\x06plugin\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason*\x91\x01\n" +
@@ -6974,7 +7025,7 @@ func file_guest_v1alpha1_guest_proto_rawDescGZIP() []byte {
 }
 
 var file_guest_v1alpha1_guest_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_guest_v1alpha1_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 101)
+var file_guest_v1alpha1_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 102)
 var file_guest_v1alpha1_guest_proto_goTypes = []any{
 	(VolumeMedium)(0),                   // 0: mica.guest.v1alpha1.VolumeMedium
 	(ContainerState)(0),                 // 1: mica.guest.v1alpha1.ContainerState
@@ -7083,12 +7134,13 @@ var file_guest_v1alpha1_guest_proto_goTypes = []any{
 	(*WrongFileKind)(nil),               // 104: mica.guest.v1alpha1.WrongFileKind
 	(*NotBooted)(nil),                   // 105: mica.guest.v1alpha1.NotBooted
 	(*DiskInUse)(nil),                   // 106: mica.guest.v1alpha1.DiskInUse
-	(*PluginRefused)(nil),               // 107: mica.guest.v1alpha1.PluginRefused
-	nil,                                 // 108: mica.guest.v1alpha1.CreateContainerRequest.EnvEntry
-	nil,                                 // 109: mica.guest.v1alpha1.RunConfig.EnvEntry
-	nil,                                 // 110: mica.guest.v1alpha1.ExecRequest.EnvEntry
-	(*durationpb.Duration)(nil),         // 111: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),       // 112: google.protobuf.Timestamp
+	(*FileChanged)(nil),                 // 107: mica.guest.v1alpha1.FileChanged
+	(*PluginRefused)(nil),               // 108: mica.guest.v1alpha1.PluginRefused
+	nil,                                 // 109: mica.guest.v1alpha1.CreateContainerRequest.EnvEntry
+	nil,                                 // 110: mica.guest.v1alpha1.RunConfig.EnvEntry
+	nil,                                 // 111: mica.guest.v1alpha1.ExecRequest.EnvEntry
+	(*durationpb.Duration)(nil),         // 112: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),       // 113: google.protobuf.Timestamp
 }
 var file_guest_v1alpha1_guest_proto_depIdxs = []int32{
 	27,  // 0: mica.guest.v1alpha1.BootRequest.run:type_name -> mica.guest.v1alpha1.RunConfig
@@ -7097,7 +7149,7 @@ var file_guest_v1alpha1_guest_proto_depIdxs = []int32{
 	11,  // 3: mica.guest.v1alpha1.BootRequest.pod:type_name -> mica.guest.v1alpha1.PodForm
 	12,  // 4: mica.guest.v1alpha1.PodForm.volumes:type_name -> mica.guest.v1alpha1.Volume
 	0,   // 5: mica.guest.v1alpha1.Volume.medium:type_name -> mica.guest.v1alpha1.VolumeMedium
-	108, // 6: mica.guest.v1alpha1.CreateContainerRequest.env:type_name -> mica.guest.v1alpha1.CreateContainerRequest.EnvEntry
+	109, // 6: mica.guest.v1alpha1.CreateContainerRequest.env:type_name -> mica.guest.v1alpha1.CreateContainerRequest.EnvEntry
 	35,  // 7: mica.guest.v1alpha1.CreateContainerRequest.files:type_name -> mica.guest.v1alpha1.File
 	28,  // 8: mica.guest.v1alpha1.CreateContainerRequest.probes:type_name -> mica.guest.v1alpha1.Probe
 	14,  // 9: mica.guest.v1alpha1.CreateContainerRequest.capabilities:type_name -> mica.guest.v1alpha1.Capabilities
@@ -7108,20 +7160,20 @@ var file_guest_v1alpha1_guest_proto_depIdxs = []int32{
 	26,  // 14: mica.guest.v1alpha1.Container.user:type_name -> mica.guest.v1alpha1.Ids
 	16,  // 15: mica.guest.v1alpha1.CreateContainerResponse.container:type_name -> mica.guest.v1alpha1.Container
 	16,  // 16: mica.guest.v1alpha1.StartContainerResponse.container:type_name -> mica.guest.v1alpha1.Container
-	111, // 17: mica.guest.v1alpha1.StopContainerRequest.grace:type_name -> google.protobuf.Duration
+	112, // 17: mica.guest.v1alpha1.StopContainerRequest.grace:type_name -> google.protobuf.Duration
 	16,  // 18: mica.guest.v1alpha1.StopContainerResponse.container:type_name -> mica.guest.v1alpha1.Container
 	26,  // 19: mica.guest.v1alpha1.BootResponse.entrypoint_user:type_name -> mica.guest.v1alpha1.Ids
-	109, // 20: mica.guest.v1alpha1.RunConfig.env:type_name -> mica.guest.v1alpha1.RunConfig.EnvEntry
+	110, // 20: mica.guest.v1alpha1.RunConfig.env:type_name -> mica.guest.v1alpha1.RunConfig.EnvEntry
 	35,  // 21: mica.guest.v1alpha1.RunConfig.files:type_name -> mica.guest.v1alpha1.File
 	28,  // 22: mica.guest.v1alpha1.RunConfig.probes:type_name -> mica.guest.v1alpha1.Probe
 	29,  // 23: mica.guest.v1alpha1.Probe.exec:type_name -> mica.guest.v1alpha1.ExecProbe
 	30,  // 24: mica.guest.v1alpha1.Probe.tcp:type_name -> mica.guest.v1alpha1.TcpProbe
 	31,  // 25: mica.guest.v1alpha1.Probe.http_get:type_name -> mica.guest.v1alpha1.HttpGetProbe
-	111, // 26: mica.guest.v1alpha1.Probe.initial_delay:type_name -> google.protobuf.Duration
-	111, // 27: mica.guest.v1alpha1.Probe.period:type_name -> google.protobuf.Duration
-	111, // 28: mica.guest.v1alpha1.Probe.timeout:type_name -> google.protobuf.Duration
+	112, // 26: mica.guest.v1alpha1.Probe.initial_delay:type_name -> google.protobuf.Duration
+	112, // 27: mica.guest.v1alpha1.Probe.period:type_name -> google.protobuf.Duration
+	112, // 28: mica.guest.v1alpha1.Probe.timeout:type_name -> google.protobuf.Duration
 	2,   // 29: mica.guest.v1alpha1.ProbeResult.status:type_name -> mica.guest.v1alpha1.ProbeStatus
-	112, // 30: mica.guest.v1alpha1.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
+	113, // 30: mica.guest.v1alpha1.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
 	32,  // 31: mica.guest.v1alpha1.WatchProbesResponse.result:type_name -> mica.guest.v1alpha1.ProbeResult
 	37,  // 32: mica.guest.v1alpha1.NetworkConfig.ipv4:type_name -> mica.guest.v1alpha1.Ipv4Config
 	38,  // 33: mica.guest.v1alpha1.NetworkConfig.ipv6:type_name -> mica.guest.v1alpha1.Ipv6Config
@@ -7129,8 +7181,8 @@ var file_guest_v1alpha1_guest_proto_depIdxs = []int32{
 	36,  // 35: mica.guest.v1alpha1.CatchUpRequest.network:type_name -> mica.guest.v1alpha1.NetworkConfig
 	42,  // 36: mica.guest.v1alpha1.CatchUpRequest.identity:type_name -> mica.guest.v1alpha1.GuestIdentity
 	3,   // 37: mica.guest.v1alpha1.ExecRecord.status:type_name -> mica.guest.v1alpha1.ExecStatus
-	112, // 38: mica.guest.v1alpha1.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
-	110, // 39: mica.guest.v1alpha1.ExecRequest.env:type_name -> mica.guest.v1alpha1.ExecRequest.EnvEntry
+	113, // 38: mica.guest.v1alpha1.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
+	111, // 39: mica.guest.v1alpha1.ExecRequest.env:type_name -> mica.guest.v1alpha1.ExecRequest.EnvEntry
 	52,  // 40: mica.guest.v1alpha1.ExecRequest.terminal:type_name -> mica.guest.v1alpha1.TerminalSize
 	50,  // 41: mica.guest.v1alpha1.ExecResponse.record:type_name -> mica.guest.v1alpha1.ExecRecord
 	4,   // 42: mica.guest.v1alpha1.OutputChunk.stream:type_name -> mica.guest.v1alpha1.OutputStream
@@ -7250,7 +7302,7 @@ func file_guest_v1alpha1_guest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_guest_v1alpha1_guest_proto_rawDesc), len(file_guest_v1alpha1_guest_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   101,
+			NumMessages:   102,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

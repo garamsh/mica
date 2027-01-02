@@ -35,6 +35,31 @@ func TestNodeAPIFileWriteThenRead(t *testing.T) {
 	assert.Equal(t, content, string(got))
 }
 
+// A file that changed while it was read is file-changed while the answer has not
+// begun, and ends an answer that has begun short, so no client takes it for
+// whole. The control is another failure of the read before the answer.
+func TestNodeAPIFileReadOfAChangingFile(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt", strings.Repeat("x", fileChunkBytes)).StatusCode)
+	read := func(end error, after int) *http.Response {
+		rt.set(func() { rt.readEnd, rt.readBytes = end, after })
+		return send(t, srv, http.MethodGet, "alice", sandboxPath+"/file?path=/work/a.txt", "")
+	}
+	changed := v1alpha2.NewFileChanged("/work/a.txt changed while it was read")
+
+	resp := read(changed, 0)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileChanged.TypeURI(), problemOf(t, resp).Type)
+	resp = read(v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "the disk failed"), 0)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemRuntimeFailed.TypeURI(), problemOf(t, resp).Type)
+
+	resp = read(changed, fileChunkBytes-1)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_, err := io.ReadAll(resp.Body)
+	require.Error(t, err, "the answer has no end")
+}
+
 func TestNodeAPIFileWriteCutShortKeepsTheFile(t *testing.T) {
 	srv, _, _ := newNodeAPI(t)
 	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt", "whole").StatusCode)

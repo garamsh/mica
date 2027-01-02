@@ -73,7 +73,7 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 	switch state {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {
-			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins, featureProcessGroup}}
+			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins, featureProcessGroup, featureWholeRead}}
 			if m.pb.GetPod() != nil {
 				m.pb.GuestAgent.Features = append(m.pb.GuestAgent.Features, featureContainers, featureClaims)
 			}

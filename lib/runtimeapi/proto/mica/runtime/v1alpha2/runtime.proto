@@ -130,6 +130,10 @@ message Failure {
   // since: the volume's name. The Machine can still boot with the claim.
   // Release 16 (runtime-api.md, RA-200).
   string stale_volume = 3;
+  // Set on a Read file that FAILED because the file's content changed while it
+  // was read: the chunks sent are not what the file held at any one moment, and
+  // another read may find it whole. Release 28 (runtime-api.md, RA-103).
+  bool file_changed = 4;
 }
 
 // OutputGone is a status detail of a read of exec output whose offset is older
@@ -1865,7 +1869,10 @@ message ReadFileRequest {
   string container = 3;
 }
 
-// ReadFileResponse is one chunk of the file, in order.
+// ReadFileResponse is one chunk of the file, in order. A stream that ends
+// cleanly carried what the file held at one moment, where the Machine's Guest
+// Agent serves "whole-read/v1"; one whose file changed ends as a Failure with
+// file_changed, before the last chunk (release 28, runtime-api.md, RA-103).
 message ReadFileResponse {
   bytes chunk = 1;
 }

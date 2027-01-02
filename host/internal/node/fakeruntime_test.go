@@ -138,6 +138,9 @@ type fakeRuntime struct {
 	// onReadFile, when set, is called first by each ReadFile with its path,
 	// outside mu.
 	onReadFile func(path string)
+	// readEnd, when set, ends each ReadFile after readBytes of the file.
+	readEnd   error
+	readBytes int
 	// takeInput, when set, answers how much of the bytes a WriteExecInput
 	// brings the command takes, or the call's failure, under mu.
 	takeInput func(data []byte) (int, error)
@@ -944,6 +947,10 @@ func (f *fakeRuntime) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.Server
 	f.mu.Lock()
 	err := f.running(req.GetMachineId())
 	data, ok := f.files[req.GetPath()]
+	end := f.readEnd
+	if end != nil {
+		data = data[:min(f.readBytes, len(data))]
+	}
 	f.mu.Unlock()
 	if err != nil {
 		return err
@@ -958,7 +965,7 @@ func (f *fakeRuntime) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.Server
 		}
 		data = data[n:]
 	}
-	return nil
+	return end
 }
 
 func (f *fakeRuntime) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.WriteFileRequest, v1alpha2.WriteFileResponse]) error {

@@ -913,7 +913,11 @@ type Failure struct {
 	// claim volume is not the one the snapshot was made with, or was written
 	// since: the volume's name. The Machine can still boot with the claim.
 	// Release 16 (runtime-api.md, RA-200).
-	StaleVolume   string `protobuf:"bytes,3,opt,name=stale_volume,json=staleVolume,proto3" json:"stale_volume,omitempty"`
+	StaleVolume string `protobuf:"bytes,3,opt,name=stale_volume,json=staleVolume,proto3" json:"stale_volume,omitempty"`
+	// Set on a Read file that FAILED because the file's content changed while it
+	// was read: the chunks sent are not what the file held at any one moment, and
+	// another read may find it whole. Release 28 (runtime-api.md, RA-103).
+	FileChanged   bool `protobuf:"varint,4,opt,name=file_changed,json=fileChanged,proto3" json:"file_changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -967,6 +971,13 @@ func (x *Failure) GetStaleVolume() string {
 		return x.StaleVolume
 	}
 	return ""
+}
+
+func (x *Failure) GetFileChanged() bool {
+	if x != nil {
+		return x.FileChanged
+	}
+	return false
 }
 
 // OutputGone is a status detail of a read of exec output whose offset is older
@@ -10349,7 +10360,10 @@ func (x *ReadFileRequest) GetContainer() string {
 	return ""
 }
 
-// ReadFileResponse is one chunk of the file, in order.
+// ReadFileResponse is one chunk of the file, in order. A stream that ends
+// cleanly carried what the file held at one moment, where the Machine's Guest
+// Agent serves "whole-read/v1"; one whose file changed ends as a Failure with
+// file_changed, before the last chunk (release 28, runtime-api.md, RA-103).
 type ReadFileResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chunk         []byte                 `protobuf:"bytes,1,opt,name=chunk,proto3" json:"chunk,omitempty"`
@@ -12611,11 +12625,12 @@ var File_mica_runtime_v1alpha2_runtime_proto protoreflect.FileDescriptor
 
 const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\n" +
-	"#mica/runtime/v1alpha2/runtime.proto\x12\x15mica.runtime.v1alpha2\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"|\n" +
+	"#mica/runtime/v1alpha2/runtime.proto\x12\x15mica.runtime.v1alpha2\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9f\x01\n" +
 	"\aFailure\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".mica.runtime.v1alpha2.OutcomeKindR\x04kind\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12!\n" +
-	"\fstale_volume\x18\x03 \x01(\tR\vstaleVolume\"5\n" +
+	"\fstale_volume\x18\x03 \x01(\tR\vstaleVolume\x12!\n" +
+	"\ffile_changed\x18\x04 \x01(\bR\vfileChanged\"5\n" +
 	"\n" +
 	"OutputGone\x12'\n" +
 	"\x0fearliest_offset\x18\x01 \x01(\x04R\x0eearliestOffset\"B\n" +

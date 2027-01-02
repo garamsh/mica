@@ -29,7 +29,7 @@
 // owners under DIR and syncs none, "list-tree DIR" prints one line for each entry under DIR with its
 // mode, owner, group and content, "fill FILE" writes the file until a write fails and prints how,
 // "remove FILE" removes it, "pwd" prints the working directory the program runs in and stays
-// running, and the programs "copy", "wait", "getenv", "cwd" and "id" that the runtime API's
+// running, and the programs "copy", "wait", "getenv", "cwd", "id", "append", "cut" and "mode" that the runtime API's
 // conformance test runs, whose contract is its Config.ExecPrefix's.
 package main
 
@@ -245,6 +245,24 @@ func command(name string, args []string) {
 		}
 	case "fill":
 		fill(args[0])
+	case "cut":
+		size, err := strconv.ParseInt(args[1], 10, 64)
+		if err == nil {
+			err = os.Truncate(args[0], size)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	case "mode":
+		mode, err := strconv.ParseUint(args[1], 8, 32)
+		if err == nil {
+			err = os.Chmod(args[0], fs.FileMode(mode))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	case "remove":
 		if err := os.Remove(args[0]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
