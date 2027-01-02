@@ -113,7 +113,7 @@ type pluginVM struct {
 }
 
 // NewPlugins answers the Plugins of shim's VMs, opening the cache in
-// opts.Dir.
+// opts.Dir. It is called before the shim serves anything.
 func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, opts PluginOptions, log *slog.Logger) (*Plugins, error) {
 	cache, err := openPluginCache(opts.Dir)
 	if err != nil {
@@ -133,6 +133,7 @@ func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, o
 			p.known["sha256:"+e.Name()] = true
 		}
 	}
+	shim.plugins = p
 	p.puller = &pluginPuller{reg: opts.Registry, policies: opts.Policies, cache: cache, log: log, now: func() time.Time { return p.now() }, pulls: map[string]*pluginPull{}}
 	return p, nil
 }
@@ -331,6 +332,13 @@ func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h held
 			}
 		}
 	}
+	// Who waits for the condition reaches the computer next: its address is
+	// there by then.
+	if cond.Status == metav1.ConditionTrue && p.endpoint != "" && obj.Annotations[AnnotationNodeEndpoint] != p.endpoint {
+		if rv, err = p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationNodeEndpoint, &p.endpoint); err != nil {
+			return fmt.Errorf("set %s: %w", AnnotationNodeEndpoint, err)
+		}
+	}
 	conditions := slices.Clone(obj.Conditions)
 	if !meta.SetStatusCondition(&conditions, cond) {
 		return nil
@@ -403,6 +411,37 @@ func verdictText(pulled pulledPlugin) string {
 		return fmt.Sprintf("%s by %s", pulled.verdict.Outcome, pulled.verdict.Signer)
 	}
 	return pulled.verdict.Outcome.String()
+}
+
+// beginTries is how often begin writes again what another wrote meanwhile.
+const beginTries = 5
+
+// begin takes the status off the Sandbox of a Pod whose VM is about to be
+// made: it is of a VM before, which the Plugins may not have seen leave, and
+// the Pod is ready before they look at the new one.
+func (p *Plugins) begin(ctx context.Context, pod pod) error {
+	if p == nil || pod.Namespace == "" || pod.Name == "" {
+		return nil
+	}
+	sandbox := nodeapi.Sandbox{Namespace: pod.Namespace, Name: pod.Name}
+	var err error
+	for range beginTries {
+		var obj SandboxObject
+		obj, err = p.sandboxes.Sandbox(ctx, sandbox)
+		if errors.Is(err, ErrSandboxNotFound) {
+			return nil
+		}
+		if err == nil {
+			err = p.clear(ctx, sandbox, obj)
+		}
+		if !errors.Is(err, ErrSandboxConflict) {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("take the plugins' status of the VM before off the Sandbox %s/%s: %w", sandbox.Namespace, sandbox.Name, err)
+	}
+	return nil
 }
 
 // withdraw takes the status off the Sandbox of a Pod that left the node,

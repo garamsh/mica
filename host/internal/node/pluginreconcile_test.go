@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -489,4 +491,49 @@ func TestPlugins_ATrustPolicyWhoseSignersCannotBeReadRefusesOnlyWhatItRequires(t
 	require.Len(t, s, 1)
 	assert.Equal(t, PluginApplied, s[0].State, "a policy that requires no signature takes the plugin: %s", s[0].Message)
 	assert.Contains(t, s[0].Message, "its signature not checked, since the TrustPolicy default's signers cannot be read")
+}
+
+// contended are Sandboxes whose first writes another writer comes before, or that cannot be read.
+type contended struct {
+	*fakeSandboxes
+	conflicts int
+	down      bool
+}
+
+func (c *contended) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error) {
+	if c.down {
+		return SandboxObject{}, errors.New("no answer")
+	}
+	return c.fakeSandboxes.Sandbox(ctx, ref)
+}
+
+func (c *contended) SetAnnotation(ctx context.Context, ref nodeapi.Sandbox, rv, key string, value *string) (string, error) {
+	if c.conflicts > 0 {
+		c.conflicts--
+		return "", ErrSandboxConflict
+	}
+	return c.fakeSandboxes.SetAnnotation(ctx, ref, rv, key, value)
+}
+
+func TestPlugins_AVMIsNotMadeWhileTheStatusOfTheOneBeforeStays(t *testing.T) {
+	list := "[" + entry("node", "registry.test/plugins/node@"+testDigest, false) + "]"
+	f := newPlugins(t, map[string]string{annotationPlugins: list}, nil)
+	f.settle(t)
+	f.statuses(t, ws1)
+	api := &contended{fakeSandboxes: f.sandboxes, conflicts: 2}
+	f.plugins.sandboxes = api
+	pod := pod{Namespace: ws1.Namespace, Name: ws1.Name}
+
+	require.NoError(t, f.plugins.begin(t.Context(), pod))
+	assert.NotContains(t, f.sandboxes.objects[ws1].Annotations, AnnotationPluginsStatus, "written again after another's write")
+
+	api.down = true
+	assert.ErrorContains(t, f.plugins.begin(t.Context(), pod), "no answer")
+	deletePod(t, f.client, "pod-1", "ctr-1")
+	_, err := f.client.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "pod-1b", SandboxId: "pod-1b", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	assert.Equal(t, codes.Unavailable, status.Code(err), "the kubelet tries again: %v", err)
+	require.NoError(t, (*Plugins)(nil).begin(t.Context(), pod), "a node that merges none")
+	api.down = false
+	pod.Name = "none"
+	assert.NoError(t, f.plugins.begin(t.Context(), pod))
 }

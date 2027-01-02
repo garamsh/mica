@@ -18,7 +18,9 @@ import (
 const AnnotationPluginsStatus = "sandbox.garam.sh/plugins-status"
 
 // ConditionPlugins is the Sandbox condition that is true when every plugin
-// the Sandbox wants is applied, its reason the first that is not.
+// the Sandbox wants is applied and the devices it turns on are up in the VM
+// that runs now, its reason the first that is not. AnnotationNodeEndpoint is
+// there once it is true.
 const ConditionPlugins = "sandbox.garam.sh/Plugins"
 
 // maxPlugins is how many plugins a list may name, the most the Guest Agent
@@ -66,6 +68,9 @@ const (
 	ReasonTrustPolicyUnreadable = "TrustPolicyUnreadable"
 	// ReasonPluginApplied is a plugin the VM's guest merged.
 	ReasonPluginApplied = "Applied"
+	// ReasonDeviceStarting is a plugin the VM's guest merged, a device of
+	// which is on and not up yet, or not up again.
+	ReasonDeviceStarting = "DeviceStarting"
 	// ReasonWaitingForVM is a plugin the node holds for a VM that does not
 	// run, such as one that sleeps.
 	ReasonWaitingForVM = "WaitingForVM"
@@ -251,19 +256,19 @@ func keepSince(statuses []pluginStatus, previous string) {
 }
 
 // pluginsCondition answers ConditionPlugins for statuses: true when every
-// plugin not disabled is applied, otherwise false with the first that is not,
-// unknown while that one is pulled.
+// plugin not disabled is applied with its devices up, otherwise false with the
+// first that is not, unknown while that one is pulled or a device of it starts.
 func pluginsCondition(statuses []pluginStatus, now time.Time) metav1.Condition {
 	c := metav1.Condition{Type: ConditionPlugins, LastTransitionTime: metav1.NewTime(now)}
 	applied := 0
 	for _, s := range statuses {
-		switch s.State {
-		case PluginApplied:
+		switch {
+		case s.State == PluginApplied && s.Reason != ReasonDeviceStarting:
 			applied++
 			continue
-		case PluginDisabled:
+		case s.State == PluginDisabled:
 			continue
-		case PluginPulling:
+		case s.State == PluginPulling, s.State == PluginApplied:
 			c.Status = metav1.ConditionUnknown
 		default:
 			c.Status = metav1.ConditionFalse
