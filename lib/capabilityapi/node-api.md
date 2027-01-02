@@ -2,6 +2,19 @@
 
 The HTTPS API an implementation serves on each node, next to the Kubernetes API, for the Sandboxes that run there. It is enabled by the capability `node-api/v1` ([capabilities.md](capabilities.md#node-api)). [openapi.yaml](openapi.yaml) describes the same calls.
 
+## Contents
+
+- [Reaching it](#reaching-it)
+- [Paths](#paths)
+- [Authentication](#authentication)
+- [Authorization](#authorization)
+- [Errors](#errors)
+- [Common behaviour](#common-behaviour)
+- [Containers](#containers)
+- [Calls](#calls)
+- [Compatibility](#compatibility)
+- [Known implementations](#known-implementations)
+
 ## Reaching it
 
 - The caller reads the Sandbox's annotation `sandbox.garam.sh/node-endpoint`, a base URL such as `https://10.0.0.12:7443`, and sends each call to that base plus the path below.
@@ -34,16 +47,18 @@ Every call is on one Sandbox, under the workspace prefix:
 | PUT | `ports/{port}` | port expose | `sandbox.port.expose` |
 | DELETE | `ports/{port}` | port close | `sandbox.port.close` |
 | any | `ports/{port}/proxy/{path...}` | port proxy, HTTP and WebSocket | `sandbox.port.proxy` |
+| POST | `prepare` | prepare an image | `sandbox.prepare` |
 
 A method or path not in this table is answered `invalid-request` (400). `container` is described under [Containers](#containers).
 
 ## Authentication
 
 - A request carries exactly one credential. Two, or none, is `unauthenticated` (401). No caller is anonymous.
-- An implementation MUST accept a projected ServiceAccount token from the cluster's own issuer with the audience **`sandbox-node-api`**, sent as `Authorization: Bearer <token>`. It checks the token locally against the issuer's keys (`iss`, `aud`, `exp`, `nbf`, signature by an asymmetric algorithm) and maps it as the API server does: the name `system:serviceaccount:<namespace>:<name>` and the ServiceAccount groups.
+- An implementation MUST accept a projected ServiceAccount token from the cluster's own issuer with the audience **`sandbox-node-api`**, sent as `Authorization: Bearer <token>`. It checks the token locally against the issuer's keys (`iss`, `aud`, `exp`, `nbf`, `iat`, signature by an asymmetric algorithm), refuses one without `iat` or living longer than the operator's maximum (1 hour by default), and maps it as the API server does: the name `system:serviceaccount:<namespace>:<name>` and the ServiceAccount groups.
+- A token bound to a key (`cnf.jkt`) is sent as `Authorization: DPoP <token>`, with an RFC 9449 proof in the `DPoP` header.
 - An implementation MAY also accept other OIDC issuers and TLS client certificates (an X.509 CA or a SPIFFE trust domain). The operator configures those; a caller does not depend on them.
 - A caller sends a bearer token only to an `https` endpoint.
-- An implementation provides a ClusterRole named **`sandbox-node-api`**, bound to nobody. It grants every verb and subresource of `sandboxes` in `agents.x-k8s.io` that the [authorization](#authorization) table lists: `wake`, `pause`, `exec`, `terminal`, `files`, `ports` and `proxy`. A caller's operator binds the caller's own ServiceAccount to it, with a RoleBinding in the Sandboxes' namespace or a ClusterRoleBinding. The role does not aggregate into `edit` or `admin`.
+- An implementation provides a ClusterRole named **`sandbox-node-api`**, bound to nobody. It grants every verb and subresource of `sandboxes` in `agents.x-k8s.io` that the [authorization](#authorization) table lists: `wake`, `pause`, `exec`, `terminal`, `files`, `ports` and `proxy`, and `prepare` where the operator turns image preparation on. A caller's operator binds the caller's own ServiceAccount to it, with a RoleBinding in the Sandboxes' namespace or a ClusterRoleBinding. The role does not aggregate into `edit` or `admin`.
 
 ## Authorization
 
@@ -63,6 +78,7 @@ By default the implementation asks the Kubernetes API with a SubjectAccessReview
 | `sandbox.port.list` | `get` | `sandboxes/ports` |
 | `sandbox.port.close` | `delete` | `sandboxes/ports` |
 | `sandbox.port.proxy` | `create` | `sandboxes/proxy` |
+| `sandbox.prepare` | `create` | `sandboxes/prepare` |
 
 An implementation MAY let the operator use an external decision service instead (for example OpenID AuthZEN), with the action names above; a file action then carries `path`, and a port action `port`, as a property.
 
@@ -72,7 +88,7 @@ When the caller's token carries an `act` claim (RFC 8693 section 4.1), the AuthZ
 {"context": {"actor": {"type": "bot", "id": "<act.sub>", "properties": {"iss": "<act.iss>"}}}}
 ```
 
-Every failure refuses: a decision that cannot be had is `authorization-unavailable` (503). A refusal is `forbidden` (403). A Sandbox the node does not run is `sandbox-not-found` (404), told only to a caller allowed the action.
+Every failure refuses: a decision that cannot be had is `authorization-unavailable` (503). A refusal is `forbidden` (403). A Sandbox the node holds no sandbox for is `sandbox-not-found` (404), told only to a caller allowed the action; one whose sandbox is not running is `sandbox-not-running` (409).
 
 ## Errors
 
@@ -82,11 +98,11 @@ Every error is an RFC 9457 problem, `Content-Type: application/problem+json`:
 {"type": "tag:sandbox.garam.sh,2026:node-api/sandbox-not-found", "title": "The node runs no VM for this Sandbox", "status": 404, "detail": "...", "instance": "<request id>"}
 ```
 
-`type` is `tag:sandbox.garam.sh,2026:node-api/<name>`. A caller acts on `type` and `status`; `title` and `detail` are for people, and no `detail` carries a credential. A caller treats an unknown name by its status.
+`type` is `tag:sandbox.garam.sh,2026:node-api/<name>`. `type` is `about:blank` for an internal error of the implementation. A caller acts on `type` and `status`; `title` and `detail` are for people, and no `detail` carries a credential. A caller treats an unknown name by its status.
 
 | `<name>` | Status | When |
 |---|---|---|
-| `unauthenticated` | 401, `WWW-Authenticate: Bearer` (with `error="invalid_token"` when a token was given) | no credential, two, or one that does not verify |
+| `unauthenticated` | 401, `WWW-Authenticate` with a `Bearer` and a `DPoP` challenge (each with `error="invalid_token"` when a token was given) | no credential, two, or one that does not verify |
 | `forbidden` | 403 | the action is refused |
 | `authorization-unavailable` | 503, `Retry-After: 1` | no decision could be had |
 | `invalid-request` | 400 | a path, query or body that breaks the call's rules |
@@ -99,6 +115,7 @@ Every error is an RFC 9457 problem, `Content-Type: application/problem+json`:
 | `file-too-large` | 413 | a file write's body is over 1 GiB |
 | `file-conflict` | 409 | a file patch whose file is at neither digest, or whose patch does not apply or gives another digest |
 | `file-not-removable` | 409 | a removal names a directory that is not empty, or the guest cannot remove |
+| `file-changed` | 409 | the file changed while it was read; the read may be sent again |
 | `secret-reference` | 403 | the Sandbox's Pod refers to a Secret, so no exec, file call or terminal runs in it |
 | `pod-policy-unavailable` | 503, `Retry-After: 1` | the Pod could not be read to check it for Secret references |
 | `port-not-exposed` | 404 | the proxied port is not exposed |
@@ -110,6 +127,7 @@ Every error is an RFC 9457 problem, `Content-Type: application/problem+json`:
 - `wake`, `exec`, `terminal`, the file calls and the port proxy wake a sleeping sandbox first. `pause` and port list, expose and close do not.
 - Every call is a use of the sandbox, so it does not fall asleep for being idle while a call runs.
 - `exec`, the file calls and `terminal` are refused with `secret-reference` while the Sandbox's Pod refers to a Secret. `wake` and `pause` run nothing in the guest and are not checked.
+- Where the implementation serves computer sessions, `exec` and `terminal` are refused with the computer contract's `halted` (409) while the computer is halted.
 - A guest path is the query parameter `path`: absolute, clean (no `.` or `..` component, no doubled or trailing `/`), no NUL byte. A file read, write, patch or remove also refuses `/`.
 - Binary data in JSON (`data`, `patch`) is base64.
 
@@ -154,9 +172,9 @@ A Sandbox's Pod has one regular container, or several when [`multi-container`](c
 `200`, `Content-Type: application/x-ndjson`, one JSON object per line:
 
 - output: `{"stream": "stdout" | "stderr", "data": "<base64>"}`
-- last line: `{"exit": {"code": 0, "signal": 0, "reason": ""}}`. `code` is the exit code, or 128 plus the signal. `signal` is set when a signal ended it. `reason` is set when the command did not run to its end (it did not start, or the sandbox stopped).
+- last line: `{"exit": {"code": 0, "signal": 0, "reason": ""}}`. `code` is the exit code, or 128 plus the signal. `signal` is set when a signal ended it. `reason` is set when the command did not run to its end (it did not start, or the sandbox stopped) or some of its output was lost; lost output is also said in the output, and `code` is then 137.
 
-An error after the stream began ends it without an exit line.
+An error after the stream began ends it without an exit line. A caller that ends the call before the exit line ends the command with SIGKILL. Unknown fields are `invalid-request`.
 
 ### terminal
 
@@ -164,14 +182,14 @@ An error after the stream began ends it without an exit line.
 
 Request lines:
 
-1. Start: `{"command": [...], "env": {...}, "workingDir": "", "user": "", "size": {"rows": 24, "columns": 80}}`. Fields as exec; `size` required, rows and columns 1 to 65535. No `TERM` is set unless `env` gives one.
+1. Start: `{"command": [...], "env": {...}, "workingDir": "", "user": "", "size": {"rows": 24, "columns": 80}}`. Fields as exec, unknown ones refused; `size` required, rows and columns 1 to 65535. No `TERM` is set unless `env` gives one.
 2. Then any number of: `{"data": "<base64>"}` (input), `{"resize": {"rows": R, "columns": C}}`, `{"close": true}` (ends the input after `data`; the terminal stays open — to send end of file, write the terminal's EOF character).
 
 Answer lines: `{"data": "<base64>"}` (output), and last `{"exit": {...}}` as exec. A caller that ends the call before the exit line ends the command with SIGHUP.
 
 ### file read
 
-`GET file?path=<path>`. `200`, `Content-Type: application/octet-stream`, the file whole. No link is followed. A path that names nothing is `file-not-found`; anything but a regular file is `invalid-request`. A failure after the first bytes ends the answer short.
+`GET file?path=<path>`. `200`, `Content-Type: application/octet-stream`, the file whole. No link is followed. A path that names nothing is `file-not-found`; anything but a regular file is `invalid-request`. A whole answer is what the file held at one moment: a file that changed while it was read is `file-changed` (409) while the answer has not begun, and ends the answer short after that. Any other failure after the first bytes ends the answer short.
 
 ### file write
 
@@ -235,8 +253,12 @@ The paths under the directory that match, relative to it, sorted. The glob is ma
 `<any method> ports/{port}/proxy/{path...}`. Wakes the sandbox, then passes the request to the exposed guest port as `/{path...}` with the same query, and passes the answer back.
 
 - A port not exposed is `port-not-exposed`. A port nothing answers on is `port-unreachable`.
-- The caller's `Authorization` and `Proxy-Authorization` never reach the guest. `Forwarded` and `X-Forwarded-For`, `-Host`, `-Proto` reach it as the caller sent them.
+- The caller's `Authorization`, `DPoP` and `Proxy-Authorization` never reach the guest. `Forwarded` and `X-Forwarded-For`, `-Host`, `-Proto` reach it as the caller sent them.
 - **WebSocket.** Over HTTP/1.1, an upgrade request is passed to the guest and, after `101`, bytes are copied both ways until either side ends. HTTP/2 carries no upgrade, so a caller that holds an HTTP/2 connection makes a separate HTTP/1.1 connection for a WebSocket.
+
+### prepare
+
+`POST prepare`, `Content-Type: application/json`: `{"image": "<repository>@<digest>"}`. Pulls the image onto the Sandbox's node and answers `200` `{"image": "<repository>@<digest>", "state": "Preparing"}`, until a later call answers `"Ready"`. A Sandbox prepares one image at a time: a call for another ends the one before. A pull that failed is `runtime-failed`, and a node that can pull none is `runtime-unavailable`.
 
 ## Compatibility
 
@@ -244,4 +266,4 @@ Within node API v1 an implementation may add an optional field, a call, a proble
 
 ## Known implementations
 
-mvmd's node agent serves all of v1 on port 7443 by default. From its dev.11 release its default ServiceAccount audience and its chart's ClusterRole are `sandbox-node-api`, its problem types are `tag:sandbox.garam.sh,2026:node-api/<name>`, and it answers a patch conflict as `file-conflict`. Its realm is `mvm-node`, which is not part of the contract.
+MICA's node agent, `mica-node`, serves all of v1 on port 7443 by default. Its default ServiceAccount audience and its chart's ClusterRole are `sandbox-node-api`. Its realm is `mica-node`, which is not part of the contract. It prepares images only where the operator turns that on.

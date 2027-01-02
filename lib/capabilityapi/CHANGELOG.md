@@ -1,6 +1,16 @@
 # Changelog
 
-The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md). The tag `specs/sandbox-capabilities/v1.0.0` is not the release 1.0.0 of this spec, and an implementation does not use it: the first release is numbered 1.0.1.
+The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md). A release is tagged `lib/capabilityapi/v<version>`. Entries up to 1.0.0-rc.10 were written in the garam repository, where tags were `specs/sandbox-capabilities/v<version>`. The tag `specs/sandbox-capabilities/v1.0.0` is not the release 1.0.0 of this spec, and an implementation does not use it: the first release is numbered 1.0.1.
+
+## 1.0.0-rc.11
+
+- The spec moved to MICA's repository, `lib/capabilityapi`, with its history. The Go module is `github.com/garamsh/mica/lib/capabilityapi`. The CRDs are the files of `lib/workspaceapi`. No name moved: they stay under `sandbox.garam.sh`, and capabilities stay `v1`.
+- The text now says what MICA does, where the two differed.
+- New capability `claim-volume/v1`, which MICA announced and the spec did not define. Conformance: CLM-1 to CLM-3.
+- New node API call `prepare`, the problem `file-changed`, DPoP-bound tokens and the token lifetime rule.
+- Annotations: `suspend-released`, the `devices` field of a plugin entry, and the plugin reasons of devices. The CSI driver of container sockets is described.
+- `suspend-memory`, `snapshot`, `template-restore`, the root disk size, `display`, `egress` and `internet-egress` say the conditions MICA has.
+- Conformance: BASE-7, SUSP-4, TMPL-5 and MULTI-8 are retired; BASE-9, SUSP-5, TMPL-6 and MULTI-12 take their places.
 
 ## 1.0.0-rc.10
 

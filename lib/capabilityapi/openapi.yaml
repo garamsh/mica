@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Workspace node API
-  version: 1.0.0-rc.2
+  version: 1.0.0-rc.11
   description: >-
     Served per node by an implementation that announces node-api/v1. The base URL is the
     Sandbox's sandbox.garam.sh/node-endpoint annotation. TLS 1.3 only. Errors are RFC 9457
@@ -20,6 +20,7 @@ tags:
   - name: exec
   - name: files
   - name: ports
+  - name: images
 paths:
   /v1/namespaces/{namespace}/sandboxes/{name}/wake:
     parameters:
@@ -343,6 +344,29 @@ paths:
           description: A WebSocket upgrade the guest took (HTTP/1.1).
         default:
           description: The guest's answer, or a problem from the node API.
+  /v1/namespaces/{namespace}/sandboxes/{name}/prepare:
+    parameters:
+      - $ref: "#/components/parameters/namespace"
+      - $ref: "#/components/parameters/name"
+    post:
+      tags: [images]
+      operationId: prepare
+      summary: Pull an image onto the Sandbox's node. Action sandbox.prepare.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PrepareRequest"
+      responses:
+        "200":
+          description: The node holds the image, or is pulling it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrepareResponse"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   securitySchemes:
     serviceAccountToken:
@@ -352,7 +376,8 @@ components:
       description: >-
         A projected ServiceAccount token of the cluster's issuer with the audience
         sandbox-node-api. An implementation may also accept other OIDC issuers and TLS client
-        certificates; a request carries exactly one credential.
+        certificates; a request carries exactly one credential. A token bound to a key
+        (cnf.jkt) is sent with the DPoP scheme and a proof in the DPoP header (RFC 9449).
   parameters:
     namespace:
       name: namespace
@@ -451,6 +476,7 @@ components:
             - tag:sandbox.garam.sh,2026:node-api/file-too-large
             - tag:sandbox.garam.sh,2026:node-api/file-conflict
             - tag:sandbox.garam.sh,2026:node-api/file-not-removable
+            - tag:sandbox.garam.sh,2026:node-api/file-changed
             - tag:sandbox.garam.sh,2026:node-api/secret-reference
             - tag:sandbox.garam.sh,2026:node-api/pod-policy-unavailable
             - tag:sandbox.garam.sh,2026:node-api/port-not-exposed
@@ -472,8 +498,26 @@ components:
         state:
           type: string
           enum: [Running, Paused]
+    PrepareRequest:
+      type: object
+      additionalProperties: false
+      required: [image]
+      properties:
+        image:
+          type: string
+          description: "<repository>@<digest>"
+    PrepareResponse:
+      type: object
+      required: [image, state]
+      properties:
+        image:
+          type: string
+        state:
+          type: string
+          enum: [Preparing, Ready]
     ExecRequest:
       type: object
+      additionalProperties: false
       required: [command]
       properties:
         command:

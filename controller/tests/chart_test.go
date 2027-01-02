@@ -252,7 +252,7 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 }
 
 // TestChart_NodeAPIClusterRoleIsBoundToNobody holds the ClusterRole sandbox-node-api (NAPI-19 of the
-// sandbox-capabilities specification): the verb on each Sandbox subresource the node API's calls are
+// capability specification, lib/capabilityapi): the verb on each Sandbox subresource the node API's calls are
 // authorized as, and no binding of it, so no one holds the rights until the operator binds them.
 func TestChart_NodeAPIClusterRoleIsBoundToNobody(t *testing.T) {
 	want := []string{"get sandboxes/files", "update sandboxes/files"}

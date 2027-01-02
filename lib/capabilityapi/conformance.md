@@ -4,6 +4,24 @@ Statements an implementation must pass for each capability it announces. Each on
 
 An implementation conforms to spec version X when it passes every statement for the basic functions and for each capability it announces.
 
+## Contents
+
+- [Announcement](#announcement-ann)
+- [Basic functions](#basic-functions-base)
+- [node-api](#node-api-napi)
+- [node-wake](#node-wake-wake)
+- [suspend-memory](#suspend-memory-susp)
+- [snapshot](#snapshot-snap)
+- [template-restore](#template-restore-tmpl)
+- [plugins](#plugins-plug)
+- [display](#display-disp)
+- [grow-disk](#grow-disk-grow)
+- [egress](#egress-egr)
+- [internet-egress](#internet-egress-inet)
+- [trust-policy](#trust-policy-trust)
+- [multi-container](#multi-container-multi)
+- [claim-volume](#claim-volume-clm)
+
 ## Announcement (ANN)
 
 - **ANN-1.** Every capability in the RuntimeClass's `sandbox.garam.sh/capabilities` is one this spec defines, in the form `<name>/v<N>`.
@@ -19,8 +37,9 @@ An implementation conforms to spec version X when it passes every statement for 
 - **BASE-4.** `pods/exec` runs a command in the sandbox and returns its output and exit code.
 - **BASE-5.** Removed before release: egress control is only in `egress`.
 - **BASE-6.** With `resources.limits.ephemeral-storage: 10Gi` on the container, the root filesystem the workload sees is 10 GiB (within filesystem overhead).
-- **BASE-7.** A Pod with a volume the implementation documents as refused is refused at admission; one documented as ignored starts, without that mount.
+- **BASE-7.** Retired in 1.0.0-rc.11. BASE-9 took its place.
 - **BASE-8.** Without `multi-container/v1` announced, a Pod with two regular containers, or with an init container, is refused at admission.
+- **BASE-9.** A Pod with a volume the implementation documents as refused is refused, at admission or when its sandbox is created; one documented as ignored starts, without that mount.
 
 ## node-api (NAPI)
 
@@ -56,7 +75,8 @@ An implementation conforms to spec version X when it passes every statement for 
 - **SUSP-1.** A process started before `Suspended` is still running after `Running`, with its memory, and files written before are there.
 - **SUSP-2.** While suspended, the Sandbox carries `sandbox.garam.sh/suspend-snapshot`; after the restore it does not.
 - **SUSP-3.** The next Pod runs on the same node as the suspended one.
-- **SUSP-4.** A suspend that fails leaves the Pod running.
+- **SUSP-4.** Retired in 1.0.0-rc.11. SUSP-5 took its place.
+- **SUSP-5.** A suspend that fails leaves the Pod running while it is retried; one the implementation gives up is reported by a Warning event.
 
 ## snapshot (SNAP)
 
@@ -76,7 +96,8 @@ An implementation conforms to spec version X when it passes every statement for 
 - **TMPL-2.** Two Sandboxes restored from the same template have different hostnames and machine IDs.
 - **TMPL-3.** Without the annotation every Sandbox boots.
 - **TMPL-4.** Retired in 1.0.0-rc.9. TMPL-5 took its place.
-- **TMPL-5.** With `plugins` also announced, a plugin set listed in `sandbox.garam.sh/prebake` is snapshotted with those of its plugins that are no [engine](annotations.md#sandboxgaramshengine-inside-snapshot) applied, and a Sandbox of that set starts from it with them already `Applied`. An engine of the set reaches `Applied` after the restore, on a Sandbox that has the mark.
+- **TMPL-5.** Retired in 1.0.0-rc.11. TMPL-6 took its place.
+- **TMPL-6.** With `plugins` also announced, a plugin set listed in `sandbox.garam.sh/prebake` is snapshotted with those of its plugins applied that the implementation can snapshot, no [engine](annotations.md#sandboxgaramshengine-inside-snapshot) among them, and a Sandbox of that set starts from it with them already `Applied`. An engine of the set reaches `Applied` after the restore, on a Sandbox that has the mark.
 
 ## plugins (PLUG)
 
@@ -144,7 +165,14 @@ Each statement that a destination is not reached is checked against a listener t
 - **MULTI-5.** `PUT file` then `GET file` with `container=<second>` returns the same bytes, and the same path without `container` is the main container's file, not the second's.
 - **MULTI-6.** With `suspend-memory` also announced, a process in each container is still running after `Suspended` then `Running`. With `snapshot`, a Sandbox from a snapshot has a process of each container running.
 - **MULTI-7.** With `template-restore` also announced, a Sandbox whose template Pod's images differ in any one container from the template's snapshot boots instead of restoring.
-- **MULTI-8.** With `plugins` also announced, an entry with `container: <second>` applies in the second container and not in the main one; an entry naming a container the Pod does not hold sets `sandbox.garam.sh/Plugins` `False` with `PluginsInvalid`.
+- **MULTI-8.** Retired in 1.0.0-rc.11. MULTI-12 took its place.
 - **MULTI-9.** A `container` that names an init container that is not a sidecar is `404` `container-not-found`.
 - **MULTI-10.** With the Pod annotation `kubectl.kubernetes.io/default-container` naming the second container, calls without `container` act on the second container; without the annotation, on the first regular container.
 - **MULTI-11.** With `kubectl.kubernetes.io/default-container` naming a container the Pod does not hold, calls without `container` act on the first regular container, not `404`.
+- **MULTI-12.** With `plugins` also announced, an entry with `container: <second>` applies in the second container and not in the main one; an entry naming a container the Pod does not hold is `Failed` with `ApplyFailed`.
+
+## claim-volume (CLM)
+
+- **CLM-1.** A file written to a claim's mount in a Sandbox is there in the next Pod of the same claim.
+- **CLM-2.** A Pod with `persistentVolumeClaim.readOnly`, `volumeDevices`, or a claim of another volume mode or access mode does not run.
+- **CLM-3.** With `snapshot` also announced, a `SandboxSnapshot` of a running Sandbox that mounts a claim and has no other reason to fail is `Ready` `False` with `ClaimMounted`.

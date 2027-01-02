@@ -16,6 +16,7 @@ updates:
       - /e2e
       - /host
       - /lib/atomicfile
+      - /lib/capabilityapi
       - /lib/computerapi
       - /lib/hostapi
       - /lib/metrics

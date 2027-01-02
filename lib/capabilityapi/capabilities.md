@@ -2,6 +2,12 @@
 
 How a Sandbox RuntimeClass says what it can do, what every Sandbox RuntimeClass does, and what each v1 capability guarantees.
 
+## Contents
+
+- [Announcement](#announcement)
+- [Basic functions](#basic-functions)
+- [v1 capabilities](#v1-capabilities)
+
 ## Announcement
 
 A Sandbox RuntimeClass announces its capabilities in the annotation `sandbox.garam.sh/capabilities` on the `RuntimeClass` (`node.k8s.io/v1`).
@@ -37,7 +43,7 @@ A caller takes the RuntimeClass from its configuration, or picks one whose annou
 - A compatible change, such as an optional field, a new problem name or a new call, keeps the version. A caller ignores what it does not know.
 - Until the spec is released as 1.0.0, a release candidate may change a v1 capability incompatibly without a new version. [CHANGELOG.md](CHANGELOG.md) names each such change.
 - The spec's own semantic version is separate. A new capability, or a compatible change, is a minor version. A new version of a capability is a major version of the spec.
-- The first release is 1.0.1. The tag `specs/sandbox-capabilities/v1.0.0` is not a release of this spec, and an implementation does not use it: a rule that speaks of the release 1.0.0 means 1.0.1.
+- The first release is 1.0.1. A release is tagged `lib/capabilityapi/v<version>` in MICA's repository. The tag `specs/sandbox-capabilities/v1.0.0`, made in the garam repository where this spec was kept before, is not a release of it, and an implementation does not use it: a rule that speaks of the release 1.0.0 means 1.0.1.
 
 ## Basic functions
 
@@ -47,7 +53,7 @@ Every Sandbox RuntimeClass serves these, with or without an announcement. They u
 - **Delete.** Deleting the Sandbox ends its Pod and deletes the sandbox and its disk.
 - **Stop and start.** `spec.operatingMode: Suspended` ends the Pod; `Running` starts a new one. Whether the disk or memory survives a stop is not guaranteed here. [`suspend-memory`](#suspend-memory) guarantees it.
 - **Exec.** `pods/exec` (CRI exec) runs a command in the sandbox.
-- **Root disk size.** The sandbox's root disk is the size of the container's `resources.limits.ephemeral-storage`. Without that limit it is the implementation's default.
+- **Root disk size.** The sandbox's root disk is sized from the containers' `ephemeral-storage` limits: with one container, its limit. Without a limit the implementation may use the request or its default.
 - **Capacity.** An implementation MAY refuse a Sandbox create at admission when its capacity is full. The caller treats that refusal as retry-later.
 
 Egress control is not a basic function. Without the [`egress`](#egress) capability, whether and how the sandbox's outbound traffic is controlled depends on the implementation.
@@ -60,13 +66,13 @@ An implementation MAY refuse a Pod, at its admission or when its sandbox is crea
 - has a `hostPath` volume;
 - has a liveness, readiness or startup probe.
 
-For other Pod volumes an implementation MUST either refuse the Pod or ignore the volume, and MUST say in its documentation which it does for each volume type. A caller MUST NOT rely on a Pod volume being mounted in v1.
+For other Pod volumes an implementation MUST either refuse the Pod or ignore the volume, and MUST say in its documentation which it does for each volume type. A caller MUST NOT rely on a Pod volume being mounted in v1, but for what a capability says is mounted ([`claim-volume`](#claim-volume)).
 
-Known implementations: mvmd refuses secret references, `hostPath` volumes and probes, and on its classes `hostNetwork`, `hostPID`, `hostIPC` and privileged containers. It mounts an `emptyDir`, shared between the Pod's containers (a disk `emptyDir` is a directory on the VM's root disk, with a project quota at its `sizeLimit`, counted into the root disk size; `medium: Memory` is guest memory), and image volumes read-only. It ignores PVC, `configMap`, projected and CSI volumes. From its dev.10 release mvmd sizes the root disk from `ephemeral-storage`, so it passes BASE-6. mvmd admits several containers, init containers and sidecars (see [multi-container](#multi-container)). mvmd sets no limit on the count of Sandboxes; a cluster limits them with a `ResourceQuota` on `count/sandboxes.agents.x-k8s.io`.
+Known implementations: MICA refuses secret references, `hostPath` volumes and probes, and on its classes `hostNetwork`, `hostPID`, `hostIPC` and privileged containers. It mounts an `emptyDir`, shared between the Pod's containers (a disk `emptyDir` is a directory on the VM's root disk, with a project quota at its `sizeLimit`, counted into the root disk size; `medium: Memory` is guest memory), image volumes read-only, and claims as [`claim-volume`](#claim-volume) says. It refuses a Pod that mounts a `configMap`, projected, CSI or other volume when the sandbox is created, but for the service account token, which it leaves out. It sizes the root disk from every container's `ephemeral-storage` limit or request, 16 GiB for a container with neither, and each disk `emptyDir`'s `sizeLimit`. It admits several containers, init containers and sidecars (see [multi-container](#multi-container)). It sets no limit on the count of Sandboxes; a cluster limits them with a `ResourceQuota` on `count/sandboxes.agents.x-k8s.io`.
 
 ## v1 capabilities
 
-Each section says what v1 guarantees, what it enables, and what happens when it is not announced. Names of annotations are in [annotations.md](annotations.md); the CRDs are in [crds/](crds/); node API calls are in [node-api.md](node-api.md).
+Each section says what v1 guarantees, what it enables, and what happens when it is not announced. Names of annotations are in [annotations.md](annotations.md); the CRDs are in [lib/workspaceapi](../workspaceapi/); node API calls are in [node-api.md](node-api.md).
 
 ### node-api
 
@@ -76,11 +82,11 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 - Annotation `sandbox.garam.sh/node-endpoint` on the Sandbox, written by the implementation.
 - Condition `sandbox.garam.sh/GuestReady` on the Sandbox, and the Pod annotation `sandbox.garam.sh/probes` that it reports on.
 - Annotation `sandbox.garam.sh/exposed-ports` on the Sandbox, written by the implementation.
-- All node API v1 calls: wake, pause, exec, terminal, file, files, files/search, ports, port proxy.
+- All node API v1 calls: wake, pause, exec, terminal, file, files, files/search, ports, port proxy, prepare.
 
 **Without it.** No endpoint annotation appears. The caller has only `pods/exec` and nothing else of the node API.
 
-**Known implementations.** mvmd serves all node API v1 calls. The name `restart` under the workspace prefix, and the action `sandbox.restart`, are reserved for a later call; in v1 a restart goes through the `plugins` annotations.
+**Known implementations.** MICA serves all node API v1 calls. The name `restart` under the workspace prefix, and the action `sandbox.restart`, are reserved for a later call; in v1 a restart goes through the `plugins` annotations.
 
 ### node-wake
 
@@ -93,11 +99,11 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 **Without it.** A sandbox never sleeps by itself. `pause` may still be served by `node-api`, but the caller cannot assume a sleep keeps memory, and no `Sleep` condition or wake port is served.
 
-**Known implementations.** mvmd pauses in memory (reason `Paused`), and after a set time moves the sleeper to the node's disk (reason `NodeSnapshot`). Both wake on the node. Idle sleep is the operator's setting.
+**Known implementations.** MICA pauses in memory (reason `Paused`), and after a set time moves the sleeper to the node's disk (reason `NodeSnapshot`). Both wake on the node. Idle sleep is the operator's setting.
 
 ### suspend-memory
 
-**Guarantees.** `spec.operatingMode: Suspended` keeps the sandbox's memory and disk. The next Pod, after `Running`, resumes from where it stopped, on the same node. With `multi-container` this covers all of the sandbox's containers together: each one resumes where it stopped.
+**Guarantees.** `spec.operatingMode: Suspended` keeps the sandbox's memory and disk. The next Pod, after `Running`, resumes from where it stopped, on the same node. A Pod that holds a device, or differs from the suspended one in images, limits, programs or volumes, boots without the memory, and a Warning event says so. With `multi-container` this covers all of the sandbox's containers together: each one resumes where it stopped.
 
 **Enables.**
 - Annotation `sandbox.garam.sh/suspend-snapshot` on the Sandbox, written by the implementation while a suspend is held.
@@ -105,13 +111,13 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 **Without it.** `Suspended` stops the sandbox. Memory is lost, and the disk may be lost (basic functions).
 
-**Known implementations.** mvmd. A suspend that fails leaves the Pod running and records a Warning event `SuspendSnapshotFailed`. A Pod with a device ends without memory (event `SuspendMemoryNotKept`). If the node is lost, the suspend is lost; snapshots do not move between nodes.
+**Known implementations.** MICA. A suspend that fails leaves the Pod running and records a Warning event `SuspendSnapshotFailed`. After three attempts, or at the end of the termination grace period, the Pod ends without its memory (event `SuspendMemoryNotKept`) and the next one boots. A Pod with a device ends without memory (event `SuspendMemoryNotKept`). If the node is lost, the suspend is lost; snapshots do not move between nodes.
 
 ### snapshot
 
 **Guarantees.** A caller can take a named snapshot of a running Sandbox (memory and disk), list and delete it, and create a new Sandbox from it. With `multi-container` a snapshot holds all of the sandbox's containers together, and a Sandbox made from it resumes all of them.
 
-A Sandbox whose Pod mounts a PersistentVolumeClaim, where the implementation mounts one, has no snapshot, since a Sandbox made from it would write to the same claim beside the first: its `SandboxSnapshot` is `Ready` `False` with reason `ClaimMounted`.
+A Sandbox whose Pod mounts a PersistentVolumeClaim ([`claim-volume`](#claim-volume)) has no snapshot, since a Sandbox made from it would write to the same claim beside the first: its `SandboxSnapshot` is `Ready` `False` with reason `ClaimMounted`.
 
 Another exception is a Sandbox marked as holding an engine, by the annotation [`sandbox.garam.sh/engine-inside: "true"`](annotations.md#sandboxgaramshengine-inside-snapshot), whose sandbox may hold a login that is not to be copied:
 
@@ -121,18 +127,18 @@ Another exception is a Sandbox marked as holding an engine, by the annotation [`
 - The mark changes nothing else: the Sandbox's own sleep and suspend go on as before.
 
 **Enables.**
-- CRD `SandboxSnapshot` (`sandbox.garam.sh/v1alpha1`, namespaced). `spec.sandboxName` names a Sandbox of the same namespace and does not change. The implementation writes the status, with condition `Ready` and reasons `Taken`, `SnapshotFailed`, `DeviceAttached`, `ClaimMounted`, `EngineInside` or `VMNotRunning`. A failed snapshot is not tried again. The status's `node`, `handler`, `snapshotID` and digests are opaque to a caller.
+- CRD `SandboxSnapshot` (`sandbox.garam.sh/v1alpha1`, namespaced). `spec.sandboxName` names a Sandbox of the same namespace and does not change. The implementation writes the status, with condition `Ready` and reasons `Taken`, `SnapshotFailed`, `DeviceAttached`, `ClaimMounted`, `EngineInside` or `VMNotRunning`. A failed snapshot is not tried again. The status's `node`, `handler`, `snapshotID`, digests, `images` and `limits` are opaque to a caller.
 - Finalizer `sandbox.garam.sh/snapshot`, held until the stored snapshot is deleted.
 - Annotation `sandbox.garam.sh/from-snapshot` on a new Sandbox, naming a ready SandboxSnapshot of its namespace. It cannot change after create.
 - Annotation `sandbox.garam.sh/engine-inside` on the Sandbox, written by the caller or the implementation.
 
 **Without it.** The CRD may not be installed. A caller does not create a `SandboxSnapshot` and does not set `from-snapshot`. The `engine-inside` annotation is ignored.
 
-**Known implementations.** mvmd stores a snapshot on the node that ran the Sandbox, and a Sandbox made from it runs on that node, under the same handler and image. A Pod with a device has no snapshot (`DeviceAttached`), and MICA takes none of a Pod that mounts a claim (`ClaimMounted`). Moving snapshots between nodes is not built. MICA, which was mvmd, has `engine-inside` and `EngineInside` from commit `20b85af2d143294e72a7f8bcaba56a7fca48054d` of its development branch, which no release after v0.4.2 holds yet: its node agent marks a Sandbox before it merges a plugin that is an engine.
+**Known implementations.** MICA stores a snapshot on the node that ran the Sandbox, and a Sandbox made from it runs on that node, under the same handler, images and limits. A Pod with a device has no snapshot (`DeviceAttached`), and a Pod that mounts a claim none (`ClaimMounted`). Moving snapshots between nodes is not built. MICA has `engine-inside` and `EngineInside` from v0.5.0-dev.1: its node agent marks a Sandbox before it merges a plugin that is an engine.
 
 ### template-restore
 
-**Guarantees.** New Sandboxes of a marked `SandboxTemplate` start from a ready snapshot of the template rather than a boot. The snapshot is keyed by all the images of the template's Pod (every regular, init and sidecar container); a Sandbox whose images differ in any one boots instead. The guest gets a new hostname and machine identity. A warm pool's Sandboxes wait without running and start fast when claimed. A template's snapshot holds no engine that a plugin brings, so that none is in a sandbox before its [mark](annotations.md#sandboxgaramshengine-inside-snapshot).
+**Guarantees.** New Sandboxes of a marked `SandboxTemplate` start from a ready snapshot of the template rather than a boot. The snapshot is keyed by what it was made from, all the images of the template's Pod (every regular, init and sidecar container) among it; a Sandbox whose Pod differs in that boots instead. An implementation documents which Pods it makes no template of. The guest gets a new hostname and machine identity. A warm pool's Sandboxes wait without running and start fast when claimed. A template's snapshot holds no engine that a plugin brings, so that none is in a sandbox before its [mark](annotations.md#sandboxgaramshengine-inside-snapshot).
 
 **Enables.**
 - Annotation `sandbox.garam.sh/template-snapshot: "true"` on a `SandboxTemplate`.
@@ -140,7 +146,7 @@ Another exception is a Sandbox marked as holding an engine, by the annotation [`
 
 **Without it.** Every Sandbox boots. The annotations are ignored.
 
-**Known implementations.** mvmd snapshots a template once per node, after its probes pass. Until the node holds the snapshot, a Sandbox boots.
+**Known implementations.** MICA snapshots a template once per node, after its probes pass. Until the node holds the snapshot, a Sandbox boots. Its key covers the Pod's images, commands, environment, resources, volumes and security context among others. It makes no template of a Pod that mounts a claim, or takes an environment variable from a ConfigMap, a Secret, a resource field or most field references.
 
 ### plugins
 
@@ -153,17 +159,17 @@ Another exception is a Sandbox marked as holding an engine, by the annotation [`
 
 **Without it.** The annotations are ignored. No plugin is applied and no status is written.
 
-**Known implementations.** In mvmd a plugin is an OCI artifact of mvmd's own plugin format, built from a devcontainer Feature by mvmd's tool, and pinned by a sha256 digest; an unpinned reference is `Failed` with `NotPinned`. Signatures are checked against the `TrustPolicy` when `trust-policy` is announced. The plugin artifact format is not part of this spec in v1; a caller takes plugin references from its configuration.
+**Known implementations.** In MICA a plugin is an OCI artifact of MICA's own plugin format, built by `mica plugin build`, and pinned by a sha256 digest; an unpinned reference is `Failed` with `NotPinned`. Signatures are checked against the `TrustPolicy` when `trust-policy` is announced. The plugin artifact format is not part of this spec in v1; a caller takes plugin references from its configuration.
 
 ### display
 
 **Guarantees.** A graphical screen in the sandbox that a caller reaches as VNC over WebSocket on guest port 6080. Programs started in the sandbox open on `DISPLAY=:1`.
 
-**Enables.** Needs `plugins` and `node-api`. The caller turns the screen on by listing the implementation's display plugin (its reference comes from configuration) in `sandbox.garam.sh/plugins`, then exposes port 6080 through the node API and connects a WebSocket VNC client to the port proxy.
+**Enables.** Needs `plugins`; reaching the screen from outside the cluster needs `node-api`. The caller turns the screen on by listing the implementation's display plugin (its reference comes from configuration) in `sandbox.garam.sh/plugins`, then exposes port 6080 through the node API and connects a WebSocket VNC client to the port proxy.
 
 **Without it.** No screen is guaranteed. Port 6080 may serve nothing.
 
-**Known implementations.** mvmd's `display` plugin runs Xvfb, a window manager, x11vnc on the guest's loopback with no password, and websockify on port 6080. Only the node API's port proxy reaches it. Debian and Ubuntu bases only.
+**Known implementations.** MICA's `display` plugin runs Xvfb, a window manager, x11vnc on the guest's loopback with no password, and websockify on port 6080. Only the node API's port proxy reaches it. Debian and Ubuntu bases only.
 
 ### grow-disk
 
@@ -173,7 +179,7 @@ Another exception is a Sandbox marked as holding an engine, by the annotation [`
 
 **Without it.** A caller treats the root disk size as fixed for the life of its data.
 
-**Known implementations.** None yet. mvmd's root disk never grows, so mvmd does not announce `grow-disk/v1`.
+**Known implementations.** None yet. MICA's root disk never grows, so MICA does not announce `grow-disk/v1`.
 
 ### egress
 
@@ -190,7 +196,7 @@ Naming a `ModelProvider` in `routes` opens the LLM listener for it and nothing e
 
 **Without it.** Egress control depends on the implementation; the caller cannot rely on any. The CRDs may not be installed and the annotations are ignored.
 
-**Known implementations.** MICA, which was mvmd, uses the sluice gateway. It passes TCP 80 and 443 and DNS through the gateway and drops other UDP, ICMP and IPv6. A Pod without a policy reaches no host. The operator configures the LLM listener's address. Reading `ModelProvider` and `connections` follows this version of the spec. Reading an address in `hosts` follows 1.0.0-rc.10.
+**Known implementations.** MICA uses the sluice gateway. It sends every TCP connection of a sandbox to the gateway but port 25, which it drops, passes DNS, and drops other UDP, ICMP and IPv6. A Pod without a policy reaches no host. The operator configures the LLM listener's address.
 
 ### internet-egress
 
@@ -223,7 +229,7 @@ UDP, ICMP and IPv6 out of the sandbox may be dropped whole, and DNS may be answe
 
 **Without it.** A caller does not write `internet`, and each Sandbox reaches the hosts its policy names.
 
-**Known implementations.** None announces it yet.
+**Known implementations.** MICA announces it when the installation names its own ranges (`node.egressForbidden`).
 
 ### trust-policy
 
@@ -234,7 +240,7 @@ UDP, ICMP and IPv6 out of the sandbox may be dropped whole, and DNS may be answe
 
 **Without it.** No signature is checked by the implementation.
 
-**Known implementations.** mvmd checks images at Pod admission (and pins a signed tag to its digest) and plugins at pull. No policy means trust nothing and require nothing.
+**Known implementations.** MICA checks images at Pod admission (and pins a signed tag to its digest) and plugins at pull. No policy means trust nothing and require nothing.
 
 ### multi-container
 
@@ -248,4 +254,14 @@ UDP, ICMP and IPv6 out of the sandbox may be dropped whole, and DNS may be answe
 
 **Without it.** The implementation refuses at admission a Pod with more than one regular container or with any init container (a sidecar included). A caller does not create one, and the Pod's only container is the main container.
 
-**Known implementations.** mvmd announces `multi-container/v1` from its dev.12 release. It shares an `emptyDir` between the containers that mount it, announces image volumes (`volumes[].image`, read-only) with it, and ignores PVC, `configMap`, projected and CSI volumes. It records `images` in `suspend-snapshot`.
+**Known implementations.** MICA announces `multi-container/v1`. It shares an `emptyDir` between the containers that mount it, and announces image volumes (`volumes[].image`, read-only) with it. It records `images` in `suspend-snapshot`.
+
+### claim-volume
+
+**Guarantees.** A PersistentVolumeClaim of volume mode `Filesystem`, whose access modes are `ReadWriteOnce` or `ReadWriteOncePod` alone, that a container mounts with `volumeMounts` is a disk of the sandbox, and its data outlives the Pod. `persistentVolumeClaim.readOnly`, `volumeDevices` and any other claim are refused when the sandbox is created. No snapshot and no template snapshot is taken of such a Pod.
+
+**Enables.** No new name. It changes what a claim volume of a Pod does.
+
+**Without it.** A caller does not rely on a claim being mounted.
+
+**Known implementations.** MICA.

@@ -1,14 +1,14 @@
 # Annotations, conditions and finalizers
 
-Every name under `sandbox.garam.sh` that a caller sees, other than the CRDs in [crds/](crds/). For each: the object it is on, who writes it, who reads it, its value, and the capability that enables it ([capabilities.md](capabilities.md)).
+Every name under `sandbox.garam.sh` that a caller sees, other than the [CRDs](../workspaceapi/). For each: the object it is on, who writes it, who reads it, its value, and the capability that enables it ([capabilities.md](capabilities.md)).
 
 General rules:
 
-- An annotation whose capability is not announced is ignored by the implementation.
+- An implementation may act on an annotation whose capability it does not announce. A caller relies only on what is announced.
 - A Pod annotation is set in the Sandbox's `spec.podTemplate.metadata.annotations` (or the SandboxTemplate's), so every Pod of the Sandbox carries it.
 - A caller MUST NOT write an annotation this page says the implementation writes, and the implementation MUST NOT change one the caller writes.
 - The implementation writes by a merge patch against the version it read, so it does not drop another writer's annotation or condition.
-- Where an implementation writes something on a Sandbox for a Pod, it takes it off when the Pod leaves the node, unless the Pod is already running elsewhere. [`engine-inside`](#sandboxgaramshengine-inside-snapshot) is the exception: it is never taken off.
+- The endpoint, the plugins' status and the conditions are taken off when the Sandbox's Pod leaves the node, unless the Pod is already running elsewhere. Every other annotation the implementation writes stays as its section says.
 
 ## Annotations
 
@@ -31,10 +31,10 @@ General rules:
 ### `sandbox.garam.sh/probes` (node-api)
 
 - **On:** Pod. **Writes:** caller. **Reads:** implementation.
-- **Value:** a JSON array of probes the guest runs; their results make the `GuestReady` condition. Each probe:
+- **Value:** a JSON array of at most 8 probes the guest runs; their results make the `GuestReady` condition. Each probe:
   - `name`: 1 to 63 letters, digits, `-`, `_` and `.`, once per list.
-  - exactly one of `exec` (`{"argv": [...]}`, exit code 0 passes), `tcp` (`{"port": N}`, a connection to the guest's loopback passes) or `httpGet` (`{"port": N, "path": "/..."}`, a status 200 to 399 from the guest's loopback passes, no redirect followed).
-  - optional `initialDelay` (default `0s`), `period` (default `10s`), `timeout` (default `1s`), durations as `"5s"`; `successThreshold` (default 1) and `failureThreshold` (default 3).
+  - exactly one of `exec` (`{"argv": [...]}`, exit code 0 passes), `tcp` (`{"port": N}`, a connection to the guest's loopback passes) or `httpGet` (`{"port": N, "path": "/..."}` with an optional `scheme` whose one value is `"http"`; a `path` of at most 2048 printable ASCII characters without spaces; a status 200 to 399 from the guest's loopback passes, no redirect followed).
+  - optional `initialDelay` (default `0s`), `period` (default `10s`), `timeout` (default `1s`), durations as `"5s"`, at most `24h`, and `period` and `timeout` at least `1ms`; `successThreshold` (default 1) and `failureThreshold` (default 3).
 - Example: `[{"name":"http","httpGet":{"port":8080,"path":"/healthz"},"period":"5s"}]`.
 - A value that is not such a list refuses the Pod's container. Probes change only with a new Pod. A probe never restarts the sandbox.
 
@@ -47,12 +47,17 @@ General rules:
 ### `sandbox.garam.sh/suspend-snapshot` (suspend-memory)
 
 - **On:** Sandbox. **Writes:** implementation, when a `Suspended` Sandbox's Pod ends with its memory kept. **Reads:** implementation; a caller may read it.
-- **Value:** JSON `{"node", "handler", "snapshotId", "digest", "imageDigest", "images"}`; `images` is each container's name and image digest, which the next Pod's images must match by name (with `multi-container`; without it the one container's `imageDigest` is the whole). The value and each field (`handler` and `images` included) are opaque to a caller; only its presence means something: the next Pod resumes from it. Taken off after the restore.
+- **Value:** JSON `{"node", "handler", "snapshotId", "digest", "imageDigest", "images", "templateDigest", "termsBeforePin"}`; `images` is each container's name and image digest, which the next Pod's images must match by name (with `multi-container`; without it the one container's `imageDigest` is the whole). The value and each field are opaque to a caller; only its presence means something: the next Pod resumes from it if it still matches. Where it does not, the Pod boots without it, a `SuspendSnapshotDiscarded` event is recorded and the annotation stays for the Sandbox's owner to clear. The implementation takes it off after the restore, when the suspend did not finish, and when the `podTemplate` changed.
+
+### `sandbox.garam.sh/suspend-released` (suspend-memory)
+
+- **On:** Sandbox. **Writes:** implementation, when it takes a `suspend-snapshot` off because the `podTemplate` changed. **Reads:** implementation.
+- **Value:** JSON `{"node", "snapshotId"}`, opaque to a caller. While it is there and `suspend-snapshot` is not, the Sandbox's Pod boots anew, also where `from-snapshot` is set. The implementation takes it off after a later restore of the Sandbox's memory.
 
 ### `sandbox.garam.sh/from-snapshot` (snapshot)
 
 - **On:** Sandbox, at create. **Writes:** caller. **Reads:** implementation.
-- **Value:** the name of a ready `SandboxSnapshot` in the Sandbox's own namespace, never a namespace and name. A value that names none, or a change after create, is refused at admission.
+- **Value:** the name of a ready `SandboxSnapshot` in the Sandbox's own namespace, never a namespace and name. A value that names none, or a change after create, is refused at admission. A [`suspend-released`](#sandboxgaramshsuspend-released-suspend-memory) Sandbox boots anew instead.
 
 ### `sandbox.garam.sh/engine-inside` (snapshot)
 
@@ -74,24 +79,25 @@ An *engine* is an agent program that a person signs in to. The login stays in th
 ### `sandbox.garam.sh/prebake` (template-restore with plugins)
 
 - **On:** SandboxTemplate. **Writes:** caller or operator. **Reads:** implementation.
-- **Value:** a JSON array of at most 16 arrays, each a set of names from the template's `plugins` list, such as `[["docker"],["docker","display"]]`. Each set is snapshotted ahead with those plugins applied, but for a plugin that is an [engine](#sandboxgaramshengine-inside-snapshot), which is applied after a restore.
+- **Value:** a JSON array of at most 16 arrays, each a set of names from the template's `plugins` list, such as `[["docker"],["docker","display"]]`. Each name is in the template's list, and the template has `template-snapshot: "true"`. Each set is snapshotted ahead with those of its plugins applied that start services, are no [engine](#sandboxgaramshengine-inside-snapshot) and need no nested virtualization or GPU. The others are applied after a restore.
 
 ### `sandbox.garam.sh/plugins` (plugins)
 
 - **On:** SandboxTemplate or Sandbox; the Sandbox's value, when set, replaces the template's. **Writes:** caller. **Reads:** implementation.
-- **Value:** a JSON array of at most 32 entries `{"name", "ref", "options", "enabled"}`:
+- **Value:** a JSON array of at most 32 entries `{"name", "ref", "options", "enabled", "devices"}`:
   - `name`: 1 to 63 letters, digits, `_`, `.` and `-`, once per list, whatever the container.
-  - `ref`: an OCI reference pinned by digest, `<repository>@sha256:<hex>`.
-  - `container` (needs `multi-container`): the name of a regular container or sidecar of the Pod that gets the plugin. Default: the main container, named by the Pod's `kubectl.kubernetes.io/default-container` annotation, else the Pod's first regular container. A name the Pod does not hold makes the list invalid.
+  - `ref`: an OCI reference pinned by digest, `<repository>@sha256:<hex>`. An empty one makes the list invalid; one without a digest sets that plugin `Failed` with `NotPinned`.
+  - `container` (needs `multi-container`): the name of a regular container or sidecar of the Pod that gets the plugin. Default: the main container, named by the Pod's `kubectl.kubernetes.io/default-container` annotation, else the Pod's first regular container. A name the Pod does not hold sets that plugin `Failed` with `ApplyFailed`.
   - `options`: any JSON, the caller's own record; the implementation does not read it.
   - `enabled`: default `true`. `false` keeps the entry and detaches the plugin.
-- Without `multi-container` a `container` that does not name the Pod's one container makes the list invalid. Unknown fields make the list invalid. An invalid list sets `Plugins` to `False` with reason `PluginsInvalid` and changes nothing.
+  - `devices`: optional, each device kind to its settings, a JSON object; at most 16 in a list. What a device is, is not part of this spec.
+- Unknown fields make the list invalid. An invalid list sets `Plugins` to `False` with reason `PluginsInvalid` and changes nothing.
 
 ### `sandbox.garam.sh/plugins-status` (plugins)
 
 - **On:** Sandbox. **Writes:** implementation. **Reads:** caller.
 - **Value:** a JSON array, one entry per plugin in the list's order: `{"name", "digest", "state", "reason", "message", "since"}`. `digest` and `message` may be absent. `since` is an RFC 3339 time, kept while the entry does not change.
-- `state` is one of `Pulling`, `Applied`, `Disabled`, `RestartRequired`, `Failed`. `reason` is a CamelCase word; v1 names `Pulling`, `WaitingForVM`, `Applied`, `Disabled`, `AgentLacksPlugins`, `NeedsHardware`, `NotPinned`, `PullFailed`, `NotAPlugin`, `Untrusted`, `TrustPolicyUnreadable`, `NeedsMemory`, `AttachFailed`, `BaseMismatch`, `ApplyFailed`, `HardwareUnsupported`. A caller treats an unknown reason as its state says.
+- `state` is one of `Pulling`, `Applied`, `Disabled`, `RestartRequired`, `Failed`. `reason` is a CamelCase word; v1 names `Pulling`, `WaitingForVM`, `Applied`, `Disabled`, `AgentLacksPlugins`, `NeedsHardware`, `NotPinned`, `PullFailed`, `NotAPlugin`, `Untrusted`, `TrustPolicyUnreadable`, `NeedsMemory`, `AttachFailed`, `BaseMismatch`, `ApplyFailed`, `HardwareUnsupported`, and for a plugin with devices `DeviceStarting` (`Applied`), `DeviceRefused` and `DeviceFailed` (`Failed`) and `AgentLacksDrivers` (`RestartRequired`). A caller treats an unknown reason as its state says.
 
 ### `sandbox.garam.sh/restart-requested` (plugins)
 
@@ -120,7 +126,11 @@ An *engine* is an agent program that a person signs in to. The login stays in th
 
 ## Internal kinds
 
-`EgressPolicy` and `SandboxSnapshot` are internal: a program that makes Sandboxes writes and deletes their objects, and a person writes none. Their CRDs carry `sandbox.garam.sh/internal: "true"` and say so in their description. A cluster's administrator writes `ModelProvider` and, where they want one, `TrustPolicy`.
+`EgressPolicy` and `SandboxSnapshot` are internal: a program that makes Sandboxes writes and deletes their objects, and a person writes none. `EgressPolicy`'s CRD carries `sandbox.garam.sh/internal: "true"` and says so in its description. A cluster's administrator writes `ModelProvider` and, where they want one, `TrustPolicy`.
+
+## Container sockets
+
+A container that runs in no VM is not a Sandbox and takes no capability. Where the installation turns container sockets on, such a Pod takes its socket to the egress gateway by an ephemeral volume of the CSI driver `gateway-socket.sandbox.garam.sh`, whose attribute `egressPolicy` names an `EgressPolicy` of the Pod's namespace.
 
 ## Conditions
 
@@ -128,9 +138,9 @@ Conditions are on the Sandbox's `status.conditions`, standard `metav1.Condition`
 
 | Type | Capability | Values |
 |---|---|---|
-| `sandbox.garam.sh/GuestReady` | node-api | `True` `GuestReady`: the guest agent answered and every probe passes. `Unknown` `GuestAgentNotAnswered` or `ProbePending`. `False` `ProbeFailing`, `VMNotRunning` or `VMGone`. |
+| `sandbox.garam.sh/GuestReady` | node-api | `True` `GuestReady`: the guest agent answered and every probe passes. `Unknown` `GuestAgentNotAnswered` or `ProbePending`. `False` `ProbeFailing`, `VMNotRunning` or `VMGone`. While the VM is on the node's disk it stays as it was. |
 | `sandbox.garam.sh/Sleep` | node-wake | `True` while the sandbox sleeps, reason `Paused` (in memory) or `NodeSnapshot` (on the node's disk); `lastTransitionTime` is when it fell asleep. Absent while it runs. |
-| `sandbox.garam.sh/Plugins` | plugins | `True` `PluginsApplied` when every enabled plugin is applied. Otherwise the reason of the first that is not, `Unknown` while it is pulled; `False` `PluginsInvalid` for a list that is not valid. |
+| `sandbox.garam.sh/Plugins` | plugins | `True` `PluginsApplied` when every enabled plugin is applied and its devices are up. Otherwise the reason of the first that is not, `Unknown` while it is pulled or a device starts, else `False`; `False` `PluginsInvalid` for a list that is not valid. Absent without a list. |
 
 ## Finalizer
 

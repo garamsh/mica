@@ -1,3 +1,3 @@
-module github.com/garamsh/garam/specs/sandbox-capabilities
+module github.com/garamsh/mica/lib/capabilityapi
 
-go 1.27.5
+go 1.26.0

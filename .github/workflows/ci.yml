@@ -364,7 +364,7 @@ jobs:
               - '!host/*'
               - '!host/cmd/**'
               - '!host/internal/{devices,node,nodecheck}/**'
-              - '!lib/{atomicfile,computerapi,hostapi,initrd,metrics,nodeapi,plugin,podpolicy,release}/**'
+              - '!lib/{atomicfile,capabilityapi,computerapi,hostapi,initrd,metrics,nodeapi,plugin,podpolicy,release}/**'
               - '!lib/{runtimeapi,shimapi,telemetry,trust,workspaceapi}/**'
               - '!tooling/{bench,cloud-hypervisor,containerd,firecracker,importcheck,k3s,nfpm,packages,previous-release}/**'
               - '!tooling/protogen/**'
@@ -400,7 +400,7 @@ jobs:
             {"name":"host","modules":"./host","prep":"","rust":"false"},
             {"name":"mica","modules":"./mica","prep":"erofs-utils","rust":"false"},
             {"name":"shim-e2e","modules":"./shim ./e2e","prep":"","rust":"false"},
-            {"name":"lib","modules":"./lib/atomicfile ./lib/computerapi ./lib/hostapi ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/workspaceapi","prep":"","rust":"false"},
+            {"name":"lib","modules":"./lib/atomicfile ./lib/capabilityapi ./lib/computerapi ./lib/hostapi ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/workspaceapi","prep":"","rust":"false"},
             {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages","prep":"","rust":"false"}
           ]'
           rust_groups='[

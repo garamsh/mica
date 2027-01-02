@@ -8,7 +8,7 @@ What `dev` has of it is in the other responsibility documents, which the left co
 
 | Built | Missing |
 |---|---|
-| The Computer contract, its fake and its suite, and the session with its processes and six devices, from the node agent, on a Unix socket and over WebSocket ([computer.md](./computer.md)) | its names as `v1beta1`; `copy` and the capability specification in this repository |
+| The Computer contract, its fake and its suite, and the session with its processes and six devices, from the node agent, on a Unix socket and over WebSocket ([computer.md](./computer.md)) | its names as `v1beta1`; `copy` |
 | The Driver contract and its suite, the drivers of the screen, the pointer and the keyboard on X and on a Wayland compositor, of sound and of the elements, on both VMMs, and the plugins `display`, `sound` and `elements` ([device-driver.md](./device-driver.md)) | a plugin with the Wayland compositor; `touch`, `camera` and `clipboard`, which MICA v0.5.0 does not have |
 | On a cluster: the whole way from a bare machine to a screen ([first-computer.md](../operations/first-computer.md)) | One host without Kubernetes ([#1086](https://github.com/garamsh/mica/issues/1086)) |
 | The gateway as each computer's only way out (§sluice, the door of each box) | sluice's settings in MICA's own configuration on one host; a write token for a place after a person's yes |
@@ -36,7 +36,7 @@ What `dev` has of it is in the other responsibility documents, which the left co
 
 ### The Computer contract
 
-The present Computer contract is the capability specification, garam's [`specs/sandbox-capabilities`](https://github.com/garamsh/garam/tree/dev/specs/sandbox-capabilities). It moves to this repository, history kept, after garam 0.1.0; the name `sandbox.garam.sh` stays. Devices are new capabilities in it, so v1 clients go on working ([ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md)).
+The present Computer contract is the capability specification, [`lib/capabilityapi`](../../lib/capabilityapi/README.md), which moved here from garam with its history; the name `sandbox.garam.sh` stays. Devices are new capabilities in it, so v1 clients go on working ([ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md)).
 
 | Part | What it holds |
 |---|---|
@@ -205,7 +205,7 @@ Recording is not in MICA v0.5.0: a recorder is one more subscriber of the events
 
 | From | To |
 |---|---|
-| garam `specs/sandbox-capabilities` | this repository, history kept |
+| garam `specs/sandbox-capabilities` | this repository's `lib/capabilityapi`, history kept |
 | this repository's `plugins/engines` | Adam's images |
 | this repository's `plugins/display` | removed after garam's screen page has moved to the session |
 | garam's screen page and terminal path | stay in garam, as clients of the session |
