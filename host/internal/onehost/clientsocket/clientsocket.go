@@ -48,6 +48,9 @@ const (
 	suffix        = ".json"
 	// file is the socket's own name, in the directory of its object's.
 	file = "computer.sock"
+	// mark is the file that says that the directory the sockets are served in is
+	// mica-host's. No socket can have its name.
+	mark = ".mica-host"
 	// maxPath is the longest path a Unix socket may have on Linux.
 	maxPath = 107
 )
