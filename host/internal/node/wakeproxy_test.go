@@ -17,12 +17,38 @@ import (
 )
 
 func TestParseWakePorts(t *testing.T) {
-	ports, err := parseWakePorts("30080:8080, 30443:8443")
+	ports, err := parseWakePorts("30080:8080, 30443:8443", DefaultWakePorts)
 	require.NoError(t, err, "control: well-formed pairs are taken")
 	assert.Equal(t, []wakePort{{30080, 8080}, {30443, 8443}}, ports)
 
 	for _, bad := range []string{"30080", "30080:", ":8080", "0:8080", "30080:70000", "a:b", "30080:8080,"} {
-		_, err := parseWakePorts(bad)
+		_, err := parseWakePorts(bad, anyPort)
+		assert.Error(t, err, bad)
+	}
+}
+
+// anyPort lets a test serve the free port the system gave it.
+var anyPort = PortRange{First: 1, Last: 65535}
+
+func TestParseWakePortsTakesTheNodePortsOfTheRangeAlone(t *testing.T) {
+	ports, err := parseWakePorts("30000:80,32767:81", DefaultWakePorts)
+	require.NoError(t, err, "both ends are of the range")
+	assert.Len(t, ports, 2)
+
+	for _, value := range []string{"29999:80", "32768:80", "30000:80,8080:81"} {
+		ports, err := parseWakePorts(value, DefaultWakePorts)
+		assert.ErrorContains(t, err, "30000-32767", value)
+		assert.Empty(t, ports, value)
+	}
+}
+
+func TestParsePortRange(t *testing.T) {
+	r, err := ParsePortRange("20000-20010")
+	require.NoError(t, err)
+	assert.Equal(t, PortRange{First: 20000, Last: 20010}, r)
+
+	for _, bad := range []string{"", "30000", "30001-30000", "0-10", "1-65536", "a-b", "1-2-3"} {
+		_, err := ParsePortRange(bad)
 		assert.Error(t, err, bad)
 	}
 }
@@ -69,7 +95,7 @@ func newWakeProxy(t *testing.T, annotation string) (*WakeProxy, *fakeRuntime, *S
 	pod := pods.pods["team-a/ws-1"]
 	pod.Annotations = map[string]string{AnnotationWakePorts: annotation}
 	pods.pods["team-a/ws-1"] = pod
-	p := NewWakeProxy(shim, pods, "127.0.0.1", "/", time.Hour, testLog())
+	p := NewWakeProxy(shim, pods, "127.0.0.1", "/", anyPort, time.Hour, testLog())
 	p.dialGuest = dialUnmarked
 	return p, rt, shim
 }

@@ -130,6 +130,9 @@ node:
   # The most disk the node's template snapshots hold together, as a quantity such as 40Gi; past
   # it the least used is dropped (docs/architecture/workspace.md). Empty or 0 is no budget.
   templateDiskBudget: ""
+  # The node ports, first-last, a Pod's annotation sandbox.garam.sh/wake-ports chooses from, mica-node's
+  # --wake-port-range; a Pod that names one outside it has none of its wake ports served.
+  wakePortRange: "30000-32767"
   # What a container's VM takes where its Pod states no figure (docs/architecture/workspace.md):
   # vcpus without a CPU limit, memory (a multiple of 2Mi) without a memory limit, rootDisk (a
   # multiple of 1Mi) without an ephemeral-storage limit or request. Empty leaves mica-node's default.

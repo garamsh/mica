@@ -810,7 +810,7 @@ func (s *Shim) restoredSnapshot(ctx context.Context, c *container, images map[st
 	}
 	from, err := restores.snapshotToRestore(ctx, ref, c.Handler, images, c.Declared)
 	if err == nil && from != nil && len(c.Claims) > 0 {
-		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has the claim volume %q and its Sandbox names the SandboxSnapshot of another VM, whose memory does not match what the claim holds: take the annotation %s off the Sandbox", c.Claims[0].Volume, workspaceapi.AnnotationFromSnapshot)
+		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has the claim volume %q and its Sandbox names the SandboxSnapshot of another VM, whose memory does not match what the claim holds: the annotation %s does not change once the Sandbox is created, so create a Sandbox without it", c.Claims[0].Volume, workspaceapi.AnnotationFromSnapshot)
 	}
 	return from, err
 }

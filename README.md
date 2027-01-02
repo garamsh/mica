@@ -19,7 +19,7 @@ The target of MICA v0.5.0 is a computer that a person, a program or an agent can
 
 - No graphics card and no emulator can be added on a cluster.
 - A saved computer is restored only on the node that saved it, on the same CPU model, and by the versions of its virtual machine monitor that its release names.
-- On one host there is no command that makes a computer. A program does it through the runtime API's Go client, `lib/runtimeapi/`.
+- On one host, `mica-host` makes, lists, inspects and deletes computers and does no more yet. It is built from a checkout, and no package holds it ([docs/operations/one-host.md](./docs/operations/one-host.md)).
 
 ## The programs
 

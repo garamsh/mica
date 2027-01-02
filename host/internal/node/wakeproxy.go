@@ -36,13 +36,39 @@ const wakeTimeout = 30 * time.Second
 // for the ports to serve.
 const DefaultWakeInterval = 5 * time.Second
 
+// PortRange is the node ports from First to Last, both included.
+type PortRange struct {
+	First, Last int
+}
+
+// DefaultWakePorts is the node ports wake ports are chosen from unless the
+// operator sets another range: Kubernetes' NodePort range.
+var DefaultWakePorts = PortRange{First: 30000, Last: 32767}
+
+// ParsePortRange reads a range written first-last, such as "30000-32767".
+func ParsePortRange(value string) (PortRange, error) {
+	first, last, ok := strings.Cut(value, "-")
+	f, fErr := strconv.Atoi(first)
+	l, lErr := strconv.Atoi(last)
+	if !ok || fErr != nil || lErr != nil || f < 1 || l > 65535 || f > l {
+		return PortRange{}, fmt.Errorf("%q is not a port range first-last such as %s", value, DefaultWakePorts)
+	}
+	return PortRange{First: f, Last: l}, nil
+}
+
+// String writes the range as ParsePortRange reads it.
+func (r PortRange) String() string {
+	return fmt.Sprintf("%d-%d", r.First, r.Last)
+}
+
 // wakePort is one nodePort:guestPort pair.
 type wakePort struct {
 	node, guest int
 }
 
-// parseWakePorts reads AnnotationWakePorts' value.
-func parseWakePorts(value string) ([]wakePort, error) {
+// parseWakePorts reads AnnotationWakePorts' value, whose node ports are all
+// of allowed.
+func parseWakePorts(value string, allowed PortRange) ([]wakePort, error) {
 	var ports []wakePort
 	for pair := range strings.SplitSeq(value, ",") {
 		nodePort, guestPort, ok := strings.Cut(strings.TrimSpace(pair), ":")
@@ -50,6 +76,9 @@ func parseWakePorts(value string) ([]wakePort, error) {
 		g, gErr := strconv.Atoi(guestPort)
 		if !ok || nErr != nil || gErr != nil || n < 1 || n > 65535 || g < 1 || g > 65535 {
 			return nil, fmt.Errorf("%q is not nodePort:guestPort", pair)
+		}
+		if n < allowed.First || n > allowed.Last {
+			return nil, fmt.Errorf("node port %d is outside %s, the range wake ports are chosen from", n, allowed)
 		}
 		ports = append(ports, wakePort{node: n, guest: g})
 	}
@@ -90,6 +119,8 @@ type WakeProxy struct {
 	hostRoot string
 	interval time.Duration
 	log      *slog.Logger
+	// allowed is the node ports a Pod's wake ports are chosen from.
+	allowed PortRange
 	// listenIn listens on an address in the network namespace at a path.
 	listenIn func(path, address string) (net.Listener, error)
 	// dialGuest dials a port of a VM, marked as the client's own connection.
@@ -113,13 +144,14 @@ type wakeListener struct {
 // NewWakeProxy answers a WakeProxy over shim's VMs, listening on host (empty
 // for every address of the node), reading each Pod through pods and finding
 // a Pod's network namespace under hostRoot, where the host's root file
-// system is. interval zero is DefaultWakeInterval.
-func NewWakeProxy(shim *Shim, pods PodReader, host, hostRoot string, interval time.Duration, log *slog.Logger) *WakeProxy {
+// system is. It serves a Pod's wake ports when their node ports are all of
+// allowed. interval zero is DefaultWakeInterval.
+func NewWakeProxy(shim *Shim, pods PodReader, host, hostRoot string, allowed PortRange, interval time.Duration, log *slog.Logger) *WakeProxy {
 	if interval == 0 {
 		interval = DefaultWakeInterval
 	}
 	p := &WakeProxy{
-		shim: shim, pods: pods, host: host, hostRoot: hostRoot, interval: interval, log: log, listenIn: listenInNetNS,
+		shim: shim, pods: pods, host: host, hostRoot: hostRoot, allowed: allowed, interval: interval, log: log, listenIn: listenInNetNS,
 		ports: map[string]podPorts{}, serving: map[int]*wakeListener{}, forwarding: map[forwardKey]*wakeListener{},
 	}
 	p.dialGuest = func(ctx context.Context, address string) (net.Conn, error) {
@@ -293,7 +325,7 @@ func (p *WakeProxy) portsOf(ctx context.Context, sandbox nodeapi.Sandbox, uid st
 	}
 	var ports podPorts
 	if value, ok := pod.Annotations[AnnotationWakePorts]; ok {
-		if ports.wake, err = parseWakePorts(value); err != nil {
+		if ports.wake, err = parseWakePorts(value, p.allowed); err != nil {
 			return podPorts{}, fmt.Errorf("%s: %w", AnnotationWakePorts, err)
 		}
 	}

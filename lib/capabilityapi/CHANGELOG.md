@@ -7,6 +7,8 @@ The spec's own versions, [semver](https://semver.org/). Capability versions are 
 - The spec moved to MICA's repository, `lib/capabilityapi`, with its history. The Go module is `github.com/garamsh/mica/lib/capabilityapi`. The CRDs are the files of `lib/workspaceapi`. No name moved: they stay under `sandbox.garam.sh`, and capabilities stay `v1`.
 - The text now says what MICA does, where the two differed.
 - New capability `claim-volume/v1`, which MICA announced and the spec did not define. Conformance: CLM-1 to CLM-3.
+- `node-wake`: the node ports of `sandbox.garam.sh/wake-ports` are chosen from a range the operator sets.
+- A file patch's body is at most 8 MiB; over it is `file-too-large`.
 - New node API call `prepare`, the problem `file-changed`, DPoP-bound tokens and the token lifetime rule.
 - Annotations: `suspend-released`, the `devices` field of a plugin entry, and the plugin reasons of devices. The CSI driver of container sockets is described.
 - `suspend-memory`, `snapshot`, `template-restore`, the root disk size, `display`, `egress` and `internet-egress` say the conditions MICA has.

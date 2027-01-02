@@ -210,10 +210,19 @@ func fillChunk(r io.Reader, buf []byte) (int, error) {
 
 // patchFile applies a patch to the file, waking the VM first.
 func (a *NodeAPI) patchFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
+	tooLarge := nodeapi.NewProblem(nodeapi.ProblemFileTooLarge, "the body is above the largest a patch takes", t.id)
+	if r.ContentLength > nodeapi.MaxPatchBytes {
+		nodeapi.WriteProblem(w, tooLarge, false)
+		return
+	}
 	var req nodeapi.FilePatchRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, nodeapi.MaxFileBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, nodeapi.MaxPatchBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			nodeapi.WriteProblem(w, tooLarge, false)
+			return
+		}
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, "the body is not a file patch: "+err.Error(), t.id), false)
 		return
 	}
