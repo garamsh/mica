@@ -21,7 +21,7 @@ const served = `{
   "metadata": {
     "name": "ws-1", "namespace": "team-a",
     "labels": {"app": "ws"},
-    "annotations": {"example.com/owner": "a person"}
+    "annotations": {"example.com/owner": "a person", "sandbox.garam.sh/plugins": "[{\"name\":\"display\",\"ref\":\"registry.test/display` + digest + `\"}]", "sandbox.garam.sh/restart-requested": "1"}
   },
   "spec": {
     "operatingMode": "Running",
@@ -114,6 +114,9 @@ func TestCheck_RefusesWhatOneHostDoesNotDoByItsPath(t *testing.T) {
 		"an egress policy on the Pod":      {`"kubectl.kubernetes.io/default-container"`, `"sandbox.garam.sh/egress-policy"`, "spec.podTemplate.metadata.annotations[sandbox.garam.sh/egress-policy]", "no egress gateway yet"},
 		"an annotation from a later MICA":  {`"example.com/owner"`, `"sandbox.garam.sh/later"`, "metadata.annotations[sandbox.garam.sh/later]", "does not know the annotation"},
 		"the probes on the Sandbox":        {`"example.com/owner"`, `"sandbox.garam.sh/probes"`, "metadata.annotations[sandbox.garam.sh/probes]", "belongs on the Pod template"},
+		"plugins that are no list":         {`"[{\"name\":\"display\"`, `"[{\"nme\":\"display\"`, "metadata.annotations[sandbox.garam.sh/plugins]", "not a JSON array"},
+		"the plugins on the Pod":           {`"kubectl.kubernetes.io/default-container"`, `"sandbox.garam.sh/plugins"`, "spec.podTemplate.metadata.annotations[sandbox.garam.sh/plugins]", "belongs on the Sandbox"},
+		"the plugins' status":              {`"example.com/owner"`, `"sandbox.garam.sh/plugins-status"`, "metadata.annotations[sandbox.garam.sh/plugins-status]", "mica-host writes"},
 		"a probe with no kind":             {`,\"httpGet\":{\"port\":8080,\"path\":\"/\"}`, ``, "spec.podTemplate.metadata.annotations[sandbox.garam.sh/probes]", "sandbox.garam.sh/probes"},
 		"a claim template":                 {`"service": false,`, `"volumeClaimTemplates": [{"metadata": {"name": "a"}, "spec": {}}],`, "spec.volumeClaimTemplates", "no claims"},
 		"a Service":                        {`"service": false`, `"service": true`, "spec.service", "no Service"},

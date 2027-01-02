@@ -284,7 +284,7 @@ func run() error {
 		if devicesOn {
 			// Made before the shim API is served, so every sleep and wake is told to it.
 			var end func()
-			if computers, end, err = newComputers(shim, deviceCfg, runtimes, log); err != nil {
+			if computers, end, err = node.OpenComputers(shim, deviceCfg, runtimes, log); err != nil {
 				return err
 			}
 			defer end()

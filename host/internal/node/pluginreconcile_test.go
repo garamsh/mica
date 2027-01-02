@@ -210,7 +210,7 @@ func (f *pluginsFixture) condition(t *testing.T, sandbox nodeapi.Sandbox) *metav
 }
 
 func listOf(entries ...string) map[string]string {
-	return map[string]string{annotationPlugins: "[" + strings.Join(entries, ",") + "]"}
+	return map[string]string{AnnotationPlugins: "[" + strings.Join(entries, ",") + "]"}
 }
 
 func entry(name, ref string, enabled bool) string {
@@ -292,7 +292,7 @@ func TestPlugins_PullsAPluginTwoVMsWantOnceIntoOneFile(t *testing.T) {
 func TestPlugins_TurnsAPluginOffAndTakesTheStatusOffWithTheList(t *testing.T) {
 	node := testDigest
 	f := newPlugins(t, map[string]string{"keep": "me"}, nil)
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = "[" + entry("node", "registry.test/plugins/node@"+node, false) + "]"
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = "[" + entry("node", "registry.test/plugins/node@"+node, false) + "]"
 	f.settle(t)
 	s := f.statuses(t, ws1)
 	require.Len(t, s, 1)
@@ -300,12 +300,12 @@ func TestPlugins_TurnsAPluginOffAndTakesTheStatusOffWithTheList(t *testing.T) {
 	assert.Equal(t, 0, f.reg.readsOf(node), "a plugin turned off is not pulled")
 	assert.Equal(t, metav1.ConditionTrue, f.condition(t, ws1).Status)
 
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = "[]"
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = "[]"
 	f.settle(t)
 	assert.Empty(t, f.statuses(t, ws1))
 	assert.Equal(t, ReasonPluginsApplied, f.condition(t, ws1).Reason)
 
-	delete(f.sandboxes.objects[ws1].Annotations, annotationPlugins)
+	delete(f.sandboxes.objects[ws1].Annotations, AnnotationPlugins)
 	f.settle(t)
 	assert.NotContains(t, f.sandboxes.objects[ws1].Annotations, AnnotationPluginsStatus)
 	assert.Nil(t, meta.FindStatusCondition(f.sandboxes.objects[ws1].Conditions, ConditionPlugins))
@@ -397,18 +397,18 @@ func TestPlugins_TakesTheTemplatesListUnlessTheSandboxHasOne(t *testing.T) {
 	require.Len(t, s, 1)
 	assert.Equal(t, "node", s[0].Name)
 
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = "[" + entry("go", "registry.test/plugins/go@"+testDigest, false) + "]"
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = "[" + entry("go", "registry.test/plugins/go@"+testDigest, false) + "]"
 	f.settle(t)
 	s = f.statuses(t, ws1)
 	require.Len(t, s, 1)
 	assert.Equal(t, "go", s[0].Name)
 
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = `{"go":true}`
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = `{"go":true}`
 	f.settle(t)
 	c := f.condition(t, ws1)
 	assert.Equal(t, metav1.ConditionFalse, c.Status)
 	assert.Equal(t, ReasonPluginsInvalid, c.Reason)
-	assert.Contains(t, c.Message, "the Sandbox's "+annotationPlugins)
+	assert.Contains(t, c.Message, "the Sandbox's "+AnnotationPlugins)
 	assert.Equal(t, "go", f.statuses(t, ws1)[0].Name, "the statuses stay as they were")
 }
 
@@ -416,7 +416,7 @@ func TestPlugins_TakesTheTemplatesListUnlessTheSandboxHasOne(t *testing.T) {
 // is on it, the status then being that node's.
 func TestPlugins_WithdrawsTheStatusWhenThePodLeavesTheNode(t *testing.T) {
 	list := "[" + entry("node", "registry.test/plugins/node@"+testDigest, false) + "]"
-	f := newPlugins(t, map[string]string{annotationPlugins: list}, map[string]string{annotationPlugins: list})
+	f := newPlugins(t, map[string]string{AnnotationPlugins: list}, map[string]string{AnnotationPlugins: list})
 	f.settle(t)
 	f.statuses(t, ws1)
 	f.statuses(t, ws2)
@@ -517,7 +517,7 @@ func (c *contended) SetAnnotation(ctx context.Context, ref nodeapi.Sandbox, rv, 
 
 func TestPlugins_AVMIsNotMadeWhileTheStatusOfTheOneBeforeStays(t *testing.T) {
 	list := "[" + entry("node", "registry.test/plugins/node@"+testDigest, false) + "]"
-	f := newPlugins(t, map[string]string{annotationPlugins: list}, nil)
+	f := newPlugins(t, map[string]string{AnnotationPlugins: list}, nil)
 	f.settle(t)
 	f.statuses(t, ws1)
 	api := &contended{fakeSandboxes: f.sandboxes, conflicts: 2}

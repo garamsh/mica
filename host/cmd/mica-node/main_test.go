@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/garamsh/mica/host/internal/devices/confine"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 func TestNodeAPIEndpoint(t *testing.T) {
@@ -135,13 +136,13 @@ func TestTemplateDiskBudget(t *testing.T) {
 func TestDeviceFlags(t *testing.T) {
 	for name, c := range map[string]struct {
 		args []string
-		want deviceConfig
+		want node.ReaderConfig
 		err  string
 	}{
 		"none": {},
 		"all": {
 			args: []string{"--device-reader=/r/reader", "--device-reader-cgroup=/c", "--device-reader-users=200000:64", "--device-memory-limit=32Mi", "--device-readers-memory-limit=2Gi"},
-			want: deviceConfig{Config: confine.Config{Program: "/r/reader", Cgroup: "/c", MemoryBytes: 2 << 30, Users: confine.Users{First: 200000, Count: 64}}, memoryBytes: 32 << 20},
+			want: node.ReaderConfig{Config: confine.Config{Program: "/r/reader", Cgroup: "/c", MemoryBytes: 2 << 30, Users: confine.Users{First: 200000, Count: 64}}, DeviceMemoryBytes: 32 << 20},
 		},
 		"without a program":         {args: []string{"--device-reader-cgroup=/c"}, err: "--device-reader, which is not given"},
 		"without a cgroup":          {args: []string{"--device-reader=/r/reader", "--device-reader-users=200000:64"}, err: "--device-reader-cgroup"},

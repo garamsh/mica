@@ -45,7 +45,8 @@ const oneHostRuntime = "mica-computer"
 // oneHostNamespace is that of every Sandbox of these tests.
 const oneHostNamespace = "e2e"
 
-func startOneHost(t *testing.T, n *node) *oneHost {
+// startOneHost starts mica-host for the node's micad, with what change changes of its configuration.
+func startOneHost(t *testing.T, n *node, change ...func(config map[string]any)) *oneHost {
 	t.Helper()
 	h := &oneHost{n: n, dir: filepath.Join(n.work, "one-host")}
 	require.NoError(t, os.Mkdir(h.dir, 0o700))
@@ -54,12 +55,16 @@ func startOneHost(t *testing.T, n *node) *oneHost {
 	h.clients, err = os.MkdirTemp("", "clients")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(h.clients) })
-	config, err := json.Marshal(map[string]any{
+	settings := map[string]any{
 		"socket":     map[string]any{"path": h.socket()},
 		"socket_dir": h.clients,
 		"state_dir":  filepath.Join(h.dir, "state"),
 		"runtimes":   map[string]any{oneHostRuntime: n.socket},
-	})
+	}
+	for _, c := range change {
+		c(settings)
+	}
+	config, err := json.Marshal(settings)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(h.dir, "host.json"), config, 0o600))
 	h.client = &http.Client{Transport: &http.Transport{
@@ -78,6 +83,7 @@ func (h *oneHost) start(t *testing.T) {
 	t.Helper()
 	h.starts++
 	h.cmd = exec.Command(os.Getenv(envHost), "--config", filepath.Join(h.dir, "host.json"))
+	h.cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+h.n.registry.caFile)
 	var logFile string
 	logFile, h.exited = startLogged(t, h.cmd, filepath.Join(h.n.work, fmt.Sprintf("mica-host-%d.log", h.starts)))
 	waitSocket(t, h.socket(), h.cmd, logFile)

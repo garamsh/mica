@@ -173,7 +173,7 @@ func (d *realDesks) desk(t *testing.T) *realDesk {
 	annotation, err := json.Marshal(list)
 	require.NoError(t, err)
 	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
-		testSandbox: {ResourceVersion: "1", Annotations: map[string]string{annotationPlugins: string(annotation)}},
+		testSandbox: {ResourceVersion: "1", Annotations: map[string]string{AnnotationPlugins: string(annotation)}},
 	}}
 	// micad attaches the layers of one directory, where the plugins of each of these node agents go.
 	dir, err := os.MkdirTemp(filepath.Dir(d.layers), "plugins-")

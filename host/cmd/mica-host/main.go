@@ -34,6 +34,7 @@ import (
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/host/internal/unixsocket"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fencingDeadline is what the micads' deadline is armed for, again at each
@@ -113,6 +114,12 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	}
 	sayUnkept(ctx, shim, runtimes, sandboxes, log)
 
+	plugins, closeDevices, err := openPlugins(cfg, shim, sandboxes, log)
+	if err != nil {
+		return err
+	}
+	defer closeDevices()
+
 	sockets, err := clientsocket.Open(filepath.Join(cfg.StateDir, "sockets"), cfg.SocketDir, log)
 	if err != nil {
 		return err
@@ -151,7 +158,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	// It moves no VM by itself: it finishes what an end of this program cut
 	// short of a suspend or a wake, and deletes the snapshots left of them.
 	slept := node.NewDiskSleeper(shim, node.DiskSleeperOptions{}, log)
-	for _, loop := range []func(context.Context){keep.Run, fencer.Run, slept.Run, node.NewReporter(shim, sandboxes, "", 0, log).Run} {
+	for _, loop := range []func(context.Context){keep.Run, fencer.Run, slept.Run, plugins.Run, node.NewReporter(shim, sandboxes, "", 0, log).Run} {
 		loops.Go(func() { loop(ctx) })
 	}
 	served := make(chan error, 1)
@@ -168,6 +175,38 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		_ = srv.Close()
 	}
 	return nil
+}
+
+// openPlugins answers what gives the computers the plugins that their Sandboxes
+// list, with the devices that the configuration allows, and what ends the
+// devices.
+func openPlugins(cfg *config.Config, shim *node.Shim, sandboxes *store.Store, log *slog.Logger) (*node.Plugins, func(), error) {
+	var computers *node.Computers
+	end := func() {}
+	if cfg.Devices != nil {
+		readers, err := cfg.Devices.Readers()
+		if err != nil {
+			return nil, nil, fmt.Errorf("devices.%w", err)
+		}
+		if computers, end, err = node.OpenComputers(shim, readers, cfg.Runtimes, log); err != nil {
+			return nil, nil, err
+		}
+	}
+	plugins, err := node.NewPlugins(shim, sandboxes, nil, node.PluginOptions{
+		Registry: oci.New(&http.Client{}), Policies: trustPolicy(cfg.TrustPolicy), Dir: filepath.Join(cfg.StateDir, "plugins"), Computers: computers,
+	}, log)
+	if err != nil {
+		end()
+		return nil, nil, err
+	}
+	return plugins, end, nil
+}
+
+// trustPolicy is the configuration's, for the plugins.
+type trustPolicy workspaceapi.TrustPolicySpec
+
+func (p trustPolicy) TrustPolicy(context.Context) (workspaceapi.TrustPolicySpec, bool, error) {
+	return workspaceapi.TrustPolicySpec(p), true, nil
 }
 
 // runtimesNamed refuses a configuration that lacks the micad of a kept

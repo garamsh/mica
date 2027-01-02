@@ -179,6 +179,7 @@ type heldVM struct {
 	memory    *podMemory
 	stale     []snapshotRef
 	layers    []string
+	boots     int
 	// main is the Kubernetes name of the Pod's main container, layout its
 	// containers, and running the name in the Machine of each that runs, by
 	// Kubernetes name.
@@ -213,7 +214,7 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 		}
 		h := heldVM{
 			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, netns: vmc.NetNS, stopped: vmc.Proc.Status == statusStopped,
-			stale: slices.Clone(vmc.StaleSnapshots), layers: slices.Clone(vmc.PluginLayers),
+			stale: slices.Clone(vmc.StaleSnapshots), layers: slices.Clone(vmc.PluginLayers), boots: vmc.boots,
 		}
 		h.main, h.layout, h.running = s.mainLocked(vmc), vmc.Layout, map[string]string{}
 		for _, k := range s.recs.containersOf(vmc.ID) {

@@ -28,6 +28,7 @@ const (
 	envGuestInitrd     = "MICA_INITRD"
 	envGuestInitrdSHA  = "MICA_INITRD_SHA256"
 	envFsckErofs       = "FSCK_EROFS"
+	envMkfsErofs       = "MKFS_EROFS"
 	// The release before, for a restore across a VMM change: a micad that holds an earlier version
 	// of the Driver's VMM, that version's binary, its digest and the version itself.
 	envPreviousMicad   = "MICA_E2E_PREVIOUS_MICAD"
@@ -59,7 +60,7 @@ var driver vmm
 
 var requiredInputs = []string{
 	envMicad, envSupervisor, envConverterInitrd, envDriver,
-	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs,
+	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs, envMkfsErofs,
 	envContainerd, envCrictl, envShim, envNodeAgent,
 	envPreviousMicad, envPreviousVMM, envPreviousVMMSHA, envPreviousVersion, envMica,
 	envDeviceReader, envNodeTest, envHost,

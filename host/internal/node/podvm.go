@@ -246,6 +246,9 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 		if err := s.wakeFor(ctx, key); err != nil {
 			return err
 		}
+	} else {
+		// The devices are opened again once the plugins are merged again.
+		s.computers.sleep(id)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -284,7 +287,10 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	// What was read of the Machine before this start is of the run that ended.
 	s.restarts[machineID] += 2
 	p.Status, p.Exit, p.Relayed = statusRunning, nil, 0
-	c.Held = false
+	if c.Kind == kindSandbox {
+		c.Held = false
+		c.boots++
+	}
 	s.done[k] = make(chan struct{})
 	if c.Kind == kindSandbox {
 		s.watch(id)

@@ -239,7 +239,7 @@ func (t *Templates) notePrebakes(job templateJob, info *v1alpha2.GetRuntimeInfoR
 		t.log.Warn("the template's prebake is not read", "template", job.template, "annotation", workspaceapi.AnnotationPrebake, "error", err)
 		return
 	}
-	list, err := parsePlugins(annotations[annotationPlugins])
+	list, err := parsePlugins(annotations[AnnotationPlugins])
 	if err != nil {
 		t.log.Warn("the template's prebake is not read: its plugin list is not", "template", job.template, "error", err)
 		return
