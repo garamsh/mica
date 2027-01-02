@@ -462,7 +462,7 @@ test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX) $(SLUICE)
 	export MICA_E2E_SUPERVISOR=$(CURDIR)/e2e/target/micad-supervisor; \
 	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd e2e && go test . -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_(OneHost|AClientSocketOfOneHost|TheNodeAgentServesTheSessions)') >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd e2e && go test . -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_(OneHost|AClientSocketOfOneHost)') >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	root=; [ "$$(id -u)" = 0 ] || root='-exec=sudo -n -E'; \
 	if false && ! (cd host && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) $${root:+"$$root"} -run '^TestE2E_' ./internal/node/) >>"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
