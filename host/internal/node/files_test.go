@@ -260,8 +260,6 @@ func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
 }
 
-// A patch whose file is at neither digest is file-conflict, and a patch micad
-// refuses because the VM stopped after it was woken is sandbox-not-running.
 func TestNodeAPIFilePatchBodyLimit(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
 	digest := "sha256:" + strings.Repeat("0", 64)
@@ -289,6 +287,8 @@ func TestNodeAPIFilePatchBodyLimit(t *testing.T) {
 	assert.Len(t, rt.patches, 1, "only the body at the limit reached the runtime")
 }
 
+// A patch whose file is at neither digest is file-conflict, and a patch micad
+// refuses because the VM stopped after it was woken is sandbox-not-running.
 func TestNodeAPIFilePatchConflict(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
 	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.go", "data").StatusCode)
