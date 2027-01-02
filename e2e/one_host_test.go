@@ -28,25 +28,36 @@ import (
 // oneHost is a running mica-host whose only micad is the node's, and a client of its
 // administration socket.
 type oneHost struct {
-	n      *node
-	dir    string
-	starts int
-	cmd    *exec.Cmd
-	exited <-chan struct{}
-	client *http.Client
+	n   *node
+	dir string
+	// clients is where the client sockets are served.
+	clients string
+	starts  int
+	cmd     *exec.Cmd
+	exited  <-chan struct{}
+	client  *http.Client
 }
 
 // oneHostRuntime is the runtimeClassName that names the node's micad.
 const oneHostRuntime = "mica-computer"
 
+// oneHostNamespace is that of every Sandbox of these tests.
+const oneHostNamespace = "e2e"
+
 func startOneHost(t *testing.T, n *node) *oneHost {
 	t.Helper()
 	h := &oneHost{n: n, dir: filepath.Join(n.work, "one-host")}
 	require.NoError(t, os.Mkdir(h.dir, 0o700))
+	// A socket's path is short.
+	var err error
+	h.clients, err = os.MkdirTemp("", "clients")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(h.clients) })
 	config, err := json.Marshal(map[string]any{
-		"socket":    map[string]any{"path": h.socket()},
-		"state_dir": filepath.Join(h.dir, "state"),
-		"runtimes":  map[string]any{oneHostRuntime: n.socket},
+		"socket":     map[string]any{"path": h.socket()},
+		"socket_dir": h.clients,
+		"state_dir":  filepath.Join(h.dir, "state"),
+		"runtimes":   map[string]any{oneHostRuntime: n.socket},
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(h.dir, "host.json"), config, 0o600))
@@ -90,22 +101,28 @@ type hostSandbox struct {
 
 func (h *oneHost) call(t *testing.T, ctx context.Context, method, name string, body any) (int, hostSandbox) {
 	t.Helper()
+	var sandbox hostSandbox
+	return h.ask(t, ctx, method, "namespaces/"+oneHostNamespace+"/sandboxes/"+name, body, &sandbox), sandbox
+}
+
+// ask makes a call on the administration socket, and reads what is no refusal into answer.
+func (h *oneHost) ask(t *testing.T, ctx context.Context, method, path string, body, answer any) int {
+	t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(ctx, method, "http://mica/v1alpha1/namespaces/e2e/sandboxes/"+name, strings.NewReader(string(raw)))
+	req, err := http.NewRequestWithContext(ctx, method, "http://mica/v1alpha1/"+path, strings.NewReader(string(raw)))
 	require.NoError(t, err)
 	resp, err := h.client.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(resp.Body)
+	said, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	var sandbox hostSandbox
 	if resp.StatusCode >= http.StatusBadRequest {
-		t.Logf("%s %s: %d %s", method, name, resp.StatusCode, answer)
-		return resp.StatusCode, sandbox
+		t.Logf("%s %s: %d %s", method, path, resp.StatusCode, said)
+		return resp.StatusCode
 	}
-	require.NoError(t, json.Unmarshal(answer, &sandbox), "%s %s: %d %s", method, name, resp.StatusCode, answer)
-	return resp.StatusCode, sandbox
+	require.NoError(t, json.Unmarshal(said, answer), "%s %s: %d %s", method, path, resp.StatusCode, said)
+	return resp.StatusCode
 }
 
 // waitReady waits until the Sandbox is ready and its container has started as many times as the

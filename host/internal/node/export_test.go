@@ -1,6 +1,7 @@
 package node
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
@@ -27,4 +28,24 @@ func (p *SuitePolicy) Config(endpoint wire.Endpoint) computertest.Config {
 	cfg := p.config(endpoint)
 	cfg.Agent, cfg.OtherAgent, cfg.Person, cfg.Outsider = computertest.Credential{}, computertest.Credential{}, computertest.Credential{}, computertest.Credential{}
 	return cfg
+}
+
+// DeskDevices are the devices of a computer of NewTestAPI that has some.
+var DeskDevices = deskDevices
+
+// CheckSessions is checkSessions.
+var CheckSessions = checkSessions
+
+// NewTestAPI answers the node API of a computer with sessions, TestSandbox, whose callers guard knows.
+// With a desk it has DeskDevices, and give sets what the suite does to them.
+func NewTestAPI(t *testing.T, guard socketGuard, desk bool) (api http.Handler, give func(*computertest.Config)) {
+	t.Helper()
+	if desk {
+		s := newDeskComputer(t, guard)
+		return s.api, s.give
+	}
+	s, shim := newComputer(t)
+	s.guard = guard
+	s.serve(t, shim, true)
+	return s.api, func(*computertest.Config) {}
 }

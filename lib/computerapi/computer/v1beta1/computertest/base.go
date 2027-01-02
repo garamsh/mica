@@ -27,7 +27,8 @@ func baseScenarios() []Scenario {
 		{Name: "FilePatch", Part: PartBase, run: checkFilePatch},
 		{Name: "Ports", Part: PartBase, run: checkPorts},
 		{Name: "SleepAndWake", Part: PartBase, run: checkSleepAndWake},
-		{Name: "Credentials", Part: PartBase, run: checkBaseCredentials},
+		{Name: "Refusal", Part: PartBase, run: checkBaseRefusal},
+		{Name: "Credentials", Part: PartBase, Policy: true, run: checkBaseCredentials},
 	}
 }
 
@@ -254,11 +255,14 @@ func checkSleepAndWake(s *suite) {
 	assert.Equal(s, "awake\n", printed["stdout"])
 }
 
+func checkBaseRefusal(s *suite) {
+	s.need(s.Outsider != (Credential{}), "Outsider")
+	s.problem(s.Outsider, http.MethodPost, "wake", "", http.StatusForbidden, "forbidden")
+}
+
 func checkBaseCredentials(s *suite) {
 	header := s.problem(Credential{Token: "not-a-token"}, http.MethodPost, "wake", "", http.StatusUnauthorized, "unauthenticated")
 	assert.Contains(s, header.Get("WWW-Authenticate"), "Bearer")
-	s.need(s.Outsider.Token != "", "Outsider")
-	s.problem(s.Outsider, http.MethodPost, "wake", "", http.StatusForbidden, "forbidden")
 	s.need(s.PolicyDown != nil, "PolicyDown")
 	defer s.PolicyDown()()
 	header = s.problem(s.Agent, http.MethodPost, "wake", "", http.StatusServiceUnavailable, "authorization-unavailable")

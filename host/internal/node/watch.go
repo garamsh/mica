@@ -148,8 +148,9 @@ func (s *Shim) settle(sandboxID, machineID string, epoch uint64, m *v1alpha2.Mac
 			if cur.Proc.Signalled != 0 && faulted != "" {
 				code, faulted = signalExitOffset+cur.Proc.Signalled, ""
 			}
-			withVM := endedWithVM(held.GetExit())
-			if withVM && faulted == "" && cur.Proc.Signalled == 0 {
+			// What was told to end has ended, by whatever did it.
+			withVM := cur.Proc.Signalled == 0 && endedWithVM(held.GetExit())
+			if withVM && faulted == "" {
 				faulted = held.GetExit().GetReason()
 			}
 			if faulted != "" {

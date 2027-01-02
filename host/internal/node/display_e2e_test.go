@@ -291,9 +291,10 @@ func (g *inGuest) stdout(lines int) string {
 // passes has the devices of the plugin with that screen pass the contract's suite on both bindings.
 func passes(t *testing.T, screen string) {
 	desks := newRealDesks(t, screen)
-	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
-		t.Run(name, func(t *testing.T) { checkSessions(t, onSocket, desks.computer, desks.devices()...) })
-	}
+	t.Run("unix", func(t *testing.T) { checkSessions(t, onSocket, suiteOf(true, desks.computer), desks.devices()...) })
+	t.Run("websocket", func(t *testing.T) {
+		checkSessions(t, computertest.Config{}, suiteOf(false, desks.computer), desks.devices()...)
+	})
 }
 
 // The whole way, from a Sandbox's list to a picture of its screen: the display plugin's own drivers, in a

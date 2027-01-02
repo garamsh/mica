@@ -31,7 +31,7 @@ func limitScenarios() []Scenario {
 		{Name: "PoolsThatClosed", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkClosedPools},
 		{Name: "PoolOfAnExpiredLease", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkExpiredPools},
 		{Name: "KeptPoolsHaveABound", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkKeptPools},
-		{Name: "RequestLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkRequestLimit},
+		{Name: "RequestLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, Policy: true, run: checkRequestLimit},
 		{Name: "ClientThatDoesNotRead", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkUnread},
 		{Name: "KeyLength", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsKeyboard, run: checkKeyLength},
 	}
@@ -62,7 +62,7 @@ func checkRoom(s *suite) {
 	lost := s.openAt(s.Person, asPerson)
 	header := s.header(s.Person, asPerson)
 	header.Set("Origin", "https://page.example")
-	_, err := s.Endpoint.Dial(s.Context(), asPerson, header, wire.MaxControl)
+	_, err := s.at(s.Person).Dial(s.Context(), asPerson, header, wire.MaxControl)
 	s.isRefusal(err, http.StatusForbidden, "/"+computerapi.ProblemOrigin)
 	s.need(s.Revoke != nil, "Revoke")
 	restore := s.Revoke(Right{Action: computerapi.ActionRoleAssume, Role: person, Person: true})

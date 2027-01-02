@@ -122,6 +122,21 @@ func TestCheck_RefusesEachImageThatNoTrustedSignerSigned(t *testing.T) {
 	assert.Empty(t, refusals, "the control")
 }
 
+func TestCheck_TellsAnImageTheRegistryLacksFromOneThePolicyRefuses(t *testing.T) {
+	r := &registry{fails: map[string]error{"r.test/gone": fmt.Errorf("resolve: %w", errdef.ErrNotFound)}}
+	checker, err := signatures.NewChecker(workspaceapi.TrustPolicySpec{RequireSignature: true}, r)
+	require.NoError(t, err)
+	_, err = checker.Check(t.Context(), sandboxOf("r.test/gone", "r.test/gone"))
+	missing, ok := errors.AsType[*signatures.MissingError](err)
+	require.True(t, ok, "%v", err)
+	assert.Len(t, missing.Missing, 2)
+	assert.ErrorContains(t, err, "spec.podTemplate.spec.containers[1].image: a signature is required, and the registry has no such image")
+
+	refusals, err := checker.Check(t.Context(), sandboxOf("r.test/gone", "r.test/none"))
+	require.NoError(t, err, "the control")
+	assert.Len(t, refusals, 2)
+}
+
 func TestCheck_SaysThatARegistryDidNot(t *testing.T) {
 	down := errors.New("no route")
 	r := &registry{fails: map[string]error{"r.test/a": down}}

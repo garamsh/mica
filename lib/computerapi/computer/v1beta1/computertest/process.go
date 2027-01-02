@@ -192,7 +192,7 @@ func checkOthersProcess(s *suite) {
 	id := c.must(r).GetProcess().GetProcess()
 	for _, cred := range []Credential{s.OtherAgent, s.Person} {
 		role := agent
-		if cred.Token == s.Person.Token {
+		if cred == s.Person {
 			role = person
 		}
 		other, mine := s.runs(cred, role)

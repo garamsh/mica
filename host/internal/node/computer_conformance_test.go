@@ -294,12 +294,20 @@ func (a suiteAuthn) Authenticate(r *http.Request) (Caller, error) {
 	return caller, err
 }
 
+// socketGuard knows the callers whose credential is the socket they come on.
+type socketGuard interface {
+	Authenticator
+	Authorizer
+}
+
 // servedComputer is a node API and its one Sandbox.
 type servedComputer struct {
 	api    *NodeAPI
 	shim   *Shim
 	rt     *computerRuntime
 	policy *suitePolicy
+	// guard knows the callers in place of policy, where each one's credential is the socket it comes on.
+	guard  socketGuard
 	state  string
 	client v1alpha2.RuntimeServiceClient
 	// desk is the guest of its devices, or nil for one that has none.
@@ -335,15 +343,21 @@ func (s *servedComputer) serve(t *testing.T, shim *Shim, sessions bool) {
 	if s.desk != nil {
 		turnOnDesk(t, shim, s.desk)
 	}
+	opts := SessionOptions{Credentials: s.policy, Authz: s.policy}
+	authn := Authenticator(s.policy)
+	if s.guard != nil {
+		opts, authn = SessionOptions{Authz: s.guard}, s.guard
+	}
 	if sessions {
-		served, err := NewSessions(shim, SessionOptions{Credentials: s.policy, Authz: s.policy, Pods: cleanPods(), Dir: filepath.Join(filepath.Dir(s.state), "sessions")}, testLog())
+		opts.Pods, opts.Dir = cleanPods(), filepath.Join(filepath.Dir(s.state), "sessions")
+		served, err := NewSessions(shim, opts, testLog())
 		require.NoError(t, err)
 		t.Cleanup(served.Close)
 	}
 	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		testSandbox: {UID: sandboxUID, ResourceVersion: "1", Annotations: map[string]string{}},
 	}}
-	s.api = NewNodeAPI(shim, s.policy, s.policy, cleanPods(), PortOptions{Book: NewPortBook(sandboxes)}, testLog())
+	s.api = NewNodeAPI(shim, authn, opts.Authz, cleanPods(), PortOptions{Book: NewPortBook(sandboxes)}, testLog())
 	s.api.guest.DialContext = unmarkedGuestDial
 }
 
@@ -390,33 +404,39 @@ func TestNodeAPIPassesTheComputerContractsBasePart(t *testing.T) {
 const expiry = 3 * time.Second
 
 // checkSessions runs the suite's scenarios for a computer with sessions, processes and the devices, each
-// on a computer of its own. With devices it runs those that need one.
-func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *servedComputer, devices ...string) {
-	at := wire.Endpoint{}
-	if onSocket {
-		at.Socket = "one"
-	}
+// on a computer of its own, which is as like is. With devices it runs those that need one.
+func checkSessions(t *testing.T, like computertest.Config, computer func(*testing.T, computertest.Scenario) computertest.Config, devices ...string) {
 	has := append([]string{computerapi.CapabilitySession, computerapi.CapabilityProcess}, devices...)
 	needsOne := func(s computertest.Scenario) bool {
 		return slices.ContainsFunc(s.Needs, func(need string) bool { return slices.Contains(devices, need) })
 	}
 	for _, scenario := range computertest.Scenarios(computertest.PartSession) {
 		// What verifies a token here is the test's own, which binds none to a key.
-		if !scenario.Applies(computertest.Config{Endpoint: at}, has) || strings.HasPrefix(scenario.Name, "BoundToken") || len(devices) > 0 && !needsOne(scenario) {
+		if !scenario.Applies(like, has) || strings.HasPrefix(scenario.Name, "BoundToken") || len(devices) > 0 && !needsOne(scenario) {
 			continue
 		}
 		t.Run(scenario.Name, func(t *testing.T) {
 			t.Parallel()
-			s := computer(t)
-			if strings.HasPrefix(scenario.Name, "CredentialExpired") {
-				s.policy.expires = time.Now().Add(expiry)
-			}
-			cfg := s.policy.config(s.listen(t, onSocket))
-			if s.give != nil {
-				s.give(&cfg)
-			}
-			scenario.Check(t, cfg)
+			scenario.Check(t, computer(t, scenario))
 		})
+	}
+}
+
+// onSocket is like for a computer that is served on a Unix socket.
+var onSocket = computertest.Config{Endpoint: wire.Endpoint{Socket: "one"}}
+
+// suiteOf answers the configuration for a scenario of a computer whose callers are its policy's.
+func suiteOf(onSocket bool, computer func(*testing.T) *servedComputer) func(*testing.T, computertest.Scenario) computertest.Config {
+	return func(t *testing.T, scenario computertest.Scenario) computertest.Config {
+		s := computer(t)
+		if strings.HasPrefix(scenario.Name, "CredentialExpired") {
+			s.policy.expires = time.Now().Add(expiry)
+		}
+		cfg := s.policy.config(s.listen(t, onSocket))
+		if s.give != nil {
+			s.give(&cfg)
+		}
+		return cfg
 	}
 }
 
@@ -424,12 +444,12 @@ func checkSessions(t *testing.T, onSocket bool, computer func(*testing.T) *serve
 // the sessions and the processes on both bindings.
 func TestNodeAPIPassesTheComputerContractWithSessions(t *testing.T) {
 	computer := func(t *testing.T) *servedComputer { return newServedComputer(t, true) }
-	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
+	for name, like := range map[string]computertest.Config{"unix": onSocket, "websocket": {}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := computer(t)
-			computertest.RunBase(t, s.policy.config(s.listen(t, onSocket)))
-			checkSessions(t, onSocket, computer)
+			s, socket := computer(t), like.Endpoint.Socket != ""
+			computertest.RunBase(t, s.policy.config(s.listen(t, socket)))
+			checkSessions(t, like, suiteOf(socket, computer))
 		})
 	}
 }
@@ -466,21 +486,25 @@ var (
 	deskDevices = slices.Concat(screenDevices, pluginDevices["sound"], pluginDevices["elements"])
 )
 
+// newDeskComputer serves a computer with sessions and a device of each kind.
+func newDeskComputer(t *testing.T, guard socketGuard) *servedComputer {
+	t.Helper()
+	s, shim := newComputer(t)
+	s.guard, s.desk = guard, devicestest.NewDesk(t)
+	s.give = s.desk.Give
+	s.serve(t, shim, true)
+	return s
+}
+
 // TestNodeAPIPassesTheComputerContractWithDevices runs the parts of the suite for the devices.
 func TestNodeAPIPassesTheComputerContractWithDevices(t *testing.T) {
-	at := func(t *testing.T) *servedComputer {
-		s, shim := newComputer(t)
-		s.desk = devicestest.NewDesk(t)
-		s.give = s.desk.Give
-		s.serve(t, shim, true)
-		return s
-	}
+	at := func(t *testing.T) *servedComputer { return newDeskComputer(t, nil) }
 	t.Run("unix", func(t *testing.T) {
 		t.Parallel()
-		checkSessions(t, true, at, deskDevices...)
+		checkSessions(t, onSocket, suiteOf(true, at), deskDevices...)
 	})
 	t.Run("websocket", func(t *testing.T) {
 		t.Parallel()
-		checkSessions(t, false, at, deskDevices...)
+		checkSessions(t, computertest.Config{}, suiteOf(false, at), deskDevices...)
 	})
 }

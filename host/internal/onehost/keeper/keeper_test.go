@@ -22,6 +22,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/host/internal/onehost/admission"
+	"github.com/garamsh/mica/host/internal/onehost/signatures"
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/lib/nodeapi"
 )
@@ -388,6 +389,12 @@ func TestRun_HoldsAKeptComputerToThePolicyOfNow(t *testing.T) {
 		h.trust.answers(nil)
 		rest(time.Hour)
 		assert.Equal(t, []string{"start again vm", "start again c0-0"}, h.vms.taken(), "it goes on with what it wrote")
+
+		missing := &signatures.MissingError{Missing: []admission.Refusal{unsigned}}
+		h.trust.answers(missing)
+		h.restart()
+		rest(time.Hour)
+		assert.Empty(t, h.vms.taken(), "what runs runs on without its registry's image")
 
 		h.trust.answers(nil, unsigned)
 		h.vms.end("vm", 255)

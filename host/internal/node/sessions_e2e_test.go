@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/garamsh/mica/lib/computerapi/computer/v1beta1/computertest"
 	"github.com/garamsh/mica/lib/computerapi/wire"
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi"
@@ -97,9 +98,8 @@ func startRealPod(t *testing.T, client v1alpha2.RuntimeServiceClient, shim *Shim
 // TestRealVM_SessionsPassTheComputerContract and the tests after it are run by
 // TestE2E_TheNodeAgentServesTheSessionsOfARealGuest of e2e/.
 func TestRealVM_SessionsPassTheComputerContract(t *testing.T) {
-	for name, onSocket := range map[string]bool{"unix": true, "websocket": false} {
-		t.Run(name, func(t *testing.T) { checkSessions(t, onSocket, newRealComputer) })
-	}
+	t.Run("unix", func(t *testing.T) { checkSessions(t, onSocket, suiteOf(true, newRealComputer)) })
+	t.Run("websocket", func(t *testing.T) { checkSessions(t, computertest.Config{}, suiteOf(false, newRealComputer)) })
 }
 
 func TestRealVM_SessionsGoOnOverARestartOfTheNodeAgent(t *testing.T) {

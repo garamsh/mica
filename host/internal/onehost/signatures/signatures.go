@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"oras.land/oras-go/v2/errdef"
@@ -32,6 +33,19 @@ type Checker struct {
 	registry Registry
 }
 
+// MissingError says that the policy refuses none of a Sandbox's images and that
+// a registry has no image of some of the names, so what signed those is not
+// known.
+type MissingError struct{ Missing []admission.Refusal }
+
+func (e *MissingError) Error() string {
+	said := make([]string, len(e.Missing))
+	for i, missing := range e.Missing {
+		said[i] = missing.String()
+	}
+	return strings.Join(said, "; ")
+}
+
 // NewChecker answers the Checker of a policy.
 func NewChecker(spec workspaceapi.TrustPolicySpec, registry Registry) (*Checker, error) {
 	policy, err := trust.NewPolicy(spec)
@@ -42,8 +56,9 @@ func NewChecker(spec workspaceapi.TrustPolicySpec, registry Registry) (*Checker,
 }
 
 // Check answers the images of a Sandbox that passed admission.Check which the
-// policy refuses, or an error when a registry did not say. One that requires
-// no signature refuses none, and no registry is asked.
+// policy refuses, or an error when a registry did not say, a MissingError where
+// what it said is that it has no such image. One that requires no signature
+// refuses none, and no registry is asked.
 func (c *Checker) Check(ctx context.Context, sandbox *v1beta1.Sandbox) ([]admission.Refusal, error) {
 	if !c.required {
 		return nil, nil
@@ -51,6 +66,7 @@ func (c *Checker) Check(ctx context.Context, sandbox *v1beta1.Sandbox) ([]admiss
 	ctx, cancel := context.WithTimeout(ctx, longest)
 	defer cancel()
 	verdicts := map[string]string{}
+	missing := 0
 	var refusals []admission.Refusal
 	for _, image := range admission.Images(sandbox) {
 		reason, read := verdicts[image.Reference]
@@ -64,9 +80,18 @@ func (c *Checker) Check(ctx context.Context, sandbox *v1beta1.Sandbox) ([]admiss
 		if reason != "" {
 			refusals = append(refusals, admission.Refusal{Field: image.Field, Reason: reason})
 		}
+		if reason == noImage {
+			missing++
+		}
+	}
+	if missing > 0 && missing == len(refusals) {
+		return nil, &MissingError{Missing: refusals}
 	}
 	return refusals, nil
 }
+
+// noImage is why an image that its registry does not have is refused.
+const noImage = "a signature is required, and the registry has no such image"
 
 // verify answers why the image is refused, empty when it is not.
 func (c *Checker) verify(ctx context.Context, image string) (string, error) {
@@ -83,7 +108,7 @@ func (c *Checker) verify(ctx context.Context, image string) (string, error) {
 	case errors.Is(err, errdef.ErrInvalidReference):
 		return "a signature is required, and the image does not name its registry", nil
 	case errors.Is(err, errdef.ErrNotFound):
-		return "a signature is required, and the registry has no such image", nil
+		return noImage, nil
 	case err != nil:
 		return "", fmt.Errorf("read the signatures of %s: %w", image, err)
 	}

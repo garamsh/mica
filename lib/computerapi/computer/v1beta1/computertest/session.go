@@ -31,25 +31,26 @@ func sessionScenarios() []Scenario {
 		{Name: "Describe", Part: PartSession, Covers: []string{"CC-1", "CC-7"}, run: checkDescribe},
 		{Name: "DescribeDoesNotWake", Part: PartSession, Covers: []string{"CC-8"}, run: checkDescribeAsleep},
 		{Name: "Upgrade", Part: PartSession, Covers: []string{"CC-3"}, run: checkUpgrade},
+		{Name: "UnknownToken", Part: PartSession, Covers: []string{"CC-3"}, Policy: true, run: checkUnknownToken},
 		{Name: "UnsupportedCapability", Part: PartSession, Covers: []string{"CC-7"}, run: checkUnsupported},
 		{Name: "UnknownFields", Part: PartSession, Covers: []string{"CC-2"}, Needs: needsKeyboard, run: checkUnknownFields},
 		{Name: "Bounds", Part: PartSession, Covers: []string{"CC-4"}, run: checkBounds},
-		{Name: "BoundToken", Part: PartSession, Covers: []string{"CC-5"}, run: checkBoundToken},
-		{Name: "BoundTokenElsewhere", Part: PartSession, Covers: []string{"CC-5"}, Binding: wire.BindingWebSocket, run: checkBoundTokenElsewhere},
+		{Name: "BoundToken", Part: PartSession, Covers: []string{"CC-5"}, Policy: true, run: checkBoundToken},
+		{Name: "BoundTokenElsewhere", Part: PartSession, Covers: []string{"CC-5"}, Binding: wire.BindingWebSocket, Policy: true, run: checkBoundTokenElsewhere},
 		{Name: "Origin", Part: PartSession, Covers: []string{"CC-43"}, run: checkOrigin},
 		{Name: "MediaConnection", Part: PartSession, Covers: []string{"CC-6"}, Needs: needsKeyboard, run: checkMediaConnection},
 		{Name: "Roles", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsKeyboard, run: checkRoles},
-		{Name: "RightRevoked", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsPointer, run: checkRevoked},
+		{Name: "RightRevoked", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsPointer, Policy: true, run: checkRevoked},
 		{Name: "RoleRevoked", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkRoleRevoked},
-		{Name: "RefusalBesideNoAnswer", Part: PartSession, Covers: []string{"CC-10", "CC-44"}, Needs: needsPointer, run: checkRefusalFirst},
-		{Name: "RightOfEachRequest", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsProcess, run: checkRights},
-		{Name: "PolicyDown", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkPolicyDown},
-		{Name: "RenewalNamesTheCaller", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkRenewalCaller},
+		{Name: "RefusalBesideNoAnswer", Part: PartSession, Covers: []string{"CC-10", "CC-44"}, Needs: needsPointer, Policy: true, run: checkRefusalFirst},
+		{Name: "RightOfEachRequest", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsProcess, Policy: true, run: checkRights},
+		{Name: "PolicyDown", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, Policy: true, run: checkPolicyDown},
+		{Name: "RenewalNamesTheCaller", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, Policy: true, run: checkRenewalCaller},
 		{Name: "SessionNotRenewed", Part: PartSession, Covers: []string{"CC-44"}, run: checkNotRenewed},
 		{Name: "SessionRightRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkSessionRevoked},
 		{Name: "NamedRoleRevoked", Part: PartSession, Covers: []string{"CC-44"}, run: checkNamedRevoked},
-		{Name: "CredentialExpired", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsKeyboard, run: checkCredentialExpired},
-		{Name: "CredentialExpiredOnMedia", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsProcess, run: checkMediaExpired},
+		{Name: "CredentialExpired", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsKeyboard, Policy: true, run: checkCredentialExpired},
+		{Name: "CredentialExpiredOnMedia", Part: PartSession, Covers: []string{"CC-45"}, Needs: needsProcess, Policy: true, run: checkMediaExpired},
 		{Name: "OneRole", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkOneRole},
 		{Name: "RoleAtTheUpgrade", Part: PartSession, Covers: []string{"CC-46"}, Needs: needsKeyboard, run: checkNamedRole},
 		{Name: "LeaseOfTheOtherRole", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkOtherLease},
@@ -91,9 +92,14 @@ func checkDescribe(s *suite) {
 		}
 	}
 	assert.Equal(s, d.GetId(), s.describe(s.Person).GetId(), "the identifier is the computer's")
-	s.problem(Credential{Token: "not-a-token"}, http.MethodGet, computerapi.PathDescribe, "", http.StatusUnauthorized, "unauthenticated")
-	s.need(s.Outsider.Token != "", "Outsider")
+	s.need(s.Outsider != (Credential{}), "Outsider")
 	s.problem(s.Outsider, http.MethodGet, computerapi.PathDescribe, "", http.StatusForbidden, "forbidden")
+}
+
+func checkUnknownToken(s *suite) {
+	unknown := Credential{Token: "not-a-token"}
+	s.problem(unknown, http.MethodGet, computerapi.PathDescribe, "", http.StatusUnauthorized, "unauthenticated")
+	s.upgradeRefused(unknown, http.StatusUnauthorized)
 }
 
 func checkDescribeAsleep(s *suite) {
@@ -126,7 +132,7 @@ func checkOrigin(s *suite) {
 		for path, limit := range map[string]int{computerapi.PathControl: wire.MaxControl, computerapi.PathMedia: wire.MaxMedia} {
 			header := s.header(s.Agent, path)
 			header.Set("Origin", origin)
-			conn, err := s.Endpoint.Dial(s.Context(), path, header, limit)
+			conn, err := s.at(s.Agent).Dial(s.Context(), path, header, limit)
 			if err == nil {
 				_ = conn.Close()
 			}
@@ -267,8 +273,7 @@ func checkUpgrade(s *suite) {
 	assert.NotZero(s, c.welcome.GetEpoch())
 	assert.NotZero(s, c.welcome.GetNowNs())
 	assert.NotZero(s, c.welcome.GetState().GetGeneration())
-	s.upgradeRefused(Credential{Token: "not-a-token"}, http.StatusUnauthorized)
-	s.need(s.Outsider.Token != "", "Outsider")
+	s.need(s.Outsider != (Credential{}), "Outsider")
 	s.upgradeRefused(s.Outsider, http.StatusForbidden)
 	// A request that asks for no upgrade gets none.
 	status, _, _ := s.request(s.Agent, http.MethodGet, computerapi.PathControl, nil)
@@ -378,7 +383,7 @@ func checkBoundToken(s *suite) {
 		req, err := http.NewRequestWithContext(s.Context(), http.MethodGet, s.Endpoint.Path(computerapi.PathDescribe), nil)
 		require.NoError(s, err)
 		req.Header = header.Clone()
-		return s.send(req).StatusCode
+		return s.send(s.Endpoint, req).StatusCode
 	}
 	bearer := s.header(s.Bound, computerapi.PathDescribe)
 	bearer.Set("Authorization", "Bearer "+s.Bound.Token)
@@ -421,7 +426,7 @@ func checkBoundTokenElsewhere(s *suite) {
 		req, err := http.NewRequestWithContext(s.Context(), http.MethodGet, s.Endpoint.Path(computerapi.PathDescribe), nil)
 		require.NoError(s, err)
 		req.Host, req.Header = host, http.Header{"Authorization": {"DPoP " + s.Bound.Token}, "Dpop": {proof}}
-		assert.Equal(s, status, s.send(req).StatusCode, "a call and its proof that name the host %s", host)
+		assert.Equal(s, status, s.send(s.Endpoint, req).StatusCode, "a call and its proof that name the host %s", host)
 	}
 }
 

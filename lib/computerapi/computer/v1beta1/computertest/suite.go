@@ -23,10 +23,13 @@ import (
 // T is what a scenario needs of a test; *testing.T is one.
 type T = conformance.T
 
-// Credential is a caller's bearer token, and the key it is bound to, if it is bound to one.
+// Credential is a caller's bearer token, and the key it is bound to, if it is bound to one. Or it is
+// the Unix socket that is the caller's own, which reaches the computer and is both who calls and what
+// they may do.
 type Credential struct {
-	Token string
-	Key   *ecdsa.PrivateKey
+	Token  string
+	Key    *ecdsa.PrivateKey
+	Socket string
 }
 
 // Right is one question of the policy: an action, and the device or the role it is asked for.
@@ -43,7 +46,8 @@ type Right struct {
 // Config is the computer under test and what the suite may do to it. Its commands are sh, echo,
 // cat, seq and sleep. A scenario that needs a field which is not set fails and names it.
 type Config struct {
-	// Endpoint is the computer's URL, or its Unix socket.
+	// Endpoint is the computer's URL, or its Unix socket. Its Socket is not set where the callers have
+	// one each.
 	Endpoint wire.Endpoint
 	// Agent acts through an actor and may do everything but take the role person. OtherAgent is
 	// another such caller. Person has no actor and may do everything. Outsider is a caller the
@@ -56,7 +60,8 @@ type Config struct {
 	// Wait is how long the suite waits for what has to happen; 10 seconds when it is 0.
 	Wait time.Duration
 
-	// Revoke takes a right from the caller it is of, and from no other, until restore.
+	// Revoke takes a right from the caller it is of, and from no other, until restore. Of a caller with
+	// a socket of its own it is asked ActionDescribe and ActionRoleAssume alone.
 	Revoke func(Right) (restore func())
 	// Undecided makes the policy give no decision about a right, and answer the rest, until restore.
 	Undecided func(Right) (restore func())
@@ -113,6 +118,9 @@ type Scenario struct {
 	Needs []string
 	// Binding is set where only one of the bindings has what it checks.
 	Binding wire.Binding
+	// Policy says that it is about tokens, or about a policy that tells one action from another, is late
+	// or gives no answer. Callers with a socket of their own have neither, and it is not asked of them.
+	Policy bool
 
 	run func(*suite)
 }
@@ -123,10 +131,10 @@ func (s Scenario) Check(t T, cfg Config) { s.run(&suite{T: t, Config: cfg}) }
 // Applies answers whether the scenario is one for a computer with those capabilities.
 func (s Scenario) Applies(cfg Config, capabilities []string) bool {
 	binding := wire.BindingWebSocket
-	if cfg.Endpoint.Socket != "" {
+	if cfg.Endpoint.Socket != "" || cfg.Agent.Socket != "" {
 		binding = wire.BindingUnix
 	}
-	if s.Binding != 0 && s.Binding != binding {
+	if s.Binding != 0 && s.Binding != binding || s.Policy && cfg.Agent.Socket != "" {
 		return false
 	}
 	return !slices.ContainsFunc(s.Needs, func(need string) bool { return !slices.Contains(capabilities, need) })
@@ -156,7 +164,7 @@ func run(t *testing.T, cfg Config, part Part, capabilities []string) {
 	for _, s := range Scenarios(part) {
 		t.Run(string(part)+"/"+s.Name, func(t *testing.T) {
 			if !s.Applies(cfg, capabilities) {
-				t.Skipf("the computer does not have what it needs: %v", s.Needs)
+				t.Skipf("the computer or its callers do not have what it needs: capabilities %v, a policy %t", s.Needs, s.Policy)
 			}
 			s.Check(t, cfg)
 		})

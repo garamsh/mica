@@ -18,6 +18,8 @@ import (
 
 	"github.com/garamsh/mica/host/internal/onehost/administration"
 	"github.com/garamsh/mica/host/internal/onehost/admission"
+	"github.com/garamsh/mica/host/internal/onehost/clientsocket"
+	"github.com/garamsh/mica/host/internal/onehost/signatures"
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/lib/hostapi"
 	"github.com/garamsh/mica/lib/nodeapi"
@@ -36,14 +38,14 @@ const (
 )
 
 // signatures answers as it is told, and counts.
-type signatures struct {
+type fakeSignatures struct {
 	refusals []admission.Refusal
 	err      error
 	during   func()
 	asked    int
 }
 
-func (s *signatures) Check(context.Context, *v1beta1.Sandbox) ([]admission.Refusal, error) {
+func (s *fakeSignatures) Check(context.Context, *v1beta1.Sandbox) ([]admission.Refusal, error) {
 	s.asked++
 	if s.during != nil {
 		s.during()
@@ -55,20 +57,29 @@ type host struct {
 	t          *testing.T
 	dir        string
 	store      *store.Store
-	signatures *signatures
+	sockets    *clientsocket.Sockets
+	signatures *fakeSignatures
 	changes    int
 	handler    http.Handler
 }
 
 func newHost(t *testing.T) *host {
 	t.Helper()
-	h := &host{t: t, dir: filepath.Join(t.TempDir(), "sandboxes"), signatures: &signatures{}}
+	// The path of a Unix socket has 107 bytes at most.
+	dir, err := os.MkdirTemp("", "host")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	h := &host{t: t, dir: filepath.Join(dir, "sandboxes"), signatures: &fakeSignatures{}}
 	held, err := store.Open(h.dir)
 	require.NoError(t, err)
 	t.Cleanup(held.Close)
 	h.store = held
+	h.sockets, err = clientsocket.Open(filepath.Join(dir, "sockets"), filepath.Join(dir, "clients"), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	require.NoError(t, h.sockets.Serve(http.NotFoundHandler()))
+	t.Cleanup(h.sockets.Close)
 	h.handler = administration.New(administration.Options{
-		Store: held, Runtimes: []string{"mica-computer"}, Signatures: h.signatures,
+		Store: held, Sockets: h.sockets, Runtimes: []string{"mica-computer"}, Signatures: h.signatures,
 		Changed: func() { h.changes++ }, Log: slog.New(slog.DiscardHandler),
 	})
 	return h
@@ -199,6 +210,14 @@ func TestPut_MakesNothingOfAnImageThatIsNotTrusted(t *testing.T) {
 	assert.Zero(t, h.changes)
 }
 
+func TestPut_RefusesAnImageThatItsRegistryDoesNotHave(t *testing.T) {
+	h := newHost(t)
+	h.signatures.err = &signatures.MissingError{Missing: []admission.Refusal{{Field: "spec.podTemplate.spec.containers[0].image", Reason: "no such image"}}}
+	refused := h.problem(h.call("PUT", ws, wanted), hostapi.ProblemSandboxRefused)
+	assert.Equal(t, []hostapi.Refusal{{Field: "spec.podTemplate.spec.containers[0].image", Reason: "no such image"}}, refused.Refusals)
+	assert.Empty(t, h.store.List(""))
+}
+
 // Another put may come while the signatures are read.
 func TestPut_TakesTheComputerMadeWhileItsImagesWereChecked(t *testing.T) {
 	h := newHost(t)
@@ -220,6 +239,61 @@ func TestCalls_SayWhatTheVersionLacksAndThatTheStateIsGone(t *testing.T) {
 	require.NoError(t, os.WriteFile(h.dir, nil, 0o600))
 	h.problem(h.call("PUT", ws, wanted), hostapi.ProblemStateUnavailable)
 	assert.Zero(t, h.changes)
+}
+
+func TestCalls_MakeChangeReadListAndDeleteAClientSocket(t *testing.T) {
+	h := newHost(t)
+	const box = "/v1alpha1/sockets/box"
+	answered := func(w *httptest.ResponseRecorder, code int) hostapi.Socket {
+		t.Helper()
+		require.Equal(t, code, w.Code, w.Body.String())
+		var socket hostapi.Socket
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &socket))
+		return socket
+	}
+	made := answered(h.call("PUT", box, `{"computers": [{"namespace": "team-a", "name": "ws-1"}], "roles": ["agent"]}`), http.StatusCreated)
+	assert.Equal(t, hostapi.Socket{
+		Name: "box", Computers: []hostapi.Computer{{Namespace: "team-a", Name: "ws-1"}}, Roles: []string{"agent"}, Path: made.Path,
+	}, made)
+	info, err := os.Stat(made.Path)
+	require.NoError(t, err)
+	assert.Equal(t, os.ModeSocket, info.Mode().Type())
+	changed := answered(h.call("PUT", box, `{"name": "box", "computers": [{"namespace": "team-a", "name": "ws-2"}]}`), http.StatusOK)
+	assert.Equal(t, "ws-2", changed.Computers[0].Name)
+	assert.Equal(t, changed, answered(h.call("GET", box, ""), http.StatusOK))
+	var list struct{ Items []hostapi.Socket }
+	require.NoError(t, json.Unmarshal(h.call("GET", "/v1alpha1/sockets", "").Body.Bytes(), &list))
+	assert.Equal(t, []hostapi.Socket{changed}, list.Items)
+
+	w := h.call("DELETE", box, "")
+	assert.Equal(t, http.StatusNoContent, w.Code)
+	assert.Empty(t, w.Body.String())
+	assert.Equal(t, "box", h.problem(h.call("GET", box, ""), hostapi.ProblemSocketNotFound).Detail)
+	h.problem(h.call("DELETE", box, ""), hostapi.ProblemSocketNotFound)
+	assert.JSONEq(t, `{"items": []}`, h.call("GET", "/v1alpha1/sockets", "").Body.String())
+	assert.Zero(t, h.changes, "a socket is no Sandbox")
+}
+
+func TestPutSocket_RefusesWhatItCannotTake(t *testing.T) {
+	h := newHost(t)
+	for name, tc := range map[string]struct {
+		body    string
+		problem hostapi.ProblemName
+		detail  string
+	}{
+		"no JSON":          {`{`, hostapi.ProblemInvalidRequest, "not a client socket"},
+		"an unknown field": {`{"computer": {}}`, hostapi.ProblemInvalidRequest, `unknown field "computer"`},
+		"another name":     {`{"name": "other"}`, hostapi.ProblemInvalidRequest, `name: the body has "other" and the path "box"`},
+		"no computer":      {`{}`, hostapi.ProblemInvalidRequest, "computers: the socket opens none"},
+		"a negative user":  {`{"user": -1}`, hostapi.ProblemInvalidRequest, "user"},
+		"too much":         {strings.Repeat(" ", hostapi.MaxBodyBytes+1), hostapi.ProblemBodyTooLarge, "1572864"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h.t = t
+			assert.Contains(t, h.problem(h.call("PUT", "/v1alpha1/sockets/box", tc.body), tc.problem).Detail, tc.detail)
+		})
+	}
+	assert.Empty(t, h.sockets.List())
 }
 
 func TestNew_ServesEveryCallOfTheContract(t *testing.T) {
