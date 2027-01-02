@@ -149,8 +149,8 @@ func (f *fakeVMs) SuspendVM(ctx context.Context, id string) error {
 func (f *fakeVMs) ResumeVM(ctx context.Context, id string) error {
 	return f.call(ctx, "resume "+short(id), func() error {
 		t := f.held[id]
-		if t == nil || !t.Held {
-			return refused("the VM is not held")
+		if t == nil || t.Phase != node.PhaseRunning {
+			return refused("the VM does not run")
 		}
 		t.Held, t.Asleep = false, ""
 		return nil
@@ -245,6 +245,18 @@ func (f *fakeVMs) end(name string, code uint32) {
 		}
 	}
 	panic("nothing runs as " + name)
+}
+
+// unhold leaves the VM asleep with its hold taken off, as an end of mica-host
+// within ResumeVM does.
+func (f *fakeVMs) unhold() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, t := range f.held {
+		if short(id) == "vm" {
+			t.Held = false
+		}
+	}
 }
 
 // taken answers the calls made since the last time.

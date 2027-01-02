@@ -330,6 +330,40 @@ func TestRun_SuspendsAComputerUntilItIsToRun(t *testing.T) {
 	})
 }
 
+func TestRun_WakesAComputerWhoseWakeWasCutShort(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
+		h := oneHost(t, pod)
+		defer func() { h.stop() }()
+		rest(time.Minute)
+		h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+		rest(time.Minute)
+		h.stop()
+		h.vms.taken()
+		h.vms.unhold()
+		h.put(pod)
+		h.open()
+		h.start()
+		rest(time.Hour)
+		assert.Equal(t, []string{"resume vm"}, h.vms.taken())
+		assert.Equal(t, metav1.ConditionTrue, h.condition(v1beta1.SandboxConditionReady).Status)
+		assert.Nil(t, h.condition(v1beta1.SandboxConditionSuspended))
+
+		h.stop()
+		h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+		h.open()
+		h.start()
+		rest(time.Hour)
+		h.stop()
+		h.vms.taken()
+		h.vms.unhold()
+		h.open()
+		h.start()
+		rest(time.Hour)
+		assert.Equal(t, []string{"suspend vm"}, h.vms.taken(), "one that is suspended again is held again")
+	})
+}
+
 func TestRun_TurnsAComputerAsOftenAsItIsAsked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
