@@ -71,7 +71,7 @@ var decisions = func() map[string]decision {
 		"spec.service":                {judge: only(noService, false)},
 		"spec.shutdownTime":           {refused: "one host ends no computer by the clock"},
 		"spec.shutdownPolicy":         {judge: only("one host ends no computer by the clock", v1beta1.ShutdownPolicyRetain)},
-		"spec.operatingMode":          {judge: only("one host cannot suspend a computer yet", v1beta1.SandboxOperatingModeRunning)},
+		"spec.operatingMode":          {judge: only("a computer is Running or Suspended", v1beta1.SandboxOperatingModeRunning, v1beta1.SandboxOperatingModeSuspended)},
 		"status":                      {},
 		template:                      {parts: true},
 		template + ".metadata":        {parts: true},

@@ -99,6 +99,9 @@ type standing struct {
 	ready    bool
 	finished string
 	message  string
+	// suspended says that the computer holds no memory because its Sandbox
+	// says so.
+	suspended bool
 	// stuck says message holds what came in the way.
 	stuck bool
 }
@@ -166,7 +169,12 @@ func (c *computer) bring(ctx context.Context, sandbox *v1beta1.Sandbox) standing
 		})
 	}
 	at, held := c.vms.Standing(c.id())
+	if sandbox.Spec.OperatingMode == v1beta1.SandboxOperatingModeSuspended {
+		return c.suspend(ctx, at, held)
+	}
 	switch {
+	case at.Held && at.Phase == node.PhaseRunning:
+		return run("the VM is woken", func() error { return c.vms.ResumeVM(ctx, c.id()) })
 	case !held:
 		return run("the VM is made", func() error {
 			if err := c.vms.CreateVM(ctx, c.vm(sandbox)); err != nil {
@@ -195,6 +203,22 @@ func (c *computer) bring(ctx context.Context, sandbox *v1beta1.Sandbox) standing
 	if asked.stuck && stands.message == "" {
 		stands.message, stands.stuck = asked.message, true
 	}
+	return stands
+}
+
+// suspend puts the VM to sleep on the disk, where no call wakes it, and starts
+// nothing. One that does not go to the disk stays asleep in memory, and is
+// tried again.
+func (c *computer) suspend(ctx context.Context, at node.Standing, held bool) standing {
+	if !held || at.Phase != node.PhaseRunning {
+		return standing{suspended: true, message: "the computer is suspended, and its VM does not run"}
+	}
+	if at.Held && at.Asleep == node.ReasonNodeSnapshot {
+		return standing{suspended: true, message: "the computer is suspended, and its VM sleeps on the disk"}
+	}
+	stands := c.try("suspend", "the VM is put to sleep on the disk", func() error { return c.vms.SuspendVM(ctx, c.id()) })
+	now, _ := c.vms.Standing(c.id())
+	stands.suspended = now.Held && now.Asleep == node.ReasonNodeSnapshot
 	return stands
 }
 
@@ -407,6 +431,11 @@ func (c *computer) startPart(ctx context.Context, id string) error {
 // runs in it, and its disk goes.
 func (c *computer) end(ctx context.Context, sandbox *v1beta1.Sandbox) bool {
 	if at, held := c.vms.Standing(c.id()); held && at.Phase == node.PhaseRunning {
+		if at.Held {
+			// Its containers sleep, and hear of no end.
+			c.say(c.try("stop", "the VM is stopped", func() error { return c.kill(ctx, c.id(), sigKill) }))
+			return false
+		}
 		grace := defaultGrace
 		if s := sandbox.Spec.PodTemplate.Spec.TerminationGracePeriodSeconds; s != nil {
 			grace = time.Duration(*s) * time.Second
@@ -487,8 +516,9 @@ func (c *computer) say(at standing) {
 	c.said = at.message
 }
 
-// report writes how the computer stands in the Sandbox's conditions Ready and
-// Finished, as a cluster's controller does.
+// report writes how the computer stands in the Sandbox's conditions Ready,
+// Finished and, while it is suspended, Suspended, as a cluster's controller
+// does.
 func (c *computer) report(ctx context.Context, at standing) {
 	c.say(at)
 	for {
@@ -508,6 +538,18 @@ func (c *computer) report(ctx context.Context, at standing) {
 				conditions = append(conditions, *was)
 			}
 			meta.SetStatusCondition(&conditions, metav1.Condition{Type: string(v1beta1.SandboxConditionFinished), Status: metav1.ConditionTrue, Reason: at.finished, Message: at.message})
+		}
+		meta.RemoveStatusCondition(&conditions, string(v1beta1.SandboxConditionSuspended))
+		if sandbox.Spec.OperatingMode == v1beta1.SandboxOperatingModeSuspended {
+			ready.Reason = v1beta1.SandboxReasonSuspended
+			suspended := metav1.Condition{Type: string(v1beta1.SandboxConditionSuspended), Status: metav1.ConditionFalse, Reason: v1beta1.SandboxReasonSuspendedPodTerminating, Message: at.message}
+			if at.suspended {
+				suspended.Status, suspended.Reason = metav1.ConditionTrue, v1beta1.SandboxReasonSuspendedPodTerminated
+			}
+			if was := meta.FindStatusCondition(sandbox.Status.Conditions, string(v1beta1.SandboxConditionSuspended)); was != nil {
+				conditions = append(conditions, *was)
+			}
+			meta.SetStatusCondition(&conditions, suspended)
 		}
 		meta.SetStatusCondition(&conditions, ready)
 		if equality.Semantic.DeepEqual(conditions, sandbox.Status.Conditions) {

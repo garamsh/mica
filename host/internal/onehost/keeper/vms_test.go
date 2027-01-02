@@ -84,7 +84,7 @@ func (f *fakeVMs) CreateVM(ctx context.Context, vm node.PodVM) error {
 
 func (f *fakeVMs) CreateContainer(ctx context.Context, vm, id string, run node.ContainerRun) error {
 	return f.call(ctx, "make "+short(id), func() error {
-		if v := f.held[vm]; v == nil || v.Phase != node.PhaseRunning {
+		if v := f.held[vm]; v == nil || v.Phase != node.PhaseRunning || v.Held {
 			return refused("the VM does not run")
 		}
 		for other, t := range f.held {
@@ -125,6 +125,34 @@ func (f *fakeVMs) StartAgain(ctx context.Context, id string) error {
 func (f *fakeVMs) StopVM(ctx context.Context, id string) error {
 	return f.call(ctx, "stop "+short(id), func() error {
 		f.endLocked(id, 255)
+		return nil
+	})
+}
+
+// SuspendVM holds the VM asleep in memory before the call that moves it to the
+// disk, which a hook may fail.
+func (f *fakeVMs) SuspendVM(ctx context.Context, id string) error {
+	f.mu.Lock()
+	t := f.held[id]
+	if t == nil || t.Phase != node.PhaseRunning {
+		f.mu.Unlock()
+		return refused("the VM does not run")
+	}
+	t.Held, t.Asleep = true, node.ReasonPaused
+	f.mu.Unlock()
+	return f.call(ctx, "suspend "+short(id), func() error {
+		t.Asleep = node.ReasonNodeSnapshot
+		return nil
+	})
+}
+
+func (f *fakeVMs) ResumeVM(ctx context.Context, id string) error {
+	return f.call(ctx, "resume "+short(id), func() error {
+		t := f.held[id]
+		if t == nil || !t.Held {
+			return refused("the VM is not held")
+		}
+		t.Held, t.Asleep = false, ""
 		return nil
 	})
 }
@@ -198,7 +226,7 @@ func (f *fakeVMs) StandingOf(vm string) map[string]node.Standing {
 // endLocked ends a container, or a VM with what runs in it.
 func (f *fakeVMs) endLocked(id string, code uint32) {
 	t := f.held[id]
-	t.Phase, t.Status = node.PhaseEnded, code
+	t.Phase, t.Status, t.Held, t.Asleep = node.PhaseEnded, code, false, ""
 	for _, o := range f.held {
 		if o.vm == id && o.Phase == node.PhaseRunning {
 			o.Phase, o.Status, o.WithVM = node.PhaseEnded, 255, true
