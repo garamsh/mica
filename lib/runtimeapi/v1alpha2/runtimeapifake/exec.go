@@ -30,6 +30,10 @@ const (
 	ProgramGetenv = "getenv"
 	ProgramCwd    = "cwd"
 	ProgramID     = "id"
+	ProgramPut    = "put"
+	ProgramAppend = "append"
+	ProgramCut    = "cut"
+	ProgramMode   = "mode"
 )
 
 // AgentVersion is the Guest Agent version a Running Machine of the fake reports.
@@ -41,6 +45,10 @@ const featureTerminal = "terminal/v1"
 // featureProcessGroup is the feature a command with a process group of its own
 // needs; the fake serves it.
 const featureProcessGroup = "process-group/v1"
+
+// featureWholeRead is the feature of a read that ends in a failure when the file
+// changed; the fake serves it.
+const featureWholeRead = "whole-read/v1"
 
 // entrypointExec is the exec identifier of a Machine's own entrypoint.
 const entrypointExec = "entrypoint"
@@ -186,7 +194,7 @@ func (s *Server) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.E
 	if err != nil {
 		return nil, err
 	}
-	if reason := s.startProgram(e, req, run); reason != "" {
+	if reason := s.startProgram(sc, e, req, run); reason != "" {
 		e.record = &v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: reason}
 	}
 	sc.execs[req.GetExecId()] = e
@@ -228,7 +236,7 @@ func envOf(vars []*v1alpha2.EnvVar) map[string]string {
 
 // startProgram starts the program the command names, or answers why it does not start. s.mu is
 // held.
-func (s *Server) startProgram(e *guestExec, req *v1alpha2.ExecRequest, run execRun) string {
+func (s *Server) startProgram(sc *guestScope, e *guestExec, req *v1alpha2.ExecRequest, run execRun) string {
 	name, args := req.GetCommand()[0], req.GetCommand()[1:]
 	switch name {
 	case ProgramEcho:
@@ -260,6 +268,12 @@ func (s *Server) startProgram(e *guestExec, req *v1alpha2.ExecRequest, run execR
 	case ProgramID:
 		e.emit(v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, fmt.Appendf(nil, "uid=%d gid=%d\n", run.uid, run.gid))
 		e.end(0, 0, false)
+	case ProgramPut, ProgramAppend, ProgramCut, ProgramMode:
+		code := int32(0)
+		if len(args) < 2 || sc.files.files[args[0]] == nil || !sc.files.files[args[0]].change(name, args[1:]) {
+			code = 2
+		}
+		e.end(code, 0, false)
 	case ProgramCopy, ProgramWait:
 		e.program = name
 		if limit := req.GetTimeoutSeconds(); limit > 0 {

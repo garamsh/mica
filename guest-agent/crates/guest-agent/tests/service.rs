@@ -8,12 +8,12 @@ use std::time::{Duration, SystemTime};
 
 use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
-    EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileEntry, HealthRequest,
-    HelloRequest, Ids, ListFilesRequest, OutputChunk, OutputStream, PatchFileRequest, PatchOutcome,
-    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, RemoveFileRequest,
-    ResizeTerminalRequest, SearchFilesRequest, SignalRequest, TerminalSize, WriteExecInputRequest,
-    WriteFileEnd, WriteFileRequest, WriteFileStart, WrongFileKind, read_exec_output_response,
-    write_file_request,
+    EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileChanged, FileEntry,
+    HealthRequest, HelloRequest, Ids, ListFilesRequest, OutputChunk, OutputStream,
+    PatchFileRequest, PatchOutcome, ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest,
+    RemoveFileRequest, ResizeTerminalRequest, SearchFilesRequest, SignalRequest, TerminalSize,
+    WriteExecInputRequest, WriteFileEnd, WriteFileRequest, WriteFileStart, WrongFileKind,
+    read_exec_output_response, write_file_request,
 };
 use hyper_util::rt::TokioIo;
 use nix::sys::resource::{Resource, getrlimit, setrlimit};
@@ -1955,6 +1955,163 @@ async fn read_file_returns_the_content_in_chunks() -> Result {
 
     assert!(chunks.len() > 1, "{} chunk(s)", chunks.len());
     assert_eq!(chunks.concat(), content);
+    Ok(())
+}
+
+/// More than what the agent, the connection and the client hold of an answer together, so the agent
+/// is still reading when the client has its first chunk.
+const LONG: usize = 16 << 20;
+
+/// Opens a read of the file and takes its first chunk, changes the file, and takes the rest. Returns
+/// what came and how the stream ended.
+async fn read_while(
+    h: &mut Harness,
+    file: &Path,
+    change: impl FnOnce() -> std::io::Result<()>,
+) -> std::result::Result<(Vec<u8>, Option<tonic::Status>), Box<dyn std::error::Error>> {
+    let mut stream = h
+        .client
+        .read_file(ReadFileRequest {
+            container: String::new(),
+            path: file.to_str().ok_or("path")?.into(),
+        })
+        .await?
+        .into_inner();
+    let first = stream.message().await?.ok_or("no first chunk")?;
+    let mut came = first.chunk;
+    change()?;
+    loop {
+        match stream.message().await {
+            Ok(Some(message)) => came.extend(message.chunk),
+            Ok(None) => return Ok((came, None)),
+            Err(status) => return Ok((came, Some(status))),
+        }
+    }
+}
+
+fn write_at(file: &Path, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt as _;
+    let file = std::fs::OpenOptions::new().write(true).open(file)?;
+    file.write_all_at(bytes, offset)
+}
+
+#[tokio::test]
+async fn read_file_ends_in_an_error_when_the_content_changed_between_two_chunks() -> Result {
+    type Change = fn(&Path) -> std::io::Result<()>;
+    let changes: [(&str, Change); 4] = [
+        ("written in place", |file| write_at(file, 0, b"new")),
+        ("with its time put back", |file| {
+            let modified = std::fs::metadata(file)?.modified()?;
+            write_at(file, 0, b"new")?;
+            std::fs::File::open(file)?.set_modified(modified)
+        }),
+        ("cut short", |file| {
+            let file = std::fs::OpenOptions::new().write(true).open(file)?;
+            file.set_len(1000)
+        }),
+        ("written anew and longer", |file| {
+            std::fs::write(file, vec![b'n'; LONG + 1000])
+        }),
+    ];
+    let mut h = Harness::start().await?;
+    for (name, change) in changes {
+        let file = h.path("changing");
+        std::fs::write(&file, vec![b'o'; LONG])?;
+
+        let (came, ended) = read_while(&mut h, &file, || change(&file)).await?;
+
+        let status = ended.ok_or(format!("{name}: {} bytes came as a whole file", came.len()))?;
+        assert_eq!(status.code(), Code::Aborted, "{name}");
+        let changed: FileChanged = details::detail(&status).ok_or("no FileChanged detail")?;
+        assert_eq!(changed.path, file.to_str().ok_or("path")?, "{name}");
+        // Control: the next read finds the file at rest.
+        let now = std::fs::read(&file)?;
+        assert!(h.read(&file).await?.concat() == now, "{name}: read again");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_file_is_whole_when_what_was_read_stays_as_it_was() -> Result {
+    use std::io::Read as _;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    type Change = fn(&Path) -> std::io::Result<()>;
+    let changes: [(&str, Change); 5] = [
+        ("its mode", |file| {
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600))
+        }),
+        ("its name", |file| {
+            std::fs::rename(file, file.with_file_name("moved"))
+        }),
+        ("another file took its name", |file| {
+            let other = file.with_file_name("other");
+            std::fs::write(&other, b"another file")?;
+            std::fs::rename(&other, file)
+        }),
+        ("the same bytes were written again", |file| {
+            write_at(file, 0, b"ooo")
+        }),
+        ("the part not read yet", |file| {
+            write_at(file, LONG as u64 - 3, b"new")
+        }),
+    ];
+    let mut h = Harness::start().await?;
+    for (name, change) in changes {
+        let file = h.path("kept");
+        std::fs::write(&file, vec![b'o'; LONG])?;
+        let mut open = std::fs::File::open(&file)?;
+        let before = open.metadata()?;
+
+        let (came, ended) = read_while(&mut h, &file, || change(&file)).await?;
+
+        assert!(ended.is_none(), "{name}: {ended:?}");
+        let mut held = Vec::new();
+        open.read_to_end(&mut held)?;
+        assert!(came == held, "{name}: {} bytes", came.len());
+        let after = open.metadata()?;
+        assert!(
+            (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec()),
+            "{name}: nothing of the file changed"
+        );
+    }
+    Ok(())
+}
+
+/// A log is read while it is written to, each time.
+#[tokio::test]
+async fn read_file_of_a_file_that_only_grows_never_fails() -> Result {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut h = Harness::start().await?;
+    let file = h.path("log");
+    std::fs::write(&file, vec![b'o'; 1 << 20])?;
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let writer = {
+        let (file, done) = (file.clone(), done.clone());
+        std::thread::spawn(move || -> std::io::Result<()> {
+            let mut log = std::fs::OpenOptions::new().append(true).open(file)?;
+            while !done.load(Ordering::Relaxed) {
+                log.write_all(b"n")?;
+            }
+            Ok(())
+        })
+    };
+    let mut grew = 0;
+    let mut reads = Vec::new();
+    for _ in 0..50 {
+        let before = std::fs::metadata(&file)?.len();
+        reads.push(h.read(&file).await.map(|chunks| chunks.concat()));
+        grew += usize::from(std::fs::metadata(&file)?.len() > before);
+    }
+    done.store(true, Ordering::Relaxed);
+    writer.join().map_err(|_| "the writer panicked")??;
+
+    assert_eq!(grew, 50, "the file grew during each read");
+    for read in reads {
+        let read = read?;
+        let (old, new) = read.split_at(1 << 20);
+        assert!(old.iter().all(|b| *b == b'o') && new.iter().all(|b| *b == b'n'));
+    }
     Ok(())
 }
 

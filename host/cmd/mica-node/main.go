@@ -42,9 +42,9 @@ import (
 	"github.com/garamsh/mica/host/internal/node/nodeauth"
 	"github.com/garamsh/mica/host/internal/node/oci"
 	"github.com/garamsh/mica/host/internal/nodecheck"
+	"github.com/garamsh/mica/host/internal/unixsocket"
 	"github.com/garamsh/mica/lib/metrics"
 	"github.com/garamsh/mica/lib/release"
-	"github.com/garamsh/mica/lib/runtimeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/shimapi"
 	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
@@ -166,7 +166,7 @@ func run() error {
 
 	clients := node.Runtimes{}
 	for name, socket := range runtimes {
-		conn, err := dialRuntime(ctx, name, socket, runtimeDialOptions(tel), runtimeRetry, log)
+		conn, err := node.DialRuntime(ctx, name, socket, runtimeDialOptions(tel), node.RuntimeRetry, log)
 		if err != nil {
 			return fmt.Errorf("runtime of handler %s: %w", name, err)
 		}
@@ -304,7 +304,9 @@ func run() error {
 		log.Warn("the node agent reaches no API server: nothing is reclaimed from the handlers' micad, since no owner can be read")
 	}
 
-	lis, err := listenRootOnly(*shimSocket)
+	// The socket's permissions are the authentication of the shim API (ADR
+	// 0126 item 2).
+	lis, err := unixsocket.Listen(*shimSocket, 0o600)
 	if err != nil {
 		return err
 	}
@@ -424,7 +426,8 @@ func containerSockets(socket string, opts door.Options, api *nodeauth.APIServer,
 		return nil, err
 	}
 	egress.SetDoors(driver)
-	lis, err := listenRootOnly(socket)
+	// The socket's permissions are its authentication, as the shim API's are.
+	lis, err := unixsocket.Listen(socket, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -642,25 +645,6 @@ func nodeAPIEndpoint(given, address, nodeIP string) (string, error) {
 	return "https://" + net.JoinHostPort(nodeIP, port), nil
 }
 
-// listenRootOnly listens on a Unix socket at path that only its owner, root,
-// reaches: the socket's permissions are the authentication of the shim API (ADR
-// 0126 item 2) and of the CSI driver (ADR 0261). A socket left by an earlier run is removed first.
-func listenRootOnly(path string) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("socket directory: %w", err)
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("remove the old socket: %w", err)
-	}
-	old := syscall.Umask(0o177)
-	lis, err := net.Listen("unix", path)
-	syscall.Umask(old)
-	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", path, err)
-	}
-	return lis, nil
-}
-
 // pullSecretReader answers the reader of a Pod's image pull secrets as the
 // node's kubelet identity, from the kubeconfig at path, which it looks for
 // again at each read until it has one; with none given, or none yet, every
@@ -671,40 +655,6 @@ func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
 		return node.NoPullIdentity{Cause: errors.New("the node agent is not given the kubelet's kubeconfig (--kubelet-kubeconfig)")}
 	}
 	return nodeauth.NewLazyKubeletAPI(path, log)
-}
-
-// runtimeRetry is how long the node agent waits between dials of a handler's
-// runtime socket that is not served yet, as while its micad starts beside it
-// (ADR 0201).
-const runtimeRetry = time.Second
-
-// dialRuntime dials the runtime socket of handler, asking again every retry
-// until it is served or ctx ends: the handlers' micad start beside the node
-// agent and serve their socket only once their Machines are restored, so a
-// socket not served yet is waited for, not a failure.
-func dialRuntime(ctx context.Context, handler, socket string, opts []grpc.DialOption, retry time.Duration, log *slog.Logger) (*grpc.ClientConn, error) {
-	waiting := false
-	for {
-		conn, err := runtimeapi.Dial(ctx, socket, opts...)
-		if err == nil {
-			if waiting {
-				log.Info("the runtime socket is served", "handler", handler, "socket", socket)
-			}
-			return conn, nil
-		}
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
-		}
-		if !waiting {
-			log.Info("waiting for the runtime socket", "handler", handler, "socket", socket, "error", err)
-			waiting = true
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
-		case <-time.After(retry):
-		}
-	}
 }
 
 // shimStopGrace is how long the node agent's stop lets the shim API's calls

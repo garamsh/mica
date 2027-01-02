@@ -136,7 +136,16 @@ type GuestServiceClient interface {
 	// has succeeded, and a description with no probes sends nothing before the
 	// stream ends.
 	WatchProbes(ctx context.Context, in *WatchProbesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchProbesResponse], error)
-	// Read a file as a stream of chunks.
+	// Read a file as a stream of chunks, from its start to its end. A stream that
+	// ends cleanly carried what the file held at one moment; a file whose content
+	// changed while it was read ends it as ABORTED with a FileChanged detail,
+	// before the last chunk is sent. Bytes added to the file after its end was
+	// reached, and a change of its name, mode or owner alone, end nothing. A
+	// change is not seen when it is written through a memory mapping, when its
+	// write began before the read did, or when the same bytes are back before
+	// the read ends. A file that grows faster than its chunks are taken has no
+	// end. Feature "whole-read/v1"; an agent without it ends a stream cleanly
+	// whatever changed.
 	ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadFileResponse], error)
 	// Write a file atomically: whole old or whole new content. The stream is
 	// a start, chunks, then an end that carries the content digest; a stream
@@ -715,7 +724,16 @@ type GuestServiceServer interface {
 	// has succeeded, and a description with no probes sends nothing before the
 	// stream ends.
 	WatchProbes(*WatchProbesRequest, grpc.ServerStreamingServer[WatchProbesResponse]) error
-	// Read a file as a stream of chunks.
+	// Read a file as a stream of chunks, from its start to its end. A stream that
+	// ends cleanly carried what the file held at one moment; a file whose content
+	// changed while it was read ends it as ABORTED with a FileChanged detail,
+	// before the last chunk is sent. Bytes added to the file after its end was
+	// reached, and a change of its name, mode or owner alone, end nothing. A
+	// change is not seen when it is written through a memory mapping, when its
+	// write began before the read did, or when the same bytes are back before
+	// the read ends. A file that grows faster than its chunks are taken has no
+	// end. Feature "whole-read/v1"; an agent without it ends a stream cleanly
+	// whatever changed.
 	ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[ReadFileResponse]) error
 	// Write a file atomically: whole old or whole new content. The stream is
 	// a start, chunks, then an end that carries the content digest; a stream

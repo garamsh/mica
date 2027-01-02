@@ -136,7 +136,7 @@ func (g *Guest) StartContainer(ctx context.Context, id machine.MachineID, name s
 		if err != nil {
 			return machine.GuestContainerStatus{}, err
 		}
-		if reason := g.startProgram(e, spec, run); reason != "" {
+		if reason := g.startProgram(scope(cctx, id), e, spec, run); reason != "" {
 			e.record = machine.ExecRecord{ID: entrypointExec, Status: machine.ExecNotStarted, Reason: reason}
 		}
 	}

@@ -59,7 +59,7 @@ require (
 	github.com/golang-jwt/jwt/v4 v4.5.2 // indirect
 	github.com/google/certificate-transparency-go v1.4.0 // indirect
 	github.com/google/go-containerregistry v0.22.1 // indirect
-	github.com/google/uuid v1.6.0 // indirect
+	github.com/google/uuid v1.6.0
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/in-toto/attestation v1.2.0 // indirect
 	github.com/in-toto/in-toto-golang v0.11.0 // indirect
@@ -116,7 +116,7 @@ require (
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad // indirect
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd // indirect
-	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
+	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
@@ -150,9 +150,11 @@ require (
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
 	oras.land/oras-go/v2 v2.7.1
+	sigs.k8s.io/agent-sandbox v1.0.1
 )
 
 require (
+	github.com/garamsh/mica/lib/hostapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/plugin v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/podpolicy v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
@@ -182,3 +184,5 @@ replace github.com/garamsh/mica/lib/plugin => ../lib/plugin
 replace github.com/garamsh/mica/lib/trust => ../lib/trust
 
 replace github.com/garamsh/mica/lib/release => ../lib/release
+
+replace github.com/garamsh/mica/lib/hostapi => ../lib/hostapi

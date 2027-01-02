@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup, machine.FeatureDrivers}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup, machine.FeatureDrivers, machine.FeatureWholeRead}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -220,6 +220,8 @@ func mapError(op operation, err error) error {
 				return fmt.Errorf("%w: %s", machine.ErrNotDirectory, d.GetPath())
 			}
 			return fmt.Errorf("guest agent: %s is not a %s: %s", d.GetPath(), d.GetExpected(), msg)
+		case *guestv1alpha1.FileChanged:
+			return fmt.Errorf("%w: %s", machine.ErrFileChanged, d.GetPath())
 		case *guestv1alpha1.PluginRefused:
 			return &machine.PluginRefusedError{Plugin: d.GetPlugin(), Reason: d.GetReason()}
 		case *guestv1alpha1.DiskInUse:
@@ -566,16 +568,19 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 	return record, err
 }
 
-// ReadFile implements machine.Guest. A stream that breaks is read again and
-// the bytes already passed on are skipped.
+// ReadFile implements machine.Guest. A connection that breaks is opened again
+// only while nothing was sent: a second read may find another content, which is
+// not the rest of the first.
 func (g *Guest) ReadFile(ctx context.Context, id machine.MachineID, path string, send func(chunk []byte) error) error {
-	var sent uint64
-	return g.run(ctx, id, opFile, func(c guestv1alpha1.GuestServiceClient) error {
+	sent := false
+	err := g.run(ctx, id, opFile, func(c guestv1alpha1.GuestServiceClient) error {
+		if sent {
+			return errNotRepeatable
+		}
 		stream, err := c.ReadFile(ctx, &guestv1alpha1.ReadFileRequest{Path: path, Container: machine.ContainerOf(ctx)})
 		if err != nil {
 			return err
 		}
-		var seen uint64
 		for {
 			msg, err := stream.Recv()
 			if err == io.EOF {
@@ -584,21 +589,16 @@ func (g *Guest) ReadFile(ctx context.Context, id machine.MachineID, path string,
 			if err != nil {
 				return err
 			}
-			chunk := msg.GetChunk()
-			start := seen
-			seen += uint64(len(chunk))
-			if seen <= sent {
-				continue // all of it was passed on before the break
-			}
-			if start < sent {
-				chunk = chunk[sent-start:]
-			}
-			if err := send(chunk); err != nil {
+			sent = true
+			if err := send(msg.GetChunk()); err != nil {
 				return err
 			}
-			sent += uint64(len(chunk))
 		}
 	})
+	if errors.Is(err, errNotRepeatable) {
+		return machine.ErrGuestUnreachable
+	}
+	return err
 }
 
 // WriteFile implements machine.Guest. The content is sent with its digest, so
@@ -650,8 +650,9 @@ func (g *Guest) WriteFile(ctx context.Context, id machine.MachineID, path string
 	return err
 }
 
-// errNotRepeatable stops a WriteFile whose reader has been read.
-var errNotRepeatable = errors.New("the content was already read")
+// errNotRepeatable stops a WriteFile whose reader has been read, and a ReadFile
+// that has sent a chunk.
+var errNotRepeatable = errors.New("the content was already passed on")
 
 // sendFailure returns the status that ended the stream: Send reports only EOF
 // when the server has answered, and the answer is on CloseAndRecv.

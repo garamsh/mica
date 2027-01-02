@@ -49,6 +49,9 @@ type stdio struct {
 type exit struct {
 	Status   uint32    `json:"status"`
 	ExitedAt time.Time `json:"exitedAt"`
+	// WithVM says a container ended because its VM did and no call asked for
+	// it, so the VM's next start may run it again on what it wrote (RA-196).
+	WithVM bool `json:"withVM,omitempty"`
 }
 
 // process is a held process: a container's own or an exec of it.
@@ -168,6 +171,9 @@ type container struct {
 	// Suspended says the VM, which has claims, was ended with its suspend
 	// snapshot kept: no Machine runs, and the Pod's processes end at their Kill.
 	Suspended bool `json:"suspended,omitempty"`
+	// takenUp says an earlier node agent left it created, so a start of it may
+	// have been asked and not recorded.
+	takenUp bool
 }
 
 // templateStart is how a container's VM starts from its template's snapshot.

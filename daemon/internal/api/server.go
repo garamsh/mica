@@ -142,6 +142,9 @@ func status(err error) error {
 	if errors.As(err, &gone) {
 		return v1alpha2.NewOutputGone(gone.Error(), gone.Earliest)
 	}
+	if errors.Is(err, machine.ErrFileChanged) {
+		return v1alpha2.NewFileChanged(reason)
+	}
 	var outcome *machine.Error
 	if errors.As(err, &outcome) {
 		reason = outcome.Reason

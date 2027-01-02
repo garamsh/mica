@@ -83,8 +83,9 @@ func ownerOf(r *http.Request) (*v1alpha2.FileOwner, error) {
 }
 
 // readFile answers the file's bytes, waking the VM first. The first chunk
-// is read before the answer begins, so a file that cannot be read is
-// answered as a problem; a failure after it ends the answer short.
+// is read before the answer begins, so a file that cannot be read, or that
+// changed by then, is answered as a problem; a failure after it, a change
+// included, ends the answer short.
 func (a *NodeAPI) readFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
@@ -95,6 +96,11 @@ func (a *NodeAPI) readFile(w http.ResponseWriter, r *http.Request, t *callTarget
 		return
 	}
 	first, err := stream.Recv()
+	if v1alpha2.FileChanged(err) {
+		detail := "read " + string(t.path) + ": " + status.Convert(err).Message()
+		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemFileChanged, detail, t.id), false)
+		return
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		fileProblem(w, t, "read", err)
 		return

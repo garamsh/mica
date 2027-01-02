@@ -325,6 +325,16 @@ func TestContainerOutputAndExitAreItsEntrypoints(t *testing.T) {
 	}
 }
 
+// A container has an input when containerd names a path for one.
+func TestContainerHasTheInputContainerdGivesIt(t *testing.T) {
+	for stdin, want := range map[string]bool{"/run/fifo/in": true, "": false} {
+		rt := newFakeRuntime()
+		path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+		startContainerWith(t, shimClient(t, path), &v1alpha1.Stdio{Stdin: stdin}, "")
+		assert.Equal(t, want, rt.container("pod-1", "ctr-1").req.GetStdin(), "the path %q", stdin)
+	}
+}
+
 // A VM seen stopped with no entrypoint end, as when it was killed, is not
 // answered as a success.
 func TestAVMStoppedWithNoEntrypointEndIsNotASuccess(t *testing.T) {

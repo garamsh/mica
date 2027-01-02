@@ -44,6 +44,9 @@ const (
 	// its expected digest, or whose patch does not apply or gives another
 	// digest; nothing was changed.
 	ProblemFileConflict ProblemName = "file-conflict"
+	// ProblemFileChanged: a file whose content changed while it was read,
+	// known before the answer began; the same read may find it whole.
+	ProblemFileChanged ProblemName = "file-changed"
 	// ProblemFileTooLarge: a file write's body is above MaxFileBytes.
 	ProblemFileTooLarge ProblemName = "file-too-large"
 	// ProblemFileNotRemovable: a file removal names a directory that holds
@@ -81,6 +84,7 @@ var problemStatus = map[ProblemName]int{
 	ProblemFileNotFound:             http.StatusNotFound,
 	ProblemFileTooLarge:             http.StatusRequestEntityTooLarge,
 	ProblemFileConflict:             http.StatusConflict,
+	ProblemFileChanged:              http.StatusConflict,
 	ProblemFileNotRemovable:         http.StatusConflict,
 	ProblemSecretReference:          http.StatusForbidden,
 	ProblemPodPolicyUnavailable:     http.StatusServiceUnavailable,
@@ -102,6 +106,7 @@ var problemTitle = map[ProblemName]string{
 	ProblemFileNotFound:             "The guest path names nothing",
 	ProblemFileTooLarge:             "The file is above the largest a write takes",
 	ProblemFileConflict:             "The file is at neither the base nor the expected digest, or the patch does not apply",
+	ProblemFileChanged:              "The file's content changed while it was read",
 	ProblemFileNotRemovable:         "The guest path names a directory that is not empty, or the guest cannot remove it",
 	ProblemSecretReference:          "The Sandbox's Pod refers to a secret, which a guest's run configuration may not",
 	ProblemPodPolicyUnavailable:     "The Sandbox's Pod could not be checked for secret references",

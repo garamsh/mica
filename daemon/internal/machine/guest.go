@@ -97,6 +97,11 @@ const FeatureProcessGroup = "process-group/v1"
 // PluginService.Restart, and the shared memory at one path (guest.md §Hello).
 const FeatureDrivers = "drivers/v1"
 
+// FeatureWholeRead is the Guest Agent's feature of a ReadFile that ends as
+// ErrFileChanged when the file changed (guest.md §Hello). An agent that does not
+// serve it ends the read cleanly whatever changed.
+const FeatureWholeRead = "whole-read/v1"
+
 // GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
 // boot: its version, and the features both it and the daemon serve.
 type GuestAgent struct {
@@ -282,6 +287,9 @@ var (
 	// ErrPatchPrecondition is a patch whose file is at neither the base nor the
 	// expected digest.
 	ErrPatchPrecondition = errors.New("the file is at neither the base nor the expected digest")
+	// ErrFileChanged is a file whose content changed while it was read, so the
+	// chunks sent are not what it held at any one moment.
+	ErrFileChanged = errors.New("the file changed while it was read")
 	// ErrDirectoryNotEmpty is a removal of a directory that holds anything.
 	ErrDirectoryNotEmpty = errors.New("the directory is not empty")
 	// ErrDiskInUse is a disk whose device the guest has mounted or holds, so
@@ -458,7 +466,10 @@ type Guest interface {
 	// ErrExecAbsent for an exec the guest does not hold and ErrExecNotRunning
 	// for a command that has ended or was started with no terminal.
 	ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error
-	// ReadFile sends the file's content in chunks.
+	// ReadFile sends the file's content in chunks. A nil error says that they are
+	// what the file held at one moment, where the guest serves FeatureWholeRead;
+	// a file whose content changed ends the read as ErrFileChanged. A connection
+	// that breaks after a chunk was sent ends it as ErrGuestUnreachable.
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile replaces the file with what content yields until io.EOF. Any
 	// other error from content leaves the old content whole. A non-nil owner
