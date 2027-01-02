@@ -211,6 +211,41 @@ func (x *fixture) release(w devices.MonitorWatch, in devices.Frame) {
 	}
 }
 
+// slowToTell is a Listener that takes an Up only once release is closed.
+type slowToTell struct {
+	*told
+	telling, release chan struct{}
+}
+
+func (l slowToTell) Up(c string) {
+	l.telling <- struct{}{}
+	<-l.release
+	l.told.Up(c)
+}
+
+// A node says that a computer's devices are up by States, and a client that heard it asks for one.
+func TestComputer_IsUpOnceItsListenerWasToldSo(t *testing.T) {
+	l := slowToTell{told: &told{t: t, ch: make(chan any, 16)}, telling: make(chan struct{}, 1), release: make(chan struct{})}
+	guest := devicestest.NewGuest(t, nil)
+	c := computer.New(computer.Config{Devices: []computer.Device{{Capability: keyboard, Settings: "{}"}}, Guest: guest, Start: devicestest.Start(t), Listener: l, Log: slog.New(slog.NewTextHandler(t.Output(), nil))})
+	release := sync.OnceFunc(func() { close(l.release) })
+	t.Cleanup(func() {
+		release() // Close waits for the Listener.
+		c.Close()
+		guest.Close()
+	})
+
+	select {
+	case <-l.telling:
+	case <-time.After(slow):
+		require.Fail(t, "the keyboard did not come up")
+	}
+	assert.False(t, c.States()[keyboard].Up, "the Listener does not know of it yet")
+
+	release()
+	require.Eventually(t, func() bool { return c.States()[keyboard].Up }, slow, time.Millisecond)
+}
+
 func TestComputer_TheScreen(t *testing.T) {
 	each(t, []string{monitor, keyboard}, func(t *testing.T, x *fixture) {
 		_, err := x.WatchMonitor(devices.MonitorOptions{Formats: []monitorv1beta1.Format{monitorv1beta1.Format_FORMAT_UNSPECIFIED}, Readers: 1}, x.frame)
