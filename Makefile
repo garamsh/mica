@@ -460,7 +460,7 @@ test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX) $(SLUICE)
 	export MICA_E2E_CONVERTER_INITRD_SHA256=$$(sha256sum $(CURDIR)/converter/target/initrd.cpio | cut -d' ' -f1); \
 	export MICA_E2E_MICAD=$(CURDIR)/e2e/target/micad; \
 	export MICA_E2E_SUPERVISOR=$(CURDIR)/e2e/target/micad-supervisor; \
-	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs; \
+	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs MKFS_EROFS=$(CURDIR)/$(EROFS_UTILS)/mkfs.erofs; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	if ! (cd e2e && go run $(GOTESPLIT) -list-mode=ast -total $(E2E_SHARDS) -index $(E2E_SHARD) ./... -- -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_') >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	root=; [ "$$(id -u)" = 0 ] || root='-exec=sudo -n -E'; \
