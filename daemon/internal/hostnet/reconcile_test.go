@@ -45,7 +45,7 @@ func staleTap(t *testing.T, name string) {
 }
 
 func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T) {
-	policy := egressTo(5000)
+	policy := ingressOn(5000)
 	for _, tc := range []struct {
 		name   string
 		damage func(t *testing.T)
@@ -54,9 +54,9 @@ func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T
 		{"the table holds a chain no Machine owns", func(t *testing.T) {
 			c, err := nftables.New()
 			require.NoError(t, err)
-			c.AddChain(&nftables.Chain{Table: &nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"}, Name: "eg_mcadghost"})
+			c.AddChain(&nftables.Chain{Table: &nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"}, Name: "in_mcadghost"})
 			require.NoError(t, c.Flush())
-			require.Contains(t, allChains(), "eg_mcadghost", "setup: the stray chain exists")
+			require.Contains(t, allChains(), "in_mcadghost", "setup: the stray chain exists")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,14 +83,14 @@ func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T
 
 				netdev, inet := chainsOf(t)
 				assert.ElementsMatch(t, []string{running.tap}, netdev, "one tap chain, the Running Machine's")
-				assert.ElementsMatch(t, []string{"forward", "input", "output", "postrouting", "eg_" + running.tap, "in_" + running.tap}, inet)
+				assert.ElementsMatch(t, []string{"forward", "input", "output", "out", "in_" + running.tap}, inet)
 				assert.NotNil(t, linkNamed(t, running.tap), "the Running Machine's tap stays")
 				assert.Nil(t, linkNamed(t, stopped.tap), "a Stopped Machine's tap is stale")
 				assert.Nil(t, linkNamed(t, "mcad0123456789a"), "so is one that belongs to no Machine")
 
 				// The Machine is filtered by the new table as it was by the old.
-				assert.True(t, running.reaches(t, running.to4(outside4, 5000), outside4, 5000), "control: what the policy allows passes")
-				assert.False(t, running.reaches(t, running.to4(outside4, 5001), outside4, 5001), "what it does not is dropped")
+				assert.True(t, running.admits(t, outside4, 5000), "control: what the policy allows passes")
+				assert.False(t, running.admits(t, outside4, 5001), "what it does not is dropped")
 
 				// What the records hold is held again: no address is given twice.
 				fresh, err := n.Allocate(context.Background(), "fresh", machine.Want{})
@@ -107,7 +107,7 @@ func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T
 func TestReconcile_KeepsWhatMayStillHaveAVMMAndReportsWhatIsLost(t *testing.T) {
 	inNamespace(t, func(t *testing.T) {
 		l := newLab(t, dualStack())
-		policy := egressTo(5000)
+		policy := ingressOn(5000)
 		paused := l.start("paused", policy)
 		faulted := l.start("faulted", policy)
 		created := l.start("created", policy)

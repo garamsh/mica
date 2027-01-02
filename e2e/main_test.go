@@ -28,6 +28,19 @@ const (
 	envGuestInitrd     = "MICA_INITRD"
 	envGuestInitrdSHA  = "MICA_INITRD_SHA256"
 	envFsckErofs       = "FSCK_EROFS"
+	// The release before, for a restore across a VMM change: a micad that holds an earlier version
+	// of the Driver's VMM, that version's binary, its digest and the version itself.
+	envPreviousMicad   = "MICA_E2E_PREVIOUS_MICAD"
+	envPreviousVMM     = "MICA_E2E_PREVIOUS_VMM"
+	envPreviousVMMSHA  = "MICA_E2E_PREVIOUS_VMM_SHA256"
+	envPreviousVersion = "MICA_E2E_PREVIOUS_VMM_VERSION"
+	// The mica CLI, which writes a packaged node's configuration.
+	envMica = "MICA_E2E_MICA"
+	// The program that runs computers on one host without Kubernetes.
+	envHost = "MICA_E2E_MICA_HOST"
+	// The program that reads what a VM's devices send, and the tests of host/internal/node as a program.
+	envDeviceReader = "MICA_E2E_DEVICE_READER"
+	envNodeTest     = "MICA_E2E_NODE_TEST"
 )
 
 // vmm is what differs between the Drivers the tests run under: the name the node's configuration
@@ -48,6 +61,8 @@ var requiredInputs = []string{
 	envMicad, envSupervisor, envConverterInitrd, envDriver,
 	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs,
 	envContainerd, envCrictl, envShim, envNodeAgent,
+	envPreviousMicad, envPreviousVMM, envPreviousVMMSHA, envPreviousVersion, envMica,
+	envDeviceReader, envNodeTest, envHost,
 }
 
 // TestMain checks the inputs, then runs the tests as root. The daemon starts supervisors, makes
@@ -88,8 +103,7 @@ func reexecUnderSudo() int {
 	cmd := exec.Command("sudo", append(append([]string{"-n", "env"}, os.Environ()...), os.Args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			return exit.ExitCode()
 		}
 		fmt.Fprintln(os.Stderr, err)

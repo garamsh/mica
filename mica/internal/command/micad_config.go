@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"text/template"
 
 	"github.com/spf13/pflag"
@@ -50,6 +51,11 @@ func genMicadConfig(fs *pflag.FlagSet) runner {
 		if !json.Valid(b) {
 			return fmt.Errorf("%s rendered over %s is not JSON", tmpl, guest)
 		}
+		if vmmDir != "" {
+			if b, err = addRestores(b, vmmDir, stderr); err != nil {
+				return err
+			}
+		}
 		if err := atomicfile.Write(out, b, 0o600); err != nil {
 			return err
 		}
@@ -80,6 +86,62 @@ func render(path, content string, data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%s: render from the guest manifest: %w", path, err)
 	}
 	return b.Bytes(), nil
+}
+
+// addRestores gives each Driver section of the rendered configuration the
+// restores of the package whose binary it names, unless it states its own. The
+// template does not carry them, so one an operator kept through an upgrade
+// still has the node restore the VMs saved before it (ADR 0234). A
+// configuration that gains none is returned as rendered.
+//
+// A manifest names a version by its upstream tag, v1.2.3, and micad compares
+// versions as the VMM reports them and a snapshot records them, 1.2.3.
+//
+// A section that names another binary than the package of its name, which has
+// versions to restore, gets none, and notices says so.
+func addRestores(config []byte, vmmDir string, notices io.Writer) ([]byte, error) {
+	vmms, err := readVMMs(vmmDir)
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(config, &doc); err != nil {
+		return nil, fmt.Errorf("the rendered configuration is not a JSON object: %w", err)
+	}
+	added := false
+	for _, key := range []string{"firecracker", "cloud_hypervisor"} {
+		var section map[string]any
+		if raw, ok := doc[key]; !ok {
+			continue
+		} else if err := json.Unmarshal(raw, &section); err != nil {
+			return nil, fmt.Errorf("%s of the rendered configuration is not a JSON object: %w", key, err)
+		}
+		if _, stated := section["restores"]; stated {
+			continue
+		}
+		if m := vmms[key]; len(m.Restores) > 0 && m.Path != section["binary"] {
+			_, _ = fmt.Fprintf(notices, "%s names the binary %v and not the package's %s, so it restores none of the earlier versions the package carries\n", key, section["binary"], m.Path)
+		}
+		for _, m := range vmms {
+			if m.Path != section["binary"] || len(m.Restores) == 0 {
+				continue
+			}
+			restores := make([]map[string]string, 0, len(m.Restores))
+			for _, r := range m.Restores {
+				restores = append(restores, map[string]string{"version": strings.TrimPrefix(r.Version, "v"), "binary": r.Path, "binary_sha256": r.SHA256})
+			}
+			section["restores"] = restores
+			raw, err := json.Marshal(section)
+			if err != nil {
+				return nil, err
+			}
+			doc[key], added = raw, true
+		}
+	}
+	if !added {
+		return config, nil
+	}
+	return json.MarshalIndent(doc, "", "  ")
 }
 
 // sha256RE is a SHA-256 digest as a vmm.json writes it.
@@ -113,6 +175,30 @@ type vmmManifest struct {
 	Version string `json:"version"`
 	Path    string `json:"path"`
 	SHA256  string `json:"sha256"`
+	// Restores are the VMMs of earlier versions the package carries beside
+	// this one, to restore the VMs they saved (ADR 0234).
+	Restores []vmmBinary `json:"restores,omitempty"`
+}
+
+// vmmBinary is one of a manifest's Restores.
+type vmmBinary struct {
+	Version string `json:"version"`
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256"`
+}
+
+// check refuses a binary without a version, an absolute and clean path or a
+// digest. path names the manifest.
+func (b vmmBinary) check(path string) error {
+	switch {
+	case b.Version == "":
+		return fmt.Errorf("%s names no version", path)
+	case !filepath.IsAbs(b.Path) || filepath.Clean(b.Path) != b.Path:
+		return fmt.Errorf("%s: the path %q is not absolute and clean", path, b.Path)
+	case !sha256RE.MatchString(b.SHA256):
+		return fmt.Errorf("%s: the digest %q is not 64 lowercase hex digits", path, b.SHA256)
+	}
+	return nil
 }
 
 // readVMMs reads dir/<name>/vmm.json for each subdirectory of dir, by name. A dir that does not exist
@@ -142,13 +228,10 @@ func readVMMs(dir string) (map[string]vmmManifest, error) {
 		if err := dec.Decode(&m); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		switch {
-		case m.Version == "":
-			return nil, fmt.Errorf("%s names no version", path)
-		case !filepath.IsAbs(m.Path) || filepath.Clean(m.Path) != m.Path:
-			return nil, fmt.Errorf("%s: the path %q is not absolute and clean", path, m.Path)
-		case !sha256RE.MatchString(m.SHA256):
-			return nil, fmt.Errorf("%s: the digest %q is not 64 lowercase hex digits", path, m.SHA256)
+		for _, b := range append([]vmmBinary{{m.Version, m.Path, m.SHA256}}, m.Restores...) {
+			if err := b.check(path); err != nil {
+				return nil, err
+			}
 		}
 		vmms[e.Name()] = m
 	}

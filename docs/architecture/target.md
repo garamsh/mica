@@ -2,7 +2,19 @@
 
 The target of MICA v0.5.0: the Computer and Driver contracts, the computers MICA makes, their speed and the order of the work.
 
-**Nothing in this document is built, but the definitions of the two contracts** ([computer.md](./computer.md), [device-driver.md](./device-driver.md)). The owner accepted this design on 2026-12-22. Implementation starts after garam 0.1.0, codehub and the move to our own service. What MICA does today is in the other responsibility documents. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
+The owner accepted this design on 2026-12-22. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
+
+What `dev` has of it is in the other responsibility documents, which the left column names, and the right column is what is still missing. On a cluster the operator turns sessions and devices on ([computer-sessions.md](../operations/computer-sessions.md)).
+
+| Built | Missing |
+|---|---|
+| The Computer contract, its fake and its suite, and the session with its processes and six devices, from the node agent, on a Unix socket and over WebSocket, under their `v1beta1` names ([computer.md](./computer.md)) | `copy`, which is not a part of the contract in MICA v0.5.0: a cluster makes copies of a computer by `SandboxSnapshot` |
+| The Driver contract and its suite, the drivers of the screen, the pointer and the keyboard on X and on a Wayland compositor, of sound and of the elements, on both VMMs, and the plugins `display`, `sound`, `elements` and `wayland`, the last built from the tree and published by no release ([device-driver.md](./device-driver.md)) | `touch`, `camera` and `clipboard`, which MICA v0.5.0 does not have |
+| On a cluster: the whole way from a bare machine to a screen ([first-computer.md](../operations/first-computer.md)). On one host without Kubernetes, making, listing and deleting a computer ([one-host.md](../operations/one-host.md)) | The rest of one host: its sessions, sleep, a way out to a network and a package, from MICA v0.5.1 on ([#1086](https://github.com/garamsh/mica/issues/1086)) |
+| The gateway as each computer's only way out (§sluice, the door of each box) | sluice's settings in MICA's own configuration on one host; a write token for a place after a person's yes |
+| Restore by a later VMM version that the release names, and the upgrade from the release before ([cluster-upgrade.md](../operations/cluster-upgrade.md)) | nothing |
+| `display/v1` and `plugins/engines`, as before | their removal, after garam's screen page uses the session and Adam's images have the engines |
+| Measurements on CI's runner | those of a quiet machine and of the whole path with Adam ([#1358](https://github.com/garamsh/mica/issues/1358)) |
 
 ## Current decisions
 
@@ -24,15 +36,15 @@ The target of MICA v0.5.0: the Computer and Driver contracts, the computers MICA
 
 ### The Computer contract
 
-The present Computer contract is the capability specification, garam's [`specs/sandbox-capabilities`](https://github.com/garamsh/garam/tree/dev/specs/sandbox-capabilities). It moves to this repository, history kept, after garam 0.1.0; the name `sandbox.garam.sh` stays. Devices are new capabilities in it, so v1 clients go on working ([ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md)).
+The present Computer contract is the capability specification, [`lib/capabilityapi`](../../lib/capabilityapi/README.md), which moved here from garam with its history; the name `sandbox.garam.sh` stays. Devices are new capabilities in it, so v1 clients go on working ([ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md)).
 
 | Part | What it holds |
 |---|---|
 | `describe` | the only thing every computer must answer: who it is, its capabilities with versions, sizes, formats, state; everything else is a capability. A client needs a URL and a credential; a `Sandbox` annotation and a `RuntimeClass` are how Kubernetes hands those out, not part of the contract |
 | Base capabilities | `exec`, `terminal`, `files`, `ports`, `sleep` (wake and pause), as in node API v1. MICA has them |
-| `session/v1alpha1`, `session/v1beta1` in MICA v0.5.0 (§Compatibility and conformance) | the client acquires devices for watching or for control and gets a lease; observations, actions, results and stop then flow. Protobuf, two bindings |
+| `session/v1beta1` | the client acquires devices for watching or for control and gets a lease; observations, actions, results and stop then flow. Protobuf, two bindings |
 | `process` (in the session) | start a command with a key, write its input, read its output from a cursor, signal its group, attach again after a lost connection, and say at the start whether it ends with the lease. It is the main hand of a brain that works by commands; `exec` stays as the short form |
-| Devices | `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements` (the tree of buttons and text), each its own capability and version. MICA v0.5.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. The list of picture formats is part of `monitor` |
+| Devices | `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements` (the tree of the buttons and text that the screen shows, read over AT-SPI: [ADR 0257](./adr/0257-the-elements-of-a-screen-are-what-it-shows-read-over-at-spi-from-every-program-the-browser-too-and-a-tree-is-an-observation-for-the-pointer-as-well-as-for-its-nodes.md)), each its own capability and version. MICA v0.5.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. The list of picture formats is part of `monitor` |
 | States | `snapshot`, `restore`, `copy` (many computers from one saved state) |
 
 A position is in pixels of a named observation. The computer converts, so scaling never reaches the brain.
@@ -73,7 +85,7 @@ What a screen, page or file says is marked untrusted from its source to the brai
 A driver is a workspace plugin whose config also declares its devices: a kind, version, settings and the socket it serves. A third party writes one with the same tool as any plugin. The evidence lists what the guest kernel, the Driver port and the plugin format need first ([evidence/drivers.md](./evidence/drivers.md) section 9) ([ADR 0214](./adr/0214-a-driver-is-a-plugin-that-declares-its-devices-pixels-cross-in-virtio-pmem-and-everything-else-over-vsock-and-the-host-trusts-nothing-the-guest-says-about-size-amending-adr-0118-item-13-and-adr-0122-items-8-and-14.md)). Both VMMs work the same way:
 
 - Pixels cross in memory that the guest and the host both map (a virtio-pmem device), everything else over vsock. vhost-user is not used.
-- `monitor` is Xvfb with a capture program that pushes changes. `pointer` and `keyboard` inject with XTest. X reports one redraw in several parts; the driver gathers them before it sends, at a cost not measured. A Wayland compositor is the second implementation, built in step 8 ([#1376](https://github.com/garamsh/mica/issues/1376)); its loop is tied to its refresh.
+- `monitor` is Xvfb with a capture program that pushes changes. `pointer` and `keyboard` inject with XTest. X reports one redraw in several parts; the driver gathers them before it sends, at a cost not measured. The second implementation, built in step 8 ([#1376](https://github.com/garamsh/mica/issues/1376)), is the Wayland compositor sway, whose frame is the end of a redraw; its loop is tied to its refresh ([ADR 0259](./adr/0259-the-screen-drivers-run-a-second-time-on-sway-over-the-protocols-of-wlroots-and-a-picture-is-whole-when-the-compositor-says-so.md)).
 - Sound and camera go through PipeWire in the guest.
 - The guest is not trusted. The host takes sizes from the message, checks them, copies the pixels out into its own sealed pool, and only then hands out a reference. It decodes nothing from a guest outside a confined process.
 - Who holds a device, and a person's precedence, are decided on the host, since the user of a computer may be root in it. That precedence does not reach programs already in the computer (§Actions and stop).
@@ -96,7 +108,9 @@ On a cluster, garam asks for a body on its computer's node as a preference, not 
 
 MICA serves the same Computer contract there and takes the same `Sandbox` object to make a computer. It does not emulate Kubernetes: no Pods, claims or upstream controllers on a PC, so a Pod manifest cannot be used there as it is ([ADR 0216](./adr/0216-one-host-without-kubernetes-serves-the-computer-contract-and-takes-a-sandbox-object-and-emulates-no-kubernetes-amending-adr-0118-items-1-and-5-and-adr-0124-item-7.md)).
 
-It is in MICA v0.5.0, built as a part of step 3 after the session ([#1086](https://github.com/garamsh/mica/issues/1086)), before Adam and MICA are joined on one PC.
+`mica-host`, a program beside micad, serves it ([ADR 0265](./adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md)). It shares the node agent's code, keeps each `Sandbox` in a file, refuses by its name what one host cannot serve, and gives each client a socket that opens only the computers and the roles it names.
+
+It is not in MICA v0.5.0, which has no more of it than making, listing and deleting a computer; MICA v0.5.1 brings it, adding to v0.5.0 and changing nothing of it. It is built as a part of step 3 after the session ([#1086](https://github.com/garamsh/mica/issues/1086)), before Adam and MICA are joined on one PC.
 
 Adam's PC sandbox, without a VM (bubblewrap on Linux, Seatbelt on macOS), lives in adam as a connection plugin with commands and files. It does not serve MICA's contract ([ADR 0217](./adr/0217-the-desktop-os-sandbox-belongs-to-adam-engine-plugins-move-to-adams-images-and-mcp-is-an-adapter-at-the-computer-contracts-edge-amending-adr-0123-adr-0124-items-2-7-and-9-and-adr-0183-item-1.md)). MCP is not the inner contract; an MCP adapter at the Computer contract's edge is added if a client wants one.
 
@@ -108,6 +122,7 @@ Adam's PC sandbox, without a VM (bubblewrap on Linux, Seatbelt on macOS), lives 
 - No key is in a body, plugin or computer: the box's sluice puts it in. There are two exceptions. A key inside a raw TCP protocol sits in the computer, since a tunnel cannot put it in. A subscription login is the other: the person signs in themselves, on their own PC or inside the workspace, and we never relay it or take it out of the computer it was made in ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) item 2).
 - A captured engine can send the person's login to any host it is allowed.
 - A computer's own sleep and local snapshots hold a login made in it. `copy` and an exported snapshot are refused for a computer of the kind *engine inside*. MICA cannot see a login made in another computer: a copy carries whatever is in it, and the documents say so.
+- A Sandbox says that its computer is of that kind by the annotation `sandbox.garam.sh/engine-inside`, which is never taken off. A caller sets it for an engine in the image, and `mica-node` before it turns on a plugin that is an engine ([ADR 0256](./adr/0256-a-sandbox-with-an-engine-inside-carries-an-annotation-that-is-never-taken-off-which-mica-node-sets-before-it-turns-on-an-engine-plugin-and-no-sandboxsnapshot-is-taken-of-it-amending-adr-0169-item-3.md)).
 - A copy is a new computer with an identity of its own.
 
 A computer is of one of two kinds:
@@ -128,10 +143,10 @@ An engine in an *engine inside* computer runs its own commands: they pass no che
 
 A MICA computer is such a box, holding the computer's programs and an engine of the kind *engine inside*: the VM closes it, the node sends its traffic to the gateway and drops the rest, and its door is MICA's sluice. The boxes of a body, on a PC and in a cluster, are Adam's: [boxes.md](https://github.com/garamsh/adam/blob/dev/docs/architecture/boxes.md).
 
-- **One process, many boxes.** One sluice for each product on a machine (Adam's on a PC, MICA's on a host or node) serves all its boxes, each with its own socket or VM address, rules, keys and records. One process for each box would hold the same keys many times and cost memory for every idle box; the price of sharing is that a fault or a break-in there touches all boxes of that machine. On a cluster the body's boxes use the node's sluice, which MICA's chart installs; without MICA, Adam's own chart brings it. Adam and MICA on one PC each run theirs.
-- **No second way out.** A node with the gateway's listener for other TCP sends it every TCP connection a box opens but to port 25, for a program that knows no proxy too, so no direct destination of a Machine's policy is left there ([ADR 0231](./adr/0231-a-workspace-reaches-the-internet-and-its-app-connections-through-the-gateway-which-takes-its-other-tcp-amending-adr-0173-items-2-3-and-6.md)). The direct exception stands on a node without it, and ends in MICA v0.5.0. UDP stays dropped.
-- **No box without a door.** The chart's `gateway.enabled` goes in MICA v0.5.0; until then it stays as it is. A computer that shall reach nothing has an empty policy.
-- **On one host**, sluice's settings are a part of MICA's own configuration file, with the same meanings as the chart's `gateway` values. The file's form belongs to [#1086](https://github.com/garamsh/mica/issues/1086).
+- **One process, many boxes.** One sluice for each product on a machine (Adam's on a PC, MICA's on a host or node) serves all its boxes, each with its own socket or VM address, rules, keys and records. One process for each box would hold the same keys many times and cost memory for every idle box; the price of sharing is that a fault or a break-in there touches all boxes of that machine. On a cluster the body's boxes use the node's sluice, which MICA's chart installs, each by a socket in its one container ([ADR 0261](./adr/0261-a-container-of-a-pod-that-is-not-a-vm-gets-its-gateway-socket-through-an-ephemeral-csi-volume-that-names-its-egresspolicy-amending-adr-0174-items-2-and-7.md)); without MICA, Adam's own chart brings it. Adam and MICA on one PC each run theirs.
+- **No second way out.** Built: nothing a computer opens leaves it but to the gateway, which takes any TCP but port 25, for a program that knows no proxy too ([ADR 0262](./adr/0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md)). No policy and no setting of a node opens a direct way, and on a node without a gateway a computer reaches nothing. UDP stays dropped.
+- **No box without a door.** Built: the chart always installs the gateway, with a key prepared or without ([ADR 0260](./adr/0260-the-chart-always-installs-the-egress-gateway-which-makes-a-key-of-its-own-in-memory-where-the-operator-names-none-and-micad-holds-its-address-on-the-node-amending-adr-0120-item-2-and-adr-0173-item-1.md)). A computer that shall reach nothing has an empty policy.
+- **On one host**, sluice's settings are a part of MICA's own configuration file, with the same meanings as the chart's `gateway` values. The file's form is [ADR 0265](./adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md) item 11's.
 - **What is not in a box has no sluice.** A phone's or a robot's own network use, and that of a person's own PC outside the sandbox, is not limited, seen or recorded by us. Its own protections are all there is. The documents for users say this where such a device is attached.
 - **Work in sluice this needs**: a tunnel for any TCP protocol to a named address, for a program that knows no proxy too, a plugin of a body as a workspace of its own, a write token for a place given out only after a person's yes, a WebSocket with a key put in (today it answers 501, and realtime models need it), and running as a part of Adam on a PC, which then writes its table and seals its keys.
 
@@ -157,7 +172,7 @@ One machine, otherwise idle. Every measured value is provisional and most were t
 | Host until the app gets the click | 0.5 / 5 ms | 0.2 / 3 to 5 ms, busy |
 | Click, redraw, seen | 3 / 15 ms | 1.2 / 8 to 11 ms, busy; on X11 this is the first damaged part, not the whole redraw |
 | Click, redraw, seen, with H.264 as a network binding sends it: the driver's target on one host, network time not measured | 15 / 40 ms | encoded H.264 reached the host in 7.3 / 22 ms (Firecracker) and 7.4 / 36 ms (Cloud Hypervisor) on the same machine |
-| Speaker sample to the host | 6 / 15 ms | one short check: 2.7 / 5.2 ms at 128 frames |
+| Speaker sample to the host | 6 / 15 ms | CI's runner, from a PulseAudio program in the computer to the client of a session: 11 to 13 / 14 ms. A drivers' test of the same program says 8 ms of its 11 to 13 ms are what the sound server keeps for it ([evidence/drivers.md](./evidence/drivers.md) section 7) |
 | First whole frame after a wake | 200 / 500 ms | not measured |
 
 The whole path through both projects (brain, core, session, MICA, driver and back) is not measured, on one host or over a network. Its target is 5 / 25 ms on one host.
@@ -167,7 +182,7 @@ What the measurements decided for MICA, with the numbers in [evidence/drivers.md
 ### Compatibility and conformance
 
 - Protobuf with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking: `make breaking`, against the commit a branch left. An unknown field is refused in an action and in a request, and ignored in an observation and in an answer. Unknown names are ignored in observations and answers. The present v1 capabilities keep today's rules: the node API already refuses an unknown field in an exec request and a file patch.
-- Each capability has its own version, and its name carries its stage: a new contract or capability begins as `v1alpha1`, becomes `v1beta1` in MICA v0.5.0 and `v1` in 1.0.0. The session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.5.0, and the protobuf packages of the Driver and Computer contracts are named the same way ([ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md)).
+- Each capability has its own version, and its name carries its stage: a new contract or capability begins as `v1alpha1`, becomes `v1beta1` in MICA v0.5.0 and `v1` in 1.0.0. The session is `session/v1beta1`, and the protobuf packages of the Driver and Computer contracts are named the same way ([ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md)).
 
 | Name | What may change |
 |---|---|
@@ -190,7 +205,7 @@ Recording is not in MICA v0.5.0: a recorder is one more subscriber of the events
 
 | From | To |
 |---|---|
-| garam `specs/sandbox-capabilities` | this repository, history kept |
+| garam `specs/sandbox-capabilities` | this repository's `lib/capabilityapi`, history kept |
 | this repository's `plugins/engines` | Adam's images |
 | this repository's `plugins/display` | removed after garam's screen page has moved to the session |
 | garam's screen page and terminal path | stay in garam, as clients of the session |
@@ -202,7 +217,7 @@ Each step ends with something that runs, and garam works after each. The whole o
 | Step | MICA's part | Issues |
 |---|---|---|
 | 0 | this design, its evidence and its records; issues rewritten; the rename to MICA ([ADR 0212](./adr/0212-the-project-is-mica-its-daemon-micad-and-its-command-mica-with-no-alias-of-an-earlier-name-and-a-node-of-v0-1-x-is-emptied-and-installed-again-amending-adr-0188-item-7.md)). No product code | |
-| 1 | the Computer and Driver contracts, their fakes and conformance suites; the capability specification moves here; the licence is chosen, since others need it to use the suites | [#1371](https://github.com/garamsh/mica/issues/1371) |
+| 1 | the Computer and Driver contracts, their fakes and conformance suites; the capability specification moves here | [#1371](https://github.com/garamsh/mica/issues/1371) |
 | 3 | the session with `process`, `monitor`, `pointer` and `keyboard` on both VMMs, sleep and wake, tested by MICA's own command line; after the session, one host without Kubernetes; `display/v1` stays. Can run beside Adam's step 2 | [#1372](https://github.com/garamsh/mica/issues/1372), [#1373](https://github.com/garamsh/mica/issues/1373), [#1374](https://github.com/garamsh/mica/issues/1374), [#1086](https://github.com/garamsh/mica/issues/1086) |
 | 4 | Adam uses a MICA computer through its connection plugin, and the whole path is measured | |
 | 6 | garam moves over: the screen page onto the session, then `display/v1` is deleted | |
@@ -227,7 +242,5 @@ The reasons and the options each decision rejected are in ADRs 0213 to 0219, and
 
 ## Open questions
 
-- p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
-- How an element tree and a screen are joined under one observation is settled with the `elements` driver.
+- p99 on a quiet machine, the first frame after a wake, and 1, 4 and 8 copies are not measured. CI's runner has measured the memory of 1, 4 and 8 copies ([workspace.md](./workspace.md)), the element tree ([evidence/elements.md](./evidence/elements.md)) and the sound of the speaker and the microphone ([evidence/drivers.md](./evidence/drivers.md) section 7). The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
 - What Adam's connection adds to the path is expected to be about 10 µs each way and is measured in step 4.
-- This repository carries no open-source licence ([ADR 0085](./adr/0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); step 1 chooses one.

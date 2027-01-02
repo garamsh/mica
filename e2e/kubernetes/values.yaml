@@ -1,9 +1,28 @@
 # The chart's values of make test-kubernetes: those docs/operations/kubernetes-node.md names for k3s,
-# and no egress gateway, whose image and keys the tests have no use for.
+# and of the egress gateway, which runs with no key prepared, the sockets of containers and the
+# destinations sockets_test.go and connections_test.go serve in the cluster.
+gateway:
+  containerSockets:
+    enabled: true
 node:
+  egressInternal:
+    - one.outside.svc.cluster.local:8080
+    - two.outside.svc.cluster.local:8080
+    - app.outside.svc.cluster.local:443
   kubelet:
     kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
     pkiDir: /var/lib/rancher/k3s/agent
   containerdRunDir: /run/k3s/containerd
-gateway:
-  enabled: false
+  # mica-node and each micad do not start where they cannot confine a reader or share memory.
+  devices:
+    enabled: true
+    sharedMemoryBytes: 1073741824
+  # Each handler's micad trusts the certificate of the tests' registry, which node.sh puts in the
+  # state directory (registry.sh).
+  handlers:
+    mica-light:
+      config:
+        registry: {ca_file: /var/lib/mica/registry-ca.crt}
+    mica-computer:
+      config:
+        registry: {ca_file: /var/lib/mica/registry-ca.crt}

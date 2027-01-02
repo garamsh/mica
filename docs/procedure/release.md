@@ -21,12 +21,14 @@ The node agent and the shim work with any low of their own mid and with the mid 
 
 ## Before the tag
 
-`.github/workflows/release.yml` runs `make ci` on the tag (its step `Check the tree`), which does not run the tests that need KVM, the end-to-end tests among them. A run of `ci.yml` started by `workflow_dispatch` runs every job, both `e2e` jobs included.
+`.github/workflows/release.yml` checks no tree itself. It refuses a tag unless a full run of `ci.yml` passed on the tag's commit: a run of this repository, started by `workflow_dispatch` or a push to `dev` or `main`, with every job of a full run passed, `ci-ok`, `kubernetes`, `kubernetes-upgrade` and `host-upgrade` among them (`.github/scripts/release-ci-run.py`). A dispatch runs every one itself. A push to `dev` may have left out a job that the merged pull request's run passed on the same tree, and then counts that run for it (`.github/scripts/ci-passed.py`). A pull request's run counts in no other way.
 
-The `ci` dispatch of the commit to be tagged must be green, `e2e` included, before the tag is pushed.
+Merges that land while a run of `dev` is going are checked together, on the newest of them, so a commit between them has no full run and a tag on it is refused. Dispatch `ci` on a branch whose head is that commit, or tag a commit that has its run.
+
+The `ci` run of the commit to be tagged must be green before the tag is pushed. A tag pushed earlier is not moved: once the run passes, re-run the failed `release` run.
 
 - Dispatch on a branch whose head is that commit, `dev` here: `gh workflow run ci.yml --ref dev`.
-- Find the run by the commit, and read that `ci-ok` and both `e2e` jobs passed, not skipped: `gh run list --workflow ci.yml --event workflow_dispatch --commit <full commit>`, then `gh run view <run id>`.
+- Find the run by the commit, and read that it passed: `gh run list --workflow ci.yml --event workflow_dispatch --commit <full commit>`, then `gh run view <run id>`.
 - A run of an earlier commit does not cover a later one.
 
 ## The tag

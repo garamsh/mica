@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -148,4 +149,20 @@ func TestChart_HandlersShareNoVMMCgroupOrUIDs(t *testing.T) {
 	aFirst, aEnd := a.VMMUIDRange.First, a.VMMUIDRange.First+a.VMMUIDRange.Count
 	bFirst, bEnd := b.VMMUIDRange.First, b.VMMUIDRange.First+b.VMMUIDRange.Count
 	assert.True(t, aEnd <= bFirst || bEnd <= aFirst, "the VMM UID ranges [%d, %d) and [%d, %d) overlap", aFirst, aEnd, bFirst, bEnd)
+}
+
+// Each handler's VMs share memory with the node only where the operator says how much, in a
+// directory of the handler's own: a micad refuses one another micad has marked.
+func TestChart_EachHandlerSharesMemoryInItsOwnDirectory(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	require.NoError(t, os.WriteFile(values, []byte("node: {devices: {sharedMemoryBytes: 4294967296}}\n"), 0o600))
+	shared := func(handler string, values ...string) *app.SharedMemoryConfig {
+		cfg, err := app.ParseConfig(renderPackageTemplate(t, renderNode(t, values...)["ConfigMap/micad-config"].Data[handler+".json.tmpl"]))
+		require.NoError(t, err)
+		return cfg.SharedMemory
+	}
+	for _, handler := range []string{"mica-light", "mica-computer"} {
+		assert.Nil(t, shared(handler), "%s shares no memory by default", handler)
+		assert.Equal(t, &app.SharedMemoryConfig{Directory: "/run/mica-memory/" + handler, MaxBytes: 4 << 30}, shared(handler, values))
+	}
 }

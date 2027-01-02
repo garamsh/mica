@@ -1,6 +1,6 @@
 # ADR 0189: A wake port is a node port a Pod's annotation pairs with a guest port, served by the node agent, and a port two Pods name stays with the Pod it serves, amending ADR 0118 item 2
 
-> Status: accepted
+> Status: accepted; item 1 amended by [ADR 0266](./0266-the-node-ports-of-wake-ports-are-chosen-from-a-range-the-operator-sets-amending-adr-0189.md)
 > Date: 2026-12-20
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

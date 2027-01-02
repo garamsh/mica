@@ -44,7 +44,11 @@ const (
 	// its expected digest, or whose patch does not apply or gives another
 	// digest; nothing was changed.
 	ProblemFileConflict ProblemName = "file-conflict"
-	// ProblemFileTooLarge: a file write's body is above MaxFileBytes.
+	// ProblemFileChanged: a file whose content changed while it was read,
+	// known before the answer began; the same read may find it whole.
+	ProblemFileChanged ProblemName = "file-changed"
+	// ProblemFileTooLarge: a file write's body is above MaxFileBytes, or a
+	// patch's above MaxPatchBytes.
 	ProblemFileTooLarge ProblemName = "file-too-large"
 	// ProblemFileNotRemovable: a file removal names a directory that holds
 	// anything, or the Sandbox's guest agent does not serve the removal; the
@@ -81,6 +85,7 @@ var problemStatus = map[ProblemName]int{
 	ProblemFileNotFound:             http.StatusNotFound,
 	ProblemFileTooLarge:             http.StatusRequestEntityTooLarge,
 	ProblemFileConflict:             http.StatusConflict,
+	ProblemFileChanged:              http.StatusConflict,
 	ProblemFileNotRemovable:         http.StatusConflict,
 	ProblemSecretReference:          http.StatusForbidden,
 	ProblemPodPolicyUnavailable:     http.StatusServiceUnavailable,
@@ -102,6 +107,7 @@ var problemTitle = map[ProblemName]string{
 	ProblemFileNotFound:             "The guest path names nothing",
 	ProblemFileTooLarge:             "The file is above the largest a write takes",
 	ProblemFileConflict:             "The file is at neither the base nor the expected digest, or the patch does not apply",
+	ProblemFileChanged:              "The file's content changed while it was read",
 	ProblemFileNotRemovable:         "The guest path names a directory that is not empty, or the guest cannot remove it",
 	ProblemSecretReference:          "The Sandbox's Pod refers to a secret, which a guest's run configuration may not",
 	ProblemPodPolicyUnavailable:     "The Sandbox's Pod could not be checked for secret references",
@@ -134,17 +140,17 @@ func NewProblem(name ProblemName, detail, requestID string) Problem {
 
 // WriteProblem answers the problem with its status and the headers its name
 // carries: WWW-Authenticate on unauthenticated (with error="invalid_token"
-// when tokenGiven), Retry-After on authorization-unavailable,
+// when tokenGiven), for a token and for one bound to a key, Retry-After on authorization-unavailable,
 // runtime-unavailable, pod-policy-unavailable and ports-unavailable.
 func WriteProblem(w http.ResponseWriter, p Problem, tokenGiven bool) {
 	h := w.Header()
 	switch p.Type {
 	case ProblemUnauthenticated.TypeURI():
-		challenge := `Bearer realm="mica-node"`
+		challenge := ` realm="mica-node"`
 		if tokenGiven {
 			challenge += `, error="invalid_token"`
 		}
-		h.Set("WWW-Authenticate", challenge)
+		h["Www-Authenticate"] = []string{"Bearer" + challenge, "DPoP" + challenge + `, algs="ES256"`}
 	case ProblemAuthorizationUnavailable.TypeURI(), ProblemRuntimeUnavailable.TypeURI(), ProblemPodPolicyUnavailable.TypeURI(), ProblemPortsUnavailable.TypeURI():
 		h.Set("Retry-After", strconv.Itoa(1))
 	}

@@ -28,22 +28,28 @@ import (
 type Guest struct {
 	Failures
 
-	mu         sync.Mutex
-	files      map[machine.MachineID]map[string][]byte
-	owners     map[machine.MachineID]map[string]machine.IDs
-	special    map[machine.MachineID]map[string]bool
-	execs      map[machine.ExecID]*guestExec
-	signals    map[machine.ExecID][]int32
-	catchUps   map[machine.MachineID][]machine.CatchUp
-	boots      map[machine.MachineID][]machine.GuestBoot
-	bootTimes  map[machine.MachineID][]int64
-	refused    map[machine.ExecID]string
-	loseExec   bool
-	retention  int
-	ends       func(machine.MachineID)
-	refuse     error
-	terms      map[machine.MachineID]int
-	found      map[machine.MachineID]map[machine.DiskID]bool
+	mu        sync.Mutex
+	silent    map[string]bool
+	denied    map[string]error
+	files     map[machine.MachineID]map[string]*guestFile
+	owners    map[machine.MachineID]map[string]machine.IDs
+	special   map[machine.MachineID]map[string]bool
+	execs     map[machine.ExecID]*guestExec
+	signals   map[machine.ExecID][]int32
+	catchUps  map[machine.MachineID][]machine.CatchUp
+	boots     map[machine.MachineID][]machine.GuestBoot
+	bootTimes map[machine.MachineID][]int64
+	refused   map[machine.ExecID]string
+	loseExec  bool
+	retention int
+	ends      func(machine.MachineID)
+	refuse    error
+	terms     map[machine.MachineID]int
+	found     map[machine.MachineID]map[machine.DiskID]bool
+	// drives answers the drives a VMM has since boot, nil where no test told
+	// (SeesDrivesOf); took are the ones a guest took for another disk.
+	drives     func(machine.MachineID) []machine.DiskID
+	took       map[machine.MachineID]map[machine.DiskID]machine.DiskID
 	finds      map[machine.MachineID][]machine.DiskAttachment
 	released   map[machine.MachineID]map[machine.DiskID]bool
 	held       map[machine.MachineID]map[machine.DiskID]bool
@@ -100,7 +106,7 @@ type guestExec struct {
 // retention bytes of each command's output, all of it when retention is zero.
 func NewGuest(retention int) *Guest {
 	return &Guest{
-		files:         make(map[machine.MachineID]map[string][]byte),
+		files:         make(map[machine.MachineID]map[string]*guestFile),
 		owners:        make(map[machine.MachineID]map[string]machine.IDs),
 		special:       make(map[machine.MachineID]map[string]bool),
 		execs:         make(map[machine.ExecID]*guestExec),
@@ -126,7 +132,7 @@ func NewGuest(retention int) *Guest {
 		retention:     retention,
 		containers:    make(map[machine.MachineID]map[string]*guestContainer),
 		created:       make(map[machine.MachineID][]machine.GuestContainer),
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput}},
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup, machine.FeatureDrivers, machine.FeatureWholeRead}},
 	}
 }
 
@@ -308,7 +314,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 			if err != nil {
 				return machine.ExecRecord{}, err
 			}
-			if reason := g.startProgram(e, spec, run); reason != "" {
+			if reason := g.startProgram(id, e, spec, run); reason != "" {
 				e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
 			}
 		}
@@ -548,9 +554,9 @@ func (g *Guest) PutFile(id machine.MachineID, path, content string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.files[id] == nil {
-		g.files[id] = make(map[string][]byte)
+		g.files[id] = make(map[string]*guestFile)
 	}
-	g.files[id][path] = []byte(content)
+	g.files[id][path] = &guestFile{content: []byte(content)}
 }
 
 // PutSpecial makes the path name something that is not a regular file.
@@ -567,8 +573,11 @@ func (g *Guest) PutSpecial(id machine.MachineID, path string) {
 func (g *Guest) File(id machine.MachineID, path string) (string, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	c, ok := g.files[id][path]
-	return string(c), ok
+	f, ok := g.files[id][path]
+	if !ok {
+		return "", false
+	}
+	return string(f.content), true
 }
 
 // ContainerFile is File for the writable layer of a container of the Machine.
@@ -596,36 +605,56 @@ func (g *Guest) own(id machine.MachineID, path string, owner *machine.IDs) {
 	g.owners[id][path] = *owner
 }
 
-// read returns the file's content or why it cannot be read.
-func (g *Guest) read(id machine.MachineID, path string) ([]byte, error) {
+// guestFile is a regular file. A write and a patch give its path another one,
+// as the Guest Agent's rename does, and a program of a command changes the
+// content of this one, which a read that holds it open sees.
+type guestFile struct{ content []byte }
+
+// open returns the file or why it cannot be read.
+func (g *Guest) open(id machine.MachineID, path string) (*guestFile, error) {
 	if g.special[id][path] {
 		return nil, machine.ErrNotRegular
 	}
-	c, ok := g.files[id][path]
+	f, ok := g.files[id][path]
 	if !ok {
 		return nil, machine.ErrFileAbsent
 	}
-	return c, nil
+	return f, nil
 }
 
-// ReadFile implements machine.Guest, in chunks of four bytes.
+// ReadFile implements machine.Guest, in chunks of four bytes, or in 64 chunks
+// of a larger file. Each holds what the file does as it is sent, and the last is
+// held back until the file is known to hold what was read, as the Guest Agent
+// does.
 func (g *Guest) ReadFile(ctx context.Context, id machine.MachineID, path string, send func([]byte) error) error {
 	id = scope(ctx, id)
 	if err := g.enter("read-file"); err != nil {
 		return err
 	}
 	g.mu.Lock()
-	content, err := g.read(id, path)
+	f, err := g.open(id, path)
 	g.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	for rest := content; len(rest) > 0; {
-		n := min(4, len(rest))
-		if err := send(slices.Clone(rest[:n])); err != nil {
-			return err
+	var read []byte
+	for sent, ended := 0, false; !ended; {
+		g.mu.Lock()
+		size := max(4, len(f.content)/64)
+		chunk := slices.Clone(f.content[min(len(read), len(f.content)):min(len(read)+size, len(f.content))])
+		read = append(read, chunk...)
+		ended = len(chunk) == 0
+		changed := ended && !bytes.HasPrefix(f.content, read)
+		g.mu.Unlock()
+		if changed {
+			return fmt.Errorf("%w: %s", machine.ErrFileChanged, path)
 		}
-		rest = rest[n:]
+		if ahead := len(read) - len(chunk); sent < ahead {
+			if err := send(slices.Clone(read[sent:ahead])); err != nil {
+				return err
+			}
+			sent = ahead
+		}
 	}
 	return nil
 }
@@ -646,9 +675,9 @@ func (g *Guest) WriteFile(ctx context.Context, id machine.MachineID, path string
 		return machine.ErrNotRegular
 	}
 	if g.files[id] == nil {
-		g.files[id] = make(map[string][]byte)
+		g.files[id] = make(map[string]*guestFile)
 	}
-	g.files[id][path] = buf.Bytes()
+	g.files[id][path] = &guestFile{content: buf.Bytes()}
 	g.own(id, path, owner)
 	return nil
 }
@@ -664,10 +693,11 @@ func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, base,
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	current, err := g.read(id, path)
+	f, err := g.open(id, path)
 	if err != nil {
 		return 0, err
 	}
+	current := f.content
 	switch Digest(current) {
 	case expected:
 		return machine.PatchAlreadyApplied, nil
@@ -679,7 +709,7 @@ func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, base,
 		if Digest(patched) != expected {
 			return 0, fmt.Errorf("%w: the patched file is not at the expected digest", machine.ErrPatchPrecondition)
 		}
-		g.files[id][path] = patched
+		g.files[id][path] = &guestFile{content: patched}
 		g.own(id, path, owner)
 		return machine.PatchApplied, nil
 	}
@@ -751,7 +781,7 @@ func (g *Guest) list(id machine.MachineID, path string) ([]machine.FileEntry, er
 	dir := strings.TrimSuffix(path, "/") + "/"
 	dirs := make(map[string]bool)
 	var out []machine.FileEntry
-	for p, content := range g.files[id] {
+	for p, f := range g.files[id] {
 		rest, under := strings.CutPrefix(p, dir)
 		if !under {
 			continue
@@ -767,7 +797,7 @@ func (g *Guest) list(id machine.MachineID, path string) ([]machine.FileEntry, er
 		if g.special[id][p] {
 			kind = machine.EntryOther
 		}
-		out = append(out, machine.FileEntry{Path: p, Kind: kind, Size: uint64(len(content))})
+		out = append(out, machine.FileEntry{Path: p, Kind: kind, Size: uint64(len(f.content))})
 	}
 	if len(out) == 0 {
 		return nil, machine.ErrFileAbsent
@@ -871,17 +901,74 @@ func (g *Guest) FindDisk(ctx context.Context, id machine.MachineID, a machine.Di
 	if err := g.enter("find-disk"); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "find-disk"); err != nil {
+		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.found[id] == nil {
 		g.found[id] = make(map[machine.DiskID]bool)
 	}
+	if !g.found[id][disk] {
+		if err := g.takeNew(id, disk); err != nil {
+			return err
+		}
+	}
 	g.found[id][disk] = true
 	g.finds[id] = append(g.finds[id], a)
 	delete(g.released[id], disk)
+	return nil
+}
+
+// SeesDrivesOf has each guest see the drives d has put on its VMM since boot,
+// and find a disk as the Guest Agent does: by its being the one device that is
+// not accounted for.
+func (g *Guest) SeesDrivesOf(d *Driver) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.drives, g.took = d.HotDisks, map[machine.MachineID]map[machine.DiskID]machine.DiskID{}
+}
+
+// TookFor is the disk whose device the guest took for disk, disk itself where
+// it took the right one.
+func (g *Guest) TookFor(id machine.MachineID, disk machine.DiskID) machine.DiskID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if other, wrong := g.took[id][disk]; wrong {
+		return other
+	}
+	return disk
+}
+
+// takeNew has the guest take the one new device for disk. The caller holds mu.
+func (g *Guest) takeNew(id machine.MachineID, disk machine.DiskID) error {
+	if g.drives == nil {
+		return nil
+	}
+	accounted := map[machine.DiskID]bool{}
+	for have := range g.found[id] {
+		if other, ok := g.took[id][have]; ok {
+			have = other
+		}
+		accounted[have] = true
+	}
+	var unaccounted []machine.DiskID
+	for _, drive := range g.drives(id) {
+		if !accounted[drive] {
+			unaccounted = append(unaccounted, drive)
+		}
+	}
+	switch len(unaccounted) {
+	case 0:
+		return errors.New("no unaccounted virtio block device appeared after the rescan")
+	case 1:
+	default:
+		return errors.New("more than one unaccounted virtio block device")
+	}
+	if g.took[id] == nil {
+		g.took[id] = map[machine.DiskID]machine.DiskID{}
+	}
+	g.took[id][disk] = unaccounted[0]
 	return nil
 }
 
@@ -912,8 +999,8 @@ func (g *Guest) ReleaseDisk(ctx context.Context, id machine.MachineID, disk mach
 	if err := g.enter("release-disk"); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "release-disk"); err != nil {
+		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -931,6 +1018,67 @@ func (g *Guest) ReleaseDisk(ctx context.Context, id machine.MachineID, disk mach
 		g.released[id] = make(map[machine.DiskID]bool)
 	}
 	g.released[id][disk] = true
+	return nil
+}
+
+// FindSharedMemory implements machine.Guest.
+func (g *Guest) FindSharedMemory(ctx context.Context, _ machine.MachineID) error {
+	if err := g.enter("find-shared-memory"); err != nil {
+		return err
+	}
+	return g.answer(ctx, "find-shared-memory")
+}
+
+// ReleaseSharedMemory implements machine.Guest.
+func (g *Guest) ReleaseSharedMemory(ctx context.Context, _ machine.MachineID) error {
+	if err := g.enter("release-shared-memory"); err != nil {
+		return err
+	}
+	return g.answer(ctx, "release-shared-memory")
+}
+
+// Silence has the guest never answer a step about its shared memory, about a
+// disk, about a container or "apply-plugins", or answer it again.
+func (g *Guest) Silence(step string, silent bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.silent == nil {
+		g.silent = map[string]bool{}
+	}
+	g.silent[step] = silent
+}
+
+// Refuse has the guest answer a step about its shared memory with err, where
+// FailAt has it not reached.
+func (g *Guest) Refuse(step string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.denied == nil {
+		g.denied = map[string]error{}
+	}
+	g.denied[step] = err
+}
+
+func (g *Guest) answer(ctx context.Context, step string) error {
+	g.mu.Lock()
+	silent, refused := g.silent[step], g.denied[step]
+	g.mu.Unlock()
+	if silent {
+		// As the channel reports a deadline: not as a guest it did not reach.
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if err := unreachable(ctx); err != nil {
+		return err
+	}
+	return refused
+}
+
+// unreachable is the failure of a call whose context has ended.
+func unreachable(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return errors.Join(machine.ErrGuestUnreachable, err)
+	}
 	return nil
 }
 
@@ -1051,8 +1199,8 @@ func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins 
 	if err := g.enter("apply-plugins"); err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "apply-plugins"); err != nil {
+		return nil, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -1105,7 +1253,7 @@ func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins 
 				spec := machine.ExecSpec{Command: slices.Clone(svc.Argv)}
 				run, err := g.runOf(ctx, id, spec)
 				if err == nil {
-					if reason := g.startProgram(e, spec, run); reason != "" {
+					if reason := g.startProgram(id, e, spec, run); reason != "" {
 						e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
 					}
 				}

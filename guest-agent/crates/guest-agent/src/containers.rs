@@ -17,8 +17,9 @@ use crate::error::Error;
 use crate::exec::{self, Execs, lock};
 use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, ProbeSpec, Probes, parse_probes};
-use crate::system::{Layers, Medium, Pod, Sandbox, VolumeSpec};
-use crate::user::UserSpec;
+use crate::restore::take_machine_id;
+use crate::system::{Console, Layers, Medium, Pod, Sandbox, VolumeSpec};
+use crate::user::{UserSpec, with_groups};
 use crate::uuid::Uuid;
 use crate::v1alpha1::{
     self as proto, ContainerState, ExecRequest, ExecStatus, Ids, RunningService, TerminalSize,
@@ -148,6 +149,8 @@ pub struct ContainerSpec {
     pub no_new_privileges: bool,
     /// Whether its root is mounted read-only.
     pub read_only_root: bool,
+    /// Supplementary groups of its process beside those its user's name brings.
+    pub additional_gids: Vec<u32>,
 }
 
 /// Why `name` cannot name a container: it names its directories, so it is 1 to 128 bytes of
@@ -259,6 +262,7 @@ impl ContainerSpec {
             mounts,
             no_new_privileges: request.no_new_privileges,
             read_only_root: request.read_only_root,
+            additional_gids: request.additional_gids,
         })
     }
 }
@@ -322,6 +326,7 @@ pub(crate) struct Defaults {
     pub(crate) env: HashMap<String, String>,
     pub(crate) working_dir: String,
     pub(crate) user: Option<UserSpec>,
+    pub(crate) additional_gids: Vec<u32>,
 }
 
 /// What the containers are made and run with: the kernel side of the Pod and the guest's own.
@@ -331,6 +336,7 @@ pub(crate) struct Host {
     pub(crate) layers: Arc<dyn Layers>,
     /// The guest's own exec table, whose bounds each container's takes.
     pub(crate) execs: Arc<Execs>,
+    pub(crate) console: Arc<dyn Console>,
     /// The network the Pod booted with, whose loopback the probes connect to.
     pub(crate) network: NetworkConfig,
     /// The Pod's volumes.
@@ -418,7 +424,7 @@ struct Container {
     /// Its probes, from its process's start.
     probes: OnceLock<Arc<Probes>>,
     /// The plugins merged over its trees. Held while a change runs.
-    plugins: tokio::sync::Mutex<Applied>,
+    plugins: Arc<tokio::sync::Mutex<Applied>>,
 }
 
 impl Container {
@@ -440,9 +446,7 @@ impl Container {
     }
 
     fn running(&self) -> bool {
-        self.execs
-            .record(ENTRYPOINT)
-            .is_some_and(|record| record.status() == ExecStatus::Started)
+        self.execs.running(ENTRYPOINT)
     }
 
     fn plugin_context(&self, host: &Host, counted: &Arc<Counted>) -> plugins::Context {
@@ -453,6 +457,7 @@ impl Container {
                 sandbox: self.sandbox.clone(),
                 image: self.image.clone(),
             }),
+            console: host.console.clone(),
             execs: self.execs.clone(),
             env: self.spec.env.clone(),
             working_dir: self.spec.working_dir.clone(),
@@ -513,6 +518,24 @@ impl Containers {
         Ok(self.get(name)?.sandbox.root().to_owned())
     }
 
+    /// Give the root of every container the guest's new machine ID.
+    pub(crate) async fn take_machine_id(&self, machine_id: String) -> Result<(), Error> {
+        let _turn = self.changes.lock().await;
+        let sandboxes: Vec<_> = lock(&self.table)
+            .iter()
+            .map(|(name, container)| (name.clone(), container.sandbox.clone()))
+            .collect();
+        for (name, sandbox) in sandboxes {
+            let machine_id = machine_id.clone();
+            blocking(
+                &format!("write the machine ID on the disk of container {name}"),
+                move || take_machine_id(sandbox.root(), &machine_id),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     /// What an exec in the container `name` starts from.
     pub(crate) fn defaults(&self, name: &str) -> Result<Defaults, Error> {
         let container = self.get(name)?;
@@ -521,6 +544,7 @@ impl Containers {
             env: spec.env.clone(),
             working_dir: spec.working_dir.clone(),
             user: spec.user.clone(),
+            additional_gids: spec.additional_gids.clone(),
         })
     }
 
@@ -572,7 +596,7 @@ impl Containers {
             ids: Mutex::new(None),
             turn: tokio::sync::Mutex::new(()),
             probes: OnceLock::new(),
-            plugins: tokio::sync::Mutex::default(),
+            plugins: Arc::default(),
         });
         let record = container.record();
         lock(&self.table).insert(container.spec.name.clone(), container);
@@ -591,6 +615,7 @@ impl Containers {
             Some(user) => Some(exec::resolve(container.execs.clone(), user).await?),
             None => None,
         };
+        let identity = with_groups(identity, &spec.additional_gids);
         let record = container.execs.start(
             ExecRequest {
                 exec_id: ENTRYPOINT.into(),
@@ -603,6 +628,8 @@ impl Containers {
                 terminal: spec.terminal,
                 container: String::new(),
                 hold_output: false,
+                process_group: false,
+                additional_gids: Vec::new(),
             },
             identity.as_ref(),
         )?;
@@ -628,8 +655,9 @@ impl Containers {
         Ok(container.record())
     }
 
-    /// Send the container's process `signal`, then kill its cgroup when it has not ended within
-    /// `grace`, and answer it once it has ended. One not running is answered as it is.
+    /// Send the container's process `signal`, give it `grace` to end, then kill its cgroup, so
+    /// that nothing it started outlives it in a PID namespace the Pod shares, and answer it once
+    /// it has ended. One not running is answered as it is, its cgroup killed for SIGKILL.
     pub(crate) async fn stop(
         &self,
         name: &str,
@@ -638,20 +666,24 @@ impl Containers {
     ) -> Result<proto::Container, Error> {
         let container = self.get(name)?;
         let _turn = container.turn.lock().await;
+        let kill = || {
+            let sandbox = container.sandbox.clone();
+            blocking("kill the container", move || sandbox.kill())
+        };
         if !container.running() {
+            if signal == Signal::SIGKILL {
+                kill().await?;
+            }
             return Ok(container.record());
         }
         // The process may end before the signal reaches it; its record says how it ended.
         let _ = container.execs.signal(ENTRYPOINT, signal as i32);
-        let ended = !grace.is_zero()
-            && tokio::time::timeout(grace, container.execs.wait(ENTRYPOINT))
-                .await
-                .is_ok();
-        if !ended {
-            let sandbox = container.sandbox.clone();
-            blocking("kill the container", move || sandbox.kill()).await?;
-            container.execs.wait(ENTRYPOINT).await?;
+        if !grace.is_zero() {
+            // Whether it ended in time or not, the cgroup is killed next.
+            let _ = tokio::time::timeout(grace, container.execs.wait(ENTRYPOINT)).await;
         }
+        kill().await?;
+        container.execs.wait(ENTRYPOINT).await?;
         Ok(container.record())
     }
 
@@ -700,7 +732,7 @@ impl Containers {
     ) -> Result<Vec<RunningService>, Error> {
         let container = self.get(name)?;
         let context = container.plugin_context(host, &self.counted);
-        container.plugins.lock().await.apply(&context, wanted).await
+        plugins::apply(&container.plugins, context, wanted).await
     }
 }
 

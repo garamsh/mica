@@ -20,6 +20,7 @@ import (
 	"github.com/garamsh/mica/controller/internal/podcheck"
 	"github.com/garamsh/mica/controller/internal/snapshotref"
 	"github.com/garamsh/mica/lib/podpolicy"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // The paths the webhooks are served at, which the registration's clientConfig names.
@@ -75,7 +76,8 @@ func (h *podHandler) Handle(_ context.Context, req admission.Request) admission.
 
 // NewSandboxHandler returns the handler that refuses a Sandbox whose annotation
 // sandbox.garam.sh/from-snapshot names no ready SandboxSnapshot of its own namespace at its create, or
-// changes after it. Any other change of a Sandbox is allowed; a cluster limits its Sandboxes with a
+// changes after it, and one whose annotation sandbox.garam.sh/engine-inside is not "true" or is taken off.
+// Any other change of a Sandbox is allowed; a cluster limits its Sandboxes with a
 // ResourceQuota on count/sandboxes.agents.x-k8s.io.
 func NewSandboxHandler(snapshots snapshotref.Checker) admission.Handler {
 	return &sandboxHandler{snapshots: snapshots}
@@ -111,6 +113,9 @@ func (h *sandboxHandler) Handle(ctx context.Context, req admission.Request) admi
 			return admission.Errored(http.StatusBadRequest, fmt.Errorf("decode the old sandbox: %w", err))
 		}
 	}
+	if refusal := checkEngineInside(annotations, old); refusal != "" {
+		return admission.Denied(refusal)
+	}
 	refusal, err := h.snapshots.CheckSandbox(ctx, req.Namespace, annotations, old)
 	if err != nil {
 		return admission.Errored(http.StatusServiceUnavailable, fmt.Errorf("read the SandboxSnapshot: %w", err))
@@ -119,4 +124,19 @@ func (h *sandboxHandler) Handle(ctx context.Context, req admission.Request) admi
 		return admission.Denied(refusal)
 	}
 	return admission.Allowed("")
+}
+
+// checkEngineInside answers why a Sandbox's create or update is refused for its annotation
+// workspaceapi.AnnotationEngineInside, or empty. old is nil on a create.
+func checkEngineInside(annotations, old map[string]string) string {
+	value, marked := annotations[workspaceapi.AnnotationEngineInside]
+	switch {
+	case workspaceapi.EngineInside(annotations):
+		return ""
+	case workspaceapi.EngineInside(old):
+		return fmt.Sprintf("metadata.annotations[%s]: it is not taken off, since the Sandbox's VM may still hold what was signed in to", workspaceapi.AnnotationEngineInside)
+	case marked:
+		return fmt.Sprintf("metadata.annotations[%s]: %q is not \"true\", its one value", workspaceapi.AnnotationEngineInside, value)
+	}
+	return ""
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -43,6 +44,12 @@ func withPort(host string) string {
 	return host + ":443"
 }
 
+// isAddress reports whether host is an IP address with its port.
+func isAddress(host string) bool {
+	_, err := netip.ParseAddrPort(host)
+	return err == nil
+}
+
 // connectionSecret answers c as a secret of the gateway's table, or why the gateway does not take
 // it. Its name is made of all it says, so two policies that declare one connection alike share
 // the secret and two that declare it with different hosts or paths never do.
@@ -63,8 +70,8 @@ func connectionSecret(c workspaceapi.EgressConnection) (egressapi.Secret, error)
 	return s, nil
 }
 
-// bindConnections lets w reach the hosts of spec's connections and, where w has the Sandbox and
-// principal the token broker asks for, binds each connection by its placeholder, marking its
+// bindConnections lets w reach the hosts of spec's connections and, where w is a container or has the
+// Sandbox and principal the token broker asks for, binds each connection by its placeholder, marking its
 // secret in connected. A connection the gateway does not take is left out, and so is one that
 // would pass the gateway's bounds on a workspace's hosts or bindings, since a table past them is
 // refused whole.
@@ -77,7 +84,7 @@ func (e *Egress) bindConnections(w *egressapi.Workspace, spec workspaceapi.Egres
 		}
 		hosts := slices.Clone(w.Hosts)
 		for _, h := range s.Hosts {
-			if !slices.Contains(hosts, h) {
+			if !slices.Contains(hosts, h) && (e.addressed || !isAddress(h)) {
 				hosts = append(hosts, h)
 			}
 		}
@@ -86,7 +93,12 @@ func (e *Egress) bindConnections(w *egressapi.Workspace, spec workspaceapi.Egres
 			continue
 		}
 		w.Hosts = hosts
-		if slices.Contains(spec.Routes, c.Name) || w.Sandbox == nil || w.Principal == "" {
+		if !e.addressed && slices.ContainsFunc(s.Hosts, isAddress) {
+			e.log.Warn("a connection names an address, which the gateway on this node takes from release "+addressesSince+": it is not bound", "workspace", w.ID, "connection", c.Name)
+			continue
+		}
+		known := w.Container != nil || w.Sandbox != nil && w.Principal != ""
+		if slices.Contains(spec.Routes, c.Name) || !known {
 			continue
 		}
 		if len(w.Bindings) >= egressapi.MaxBindings {

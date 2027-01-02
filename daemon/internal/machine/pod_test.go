@@ -119,12 +119,14 @@ func TestContainers_TheGuestIsToldTheUserTheProcessRunsAs(t *testing.T) {
 	e.podRunning(t, "p", spec)
 
 	e.createContainer(t, "p", "image-user")
-	require.NoError(t, e.svc.CreateContainer(ctx, "p", "req-own", machine.ContainerSpec{Name: "own-user", KubernetesName: "own-user", Image: image, User: "1000:0"}))
+	require.NoError(t, e.svc.CreateContainer(ctx, "p", "req-own", machine.ContainerSpec{Name: "own-user", KubernetesName: "own-user", Image: image, User: "1000:0", AdditionalGIDs: []uint32{0, 2000}}))
 
 	created := e.guest.Created("p")
 	require.Len(t, created, 2)
 	assert.Equal(t, "65532:65532", created[0].Run.User, "a container that names no user runs as its image's")
 	assert.Equal(t, "1000:0", created[1].Run.User, "a container's own user replaces its image's")
+	assert.Equal(t, []uint32{0, 2000}, created[1].Run.AdditionalGIDs, "the guest is told the process's additional groups")
+	assert.Empty(t, created[0].Run.AdditionalGIDs, "and none for a container that names none")
 }
 
 func TestContainers_DeleteOnAPausedMachineKeepsTheImageAttachedAndRecorded(t *testing.T) {
@@ -216,6 +218,48 @@ func TestContainers_ARunningContainerIsStartedAndInspectedWhileItRuns(t *testing
 	assert.Equal(t, machine.ContainerExited, m.Containers[0].State)
 	require.NotNil(t, m.Containers[0].Exit)
 	assert.EqualValues(t, 3, m.Containers[0].Exit.ExitCode)
+}
+
+func TestContainers_AnEndedContainersOutputIsReadWhileItsMachineRuns(t *testing.T) {
+	e := newEnv(podCaps...)
+	e.podRunning(t, "p", podSpec())
+	e.createContainer(t, "p", "init")
+	require.NoError(t, e.svc.StartContainer(t.Context(), "p", "init"))
+	process := machine.ExecID("p\x00init\x00entrypoint")
+	e.guest.Emit(process, machine.OutputStdout, "0 1000\n")
+	e.guest.Finish(process, 3)
+	require.Equal(t, machine.ContainerExited, e.containerOf(t, "p", "init").State, "its end is recorded before its output is first read")
+
+	in := machine.WithContainer(t.Context(), "init")
+	read := func(after, tail uint64) string {
+		var out strings.Builder
+		record, err := e.svc.ReadExecOutput(in, "p", "entrypoint", after, tail, func(c machine.OutputChunk) error {
+			_, err := out.Write(c.Data)
+			return err
+		})
+		require.NoError(t, err)
+		assert.Equal(t, machine.ExecExited, record.Status)
+		assert.EqualValues(t, 3, record.ExitCode)
+		return out.String()
+	}
+	out := read(0, 0)
+	assert.Equal(t, "0 1000\n", out)
+	out = read(0, 5)
+	assert.Equal(t, "1000\n", out)
+	out = read(7, 0)
+	assert.Empty(t, out, "a read goes on after what an earlier one gave")
+
+	e.guest.FailAt("read-exec-output", machine.ErrGuestUnreachable)
+	out = read(0, 0)
+	assert.Empty(t, out, "the guest that holds it does not answer, and the end stands")
+	e.guest.FailAt("read-exec-output", nil)
+
+	require.NoError(t, e.svc.Stop(t.Context(), "p", 0))
+	out = read(0, 0)
+	assert.Empty(t, out, "the guest that held it is gone, and the end stands")
+	require.NoError(t, e.svc.Start(t.Context(), "p"))
+	out = read(0, 0)
+	assert.Empty(t, out, "the next guest holds none of it, and the end stands")
 }
 
 func TestContainers_AMachineThatStopsEndsThemWith255AndKeepsThem(t *testing.T) {
@@ -398,4 +442,24 @@ func TestPodForm_ASharedProcessNamespaceIsBootedAfterARestartAndARestore(t *test
 	require.NoError(t, svc.Stop(ctx, "q", 0))
 	require.NoError(t, svc.Start(ctx, "q"))
 	assert.True(t, shares("q", 1), "at the restored Machine's first boot of its own")
+}
+
+// The process of a container that exited may have left others in its cgroup, so
+// a SIGKILL reaches the guest and the record of the exit stands.
+func TestContainers_ASIGKILLOfAnExitedContainerReachesTheGuest(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	spec := podSpec()
+	spec.Pod.Volumes = spec.Pod.Volumes[:1]
+	e.podRunning(t, "p", spec)
+	const name = "web"
+	e.createContainer(t, "p", name)
+	require.NoError(t, e.svc.StartContainer(ctx, "p", name))
+	require.NoError(t, e.svc.StopContainer(ctx, "p", name, 15, 0))
+	calls := e.guest.Calls("stop-container")
+
+	require.NoError(t, e.svc.StopContainer(ctx, "p", name, 15, 0))
+	assert.Equal(t, calls, e.guest.Calls("stop-container"), "a signal that is not SIGKILL reaches no exited container")
+	require.NoError(t, e.svc.StopContainer(ctx, "p", name, 9, 0))
+	assert.Equal(t, calls+1, e.guest.Calls("stop-container"))
 }

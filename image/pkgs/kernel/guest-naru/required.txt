@@ -27,6 +27,8 @@ CONFIG_VMGENID=y
 CONFIG_ACPI=y
 ## System V IPC (shmget), which x11vnc of the display plugin, PostgreSQL and browsers use for shared memory.
 CONFIG_SYSVIPC=y
+## Timers that fire when a program asks and not at the next tick, which the sound plugin's server keeps time by.
+CONFIG_HIGH_RES_TIMERS=y
 # CONFIG_MODULES is not set
 ## moby's contrib/check-config.sh, generally necessary on a cgroup v2 kernel after 5.2, for the docker plugin.
 CONFIG_NAMESPACES=y
@@ -87,5 +89,6 @@ CONFIG_BLK_DEV_PMEM=y
 CONFIG_ZONE_DEVICE=y
 CONFIG_NVDIMM_DAX=y
 CONFIG_TRANSPARENT_HUGEPAGE_NEVER=y
+CONFIG_FS_DAX=y
 CONFIG_DEV_DAX=y
 CONFIG_DEV_DAX_PMEM=y

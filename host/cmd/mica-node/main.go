@@ -6,7 +6,8 @@
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
 // its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7) and
-// the ModelProviders those name (ADR 0229), reclaims from each handler's micad
+// the ModelProviders those name (ADR 0229), serves the gateway's sockets of
+// containers that are no VM as a CSI driver (ADR 0261), reclaims from each handler's micad
 // what nothing owns any more after a grace (ADR 0176), and serves its metrics
 // and exports its spans as ADR 0161 says.
 package main
@@ -37,12 +38,13 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node/door"
 	"github.com/garamsh/mica/host/internal/node/nodeauth"
 	"github.com/garamsh/mica/host/internal/node/oci"
 	"github.com/garamsh/mica/host/internal/nodecheck"
+	"github.com/garamsh/mica/host/internal/unixsocket"
 	"github.com/garamsh/mica/lib/metrics"
 	"github.com/garamsh/mica/lib/release"
-	"github.com/garamsh/mica/lib/runtimeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/shimapi"
 	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
@@ -92,12 +94,14 @@ func run() error {
 		reserve    = flag.String("wake-reserve", "0", "the memory, as a Kubernetes quantity such as 4Gi, that kubelet's reserved memory holds back for VMs woken from the node's disk until their Pod's memory request grows back")
 		sleepMem   = flag.String("disk-sleep-memory", "16Mi", "the memory request, as a Kubernetes quantity, a Pod's container is shrunk to while its VM sleeps on the node's disk")
 		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
+		wakeRange  = flag.String("wake-port-range", node.DefaultWakePorts.String(), "the node ports, first-last, a Pod's "+node.AnnotationWakePorts+" annotation chooses from; a Pod that names one outside it has none of its wake ports served")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
 		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which micad's network.gateway.address names; required with --egress-control")
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, such as the cluster's Service, Pod and node ranges, beside the Machine prefixes each handler's micad reports; empty, no VM is given the internet")
-		internal   = flag.String("egress-internal", "", "comma-separated <name>:<port> destinations that may be at an internal address for a VM whose EgressPolicy's hosts name the same one")
+		internal   = flag.String("egress-internal", "", "comma-separated <name>:<port> or <address>:<port> destinations that may be at an internal address for a VM whose EgressPolicy's hosts name the same one")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the keys of the ModelProviders, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no provider")
+		doorSocket = flag.String("container-sockets", "", "the Unix socket the CSI driver "+door.DriverName+" is served on, reachable by root alone, which gives a container that is no VM a socket of the egress gateway; needs --egress-control; empty serves none")
 		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's micad; above zero")
 		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
@@ -108,6 +112,8 @@ func run() error {
 		kubeletDir = flag.String("kubelet-root", node.DefaultKubeletRoot, "the kubelet's root directory on the node, its --root-dir, below which a Pod's claims are mounted")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
+	criSocket := flag.String("cri-socket", "", "the CRI socket of the node's containerd, such as /run/containerd/containerd.sock, through which prepare fetches an image for the kubelet; empty refuses prepare")
+	deviceOpts := addDeviceFlags(flag.CommandLine)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the micad that runs the VMs of a containerd runtime handler, such as mica-light=/run/mica/light/micad.sock; repeated, one per handler")
 	flag.Parse()
 	if len(runtimes) == 0 {
@@ -117,6 +123,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	wakePorts, err := node.ParsePortRange(*wakeRange)
+	if err != nil {
+		return fmt.Errorf("--wake-port-range: %w", err)
+	}
 	defaults, err := machineDefaults(*vcpus, *memory, *rootDisk)
 	if err != nil {
 		return err
@@ -125,6 +135,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if *doorSocket != "" && (*egressCtl == "" || !filepath.IsAbs(*doorSocket)) {
+		return fmt.Errorf("--container-sockets %q is not an absolute path beside --egress-control", *doorSocket)
+	}
 	if *keepGrace <= 0 {
 		return fmt.Errorf("--suspend-keep-grace %s is not above zero", *keepGrace)
 	}
@@ -132,6 +145,10 @@ func run() error {
 		return fmt.Errorf("--reclaim-after %s is not above zero: nothing is deleted without a grace", *reclaimAt)
 	}
 	budget, err := templateDiskBudget(*bakeBudget)
+	if err != nil {
+		return err
+	}
+	deviceCfg, devicesOn, err := deviceOpts.config()
 	if err != nil {
 		return err
 	}
@@ -154,7 +171,7 @@ func run() error {
 
 	clients := node.Runtimes{}
 	for name, socket := range runtimes {
-		conn, err := dialRuntime(ctx, name, socket, runtimeDialOptions(tel), runtimeRetry, log)
+		conn, err := node.DialRuntime(ctx, name, socket, runtimeDialOptions(tel), node.RuntimeRetry, log)
 		if err != nil {
 			return fmt.Errorf("runtime of handler %s: %w", name, err)
 		}
@@ -184,12 +201,21 @@ func run() error {
 		pods = api
 	}
 	shim.SetPullSecrets(pullSecretReader(*kubeletCfg, log))
+	if *criSocket != "" {
+		images, err := node.DialCRIImages(*criSocket)
+		if err != nil {
+			return fmt.Errorf("--cri-socket: %w", err)
+		}
+		defer images.Close()
+		shim.SetImageStore(images)
+	}
 	if err := shim.SetMachineSizing(defaults, pods); err != nil {
 		return err
 	}
 	var claims node.ClaimReader
 	if api != nil {
 		claims = api
+		shim.SetPullEvents(api)
 	}
 	if err := shim.SetClaims(claims, *kubeletDir, *hostRoot); err != nil {
 		return err
@@ -206,21 +232,23 @@ func run() error {
 	var nodeAPI *nodeauth.Server
 	apiEndpoint := ""
 	if *configPath != "" {
+		if apiEndpoint, err = nodeAPIEndpoint(*endpoint, *apiAddress, os.Getenv("NODE_IP")); err != nil {
+			log.Warn("the node API's endpoint is not written on Sandboxes", "error", err)
+		}
 		nodeAPI, err = nodeauth.NewServer(ctx, nodeauth.Options{
-			ConfigPath: *configPath,
-			Address:    *apiAddress,
-			NodeName:   *nodeName,
-			Shim:       shim,
-			APIServer:  func() (*nodeauth.APIServer, error) { return api, apiErr },
-			Pods:       pods,
-			Log:        log,
-			Middleware: nodeAPIMiddleware(tel, *apiAddress),
+			ConfigPath:  *configPath,
+			Address:     *apiAddress,
+			Endpoint:    apiEndpoint,
+			NodeName:    *nodeName,
+			Shim:        shim,
+			APIServer:   func() (*nodeauth.APIServer, error) { return api, apiErr },
+			Pods:        pods,
+			Log:         log,
+			Middleware:  nodeAPIMiddleware(tel, *apiAddress),
+			SessionsDir: filepath.Join(filepath.Dir(*statePath), "sessions"),
 		})
 		if err != nil {
 			return fmt.Errorf("the node API: %w", err)
-		}
-		if apiEndpoint, err = nodeAPIEndpoint(*endpoint, *apiAddress, os.Getenv("NODE_IP")); err != nil {
-			log.Warn("the node API's endpoint is not written on Sandboxes", "error", err)
 		}
 	} else {
 		log.Warn("no --node-api-config is given: the node API is not served")
@@ -252,11 +280,22 @@ func run() error {
 	var reclaimer *node.Reclaimer
 	var plugins *node.Plugins
 	if api != nil {
+		var computers *node.Computers
+		if devicesOn {
+			// Made before the shim API is served, so every sleep and wake is told to it.
+			var end func()
+			if computers, end, err = newComputers(shim, deviceCfg, runtimes, log); err != nil {
+				return err
+			}
+			defer end()
+		}
 		if plugins, err = node.NewPlugins(shim, api, api, node.PluginOptions{
 			Registry: oci.New(&http.Client{}),
 			Policies: api,
 			Dir:      filepath.Join(filepath.Dir(*statePath), "plugins"),
 			Endpoint: apiEndpoint,
+
+			Computers: computers,
 		}, log); err != nil {
 			return err
 		}
@@ -270,7 +309,9 @@ func run() error {
 		log.Warn("the node agent reaches no API server: nothing is reclaimed from the handlers' micad, since no owner can be read")
 	}
 
-	lis, err := listenRootOnly(*shimSocket)
+	// The socket's permissions are the authentication of the shim API (ADR
+	// 0126 item 2).
+	lis, err := unixsocket.Listen(*shimSocket, 0o600)
 	if err != nil {
 		return err
 	}
@@ -278,7 +319,7 @@ func run() error {
 	v1alpha1.RegisterShimServiceServer(srv, shim)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errs := make(chan error, 3)
+	errs := make(chan error, 4)
 	go func() {
 		<-ctx.Done()
 		stopWithin(srv, shimStopGrace)
@@ -298,16 +339,37 @@ func run() error {
 	if api != nil {
 		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
 		go reporter.Run(ctx)
-		wake := node.NewWakeProxy(shim, api, *wakeHost, *hostRoot, 0, log)
+		wake := node.NewWakeProxy(shim, api, *wakeHost, *hostRoot, wakePorts, 0, log)
 		go wake.Run(ctx)
 		go plugins.Run(ctx)
 	}
+	servers := 1
 	switch {
 	case *egressCtl == "":
+	case api == nil && *doorSocket != "":
+		return fmt.Errorf("--container-sockets needs the API server: %w", apiErr)
 	case api == nil:
 		log.Warn("the node agent reaches no API server: it reads no EgressPolicy, and the egress gateway gets no table from it")
 	default:
-		go node.NewEgress(shim, api, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
+		if egressOpts.NodeAPI, err = node.NodeAPIService(apiEndpoint, *apiAddress, os.Getenv("NODE_IP"), egressOpts.Listen); err != nil {
+			log.Warn("no workspace reaches this node's node API through the egress gateway", "error", err)
+		}
+		egress := node.NewEgress(shim, api, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log)
+		if *doorSocket != "" {
+			serve, err := containerSockets(*doorSocket, door.Options{
+				KubeletRoot: *kubeletDir,
+				Dir:         filepath.Join(filepath.Dir(*egressCtl), "doors"),
+				StateDir:    filepath.Join(filepath.Dir(*statePath), "doors"),
+				Node:        *nodeName,
+				VMHandlers:  slices.Sorted(maps.Keys(clients)),
+			}, api, egress, log)
+			if err != nil {
+				return fmt.Errorf("--container-sockets: %w", err)
+			}
+			servers++
+			go func() { errs <- serve(ctx) }()
+		}
+		go egress.Run(ctx)
 	}
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
@@ -335,7 +397,6 @@ func run() error {
 	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
 		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)
 	}
-	servers := 1
 	if nodeAPI != nil {
 		servers++
 		go func() { errs <- nodeAPI.Serve(ctx) }()
@@ -358,6 +419,37 @@ func run() error {
 		cancel()
 	}
 	return first
+}
+
+// containerSockets gives egress the doors of containers that are no VM, and
+// answers what serves their CSI driver on socket until its context ends. Where
+// it fails the node agent does not start: a Pod that waits for a driver nobody
+// serves would not say why.
+func containerSockets(socket string, opts door.Options, api *nodeauth.APIServer, egress *node.Egress, log *slog.Logger) (func(context.Context) error, error) {
+	driver, err := door.New(opts, api, api, egress, log)
+	if err != nil {
+		return nil, err
+	}
+	egress.SetDoors(driver)
+	// The socket's permissions are its authentication, as the shim API's are.
+	lis, err := unixsocket.Listen(socket, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	srv := grpc.NewServer()
+	driver.Register(srv)
+	return func(ctx context.Context) error {
+		go driver.Run(ctx, door.SweepInterval)
+		go func() {
+			<-ctx.Done()
+			stopWithin(srv, shimStopGrace)
+		}()
+		log.Info("serving the containers' gateway sockets", "socket", socket, "driver", door.DriverName)
+		if err := srv.Serve(lis); err != nil {
+			return fmt.Errorf("serve the containers' gateway sockets: %w", err)
+		}
+		return nil
+	}, nil
 }
 
 // newFencer answers the fencer of the handlers' deadlines (ADR 0195) and, with
@@ -469,11 +561,11 @@ func egressOptions(control, listen, forbidden, internal, secretNamespace string)
 		if s = strings.TrimSpace(s); s == "" {
 			continue
 		}
-		if _, err := egressapi.ParseDestination(s); err != nil {
+		if _, err := egressapi.ParseHost(s); err != nil {
 			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %w", err)
 		}
 		if strings.HasPrefix(s, "*.") || !strings.Contains(s, ":") {
-			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is not <name>:<port> with no \"*.\"", s)
+			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is not <name>:<port> or <address>:<port> with no \"*.\"", s)
 		}
 		// A workspace is given each entry its hosts name, and the gateway
 		// takes a bounded number of them, which a repeated one would fill.
@@ -558,25 +650,6 @@ func nodeAPIEndpoint(given, address, nodeIP string) (string, error) {
 	return "https://" + net.JoinHostPort(nodeIP, port), nil
 }
 
-// listenRootOnly listens on a Unix socket at path that only its owner, root,
-// reaches: the socket's permissions are the shim API's authentication (ADR
-// 0126 item 2). A socket left by an earlier run is removed first.
-func listenRootOnly(path string) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("shim socket directory: %w", err)
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("remove the old shim socket: %w", err)
-	}
-	old := syscall.Umask(0o177)
-	lis, err := net.Listen("unix", path)
-	syscall.Umask(old)
-	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", path, err)
-	}
-	return lis, nil
-}
-
 // pullSecretReader answers the reader of a Pod's image pull secrets as the
 // node's kubelet identity, from the kubeconfig at path, which it looks for
 // again at each read until it has one; with none given, or none yet, every
@@ -587,40 +660,6 @@ func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
 		return node.NoPullIdentity{Cause: errors.New("the node agent is not given the kubelet's kubeconfig (--kubelet-kubeconfig)")}
 	}
 	return nodeauth.NewLazyKubeletAPI(path, log)
-}
-
-// runtimeRetry is how long the node agent waits between dials of a handler's
-// runtime socket that is not served yet, as while its micad starts beside it
-// (ADR 0201).
-const runtimeRetry = time.Second
-
-// dialRuntime dials the runtime socket of handler, asking again every retry
-// until it is served or ctx ends: the handlers' micad start beside the node
-// agent and serve their socket only once their Machines are restored, so a
-// socket not served yet is waited for, not a failure.
-func dialRuntime(ctx context.Context, handler, socket string, opts []grpc.DialOption, retry time.Duration, log *slog.Logger) (*grpc.ClientConn, error) {
-	waiting := false
-	for {
-		conn, err := runtimeapi.Dial(ctx, socket, opts...)
-		if err == nil {
-			if waiting {
-				log.Info("the runtime socket is served", "handler", handler, "socket", socket)
-			}
-			return conn, nil
-		}
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
-		}
-		if !waiting {
-			log.Info("waiting for the runtime socket", "handler", handler, "socket", socket, "error", err)
-			waiting = true
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
-		case <-time.After(retry):
-		}
-	}
 }
 
 // shimStopGrace is how long the node agent's stop lets the shim API's calls

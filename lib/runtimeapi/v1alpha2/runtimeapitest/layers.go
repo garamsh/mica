@@ -82,7 +82,7 @@ func Layers(t *testing.T, cfg Config) {
 
 	plugin := &v1alpha2.Plugin{
 		Name: "conformance", UsrLayer: usr.GetDigest(), EtcLayer: etc.GetDigest(),
-		Services: []*v1alpha2.PluginService{{Name: "waiter", Argv: r.program("wait")}},
+		Services: []*v1alpha2.PluginService{{Name: "waiter", Argv: r.program("wait"), Restart: v1alpha2.RestartPolicy_RESTART_POLICY_ALWAYS}},
 	}
 	_, err = r.c.ApplyPlugins(r.ctx(), &v1alpha2.ApplyPluginsRequest{MachineId: id, Plugins: []*v1alpha2.Plugin{{Name: "stray", UsrLayer: absentLayer}}})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "apply a plugin whose layer the Machine has not attached")
@@ -95,6 +95,8 @@ func Layers(t *testing.T, cfg Config) {
 	svc := applied.GetServices()[0]
 	assert.Equal(t, "conformance", svc.GetPlugin())
 	assert.Equal(t, "waiter", svc.GetService())
+	assert.Zero(t, svc.GetRestarts(), "a service that was started once was not started again")
+	assert.Nil(t, svc.GetLastEnd(), "and no run before it ended")
 	_, _, record, err := r.readExecOnce(id, svc.GetExecId(), 0, 0)
 	require.NoError(t, err, "the service's exec is read as an exec is")
 	assert.Nil(t, record, "the service runs")

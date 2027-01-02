@@ -30,7 +30,7 @@ func create(id string) *v1alpha2.CreateMachineRequest {
 		ImageDigest:   digest,
 		Resources:     &v1alpha2.Resources{CpuCount: 2, MemoryBytes: 1 << 30},
 		RootDiskBytes: 1 << 30,
-		NetworkPolicy: &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{
+		NetworkPolicy: &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{{
 			Prefix:   "10.0.0.0/8",
 			Protocol: v1alpha2.Protocol_PROTOCOL_TCP,
 			Ports:    []*v1alpha2.PortRange{{First: 443, Last: 443}},
@@ -103,7 +103,7 @@ func TestAPI_DrivesTheWholeLifecycle(t *testing.T) {
 	assert.Equal(t, uint64(1<<30), created.GetMachine().GetRootDiskBytes())
 	assert.NotEmpty(t, created.GetMachine().GetAddresses())
 	assert.Equal(t, "memory", created.GetMachine().GetDriver().GetName())
-	rule := created.GetMachine().GetNetworkPolicy().GetEgress()
+	rule := created.GetMachine().GetNetworkPolicy().GetIngress()
 	require.Len(t, rule, 1)
 	assert.Equal(t, "10.0.0.0/8", rule[0].GetPrefix())
 	assert.Equal(t, v1alpha2.Protocol_PROTOCOL_TCP, rule[0].GetProtocol())
@@ -230,7 +230,7 @@ func TestAPI_ServerValidatesEveryRequest(t *testing.T) {
 	requireKind(t, err, rejected)
 
 	badPolicy := create("m")
-	badPolicy.NetworkPolicy.Egress[0].Ports = []*v1alpha2.PortRange{{First: 9, Last: 8}}
+	badPolicy.NetworkPolicy.Ingress[0].Ports = []*v1alpha2.PortRange{{First: 9, Last: 8}}
 	_, err = raw.CreateMachine(ctx, badPolicy)
 	requireKind(t, err, rejected)
 

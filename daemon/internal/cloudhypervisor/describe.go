@@ -12,9 +12,15 @@ import (
 )
 
 const (
-	// overheadTasks is an estimate of the VMM's tasks beside its vCPUs, not
-	// measured for Cloud Hypervisor.
+	// overheadTasks is the VMM's tasks beside its vCPUs and its disks: 11 were
+	// measured of v54.2 with a network device and vsock.
 	overheadTasks = 16
+	// diskTasks is the tasks of the most disks that the VMM can have, whenever
+	// they are attached: each of the 32 devices of its PCI bus
+	// (pci/src/bus.rs) as a disk, with the thread of its queue and one io_uring
+	// worker. Where the VMM cannot start a disk's thread it stops answering, and
+	// the VM with it.
+	diskTasks = 32 * 2
 	// tapDescriptor is the descriptor the supervisor passes the tap as.
 	tapDescriptor = 3
 	// netID names the network device, so that a restore's net_fds says which
@@ -87,7 +93,7 @@ func (d *Driver) Describe(_ context.Context, _ machine.MachineID, spec machine.B
 		{Host: spec.Kernel.Path, In: machine.InKernel, ReadOnly: true, SHA256: spec.Kernel.SHA256},
 		vmmboot.Initrd(spec, d.cfg.Initrd, d.cfg.InitrdSHA256),
 	}
-	return d.process(spec, args(spec, d.goarch), boot), nil
+	return d.process(spec, args(spec, d.goarch), boot)
 }
 
 // initrd is the initrd file of a description, the same at boot and on restore.
@@ -97,10 +103,14 @@ func (d *Driver) initrd() machine.File {
 
 // process is the description of the VMM process with the arguments and the boot
 // files of a start or of a restore, and the Machine's devices after them.
-func (d *Driver) process(spec machine.BootSpec, args []string, boot []machine.File) machine.ProcessDescription {
+func (d *Driver) process(spec machine.BootSpec, args []string, boot []machine.File) (machine.ProcessDescription, error) {
+	vmm, err := d.cfg.files().Executable(spec.VMMVersion)
+	if err != nil {
+		return machine.ProcessDescription{}, err
+	}
 	return machine.ProcessDescription{
-		Executable:       d.cfg.Binary,
-		ExecutableSHA256: d.cfg.BinarySHA256,
+		Executable:       vmm.Binary,
+		ExecutableSHA256: vmm.SHA256,
 		Args:             args,
 		BootFiles:        append(boot, machine.DeviceFiles(spec.Devices)...),
 		ReadFiles:        vmmboot.CPUCacheFiles(runtime.GOARCH),
@@ -111,10 +121,10 @@ func (d *Driver) process(spec machine.BootSpec, args []string, boot []machine.Fi
 		EndOn:           machine.PipeTrigger{FD: eventDescriptor, Match: rebootingEvent},
 		Overhead: machine.ProcessOverhead{
 			MemoryBytes: vmmboot.OverheadMemory,
-			Tasks:       ceiling(spec).VCPUs + overheadTasks + uint32(len(spec.Devices)),
+			Tasks:       ceiling(spec).VCPUs + overheadTasks + diskTasks,
 			CPUs:        vmmboot.OverheadCPUs,
 		},
-	}
+	}, nil
 }
 
 // args is the command line that configures the VM. Paths are those in the VMM's

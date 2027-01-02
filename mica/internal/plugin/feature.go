@@ -47,7 +47,15 @@ type Metadata struct {
 	ContainerEnv  map[string]string         `json:"containerEnv"`
 	DependsOn     map[string]map[string]any `json:"dependsOn"`
 	InstallsAfter []string                  `json:"installsAfter"`
-	Raw           map[string]any            `json:"-"`
+	// Customizations is what the specification leaves to each tool, under the tool's name.
+	Customizations struct {
+		Mica struct {
+			Drivers json.RawMessage                    `json:"drivers"`
+			Restart map[string]libplugin.RestartPolicy `json:"restart"`
+			Engine  bool                               `json:"engine"`
+		} `json:"mica"`
+	} `json:"customizations"`
+	Raw map[string]any `json:"-"`
 }
 
 // Option is one option of a Feature: a string or a boolean, with its default.

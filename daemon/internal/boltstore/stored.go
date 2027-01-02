@@ -39,6 +39,8 @@ type storedMachine struct {
 	KernelDigest string `json:"KernelDigest"`
 	// VMMVersion is absent from a record written before it existed (ADR 0211).
 	VMMVersion string `json:"VMMVersion,omitempty"`
+	// Run is absent from a record written before it existed.
+	Run string `json:"Run,omitempty"`
 	// StartedInBoot and RestartPending are absent from a record written before
 	// they existed (ADR 0062), and from one that holds neither.
 	StartedInBoot  string `json:"StartedInBoot,omitempty"`
@@ -62,6 +64,10 @@ type storedMachine struct {
 	// Layers is absent from a record written before it existed (ADR 0180),
 	// and from one whose Machine has attached no layer.
 	Layers []storedLayer `json:"Layers,omitempty"`
+	// SharedMemoryBytes is absent from a record written before it existed, and
+	// from one whose Machine shares no memory with the host.
+	SharedMemoryBytes uint64 `json:"SharedMemoryBytes,omitempty"`
+	SharedMemoryID    string `json:"SharedMemoryID,omitempty"`
 	// NestedVirtualization is absent from a record written before it existed
 	// (ADR 0180 item 7), and from one whose Machine has none.
 	NestedVirtualization bool `json:"NestedVirtualization,omitempty"`
@@ -203,8 +209,10 @@ type storedAttachment struct {
 }
 
 type storedPolicy struct {
-	Egress  []storedRule `json:"Egress"`
-	Ingress []storedRule `json:"Ingress"`
+	// Egress is what a record written before ADR 0262 let the Machine open. No
+	// record is written with it, and decode says which Machine loses what.
+	Egress  []json.RawMessage `json:"Egress,omitempty"`
+	Ingress []storedRule      `json:"Ingress"`
 }
 
 type storedRule struct {
@@ -298,6 +306,10 @@ type storedExecSpec struct {
 	// HoldOutput is absent from an entry written before it existed, and from one
 	// of a command that does not wait for its reader.
 	HoldOutput bool `json:"HoldOutput,omitempty"`
+	// ProcessGroup is absent from an entry written before it existed, and from
+	// one of a command without one.
+	ProcessGroup   bool     `json:"ProcessGroup,omitempty"`
+	AdditionalGIDs []uint32 `json:"AdditionalGIDs,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -443,10 +455,6 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 	if err != nil {
 		return storedSpec{}, err
 	}
-	egress, err := mapSlice(s.Policy.Egress, storeRule)
-	if err != nil {
-		return storedSpec{}, err
-	}
 	ingress, err := mapSlice(s.Policy.Ingress, storeRule)
 	if err != nil {
 		return storedSpec{}, err
@@ -462,7 +470,7 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 		Ceiling:            storedResources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
 		RootDiskBytes:      s.RootDiskBytes,
 		Disks:              disks,
-		Policy:             storedPolicy{Egress: egress, Ingress: ingress},
+		Policy:             storedPolicy{Ingress: ingress},
 		Kernel:             s.Kernel,
 		Command:            s.Command,
 		Args:               s.Args,
@@ -544,10 +552,6 @@ func (s storedSpec) load() (machine.Spec, error) {
 	if err != nil {
 		return machine.Spec{}, err
 	}
-	egress, err := mapSlice(s.Policy.Egress, loadRule)
-	if err != nil {
-		return machine.Spec{}, err
-	}
 	ingress, err := mapSlice(s.Policy.Ingress, loadRule)
 	if err != nil {
 		return machine.Spec{}, err
@@ -563,7 +567,7 @@ func (s storedSpec) load() (machine.Spec, error) {
 		Ceiling:            machine.Resources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
 		RootDiskBytes:      s.RootDiskBytes,
 		Disks:              disks,
-		Policy:             machine.NetworkPolicy{Egress: egress, Ingress: ingress},
+		Policy:             machine.NetworkPolicy{Ingress: ingress},
 		Kernel:             s.Kernel,
 		Command:            s.Command,
 		Args:               s.Args,
@@ -625,13 +629,15 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		RootDisk: m.RootDisk, RootDiskUUID: m.RootDiskUUID,
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
-		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion,
+		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion, Run: m.Run,
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending, EndPending: m.EndPending,
 		FenceLapsedAt:        m.FenceLapsedAt,
 		Entrypoint:           storeIDs(m.Entrypoint),
 		EntrypointEnd:        end,
 		Agent:                storeAgent(m.Agent),
 		Layers:               storeLayers(m.Layers),
+		SharedMemoryBytes:    m.SharedMemoryBytes,
+		SharedMemoryID:       m.SharedMemoryID,
 		NestedVirtualization: m.Hardware.NestedVirtualization,
 	}, nil
 }
@@ -735,13 +741,16 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		FailureReason: s.FailureReason,
 		KernelDigest:  s.KernelDigest,
 		VMMVersion:    s.VMMVersion,
+		Run:           s.Run,
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending, EndPending: s.EndPending,
-		FenceLapsedAt: s.FenceLapsedAt,
-		Entrypoint:    s.Entrypoint.ids(),
-		EntrypointEnd: end,
-		Agent:         s.Agent.agent(),
-		Layers:        layersOf(s.Layers),
-		Hardware:      machine.Hardware{NestedVirtualization: s.NestedVirtualization},
+		FenceLapsedAt:     s.FenceLapsedAt,
+		Entrypoint:        s.Entrypoint.ids(),
+		EntrypointEnd:     end,
+		Agent:             s.Agent.agent(),
+		Layers:            layersOf(s.Layers),
+		SharedMemoryBytes: s.SharedMemoryBytes,
+		SharedMemoryID:    s.SharedMemoryID,
+		Hardware:          machine.Hardware{NestedVirtualization: s.NestedVirtualization},
 	}, nil
 }
 
@@ -760,7 +769,7 @@ func storeExec(e machine.ExecEntry) (storedExec, error) {
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, AdditionalGIDs: e.Spec.AdditionalGIDs, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput, ProcessGroup: e.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }
@@ -772,7 +781,7 @@ func (s storedExec) load() (machine.ExecEntry, error) {
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, AdditionalGIDs: s.Spec.AdditionalGIDs, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput, ProcessGroup: s.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }

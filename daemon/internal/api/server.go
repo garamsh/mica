@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/garamsh/mica/daemon/internal/api/handover"
 	"github.com/garamsh/mica/daemon/internal/catalog"
 	"github.com/garamsh/mica/daemon/internal/events"
 	"github.com/garamsh/mica/daemon/internal/fencing"
@@ -41,6 +42,7 @@ type Server struct {
 	events   events.Service
 	kernels  machine.Kernels
 	prefixes []netip.Prefix
+	desk     *handover.Desk
 	// diskStreamIdle bounds a disk stream's wait on its peer; zero is the default.
 	diskStreamIdle time.Duration
 	// stopping ends the event streams when Stop is called: a stream has no
@@ -77,6 +79,12 @@ func WithKernels(k machine.Kernels) Option {
 // none.
 func WithMachinePrefixes(p ...netip.Prefix) Option {
 	return func(s *Server) { s.prefixes = p }
+}
+
+// WithDesk sets where a connection to a guest's port waits for the client that
+// brings its ticket (ADR 0236).
+func WithDesk(d *handover.Desk) Option {
+	return func(s *Server) { s.desk = d }
 }
 
 // Stop ends every event stream, so the gRPC server can stop gracefully.
@@ -134,6 +142,9 @@ func status(err error) error {
 	if errors.As(err, &gone) {
 		return v1alpha2.NewOutputGone(gone.Error(), gone.Earliest)
 	}
+	if errors.Is(err, machine.ErrFileChanged) {
+		return v1alpha2.NewFileChanged(reason)
+	}
 	var outcome *machine.Error
 	if errors.As(err, &outcome) {
 		reason = outcome.Reason
@@ -169,6 +180,7 @@ var wireCapabilities = map[machine.Capability][]v1alpha2.Capability{
 	machine.CapabilityMemoryResize:         {v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE},
 	machine.CapabilityDiskResize:           {v1alpha2.Capability_CAPABILITY_DISK_RESIZE},
 	machine.CapabilityHostDirectory:        {v1alpha2.Capability_CAPABILITY_HOST_DIRECTORY},
+	machine.CapabilitySharedMemory:         {v1alpha2.Capability_CAPABILITY_SHARED_MEMORY},
 	machine.CapabilityNestedVirtualization: {v1alpha2.Capability_CAPABILITY_NESTED_VIRTUALIZATION},
 }
 
@@ -208,7 +220,7 @@ func (s *Server) GetRuntimeInfo(ctx context.Context, _ *v1alpha2.GetRuntimeInfoR
 		}
 	}
 	d := s.driver
-	info := &v1alpha2.DriverInfo{Driver: &v1alpha2.Driver{Name: d.Name, Version: d.Version}, CpuModel: d.CPUModel, GuestAgentDigest: d.GuestAgentDigest}
+	info := &v1alpha2.DriverInfo{Driver: &v1alpha2.Driver{Name: d.Name, Version: d.Version, Restores: d.Restores}, CpuModel: d.CPUModel, GuestAgentDigest: d.GuestAgentDigest}
 	if d.Limits != (machine.DriverLimits{}) {
 		info.Limits = &v1alpha2.DriverLimits{MaxVcpus: d.Limits.MaxVCPUs}
 	}

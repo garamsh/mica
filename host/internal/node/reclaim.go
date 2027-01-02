@@ -93,6 +93,8 @@ type Reclaimer struct {
 	// count of reclaims by holder.
 	usage     map[string]int64
 	reclaimed map[string]int64
+	// works are the reclaims under way, each candidate's on its own.
+	works apart[string]
 }
 
 // NewReclaimer answers the Reclaimer of shim's handlers, which reads owners
@@ -113,12 +115,14 @@ func NewReclaimer(shim *Shim, pods PodReader, snapshots SnapshotResources, templ
 	return r, nil
 }
 
-// Run makes a pass every interval until ctx ends.
+// Run looks every interval until ctx ends, then waits for the reclaims it
+// started.
 func (r *Reclaimer) Run(ctx context.Context) {
+	defer r.works.wait()
 	tick := time.NewTicker(r.opts.Interval)
 	defer tick.Stop()
 	for {
-		r.pass(ctx)
+		r.look(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -179,17 +183,19 @@ type owners struct {
 	gonePods map[string]string
 }
 
-// pass lists each handler's micad, then reads the owners from the API server,
+// look lists each handler's micad, then reads the owners from the API server,
 // so an owner made after the listing is seen; finds what is unowned; and
-// reclaims what has been unowned for the grace.
-func (r *Reclaimer) pass(ctx context.Context) {
+// starts the reclaim of what has been unowned for the grace.
+func (r *Reclaimer) look(ctx context.Context) {
 	listed := r.list(ctx)
 	own := r.readOwners(ctx)
 	found, usage := r.shim.unowned(listed, own)
 	now := r.now()
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	since := map[string]time.Time{}
-	var due []candidate
+	// The reclaims start under r.mu: one that ended since the listing has taken
+	// its candidate out of r.since, so what it reclaimed is not due again.
 	for _, c := range found {
 		first, ok := r.since[c.key()]
 		if !ok {
@@ -197,27 +203,27 @@ func (r *Reclaimer) pass(ctx context.Context) {
 		}
 		since[c.key()] = first
 		if now.Sub(first) >= r.opts.Grace {
-			due = append(due, c)
+			r.works.start(c.key(), func() { r.reclaim(ctx, c, own, now.Sub(first)) })
 		}
 	}
 	r.since, r.usage = since, usage
-	r.mu.Unlock()
-	for _, c := range due {
-		unowned := now.Sub(since[c.key()])
-		done, err := r.shim.reclaim(ctx, c, own)
-		if err != nil {
-			r.log.Warn("reclaim", "holder", c.holder, "handler", c.handler, "id", c.id, "error", err)
-			continue
-		}
-		if !done {
-			continue
-		}
-		r.mu.Lock()
-		r.reclaimed[c.holder]++
-		delete(r.since, c.key())
-		r.mu.Unlock()
-		r.record(ctx, c, unowned)
+}
+
+// reclaim reclaims c, unowned for so long, and records it.
+func (r *Reclaimer) reclaim(ctx context.Context, c candidate, own owners, unowned time.Duration) {
+	done, err := r.shim.reclaim(ctx, c, own)
+	if err != nil {
+		r.log.Warn("reclaim", "holder", c.holder, "handler", c.handler, "id", c.id, "error", err)
+		return
 	}
+	if !done {
+		return
+	}
+	r.mu.Lock()
+	r.reclaimed[c.holder]++
+	delete(r.since, c.key())
+	r.mu.Unlock()
+	r.record(ctx, c, unowned)
 }
 
 // record logs a reclaim and records it as an event on the Node.

@@ -28,7 +28,7 @@ func cluster(rel string) State {
 
 func plan(t *testing.T, s State, target string) Plan {
 	t.Helper()
-	p, err := NewPlan(s, Shipped{Release: target, VMMs: map[string]string{"firecracker": "1.17.0"}})
+	p, err := NewPlan(s, Shipped{Release: target, VMMs: map[string][]string{"firecracker": {"1.17.0"}}})
 	require.NoError(t, err)
 	return p
 }

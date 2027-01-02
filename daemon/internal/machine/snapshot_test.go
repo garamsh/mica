@@ -44,7 +44,7 @@ func (e *env) elsewhere(info machine.DriverInfo) *env {
 	return o
 }
 
-var narrowPolicy = machine.NetworkPolicy{Egress: []machine.NetworkRule{{
+var narrowPolicy = machine.NetworkPolicy{Ingress: []machine.NetworkRule{{
 	Prefix:   netip.MustParsePrefix("192.168.0.0/16"),
 	Protocol: machine.ProtocolTCP,
 	Ports:    []machine.PortRange{{First: 22, Last: 22}},
@@ -280,7 +280,7 @@ func TestRestoreSnapshot_Needs(t *testing.T) {
 		e.snapshotted(t, "src", machine.StateRunning)
 		requireKind(t, e.svc.RestoreSnapshot(ctx, "", "r", "snap", narrowPolicy), machine.ErrInvalid)
 		requireKind(t, e.svc.RestoreSnapshot(ctx, "new", "", "snap", narrowPolicy), machine.ErrInvalid)
-		bad := machine.NetworkPolicy{Egress: []machine.NetworkRule{{Protocol: machine.ProtocolTCP}}}
+		bad := machine.NetworkPolicy{Ingress: []machine.NetworkRule{{Protocol: machine.ProtocolTCP}}}
 		requireKind(t, e.svc.RestoreSnapshot(ctx, "new", "r", "snap", bad), machine.ErrInvalid)
 		e.requireNoMachine(t, "new")
 	})

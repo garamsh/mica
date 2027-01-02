@@ -283,3 +283,21 @@ func TestStop_AsksNothingWhereItShouldNot(t *testing.T) {
 		assert.Equal(t, 1, e.guest.Terminated("m"))
 	})
 }
+
+// A Stop with a grace holds the Machine while it waits, so a Stop with none,
+// which a SIGKILL of the sandbox becomes, ends the wait instead of queueing
+// behind it.
+func TestStop_AStopWithNoGraceEndsTheWaitOfAGracefulOne(t *testing.T) {
+	e := newEnv()
+	e.inState(t, "m", machine.StateRunning)
+	e.agentTakesTheRequestAndIgnoresIt()
+	graceful := make(chan error, 1)
+	go func() { graceful <- e.svc.Stop(context.Background(), "m", time.Hour) }()
+	require.Eventually(t, func() bool { return e.guest.Terminated("m") == 1 }, 5*time.Second, time.Millisecond)
+
+	took := e.stopTime(t, "m", 0)
+
+	assert.Less(t, took, 5*time.Second)
+	require.NoError(t, <-graceful)
+	e.requireState(t, "m", machine.StateStopped)
+}

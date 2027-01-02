@@ -1,0 +1,4 @@
+#!/bin/sh
+# The server for programs of X, which sway starts with the first of them. Without -ac it takes only those
+# of the screen's own user.
+exec Xwayland "$@" -ac

@@ -126,6 +126,9 @@ mod tests {
         fn prepare(&self, _: &[VolumeSpec], _: &NetworkConfig, _: bool) -> io::Result<()> {
             Ok(())
         }
+        fn write_hosts(&self, _: &NetworkConfig) -> io::Result<()> {
+            Ok(())
+        }
         fn create(&self, _: &ContainerSpec, _: &Path) -> io::Result<Arc<dyn Sandbox>> {
             Err(io::Error::other("no containers here"))
         }

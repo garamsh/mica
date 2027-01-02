@@ -10,8 +10,11 @@
     "version": {"type": "string", "minLength": 1},
     "base": {"$ref": "#/$defs/base"},
     "env": {"type": "object", "additionalProperties": {"type": "string"}},
+    "drivers": {"type": "array", "items": {"type": "object"}, "description": "The devices the plugin has a driver of. The schema of the list is lib/computerapi/driver/v1beta1/declaration.schema.json."},
     "services": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "restart": {"type": "object", "additionalProperties": {"enum": ["no", "on-failure", "always"]}, "description": "What is done with a service that ends, by the service's name. Without an entry a driver's service is started again always, and any other is not."},
     "listens": {"type": "array", "items": {"type": "string", "pattern": "^(tcp:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])|unix:/\\S+)$"}},
+    "engine": {"type": "boolean", "description": "Whether the plugin is an agent engine, which a person may sign in to: no copy is made of a workspace that has one."},
     "requires": {"$ref": "#/$defs/requires"},
     "feature": {"$ref": "#/$defs/feature"},
     "installed": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/feature"}}

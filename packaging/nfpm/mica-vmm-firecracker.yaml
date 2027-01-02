@@ -28,6 +28,26 @@ license: Apache-2.0 AND BSD-3-Clause
 description: |-
   Firecracker ${FIRECRACKER_VERSION}, for MICA
   From its upstream release: the virtual machine monitor micad runs isolated computers in by default.
+# The mica of the same release reads this package's vmm.json: one before it refuses a manifest
+# that names versions to restore, and micad.service does not start (ADR 0234).
+overrides:
+  deb:
+    depends:
+      - mica (= ${DEB_VERSION})
+  rpm:
+    depends:
+      - mica = ${RPM_VERSION}
+  archlinux:
+    depends:
+      - mica=${ARCH_VERSION}
+# build.sh renders the maintainer scripts into the directory it runs nfpm from. On an upgrade they
+# restart micad.service, which renders its configuration again with the new binary's digest; no
+# script stops a unit, and a running Machine keeps the binary it started from (ADR 0090).
+scripts:
+  postinstall: scripts/postinstall
+  preremove: scripts/preremove
+  postremove: scripts/postremove
+# Last, since build.sh appends the earlier versions the package restores (ADR 0234).
 contents:
   - src: ${INPUTS}/vmm/firecracker/firecracker
     dst: /usr/lib/mica/vmm/firecracker/firecracker
@@ -49,10 +69,3 @@ contents:
     dst: /usr/share/doc/mica-vmm-firecracker/THIRD-PARTY
     expand: true
     file_info: {mode: 0644}
-# build.sh renders the maintainer scripts into the directory it runs nfpm from. On an upgrade they
-# restart micad.service, which renders its configuration again with the new binary's digest; no
-# script stops a unit, and a running Machine keeps the binary it started from (ADR 0090).
-scripts:
-  postinstall: scripts/postinstall
-  preremove: scripts/preremove
-  postremove: scripts/postremove

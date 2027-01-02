@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -57,8 +56,8 @@ func (g *Guest) CreateContainer(ctx context.Context, id machine.MachineID, c mac
 	if err := g.enter("create-container"); err != nil {
 		return machine.GuestContainerStatus{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return machine.GuestContainerStatus{}, errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "create-container"); err != nil {
+		return machine.GuestContainerStatus{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -110,8 +109,8 @@ func (g *Guest) StartContainer(ctx context.Context, id machine.MachineID, name s
 	if err := g.enter("start-container"); err != nil {
 		return machine.GuestContainerStatus{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return machine.GuestContainerStatus{}, errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "start-container"); err != nil {
+		return machine.GuestContainerStatus{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -137,7 +136,7 @@ func (g *Guest) StartContainer(ctx context.Context, id machine.MachineID, name s
 		if err != nil {
 			return machine.GuestContainerStatus{}, err
 		}
-		if reason := g.startProgram(e, spec, run); reason != "" {
+		if reason := g.startProgram(scope(cctx, id), e, spec, run); reason != "" {
 			e.record = machine.ExecRecord{ID: entrypointExec, Status: machine.ExecNotStarted, Reason: reason}
 		}
 	}
@@ -152,8 +151,8 @@ func (g *Guest) StopContainer(ctx context.Context, id machine.MachineID, name st
 	if err := g.enter("stop-container"); err != nil {
 		return machine.GuestContainerStatus{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return machine.GuestContainerStatus{}, errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "stop-container"); err != nil {
+		return machine.GuestContainerStatus{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -179,8 +178,8 @@ func (g *Guest) DeleteContainer(ctx context.Context, id machine.MachineID, name 
 	if err := g.enter("delete-container"); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return errors.Join(machine.ErrGuestUnreachable, err)
+	if err := g.answer(ctx, "delete-container"); err != nil {
+		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

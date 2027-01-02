@@ -9,7 +9,7 @@ if [ "$#" -ne 3 ]; then
   echo "usage: $0 <url> <sha256> <file>" >&2
   exit 2
 fi
-curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+curl --fail --silent --show-error --location --connect-timeout 30 --retry 7 --retry-all-errors \
   --output "$3" "$1"
 got=$(sha256sum "$3" | cut -d' ' -f1)
 if [ "$got" != "$2" ]; then

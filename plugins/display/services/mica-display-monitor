@@ -1,0 +1,4 @@
+#!/bin/sh
+# The driver of the display plugin's screen, for the computer's host. It waits for the screen itself.
+set -eu
+DISPLAY=:1 exec "$(dirname "$0")/mica-device-driver" monitor --port 1101

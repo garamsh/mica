@@ -1,0 +1,17 @@
+name: Keep the VMM downloads of make packages
+description: Restores the verified downloads of the two VMMs' fetch.sh scripts where make packages keeps them, keyed on the digests the scripts pin, so a run that finds them asks no release host for them. The scripts check every file against its digest on each use, a cache hit included. Run it after the checkout.
+
+runs:
+  using: composite
+  steps:
+    - name: Key the pinned downloads
+      id: pins
+      shell: bash
+      run: echo "key=$(cat tooling/firecracker/fetch.sh tooling/cloud-hypervisor/fetch.sh | grep -E '^[A-Za-z0-9_]+=[0-9a-f]{64}$' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/cache
+      with:
+        path: |
+          build/vmm/firecracker/dl
+          build/vmm/cloud-hypervisor/dl
+        key: package-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
+        restore-keys: package-inputs-${{ runner.os }}-${{ runner.arch }}-

@@ -120,6 +120,9 @@ type ociSize struct {
 type ociUser struct {
 	UID uint32 `json:"uid"`
 	GID uint32 `json:"gid"`
+	// AdditionalGids are the groups containerd made of the image's /etc/group
+	// and the Pod's security context.
+	AdditionalGids []uint32 `json:"additionalGids"`
 }
 
 func parseSpec(raw []byte) (*ociSpec, error) {
@@ -170,6 +173,12 @@ func (s *ociSpec) imageRef() (repository, digest string, err error) {
 	if name == "" {
 		return "", "", fmt.Errorf("the spec has no %s annotation", annotationImageName)
 	}
+	return SplitImage(name)
+}
+
+// SplitImage answers the repository and digest of an image reference pinned by
+// digest, and refuses another.
+func SplitImage(name string) (repository, digest string, err error) {
 	m := digestRef.FindStringSubmatch(name)
 	if m == nil {
 		return "", "", fmt.Errorf("image %q is not pinned by a sha256 digest", name)

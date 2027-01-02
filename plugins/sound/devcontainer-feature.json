@@ -1,0 +1,18 @@
+{
+  "id": "sound",
+  "version": "1.0.1",
+  "name": "Sound",
+  "description": "A speaker and a microphone without hardware, of PipeWire, and their drivers, for a workspace that a client hears and speaks to. The sound server runs only while one of the two is on.",
+  "containerEnv": {
+    "PULSE_SERVER": "unix:/run/mica-sound/native",
+    "PIPEWIRE_RUNTIME_DIR": "/run/mica-sound"
+  },
+  "customizations": {
+    "mica": {
+      "drivers": [
+        { "kind": "speaker/v1beta1", "contract": "v1beta1", "service": "mica-sound-speaker", "port": 1104 },
+        { "kind": "microphone/v1beta1", "contract": "v1beta1", "service": "mica-sound-microphone", "port": 1105 }
+      ]
+    }
+  }
+}

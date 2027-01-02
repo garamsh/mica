@@ -1,10 +1,13 @@
 package v1alpha2
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -188,6 +191,9 @@ func (r *CreateContainerRequest) Validate() error {
 	if err := ValidateProbes(r.GetProbes()); err != nil {
 		return err
 	}
+	if err := checkAdditionalGIDs(r.GetAdditionalGids()); err != nil {
+		return err
+	}
 	if len(r.GetCapabilities()) > MaxCapabilities {
 		return fmt.Errorf("capabilities: %d, at most %d", len(r.GetCapabilities()), MaxCapabilities)
 	}
@@ -346,8 +352,27 @@ func (r *ExecRequest) Validate() error {
 	if err := requireIDs(map[string]string{"exec_id": r.GetExecId(), "request_id": r.GetRequestId()}); err != nil {
 		return err
 	}
+	if err := checkAdditionalGIDs(r.GetAdditionalGids()); err != nil {
+		return err
+	}
 	if t := r.GetTerminal(); t != nil {
 		return t.Validate()
+	}
+	return nil
+}
+
+// maxAdditionalGIDs is the most supplementary groups Linux gives a process
+// (NGROUPS_MAX).
+const maxAdditionalGIDs = 65536
+
+// checkAdditionalGIDs refuses more groups than a process takes and the id that
+// stands for none.
+func checkAdditionalGIDs(gids []uint32) error {
+	if len(gids) > maxAdditionalGIDs {
+		return fmt.Errorf("additional_gids: %d, at most %d", len(gids), maxAdditionalGIDs)
+	}
+	if slices.Contains(gids, math.MaxUint32) {
+		return fmt.Errorf("additional_gids: %d is not a group", uint32(math.MaxUint32))
 	}
 	return nil
 }
@@ -474,12 +499,11 @@ func (r *NetworkRule) Validate() error {
 	return nil
 }
 
-// Validate refuses a NetworkPolicy whose rules are invalid (runtime-api.md).
+// Validate refuses a NetworkPolicy with an egress rule, which opens nothing
+// since release 27, and one whose ingress rules are invalid (runtime-api.md).
 func (p *NetworkPolicy) Validate() error {
-	for i, rule := range p.GetEgress() {
-		if err := rule.Validate(); err != nil {
-			return fmt.Errorf("egress rule %d: %w", i, err)
-		}
+	if len(p.GetEgress()) > 0 {
+		return errors.New("egress: no policy opens a way out of a Machine since release 27; leave egress empty and allow the destination in the table of the node's egress gateway, which for a workspace is its EgressPolicy")
 	}
 	for i, rule := range p.GetIngress() {
 		if err := rule.Validate(); err != nil {
@@ -488,6 +512,10 @@ func (p *NetworkPolicy) Validate() error {
 	}
 	return nil
 }
+
+// Validate refuses a Set Network Policy call whose policy is not valid
+// (runtime-api.md).
+func (r *SetNetworkPolicyRequest) Validate() error { return r.GetPolicy().Validate() }
 
 // The bounds Create Machine holds its probes to (runtime-api.md, RA-42).
 const (
@@ -595,6 +623,29 @@ func validateLayerDigest(digest string) error {
 	return nil
 }
 
+// MinGuestPort and MaxGuestPort bound the ports ConnectGuestPort reaches: above the Guest Agent's
+// and below VMADDR_PORT_ANY.
+const (
+	MinGuestPort = 1025
+	MaxGuestPort = 1<<32 - 2
+)
+
+// Validate refuses a port that is not the guest's programs' to listen on.
+func (r *ConnectGuestPortRequest) Validate() error {
+	if p := r.GetPort(); p < MinGuestPort || p > MaxGuestPort {
+		return fmt.Errorf("port %d is not %d to %d", p, MinGuestPort, uint32(MaxGuestPort))
+	}
+	return nil
+}
+
+// Validate refuses shared memory of no bytes.
+func (r *AttachSharedMemoryRequest) Validate() error {
+	if r.GetSizeBytes() == 0 {
+		return errors.New("size_bytes is 0")
+	}
+	return nil
+}
+
 // Validate refuses a layer digest that is not a sha256 digest.
 func (r *AttachLayerRequest) Validate() error { return validateLayerDigest(r.GetDigest()) }
 
@@ -603,7 +654,7 @@ func (r *DetachLayerRequest) Validate() error { return validateLayerDigest(r.Get
 
 // Validate refuses more than MaxPlugins plugins, a name given twice or not of the guest's form, a
 // layer that is not a sha256 digest, and more than MaxPluginServices services, a service name
-// given twice or not of the form, or a service with no program.
+// given twice or not of the form, a service with no program, or a restart policy it does not know.
 func (r *ApplyPluginsRequest) Validate() error {
 	if len(r.GetPlugins()) > MaxPlugins {
 		return fmt.Errorf("%d plugins, above %d", len(r.GetPlugins()), MaxPlugins)
@@ -639,6 +690,9 @@ func (r *ApplyPluginsRequest) Validate() error {
 			services[sv.GetName()] = true
 			if len(sv.GetArgv()) == 0 || sv.GetArgv()[0] == "" {
 				return fmt.Errorf("plugin %q: service %q names no program", p.GetName(), sv.GetName())
+			}
+			if _, known := RestartPolicy_name[int32(sv.GetRestart())]; !known {
+				return fmt.Errorf("plugin %q: service %q has the unknown restart policy %d", p.GetName(), sv.GetName(), sv.GetRestart())
 			}
 		}
 	}

@@ -485,6 +485,27 @@ func TestRealAgent_StatusesMapToThePortsErrors(t *testing.T) {
 		require.NotErrorIs(t, read(filepath.Join(dir, "absent")), machine.ErrNotRegular, "control: an absent path is another error")
 	})
 
+	t.Run("FileChanged: a file written in place between two chunks", func(t *testing.T) {
+		long := filepath.Join(dir, "long")
+		content := bytes.Repeat([]byte("o"), 64<<20) // more than the connection holds
+		require.NoError(t, os.WriteFile(long, content, 0o600))
+		first := true
+		err := g.ReadFile(ctx, "m", long, func([]byte) error {
+			if !first {
+				return nil
+			}
+			first = false
+			f, err := os.OpenFile(long, os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			_, err = f.WriteString("new")
+			return errors.Join(err, f.Close())
+		})
+		require.ErrorIs(t, err, machine.ErrFileChanged)
+		require.NoError(t, read(long), "control: the file at rest reads")
+	})
+
 	t.Run("NOT_FOUND by call: a missing path and a missing exec", func(t *testing.T) {
 		require.ErrorIs(t, read(filepath.Join(dir, "absent")), machine.ErrFileAbsent)
 		_, _, err := readOutput(g, "never-started", 0)

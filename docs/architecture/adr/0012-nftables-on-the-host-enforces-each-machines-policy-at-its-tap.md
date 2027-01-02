@@ -1,6 +1,6 @@
 # ADR 0012: nftables on the host enforces each Machine's policy at its tap
 
-> Status: accepted
+> Status: accepted; "Leaving the node" superseded, and "The policy" amended, by [ADR 0262](./0262-no-policy-opens-a-way-out-of-a-machine-the-egress-gateway-is-the-only-one-and-an-egress-rule-and-the-settings-of-the-old-way-are-refused-by-name-amending-adr-0231-item-4.md)
 > Date: 2026-11-08
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

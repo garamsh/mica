@@ -5,10 +5,13 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/mica/daemon/internal/machine"
 )
@@ -38,6 +41,9 @@ type Driver struct {
 	paused  map[machine.MachineID]bool
 	// shared are the Machines whose VMM holds shared memory.
 	shared map[machine.MachineID]bool
+	// snapshotShared is whether the VMM of the last Snapshot held shared memory,
+	// which the VMM of the next Restore then holds.
+	snapshotShared bool
 	// pausedAtSnapshot is what paused was when the Machine was last snapshotted.
 	pausedAtSnapshot map[machine.MachineID]bool
 	hold             chan struct{}
@@ -45,7 +51,9 @@ type Driver struct {
 	process          *machine.ProcessDescription
 	report           func(machine.DriverEvent)
 	guests           map[guestPort]func(net.Conn)
-	consoles         map[machine.MachineID]func(io.ReadWriteCloser)
+	// sockets are the ports of guests ServeGuestSocket serves.
+	sockets  map[guestPort]bool
+	consoles map[machine.MachineID]func(io.ReadWriteCloser)
 	// echoes makes the console of a Machine nothing serves write back its input (EchoConsoles).
 	echoes    bool
 	noConsole bool
@@ -111,6 +119,33 @@ func (d *Driver) ServeGuest(id machine.MachineID, port uint32, serve func(net.Co
 	d.guests[guestPort{id, port}] = serve
 }
 
+// ServeGuestSocket is ServeGuest for a caller that needs the descriptor of the
+// host's end, which an in-process stream has none of.
+func (d *Driver) ServeGuestSocket(id machine.MachineID, port uint32, serve func(net.Conn)) {
+	d.ServeGuest(id, port, serve)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sockets == nil {
+		d.sockets = make(map[guestPort]bool)
+	}
+	d.sockets[guestPort{id, port}] = true
+}
+
+// socketPair returns the two ends of a Unix stream.
+func socketPair() (host, guest net.Conn, err error) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	var ends [2]net.Conn
+	for i, fd := range fds {
+		f := os.NewFile(uintptr(fd), "guest socket")
+		c, cerr := net.FileConn(f)
+		ends[i], err = c, errors.Join(err, cerr, f.Close())
+	}
+	return ends[0], ends[1], err
+}
+
 type guestPort struct {
 	id   machine.MachineID
 	port uint32
@@ -127,6 +162,7 @@ func (d *Driver) GuestConn(_ context.Context, id machine.MachineID, port uint32)
 	}
 	d.mu.Lock()
 	serve, ok := d.guests[guestPort{id, port}]
+	socket := d.sockets[guestPort{id, port}]
 	running := d.running[id]
 	d.mu.Unlock()
 	if !ok && !running {
@@ -136,6 +172,12 @@ func (d *Driver) GuestConn(_ context.Context, id machine.MachineID, port uint32)
 		return nil, machine.ErrGuestUnreachable
 	}
 	host, guest := net.Pipe()
+	if socket {
+		var err error
+		if host, guest, err = socketPair(); err != nil {
+			return nil, errors.Join(machine.ErrGuestUnreachable, err)
+		}
+	}
 	go serve(guest)
 	return host, nil
 }
@@ -264,6 +306,8 @@ func (d *Driver) Describe(_ context.Context, id machine.MachineID, spec machine.
 func (d *Driver) Boot(_ context.Context, id machine.MachineID, spec machine.BootSpec) error {
 	d.mu.Lock()
 	d.booted[id] = spec
+	delete(d.shared, id)
+	delete(d.devices, id)
 	d.running[id] = true
 	d.mu.Unlock()
 	return d.Enter("boot")
@@ -502,6 +546,7 @@ func (d *Driver) Snapshot(_ context.Context, id machine.MachineID) (machine.Driv
 	d.mu.Lock()
 	run := d.specs[id].RunDir
 	d.pausedAtSnapshot[id] = d.paused[id]
+	d.snapshotShared = d.shared[id]
 	d.mu.Unlock()
 	return machine.DriverSnapshot{Files: []string{run + "/snapshot.mem", run + "/snapshot.state"}}, nil
 }
@@ -529,6 +574,7 @@ func (d *Driver) Restore(_ context.Context, id machine.MachineID, spec machine.B
 	}
 	d.mu.Lock()
 	d.restoreSpec[id] = spec
+	d.shared[id] = d.snapshotShared
 	d.running[id], d.paused[id] = true, true
 	d.mu.Unlock()
 	return nil

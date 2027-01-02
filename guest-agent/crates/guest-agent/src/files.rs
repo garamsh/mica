@@ -9,8 +9,10 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
+use std::hash::{DefaultHasher, Hasher as _};
+use std::io::{self, Read as _, Seek as _};
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -21,7 +23,7 @@ use nix::fcntl::{AtFlags, OFlag, OpenHow, ResolveFlag};
 use nix::sys::stat::{FileStat, Mode, SFlag};
 use nix::unistd::UnlinkatFlags;
 use tokio::fs::File;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::digest::{Digest, Hasher};
@@ -280,38 +282,139 @@ impl Locks {
     }
 }
 
-/// A file open for reading in chunks.
-pub(crate) struct Reader {
-    file: File,
+/// What the kernel says of an open file that moves when its content does: its size and the times of
+/// its last modification and change. Other things move the last one too.
+#[derive(PartialEq, Eq)]
+struct Look {
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Look {
+    /// Looks at the file. On a filesystem with multigrain timestamps (Linux 6.13 and later: ext4,
+    /// tmpfs and an overlay of them), a change after a look never falls in the same tick as what
+    /// the look saw.
+    fn at(file: &std::fs::File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self {
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
+}
+
+/// An open file, read from its start to its end.
+struct Reading {
+    file: std::fs::File,
     path: PathBuf,
+    /// The file before its first byte was read.
+    before: Look,
+    /// The bytes read so far: how many, and their sum.
+    length: u64,
+    sum: DefaultHasher,
+}
+
+impl Reading {
+    fn open(place: Place) -> Result<Self, Error> {
+        let file = open_regular(&place)?;
+        let before = Look::at(&file).map_err(|e| Error::from_io("stat", &place.path, e))?;
+        Ok(Self {
+            file,
+            path: place.path,
+            before,
+            length: 0,
+            sum: DefaultHasher::new(),
+        })
+    }
+
+    /// The next chunk, or `None` at the end of a file that held one content while it was read.
+    fn chunk(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        let chunk = piece(&self.file, READ_SIZE as u64)
+            .map_err(|e| Error::from_io("read", &self.path, e))?;
+        if !chunk.is_empty() {
+            self.length += chunk.len() as u64;
+            self.sum.write(&chunk);
+            return Ok(Some(chunk));
+        }
+        match self.whole() {
+            Ok(true) => Ok(None),
+            Ok(false) => Err(Error::Changed(self.path.display().to_string())),
+            Err(e) => Err(Error::from_io("read", &self.path, e)),
+        }
+    }
+
+    /// Whether what was read is what the file held when its end was reached. A file that looks as it
+    /// did before the first byte did not change. One that does not is read a second time: bytes that
+    /// are the same before and after the moment the end was reached were the file's at that moment.
+    /// So a file that only grew behind the end, or whose mode or name changed, is whole.
+    fn whole(&self) -> io::Result<bool> {
+        if Look::at(&self.file)? == self.before {
+            return Ok(true);
+        }
+        (&self.file).rewind()?;
+        let mut sum = DefaultHasher::new();
+        let mut left = self.length;
+        while left > 0 {
+            let again = piece(&self.file, left.min(READ_SIZE as u64))?;
+            if again.is_empty() {
+                return Ok(false);
+            }
+            left -= again.len() as u64;
+            sum.write(&again);
+        }
+        Ok(sum.finish() == self.sum.finish())
+    }
+}
+
+/// The next `size` bytes of the file, fewer only at its end, so that two readings of one content
+/// fall into the same pieces.
+fn piece(file: &std::fs::File, size: u64) -> io::Result<Vec<u8>> {
+    let mut piece = Vec::with_capacity(size as usize);
+    file.take(size).read_to_end(&mut piece)?;
+    Ok(piece)
+}
+
+/// A file open for reading in chunks. It is read one chunk ahead of what it answers, so the last
+/// chunk, which is the only one of a small file, is answered once the file is known to have held one
+/// content.
+pub(crate) struct Reader {
+    /// `None` once the end was reached.
+    reading: Option<Reading>,
+    ahead: Option<Vec<u8>>,
 }
 
 impl Reader {
     /// Open a regular file under `root`, following no link at any component of its path.
     pub(crate) async fn open(root: &Path, path: &str) -> Result<Self, Error> {
         let (root, path) = (root.to_owned(), path.to_owned());
-        let (path, file) = blocking(move || {
-            let place = place(&root, &path, Parents::Existing)?;
-            let file = open_regular(&place)?;
-            Ok((place.path, file))
-        })
-        .await?;
-        Ok(Self {
-            file: File::from_std(file),
-            path,
-        })
+        let reading = blocking(move || Reading::open(place(&root, &path, Parents::Existing)?));
+        let mut reader = Self {
+            reading: Some(reading.await?),
+            ahead: None,
+        };
+        reader.next().await?;
+        Ok(reader)
     }
 
     /// The next chunk, or `None` at the end of the file.
     pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>, Error> {
-        let mut buf = vec![0; READ_SIZE];
-        let n = self
-            .file
-            .read(&mut buf)
-            .await
-            .map_err(|e| Error::from_io("read", &self.path, e))?;
-        buf.truncate(n);
-        Ok((n > 0).then_some(buf))
+        let following = match self.reading.take() {
+            None => None,
+            Some(mut reading) => {
+                let (reading, chunk) = blocking(move || {
+                    let chunk = reading.chunk()?;
+                    Ok((reading, chunk))
+                })
+                .await?;
+                if chunk.is_some() {
+                    self.reading = Some(reading);
+                }
+                chunk
+            }
+        };
+        Ok(std::mem::replace(&mut self.ahead, following))
     }
 }
 
@@ -722,6 +825,30 @@ async fn blocking<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file of one chunk is answered only when it is known to have held one content, so the one
+    /// that changed is an error with nothing before it.
+    #[tokio::test]
+    async fn a_change_of_a_small_file_is_known_before_its_first_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("small");
+        for (new, whole) in [("old", true), ("older", true), ("new", false), ("", false)] {
+            fs::write(&file, "old").unwrap();
+            let mut reader = Reader::open(dir.path(), "/small").await.unwrap();
+            fs::write(&file, new).unwrap();
+            match reader.next().await {
+                Ok(first) => {
+                    let mut content = first.unwrap();
+                    while let Some(chunk) = reader.next().await.unwrap() {
+                        content.extend(chunk);
+                    }
+                    assert!(whole && content == new.as_bytes(), "{new:?}: {content:?}");
+                }
+                Err(Error::Changed(path)) => assert!(!whole && path == "/small", "{new:?}"),
+                Err(e) => panic!("{new:?}: {e}"),
+            }
+        }
+    }
 
     /// The cases the in-memory Guest of the daemon is held to as well: one copy of this file is
     /// there, and `make test` fails unless the two are the same file.

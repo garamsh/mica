@@ -189,10 +189,36 @@ func (s *service) Exec(ctx context.Context, id MachineID, exec ExecID, request R
 				return ExecSpec{}, err
 			}
 		}
+		if spec.ProcessGroup {
+			if err := s.requireFeature(id, FeatureProcessGroup, "an exec with a process group of its own"); err != nil {
+				return ExecSpec{}, err
+			}
+		}
 		asked := spec
 		asked.HoldOutput = spec.HoldOutput && s.agentServes(id, FeatureHoldOutput)
 		return asked, nil
 	})
+}
+
+// carried reports whether the exec is one the ledger has no entry of on a
+// Machine a restore made. Its command may run all the same, since the snapshot
+// held the guest's memory, and with it its commands: the guest is asked.
+func (s *service) carried(id MachineID, exec ExecID) (bool, error) {
+	err := s.execs.known(id, exec)
+	if !errors.Is(err, ErrNotFound) {
+		return false, err
+	}
+	rec, lookup := s.machine(id)
+	if lookup != nil {
+		return false, lookup
+	}
+	s.mu.Lock()
+	restored := rec.Request.Snapshot != ""
+	s.mu.Unlock()
+	if !restored {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *service) ReadExecOutput(ctx context.Context, id MachineID, exec ExecID, after, tail uint64, send func(OutputChunk) error) (ExecRecord, error) {
@@ -205,15 +231,19 @@ func (s *service) ReadExecOutput(ctx context.Context, id MachineID, exec ExecID,
 		}
 		return s.readEntrypoint(ctx, id, after, tail, send)
 	}
-	if serviceExec(exec) {
-		// A plugin's service is the guest's (ADR 0180 item 4): micad keeps no
-		// entry of it, and its output and record are the guest's while the
-		// Machine runs.
+	carried, err := s.carried(id, exec)
+	if serviceExec(exec) || carried {
+		// A plugin's service is the guest's (ADR 0180 item 4), and so is a
+		// command that came with a snapshot (ADR 0253): micad keeps no entry of
+		// it, and its output and record are the guest's while the Machine runs.
 		if err := s.requireRunningIn(ctx, id, "read exec output"); err != nil {
 			return ExecRecord{}, err
 		}
 		record, _, err := s.execs.readGuest(ctx, id, exec, OutputRead{After: after, Tail: tail}, send)
 		return record, err
+	}
+	if err != nil {
+		return ExecRecord{}, err
 	}
 	return s.execs.read(ctx, id, exec, after, tail, send, func() error { return s.requireRunningIn(ctx, id, "read exec output") })
 }
@@ -237,7 +267,7 @@ func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, sig
 		return nil
 	}
 	if !serviceExec(exec) {
-		if err := s.execs.known(id, exec); err != nil {
+		if _, err := s.carried(id, exec); err != nil {
 			return err
 		}
 	}
@@ -263,7 +293,7 @@ func (s *service) WriteExecInput(ctx context.Context, id MachineID, exec ExecID,
 	if err := s.requireRunningIn(ctx, id, "write exec input"); err != nil {
 		return ExecInput{}, err
 	}
-	if err := s.execs.known(id, exec); err != nil {
+	if _, err := s.carried(id, exec); err != nil {
 		return ExecInput{}, err
 	}
 	taken, err := s.guest.WriteExecInput(ctx, id, exec, offset, data, closeInput)
@@ -289,12 +319,18 @@ func (s *service) ResizeTerminal(ctx context.Context, id MachineID, exec ExecID,
 	if err := s.requireFeature(id, FeatureTerminal, "a terminal resize"); err != nil {
 		return err
 	}
-	held, err := s.execs.entryOf(id, exec)
+	carried, err := s.carried(id, exec)
 	if err != nil {
 		return err
 	}
-	if held.Spec.Terminal == nil {
-		return fail(ErrPreconditionFailed, "exec %q was started with no terminal", exec)
+	if !carried {
+		held, err := s.execs.entryOf(id, exec)
+		if err != nil {
+			return err
+		}
+		if held.Spec.Terminal == nil {
+			return fail(ErrPreconditionFailed, "exec %q was started with no terminal", exec)
+		}
 	}
 	if err := s.guest.ResizeTerminal(ctx, id, exec, size); err != nil {
 		return guestFailure(err, "resize terminal")
@@ -309,7 +345,11 @@ func (s *service) ReadFile(ctx context.Context, id MachineID, path string, send 
 	if err := s.requireRunningIn(ctx, id, "read file"); err != nil {
 		return err
 	}
-	if err := s.guest.ReadFile(ctx, id, path, send); err != nil {
+	err := s.guest.ReadFile(ctx, id, path, send)
+	switch {
+	case errors.Is(err, ErrFileChanged):
+		return fmt.Errorf("read file: %w", err)
+	case err != nil:
 		return guestFailure(err, "read file")
 	}
 	return nil

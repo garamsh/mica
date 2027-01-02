@@ -234,6 +234,8 @@ func (s *Shim) pauseForSnapshot(ctx context.Context, target *vm) error {
 	if err != nil || resp.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
 		return err
 	}
+	target.sessions().sleep(target.key)
+	target.devices().sleep(target.key)
 	_, err = target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID})
 	return err
 }

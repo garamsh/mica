@@ -83,8 +83,9 @@ func ownerOf(r *http.Request) (*v1alpha2.FileOwner, error) {
 }
 
 // readFile answers the file's bytes, waking the VM first. The first chunk
-// is read before the answer begins, so a file that cannot be read is
-// answered as a problem; a failure after it ends the answer short.
+// is read before the answer begins, so a file that cannot be read, or that
+// changed by then, is answered as a problem; a failure after it, a change
+// included, ends the answer short.
 func (a *NodeAPI) readFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
@@ -95,6 +96,11 @@ func (a *NodeAPI) readFile(w http.ResponseWriter, r *http.Request, t *callTarget
 		return
 	}
 	first, err := stream.Recv()
+	if v1alpha2.FileChanged(err) {
+		detail := "read " + string(t.path) + ": " + status.Convert(err).Message()
+		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemFileChanged, detail, t.id), false)
+		return
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		fileProblem(w, t, "read", err)
 		return
@@ -204,10 +210,19 @@ func fillChunk(r io.Reader, buf []byte) (int, error) {
 
 // patchFile applies a patch to the file, waking the VM first.
 func (a *NodeAPI) patchFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
+	tooLarge := nodeapi.NewProblem(nodeapi.ProblemFileTooLarge, "the body is above the largest a patch takes", t.id)
+	if r.ContentLength > nodeapi.MaxPatchBytes {
+		nodeapi.WriteProblem(w, tooLarge, false)
+		return
+	}
 	var req nodeapi.FilePatchRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, nodeapi.MaxFileBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, nodeapi.MaxPatchBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			nodeapi.WriteProblem(w, tooLarge, false)
+			return
+		}
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, "the body is not a file patch: "+err.Error(), t.id), false)
 		return
 	}

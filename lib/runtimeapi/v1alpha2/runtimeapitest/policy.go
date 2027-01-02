@@ -15,9 +15,9 @@ import (
 // NetworkPolicy checks Set network policy (RA-163, RA-164, release 3): a Created, a Running and a
 // Stopped Machine each take a new policy, which Inspect and List then report, the state left as
 // it was; the policy in effect and a repeat succeed and change nothing; an empty policy is
-// taken as closed; an invalid policy is rejected and an absent Machine is not found, each
-// changing nothing; and a repeat of the creating call still matches what it asked, so it
-// succeeds.
+// taken as closed; an invalid policy and one with an egress rule (RA-213, release 27) are
+// rejected and an absent Machine is not found, each changing nothing; and a repeat of the
+// creating call still matches what it asked, so it succeeds.
 func NetworkPolicy(t *testing.T, cfg Config) {
 	r := begin(t, cfg)
 	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(3), "Set network policy is release 3")
@@ -25,13 +25,13 @@ func NetworkPolicy(t *testing.T, cfg Config) {
 	id := r.name("rat-policy")
 	r.create(id)
 
-	dns := &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{
+	dns := &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{{
 		Prefix: "192.0.2.53/32", Protocol: v1alpha2.Protocol_PROTOCOL_UDP, Ports: []*v1alpha2.PortRange{{First: 53, Last: 53}},
 	}}}
-	web := &v1alpha2.NetworkPolicy{
-		Egress:  []*v1alpha2.NetworkRule{{Prefix: "198.51.100.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP, Ports: []*v1alpha2.PortRange{{First: 443, Last: 443}}}},
-		Ingress: []*v1alpha2.NetworkRule{{Prefix: "2001:db8::/32", Protocol: v1alpha2.Protocol_PROTOCOL_ANY}},
-	}
+	web := &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{
+		{Prefix: "198.51.100.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP, Ports: []*v1alpha2.PortRange{{First: 443, Last: 443}}},
+		{Prefix: "2001:db8::/32", Protocol: v1alpha2.Protocol_PROTOCOL_ANY},
+	}}
 	set := func(policy *v1alpha2.NetworkPolicy, state v1alpha2.MachineState, when string) {
 		t.Helper()
 		resp, err := r.c.SetNetworkPolicy(r.ctx(), &v1alpha2.SetNetworkPolicyRequest{MachineId: id, Policy: policy})
@@ -63,9 +63,20 @@ func NetworkPolicy(t *testing.T, cfg Config) {
 	assert.True(t, found, "List reports the Machine")
 
 	_, err = r.c.SetNetworkPolicy(r.ctx(), &v1alpha2.SetNetworkPolicyRequest{MachineId: id, Policy: &v1alpha2.NetworkPolicy{
-		Egress: []*v1alpha2.NetworkRule{{Prefix: "192.0.2.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_ICMP, Ports: []*v1alpha2.PortRange{{First: 1, Last: 1}}}},
+		Ingress: []*v1alpha2.NetworkRule{{Prefix: "192.0.2.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_ICMP, Ports: []*v1alpha2.PortRange{{First: 1, Last: 1}}}},
 	}})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "set a policy with ports on an ICMP rule")
+	assert.True(t, proto.Equal(web, r.inspect(id).GetNetworkPolicy()), "the refusal changed nothing")
+
+	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(27), "an egress rule is refused from release 27")
+	out := &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{Prefix: "192.0.2.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}}, Ingress: web.GetIngress()}
+	_, err = r.c.SetNetworkPolicy(r.ctx(), &v1alpha2.SetNetworkPolicyRequest{MachineId: id, Policy: out})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "set a policy with an egress rule")
+	assert.ErrorContains(t, err, "egress", "the refusal names the field")
+	opens := r.request(r.name("rat-policy-egress"))
+	opens.NetworkPolicy = out
+	_, err = r.c.CreateMachine(r.ctx(), opens)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "create a Machine with an egress rule")
 	assert.True(t, proto.Equal(web, r.inspect(id).GetNetworkPolicy()), "the refusal changed nothing")
 
 	_, err = r.c.SetNetworkPolicy(r.ctx(), &v1alpha2.SetNetworkPolicyRequest{MachineId: r.name("rat-policy-absent"), Policy: web})
@@ -90,7 +101,7 @@ func RestorePolicy(t *testing.T, cfg Config) {
 	}
 	origin := r.name("conf-snap-pol-src")
 	req := r.request(origin)
-	req.NetworkPolicy = &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{Prefix: "192.0.2.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}}}
+	req.NetworkPolicy = &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{{Prefix: "192.0.2.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}}}
 	_, err := r.c.CreateMachine(r.ctx(), req)
 	require.NoError(t, err, "create %s under a policy", origin)
 	t.Cleanup(func() { r.remove(origin) })
@@ -120,17 +131,12 @@ func RestorePolicy(t *testing.T, cfg Config) {
 // describePolicy renders a policy's rules, an absent policy as an empty one.
 func describePolicy(p *v1alpha2.NetworkPolicy) string {
 	var b strings.Builder
-	for _, side := range []struct {
-		name  string
-		rules []*v1alpha2.NetworkRule
-	}{{"egress", p.GetEgress()}, {"ingress", p.GetIngress()}} {
-		for _, rule := range side.rules {
-			b.WriteString(side.name + " " + rule.GetPrefix() + " " + rule.GetProtocol().String())
-			for _, ports := range rule.GetPorts() {
-				fmt.Fprintf(&b, " %d-%d", ports.GetFirst(), ports.GetLast())
-			}
-			b.WriteString("\n")
+	for _, rule := range p.GetIngress() {
+		b.WriteString(rule.GetPrefix() + " " + rule.GetProtocol().String())
+		for _, ports := range rule.GetPorts() {
+			fmt.Fprintf(&b, " %d-%d", ports.GetFirst(), ports.GetLast())
 		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }

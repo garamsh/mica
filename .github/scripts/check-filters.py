@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Checks the path filters of .github/workflows/ci.yml against the files the Go tests read.
+"""Checks .github/workflows/ci.yml against the repository: that its jobs run what make ci runs, and
+its path filters against the files the Go tests read.
+
+The first: go_groups holds each module of go.work once, rust_groups each workspace of
+RUST_WORKSPACES once and each target of build-initrd once, each CI_ list of the Makefile is run as
+make ci-<name> (CI_INITRD is the initrd matrix), and the rules ci, lint, format, test and build name
+no check beside those lists.
 
 A pull request runs the go job of a group only when a path its filter lists changes. A test that
 reads a file outside its own module (os.ReadFile("../../docs/..."), exec.Command with Dir set to
@@ -72,6 +78,61 @@ def read_groups(text):
     return json.loads(m.group(1))
 
 
+# The names an aggregate rule may spell out; every check reaches it through the CI_ lists.
+NAMED = {"ci": {"lint", "format", "test", "build"}, "lint": set(), "format": set(),
+         "test": {"erofs-utils", "channel-binaries"}, "build": set()}
+
+
+def same(what, listed, wanted):
+    if sorted(listed) != sorted(wanted):
+        fail("%s: ci.yml has [%s], the repository has [%s]" % (what, " ".join(sorted(listed)), " ".join(sorted(wanted))))
+
+
+def check_jobs(root, text):
+    with open(os.path.join(root, "Makefile")) as f:
+        makefile = f.read()
+
+    def words(pattern, what):
+        m = re.search(pattern, makefile, re.M)
+        if not m:
+            fail("cannot find " + what + " in the Makefile")
+        return m.group(1).split()
+
+    work = json.loads(subprocess.run(["go", "work", "edit", "-json"], cwd=root, check=True, capture_output=True, text=True).stdout)
+    modules = [os.path.normpath(u["DiskPath"]) for u in work["Use"]]
+    same("modules of go_groups and go.work",
+         [os.path.normpath(m) for g in read_groups(text) for m in g["modules"].split()], modules)
+
+    m = re.search(r"rust_groups='(\[.*?\])'", text, re.S)
+    if not m:
+        fail("cannot find rust_groups in ci.yml")
+    rust = json.loads(m.group(1))
+    same("workspaces of rust_groups and RUST_WORKSPACES", [w for g in rust for w in g["ws"].split()],
+         words(r"^RUST_WORKSPACES := (.+)$", "RUST_WORKSPACES"))
+    same("initrd targets of rust_groups and build-initrd", [t for g in rust for t in g["initrd"].split()],
+         words(r"^build-initrd: (.+)$", "the rule build-initrd"))
+
+    commands = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    lists = re.findall(r"^CI_([A-Z]+) :=", makefile, re.M)
+    lists = [n.lower() for n in lists if n not in ("TARGETS", "INITRD")]
+    if not lists:
+        fail("the Makefile has no CI_ list")
+    for name in lists:
+        if not re.search(r"\bmake\b[^\n]*\bci-%s\b" % name, commands):
+            fail("no step of ci.yml runs make ci-" + name)
+
+    for rule, allowed in NAMED.items():
+        prerequisites = words(r"^%s: (.+)$" % rule, "the rule " + rule)
+        rest, n = " ".join(prerequisites), 1
+        while n:  # innermost first: $(filter lint-%,$(CI_TARGETS))
+            rest, n = re.subn(r"\$\([^()]*\)", " ", rest)
+        literal = set(rest.split())
+        if literal - allowed:
+            fail("the rule %s names %s: add a check to a CI_ list, which ci.yml runs" % (rule, " ".join(sorted(literal - allowed))))
+    print("check-filters: ci.yml runs make ci: %d module(s), %d Rust workspace(s), the initrds and %d CI_ list(s)"
+          % (len(modules), sum(len(g["ws"].split()) for g in rust), len(lists)))
+
+
 def glob_regex(pattern):
     out, i = "", 0
     while i < len(pattern):
@@ -128,6 +189,7 @@ def main():
     root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     with open(os.path.join(root, ".github/workflows/ci.yml")) as f:
         text = f.read()
+    check_jobs(root, text)
     filters = read_filters(text)
     module_group = {}
     for g in read_groups(text):

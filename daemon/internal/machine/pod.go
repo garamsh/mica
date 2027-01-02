@@ -114,6 +114,9 @@ type ContainerSpec struct {
 	Args           []string
 	Env            []EnvVar
 	User           string
+	// AdditionalGIDs are the process's supplementary groups beside those its
+	// user's name brings.
+	AdditionalGIDs []uint32
 	Files          []PlacedFile
 	WorkingDir     string
 	Probes         []Probe
@@ -138,6 +141,7 @@ func (c ContainerSpec) clone() ContainerSpec {
 	c.Env = cloneNonEmpty(c.Env)
 	c.Files = cloneFiles(c.Files)
 	c.Probes = cloneProbes(c.Probes)
+	c.AdditionalGIDs = cloneNonEmpty(c.AdditionalGIDs)
 	c.Capabilities = cloneNonEmpty(c.Capabilities)
 	c.Mounts = cloneNonEmpty(c.Mounts)
 	if c.Terminal != nil {
@@ -468,7 +472,7 @@ func (s *service) guestContainer(c ContainerSpec, located LocatedImage, uuid str
 	if err != nil {
 		return GuestContainer{}, err
 	}
-	run.User = user
+	run.User, run.AdditionalGIDs = user, c.AdditionalGIDs
 	return GuestContainer{ContainerSpec: c, ImageUUID: uuid, Run: run}, nil
 }
 
@@ -545,7 +549,7 @@ func (s *service) CreateContainer(ctx context.Context, id MachineID, request Req
 	if err != nil {
 		return s.unplugUnused(ctx, rec, attached, m, spec.Image, err)
 	}
-	status, err := s.guest.CreateContainer(ctx, id, gc)
+	status, err := s.guestCreates(ctx, id, gc)
 	if err != nil {
 		return s.unplugUnused(ctx, rec, attached, m, spec.Image, guestFailure(err, "create container"))
 	}
@@ -556,6 +560,32 @@ func (s *service) CreateContainer(ctx context.Context, id MachineID, request Req
 		return s.unrecorded(rec, err)
 	}
 	return nil
+}
+
+// guestCreates, guestStarts and guestStops have the guest act on a container,
+// giving way to a stop of the Machine, whose lock the caller holds.
+func (s *service) guestCreates(ctx context.Context, id MachineID, c GuestContainer) (status GuestContainerStatus, err error) {
+	err = s.givingWay(ctx, id, func(ctx context.Context) error {
+		status, err = s.guest.CreateContainer(ctx, id, c)
+		return err
+	})
+	return status, err
+}
+
+func (s *service) guestStarts(ctx context.Context, id MachineID, name string) (status GuestContainerStatus, err error) {
+	err = s.givingWay(ctx, id, func(ctx context.Context) error {
+		status, err = s.guest.StartContainer(ctx, id, name)
+		return err
+	})
+	return status, err
+}
+
+func (s *service) guestStops(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) (status GuestContainerStatus, err error) {
+	err = s.givingWay(ctx, id, func(ctx context.Context) error {
+		status, err = s.guest.StopContainer(ctx, id, name, signal, grace)
+		return err
+	})
+	return status, err
 }
 
 // stateOf is the state a guest answered, Created for one that said none.
@@ -586,7 +616,7 @@ func (s *service) unplugUnused(ctx context.Context, rec *Record, attached, witho
 // without.
 func (s *service) plugImage(ctx context.Context, rec *Record, digest ImageDigest, located LocatedImage, without Machine) error {
 	id, dev := rec.ID, imageDevice(digest, located)
-	if err := s.driver.AttachDisk(ctx, id, dev); err != nil {
+	if err := s.plugDrive(ctx, id, dev); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if cerr := s.commit(ctx, rec, without); cerr != nil {
@@ -594,7 +624,7 @@ func (s *service) plugImage(ctx context.Context, rec *Record, digest ImageDigest
 		}
 		return fail(ErrFailed, "attach image %s: %v", digest, err)
 	}
-	if err := s.guest.FindDisk(ctx, id, imageAttachment(digest)); err != nil {
+	if err := s.guestFindsDisk(ctx, id, imageAttachment(digest)); err != nil {
 		ctx, cancel := s.compensating(ctx)
 		defer cancel()
 		if derr := s.driver.DetachDisk(ctx, id, dev.Disk); derr != nil {
@@ -613,7 +643,7 @@ func (s *service) plugImage(ctx context.Context, rec *Record, digest ImageDigest
 // nothing to release.
 func (s *service) unplugImage(ctx context.Context, rec *Record, digest ImageDigest, without Machine) error {
 	id, disk := rec.ID, imageDisk(digest)
-	if err := s.guest.ReleaseDisk(ctx, id, disk); err != nil && !errors.Is(err, ErrDiskUnknown) {
+	if err := s.guestReleasesDisk(ctx, id, disk, true); err != nil && !errors.Is(err, ErrDiskUnknown) {
 		return fail(ErrFailed, "the guest could not release image %s: %v", digest, err)
 	}
 	if err := s.driver.DetachDisk(ctx, id, disk); err != nil {
@@ -696,7 +726,7 @@ func (s *service) StartContainer(ctx context.Context, id MachineID, name string)
 	case ContainerExited:
 		return s.restartContainer(ctx, rec, m, c)
 	}
-	status, err := s.guest.StartContainer(ctx, id, name)
+	status, err := s.guestStarts(ctx, id, name)
 	if err != nil {
 		return guestFailure(err, "start container")
 	}
@@ -734,14 +764,14 @@ func (s *service) restartContainer(ctx context.Context, rec *Record, m Machine, 
 	if err != nil {
 		return err
 	}
-	status, err := s.guest.CreateContainer(ctx, m.ID, gc)
+	status, err := s.guestCreates(ctx, m.ID, gc)
 	if err != nil {
 		return guestFailure(err, "restart container")
 	}
 	if status.State != ContainerCreated {
 		return refused
 	}
-	status, err = s.guest.StartContainer(ctx, m.ID, c.Name)
+	status, err = s.guestStarts(ctx, m.ID, c.Name)
 	if err != nil {
 		return guestFailure(err, "start container")
 	}
@@ -776,6 +806,9 @@ func (c *Container) applyStatus(status GuestContainerStatus, now time.Time) {
 	}
 }
 
+// sigKill is the number of SIGKILL in the guest.
+const sigKill = 9
+
 // StopContainer signals the container's process and kills it, every process of
 // its cgroup included, if it has not ended when the grace period ends. A
 // container that does not run is a success with no change.
@@ -798,10 +831,18 @@ func (s *service) StopContainer(ctx context.Context, id MachineID, name string, 
 	if !ok {
 		return fail(ErrNotFound, "Machine %q has no container %q", id, name)
 	}
+	if c.State == ContainerExited && signal == sigKill {
+		// Its process has ended, and what that process started may not have:
+		// SIGKILL ends all of its cgroup (ADR 0245). The record stands.
+		if _, err := s.guestStops(ctx, id, name, signal, 0); err != nil && !errors.Is(err, ErrContainerAbsent) {
+			return guestFailure(err, "stop container")
+		}
+		return nil
+	}
 	if c.State != ContainerRunning {
 		return nil
 	}
-	status, err := s.guest.StopContainer(ctx, id, name, signal, grace)
+	status, err := s.guestStops(ctx, id, name, signal, grace)
 	if err != nil {
 		return guestFailure(err, "stop container")
 	}
@@ -842,7 +883,10 @@ func (s *service) DeleteContainer(ctx context.Context, id MachineID, name string
 	if running {
 		// A guest that restarted under the record has no such container: its
 		// writable layer is on the root disk, and the call is a success.
-		if err := s.guest.DeleteContainer(ctx, id, name); err != nil && !errors.Is(err, ErrContainerAbsent) {
+		err := s.givingWay(ctx, id, func(ctx context.Context) error {
+			return s.guest.DeleteContainer(ctx, id, name)
+		})
+		if err != nil && !errors.Is(err, ErrContainerAbsent) {
 			return guestFailure(err, "delete container")
 		}
 	}
@@ -866,6 +910,10 @@ func (s *service) DeleteContainer(ctx context.Context, id MachineID, name string
 	}
 	return nil
 }
+
+// containersAnswer is how long a guest may take to say how the containers of
+// its Machine are, after which they are reported as they are recorded.
+const containersAnswer = 5 * time.Second
 
 // settleContainers records the end of each running container whose process
 // has ended since it was last read. It does nothing when a call holds the
@@ -895,6 +943,8 @@ func (s *service) settleContainers(ctx context.Context, id MachineID) {
 	}
 	next := cur.clone()
 	changed := false
+	asking, cancel := context.WithTimeout(ctx, s.containersAnswer)
+	defer cancel()
 	for i, c := range cur.Containers {
 		if c.State != ContainerRunning {
 			continue
@@ -903,7 +953,7 @@ func (s *service) settleContainers(ctx context.Context, id MachineID) {
 		// starts nothing (guest.proto, StartContainer). Reading its process's
 		// output would not do: that stream follows the output and ends only
 		// when the process does.
-		status, err := s.guest.StartContainer(ctx, id, c.Name)
+		status, err := s.guest.StartContainer(asking, id, c.Name)
 		if err != nil || status.State != ContainerExited {
 			continue
 		}
@@ -988,9 +1038,12 @@ func (s *service) containerKnown(ctx context.Context, id MachineID, call string)
 }
 
 // readContainerEntrypoint is ReadExecOutput of the exec "entrypoint" of a
-// container: the container's process. A running container's is the guest's; one
-// that has ended, or a Machine whose VM has, answers the end the record holds,
-// with no output.
+// container: the container's process. While the VM runs, the guest answers it,
+// for a container that has ended too: the guest holds its output until the
+// container is deleted, and a process that ends at once is read only after its
+// end is recorded. The end answered is then the record's, and the record alone
+// answers where the guest no longer holds the process or cannot be reached, or
+// the VM has ended.
 func (s *service) readContainerEntrypoint(ctx context.Context, id MachineID, after, tail uint64, send func(OutputChunk) error) (ExecRecord, error) {
 	if err := s.containerKnown(ctx, id, "read exec output"); err != nil {
 		return ExecRecord{}, err
@@ -1023,6 +1076,11 @@ func (s *service) readContainerEntrypoint(ctx context.Context, id MachineID, aft
 		return ExecRecord{}, fail(ErrPreconditionFailed, "container %q of Machine %q is not running and has not started", name, id)
 	}
 	if c.Exit != nil {
+		if m.State == StateRunning {
+			if _, unreached, err := s.execs.readGuest(ctx, id, entrypointExec, OutputRead{After: after, Tail: tail}, send); err != nil && !unreached && !errors.Is(err, ErrNotFound) {
+				return ExecRecord{}, err
+			}
+		}
 		return *c.Exit, nil
 	}
 	return ExecRecord{ID: entrypointExec, Status: ExecCutShort, Reason: "the Machine ended and holds no end of the container's process"}, nil

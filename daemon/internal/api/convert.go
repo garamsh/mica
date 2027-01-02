@@ -127,10 +127,7 @@ func specOf(req *v1alpha2.CreateMachineRequest) (machine.Spec, error) {
 	if spec.RequestedAddresses, err = requestedOf(req.GetRequestedIpv4(), req.GetRequestedIpv6()); err != nil {
 		return spec, err
 	}
-	if spec.Policy.Egress, err = rulesOf(req.GetNetworkPolicy().GetEgress()); err != nil {
-		return spec, err
-	}
-	spec.Policy.Ingress, err = rulesOf(req.GetNetworkPolicy().GetIngress())
+	spec.Policy, err = policyOf(req.GetNetworkPolicy())
 	return spec, err
 }
 
@@ -198,7 +195,7 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 		Id:                string(m.ID),
 		State:             states[m.State],
 		LastFailureReason: m.FailureReason,
-		Driver:            &v1alpha2.Driver{Name: m.Driver.Name, Version: m.Driver.Version},
+		Driver:            &v1alpha2.Driver{Name: m.Driver.Name, Version: m.Driver.Version, Restores: m.Driver.Restores},
 		Resources:         resourcesToWire(m.Resources),
 		ResourceCeiling:   resourcesToWire(m.Ceiling),
 		RootDiskBytes:     m.RootDiskBytes,
@@ -214,10 +211,7 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 		HostDirectory:     hostDirectoryToWire(m.HostDirectory),
 		Cgroup:            m.Cgroup,
 		VmmVersion:        m.VMMVersion,
-		NetworkPolicy: &v1alpha2.NetworkPolicy{
-			Egress:  rulesToWire(m.Policy.Egress),
-			Ingress: rulesToWire(m.Policy.Ingress),
-		},
+		NetworkPolicy:     &v1alpha2.NetworkPolicy{Ingress: rulesToWire(m.Policy.Ingress)},
 	}
 	if m.Pod != nil {
 		out.Pod = podToWire(m.Pod)
@@ -243,6 +237,7 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 	if m.Hardware.NestedVirtualization {
 		out.Hardware = &v1alpha2.Hardware{NestedVirtualization: true}
 	}
+	out.SharedMemoryBytes = m.SharedMemoryBytes
 	for _, l := range m.Layers {
 		out.Layers = append(out.Layers, &v1alpha2.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, FilesystemUuid: l.UUID})
 	}

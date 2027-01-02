@@ -13,10 +13,12 @@ require (
 )
 
 require (
+	github.com/garamsh/mica/lib/computerapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/plugin v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/runtimeapi v0.0.0
 	github.com/garamsh/mica/lib/trust v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mica/lib/workspaceapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/sluice/egressapi v0.1.0-dev.18
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/sigstore/protobuf-specs v0.5.2
@@ -37,6 +39,7 @@ require (
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7 // indirect
 	github.com/emicklei/go-restful/v3 v3.14.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
+	github.com/garamsh/sluice/sealed v0.1.0-dev.18 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/analysis v1.0.5 // indirect
@@ -46,8 +49,8 @@ require (
 	github.com/go-openapi/jsonpointer v1.0.4 // indirect
 	github.com/go-openapi/jsonreference v1.0.4 // indirect
 	github.com/go-openapi/loads v0.27.0 // indirect
-	github.com/go-openapi/runtime v0.35.0 // indirect
-	github.com/go-openapi/runtime/server-middleware v0.35.0 // indirect
+	github.com/go-openapi/runtime v0.36.0 // indirect
+	github.com/go-openapi/runtime/server-middleware v0.36.0 // indirect
 	github.com/go-openapi/spec v1.0.4 // indirect
 	github.com/go-openapi/strfmt v0.28.2 // indirect
 	github.com/go-openapi/swag v0.31.0 // indirect
@@ -106,7 +109,7 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
 	google.golang.org/grpc v1.86.0 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
@@ -120,6 +123,7 @@ require (
 )
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/garamsh/mica/lib/atomicfile v0.0.0-00010101000000-000000000000
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
@@ -128,6 +132,8 @@ require (
 replace github.com/garamsh/mica/lib/release => ../lib/release
 
 replace github.com/garamsh/mica/lib/atomicfile => ../lib/atomicfile
+
+replace github.com/garamsh/mica/lib/computerapi => ../lib/computerapi
 
 replace github.com/garamsh/mica/lib/plugin => ../lib/plugin
 

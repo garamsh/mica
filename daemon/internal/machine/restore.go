@@ -35,15 +35,21 @@ const (
 // Start never reported success. The
 // Driver's own list of VMMs confirms a Machine in the Driver issues.
 //
-// A disk a Running Machine's record lists is checked against the VMM and the
-// guest, since the call that recorded it may have died before either had it
-// (ADR 0023): reconcileDisks.
+// A disk a Running Machine's record lists is checked against the VMM, and by
+// FindRestored with the guest, since the call that recorded it may have died
+// before either had it (ADR 0023): reconcileDisks.
+//
+// It is refused, before anything is changed, where a Machine has shared memory
+// and the node none.
 //
 // It waits for VMMs to end no longer than endBy, all of them together.
 func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 	records, err := s.store.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("load the records: %w", err)
+	}
+	if err := s.requireSharedMemoryOf(records); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	for i := range records {
@@ -152,7 +158,7 @@ func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 	}
 	s.settleInterruptedRestores(ctx, ending)
 	s.refollowProbes()
-	return errors.Join(append(errs, s.sweepState(ctx, ending), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
+	return errors.Join(append(errs, s.sweepState(ctx, ending), s.sweepSharedMemory(), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
 }
 
 // endAtStart kills the VMMs the start is to end, side by side, and waits for
@@ -269,12 +275,13 @@ func (s *service) sweepState(ctx, ending context.Context) error {
 }
 
 // reconcileDisks brings each Running Machine's record of its disks into
-// agreement with its VMM and its guest, or Faults the Machine with a reason
+// agreement with its VMM, or Faults the Machine with a reason
 // naming the disk. A disk the VMM has no drive for was never attached, or was
 // unplugged before the record caught up, so the record drops it. A drive added
-// since boot is found by the guest again, which is repeatable. Nothing is
+// since boot is left to FindRestored for the guest to find again. Nothing is
 // unplugged: the guest may be using the disk, and only its release makes that
 // safe. A Driver without disk hot-plug has had no disk added to a running VMM.
+// The Machines are settled side by side.
 func (s *service) reconcileDisks(ctx context.Context) error {
 	if !s.driver.Info().has(CapabilityDiskHotplug) {
 		return nil
@@ -288,30 +295,43 @@ func (s *service) reconcileDisks(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 
+	errs := make([]error, len(running))
+	var settling sync.WaitGroup
+	for i, rec := range running {
+		settling.Go(func() { errs[i] = s.settleDisks(ctx, rec) })
+	}
+	settling.Wait()
+	return errors.Join(errs...)
+}
+
+// settleDisks is reconcileDisks for one Machine.
+func (s *service) settleDisks(ctx context.Context, rec *Record) error {
 	var errs []error
-	for _, rec := range running {
-		for _, a := range slices.Clone(rec.Machine.Disks) {
-			if rec.Machine.State != StateRunning {
-				break
-			}
-			if err := s.settleDisk(ctx, rec, a); err != nil {
-				errs = append(errs, err)
-			}
+	for _, a := range slices.Clone(rec.Machine.Disks) {
+		if rec.Machine.State != StateRunning {
+			break
 		}
-		for _, l := range slices.Clone(rec.Machine.Layers) {
-			if rec.Machine.State != StateRunning {
-				break
-			}
-			if err := s.settleLayer(ctx, rec, l.Digest); err != nil {
-				errs = append(errs, err)
-			}
+		if err := s.settleDisk(ctx, rec, a); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, l := range slices.Clone(rec.Machine.Layers) {
+		if rec.Machine.State != StateRunning {
+			break
+		}
+		if err := s.settleLayer(ctx, rec, l.Digest); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if rec.Machine.State == StateRunning {
+		if err := s.settleSharedMemory(ctx, rec); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// settleDisk checks one disk of a Running Machine's record against its VMM and
-// its guest.
+// settleDisk checks one disk of a Running Machine's record against its VMM.
 func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachment) error {
 	disk := att.Disk
 	state, err := s.driver.Drive(ctx, rec.ID, disk)
@@ -320,9 +340,9 @@ func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachmen
 	}
 	switch state {
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(ctx, rec.ID, att); err != nil {
-			return s.faultRestored(ctx, rec, "disk %q is on the VMM and the guest could not find it after micad restarted: %v", disk, err)
-		}
+		s.leaveUnfound(rec.ID, func(u *unfound) {
+			u.drives = append(u.drives, unfoundDrive{fmt.Sprintf("disk %q", disk), att})
+		})
 	case DriveAbsent:
 		next := rec.Machine.clone()
 		next.Disks = slices.DeleteFunc(next.Disks, func(a DiskAttachment) bool { return a.Disk == disk })
@@ -340,10 +360,9 @@ func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachmen
 	return nil
 }
 
-// settleLayer checks one layer of a Running Machine's record against its VMM
-// and its guest, as settleDisk does a disk (ADR 0180 item 5): a layer the VMM
-// has no drive for is dropped from the record, a hot-plugged one is found by
-// the guest again.
+// settleLayer checks one layer of a Running Machine's record against its VMM,
+// as settleDisk does a disk (ADR 0180 item 5): a layer the VMM has no drive for
+// is dropped from the record, a hot-plugged one is left to FindRestored.
 func (s *service) settleLayer(ctx context.Context, rec *Record, digest string) error {
 	disk := layerDisk(digest)
 	state, err := s.driver.Drive(ctx, rec.ID, disk)
@@ -352,9 +371,9 @@ func (s *service) settleLayer(ctx context.Context, rec *Record, digest string) e
 	}
 	switch state {
 	case DriveHotPlugged:
-		if err := s.guest.FindDisk(ctx, rec.ID, layerAttachment(digest)); err != nil {
-			return s.faultRestored(ctx, rec, "layer %s is on the VMM and the guest could not find it after micad restarted: %v", digest, err)
-		}
+		s.leaveUnfound(rec.ID, func(u *unfound) {
+			u.drives = append(u.drives, unfoundDrive{"layer " + digest, layerAttachment(digest)})
+		})
 	case DriveAbsent:
 		next := rec.Machine.clone()
 		next.Layers = slices.DeleteFunc(next.Layers, func(l Layer) bool { return l.Digest == digest })
@@ -448,6 +467,7 @@ func (s *service) endUnclaimed(ctx, ending context.Context, id MachineID, rec *R
 		cause, unended = err, true
 		failure = "a supervisor that no record claimed was found" + vmmNotGone + err.Error()
 	} else if recorded && rec.Machine != nil {
+		s.dropSharedMemory(id)
 		if err := s.network.Withdraw(ctx, id); err != nil {
 			cause = err
 			failure = fmt.Sprintf("a supervisor that no record claimed was ended and the network could not be removed: %v", err)
@@ -553,6 +573,9 @@ func (s *service) settleInterrupted(ctx, ending context.Context, id MachineID) e
 	// Also ErrNotAttempted: a cgroup that stays keeps the mark.
 	if err := s.supervisor.RemoveState(ending, id); err != nil {
 		return fail(ErrPreconditionFailed, "remove the state an interrupted restore of %q left: %v", id, err)
+	}
+	if err := s.releaseSharedMemory(id); err != nil {
+		return fail(ErrPreconditionFailed, "remove the shared memory an interrupted restore of %q left: %v", id, err)
 	}
 	// Held, so that no other Machine takes the disk while it is removed.
 	root := RootDiskID(id)

@@ -24,12 +24,10 @@ func spec() machine.Spec {
 		RootDiskBytes: 1 << 30,
 		Disks:         []machine.DiskAttachment{{Disk: "d", ReadOnly: true, MountPath: "/data"}},
 		Policy: machine.NetworkPolicy{
-			Egress: []machine.NetworkRule{{
-				Prefix:   netip.MustParsePrefix("10.0.0.0/8"),
-				Protocol: machine.ProtocolTCP,
-				Ports:    []machine.PortRange{{First: 80, Last: 443}},
-			}},
-			Ingress: []machine.NetworkRule{{Prefix: netip.MustParsePrefix("fd00::/8"), Protocol: machine.ProtocolICMPv6}},
+			Ingress: []machine.NetworkRule{
+				{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: machine.ProtocolTCP, Ports: []machine.PortRange{{First: 80, Last: 443}}},
+				{Prefix: netip.MustParsePrefix("fd00::/8"), Protocol: machine.ProtocolICMPv6},
+			},
 		},
 	}
 }
@@ -45,6 +43,7 @@ func records() []machine.Record {
 		// Differs from the resources, so a reading that defaulted it would show.
 		BootMemoryBytes: 512 << 20,
 		Entrypoint:      &machine.IDs{UID: 1000, GID: 2000},
+		Run:             "run-1",
 	}
 	return []machine.Record{
 		{ID: "m", Machine: &m, Request: machine.Request{ID: "r1", Snapshot: "snap-1", Spec: spec()}},

@@ -16,7 +16,9 @@ updates:
       - /e2e
       - /host
       - /lib/atomicfile
+      - /lib/capabilityapi
       - /lib/computerapi
+      - /lib/hostapi
       - /lib/metrics
       - /lib/nodeapi
       - /lib/plugin
@@ -113,6 +115,7 @@ updates:
     directories:
       - /guest-agent
       - /converter
+      - /drivers
       - /lib/initrd
     target-branch: dev
     schedule:
@@ -121,6 +124,7 @@ updates:
     directories:
       - /guest-agent
       - /converter
+      - /drivers
       - /lib/initrd
     target-branch: dev
     schedule:

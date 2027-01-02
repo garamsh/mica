@@ -1,4 +1,4 @@
-//go:build kubernetes_real
+//go:build kubernetes_real || kubernetes_upgrade
 
 package kubernetes_test
 
@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	// Two images whose files a busybox lists alike. A MICA image is named by its digest.
-	busybox = "public.ecr.aws/docker/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
-	alpine  = "public.ecr.aws/docker/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+	// Two images whose files a busybox lists alike. A MICA image is named by its digest. registry.sh
+	// serves them from the machine itself, copied from Docker Hub's library.
+	busybox = "registry.test:5443/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+	alpine  = "registry.test:5443/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 
 	suspendAnnotation  = "sandbox.garam.sh/suspend-snapshot"
 	releasedAnnotation = "sandbox.garam.sh/suspend-released"
@@ -37,7 +38,7 @@ var errRuns = errors.New("it still runs")
 
 func TestMain(m *testing.M) {
 	if os.Getenv("MICA_DISPOSABLE_MACHINE") != "1" || os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "the tests mount filesystems and end programs of the node node.sh made: run make test-kubernetes on a machine that is thrown away")
+		fmt.Fprintln(os.Stderr, "the tests mount filesystems and end programs of the node node.sh made: run make test-kubernetes or test-kubernetes-upgrade on a machine that is thrown away")
 		os.Exit(1)
 	}
 	class, _ := json.Marshal(object{
@@ -136,7 +137,16 @@ func (v *volume) requireFree(t *testing.T) {
 }
 
 // counter counts in the memory of its VM alone, and ends at a SIGTERM.
-const counter = `trap 'exit 0' TERM; n=0; while :; do n=$((n+1)); echo $n >/memory/count; sleep 1 & wait $!; done`
+const counter = `trap 'exit 0' TERM; n=0; while :; do n=$((n+1)); echo $n >/memory/next; mv /memory/next /memory/count; sleep 1 & wait $!; done`
+
+// tree makes files of several modes, links and a directory with a sticky bit, and syncs none.
+const tree = `cd /workspace; umask 022
+mkdir -p a/b; echo one >a/one; chmod 640 a/one; echo run >a/b/run; chmod 755 a/b/run
+echo shared >shared; chmod 666 shared; ln -s ../one a/b/link; ln -s /nowhere dangling; ln a/one hard
+mkdir all; chmod 1777 all; echo mine >private; chmod 600 private`
+
+// listTree prints each entry's kind, mode, owner, size and link, and the contents every user may read.
+const listTree = `cd /workspace; find . | sort | while read -r f; do stat -c '%n %F %a %u:%g %h %s' "$f"; if [ -L "$f" ]; then readlink "$f"; fi; done; cat shared a/b/run`
 
 // podSpec is a Pod of mica-light that runs as uid with /workspace in the claim, or in an emptyDir for
 // none. It has no fsGroup.
@@ -315,4 +325,25 @@ func (v *volume) entries(t *testing.T) []string {
 	found, err := filepath.Glob(v.path + "/.[a-z]*")
 	require.NoError(t, err)
 	return found
+}
+
+// nodeAddress is the node's InternalIP.
+func nodeAddress(t *testing.T, node string) string {
+	t.Helper()
+	return strings.TrimSpace(must(t, "kubectl", "get", "node", node, "-o", `jsonpath={.status.addresses[?(@.type=="InternalIP")].address}`))
+}
+
+// serveNodeAPI makes what the node API needs of an operator: its serving pair for the address, and the
+// right to call it, which the ServiceAccount default gets. It answers the certificate in PEM.
+func serveNodeAPI(t *testing.T, address string) string {
+	t.Helper()
+	dir := t.TempDir()
+	key, certificate := filepath.Join(dir, "tls.key"), filepath.Join(dir, "tls.crt")
+	must(t, "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+		"-subj", "/CN=node-api", "-addext", "subjectAltName=IP:"+address, "-keyout", key, "-out", certificate)
+	must(t, "kubectl", "-n", "mica-system", "create", "secret", "tls", "node-api", "--cert="+certificate, "--key="+key)
+	must(t, "kubectl", "create", "rolebinding", "node-api", "--clusterrole=sandbox-node-api", "--serviceaccount=default:default")
+	pem, err := os.ReadFile(certificate)
+	require.NoError(t, err)
+	return string(pem)
 }

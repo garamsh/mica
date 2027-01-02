@@ -69,6 +69,7 @@ func newEnvWith(caps []machine.Capability, opts ...machine.Option) *env {
 		permit: memory.NewStartPermitter(),
 		events: memory.NewEvents(),
 	}
+	e.guest.SeesDrivesOf(e.driver)
 	e.images.Provide(image)
 	e.catalog = catalog.NewService(e.images, e.snaps, e.store, catalog.WithDiskSnapshots(e.dsnaps))
 	e.svc = machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, append([]machine.Option{machine.WithKernels(memory.Kernels()), machine.WithDiskSnapshots(e.dsnaps), machine.WithCatalog(e.catalog), machine.WithClaims(e.claims)}, opts...)...)
@@ -82,7 +83,7 @@ func baseSpec() machine.Spec {
 		Image:         image,
 		Resources:     machine.Resources{VCPUs: 2, MemoryBytes: 512 << 20},
 		RootDiskBytes: 1 << 30,
-		Policy: machine.NetworkPolicy{Egress: []machine.NetworkRule{{
+		Policy: machine.NetworkPolicy{Ingress: []machine.NetworkRule{{
 			Prefix:   netip.MustParsePrefix("10.1.0.0/16"),
 			Protocol: machine.ProtocolTCP,
 			Ports:    []machine.PortRange{{First: 443, Last: 443}},

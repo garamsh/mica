@@ -12,8 +12,10 @@ mod end_method;
 mod error;
 mod exec;
 mod files;
+mod group;
 mod init;
 mod layers;
+mod limits;
 mod mounts;
 mod network;
 mod plugins;
@@ -24,6 +26,7 @@ mod reaper;
 mod resources;
 mod restore;
 mod service;
+mod shared_memory;
 mod system;
 mod terminal;
 mod user;
@@ -55,10 +58,11 @@ pub use pod::LinuxPod;
 pub use reaper::{REAPER, run_reaper, start_reaper};
 pub use resources::LinuxResources;
 pub use restore::{LinuxClock, LinuxEntropy, LinuxIdentity};
+pub use shared_memory::LinuxSharedMemory;
 pub use system::{
     Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy, GuestSize, KernelCommandLine,
     Layers, LinuxConsole, LinuxPower, MERGED_TREES, MachineIdentity, Medium, Mounts, Network, Pod,
-    Power, Resources, Sandbox, System, VolumeSpec,
+    Power, Resources, Sandbox, SharedMemory, SharedMemoryDevice, System, VolumeSpec,
 };
 pub use user::{Accounts, Identity, LinuxUsers, Users};
 pub use uuid::{Filesystem, Uuid};
@@ -129,6 +133,7 @@ where
     IO: AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
     IO::ConnectInfo: Clone + Send + Sync + 'static,
 {
+    limits::raise_descriptors();
     let service = v1alpha1::guest_service_server::GuestServiceServer::new(service::Guest {
         execs: execs.clone(),
         locks: files::Locks::default(),

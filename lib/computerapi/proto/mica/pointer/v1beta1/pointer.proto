@@ -1,0 +1,86 @@
+// The device pointer, version v1beta1. Both the Computer contract and the Driver contract carry
+// these messages. docs/architecture/computer.md states their rules.
+syntax = "proto3";
+
+package mica.pointer.v1beta1;
+
+import "mica/monitor/v1beta1/monitor.proto";
+
+option go_package = "github.com/garamsh/mica/lib/computerapi/pointer/v1beta1;pointerv1beta1";
+
+// Position is a pixel. From a client that names a frame as the action's observation it is a pixel of
+// that frame, and the computer converts it; with a tree, and to and from a driver, it is a pixel of the
+// monitor.
+message Position {
+  uint32 x = 1;
+  uint32 y = 2;
+}
+
+// Description is what the pointer of one computer offers.
+message Description {
+  // The buttons it has, as Linux evdev codes, such as 272 (BTN_LEFT).
+  repeated uint32 buttons = 1;
+  // True when the computer checks Action.unchanged; without it an action that sets the field is
+  // refused.
+  bool checks_unchanged = 2;
+}
+
+// Action is one thing done with the pointer. An action that carries a position needs an
+// observation, which is a frame or a tree of the elements.
+message Action {
+  oneof action {
+    Move move = 1;
+    Press press = 2;
+    Release release = 3;
+    Click click = 4;
+    Scroll scroll = 5;
+  }
+  // A part of what was observed, in the pixels a position is in, that must not have changed since;
+  // the action is refused when it has.
+  mica.monitor.v1beta1.Rect unchanged = 6;
+}
+
+// Move puts the pointer at a position.
+message Move {
+  Position to = 1;
+}
+
+// Press holds a button down where the pointer is.
+message Press {
+  uint32 button = 1;
+}
+
+// Release lets a button go where the pointer is.
+message Release {
+  uint32 button = 1;
+}
+
+// Click moves the pointer, then presses and releases a button.
+message Click {
+  Position at = 1;
+  uint32 button = 2;
+  // How many times; 0 is once, and at most 3.
+  uint32 count = 3;
+}
+
+// Scroll moves the pointer, then turns its wheels.
+message Scroll {
+  Position at = 1;
+  // In 120ths of a notch, as evdev's REL_HWHEEL_HI_RES and REL_WHEEL_HI_RES: positive is to the
+  // right, and up.
+  sint32 horizontal = 2;
+  sint32 vertical = 3;
+}
+
+// Applied is what an action did.
+message Applied {
+  // Where the pointer is now, in pixels of the monitor.
+  Position position = 1;
+}
+
+// State is where the pointer is and which buttons it holds.
+message State {
+  // In pixels of the monitor.
+  Position position = 1;
+  repeated uint32 held = 2;
+}

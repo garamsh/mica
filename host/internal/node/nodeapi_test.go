@@ -83,7 +83,8 @@ func (f *fakePods) Pod(_ context.Context, namespace, name string) (Pod, error) {
 
 // cleanPods holds the test Pod, which refers to no secret.
 func cleanPods() *fakePods {
-	return &fakePods{pods: map[string]Pod{"team-a/ws-1": {UID: "uid-1", Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ws", Env: []corev1.EnvVar{{Name: "A", Value: "b"}}}}}}}}
+	spec := corev1.PodSpec{Containers: []corev1.Container{{Name: "ws", Env: []corev1.EnvVar{{Name: "A", Value: "b"}}}}}
+	return &fakePods{pods: map[string]Pod{"team-a/ws-1": {UID: "uid-1", Spec: spec}, "team-a/ws-2": {UID: "uid-2", Spec: spec}}}
 }
 
 func newNodeAPI(t *testing.T) (*httptest.Server, *fakeRuntime, *tableAuthz) {
@@ -221,9 +222,11 @@ func TestNodeAPIExecStreamsOutputAndExit(t *testing.T) {
 // and an exit that is no success, and is killed, since nobody reads the rest.
 func TestNodeAPIExecWhoseOutputWasLostFails(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
-	rt.onExecRead = func(string) error {
-		return v1alpha2.NewOutputGone("the output before it was dropped", 9)
-	}
+	rt.set(func() {
+		rt.onExecRead = func(string) error {
+			return v1alpha2.NewOutputGone("the output before it was dropped", 9)
+		}
+	})
 	resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["sleep","infinity"]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var events []nodeapi.ExecEvent

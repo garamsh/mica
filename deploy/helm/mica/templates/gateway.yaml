@@ -1,12 +1,12 @@
 {{- /*
 The egress gateway, sluice at the release MICA pins (ADR 0151), one per selected node on the host's
-network, in a namespace of its own that holds its key Secret and the ModelProviders' Secrets
-(ADR 0229). It reads no API object; its control socket, which mica-node sets the table on, is on the
+network, in a namespace of its own that holds its key Secret, where the operator names one, and the
+ModelProviders' Secrets (ADR 0229). It reads no API object; its control socket, which mica-node sets the table on, is on the
 node at /run/sluice. It runs as root with no capability by default (gateway.podSecurityContext and
 gateway.securityContext), so it owns the node directories it writes and reads its keys at mode 0400.
 */ -}}
-{{- if .Values.gateway.enabled -}}
 {{- $gw := .Values.gateway -}}
+{{- include "mica.checkDestinationCAs" . -}}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -66,6 +66,7 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml $gw.podSecurityContext | nindent 8 }}
+      {{- with $gw.keySecretName }}
       {{- /*
       sluice refuses a key file that is a link, and each file of a Secret volume is a link into
       ..data. The Secret is mounted apart, and an init container of the node agent's image, which
@@ -76,8 +77,8 @@ spec:
       */}}
       initContainers:
         - name: copy-keys
-          image: {{ include "mica.image" (dict "image" .Values.node.image "root" .) }}
-          imagePullPolicy: {{ .Values.node.image.pullPolicy }}
+          image: {{ include "mica.image" (dict "image" $.Values.node.image "root" $) }}
+          imagePullPolicy: {{ $.Values.node.image.pullPolicy }}
           command:
             - sh
             - -ec
@@ -90,6 +91,7 @@ spec:
               readOnly: true
             - name: keys
               mountPath: /etc/sluice/keys
+      {{- end }}
       containers:
         - name: sluice
           image: {{ printf "%s:%s" $gw.image.repository $gw.image.tag }}
@@ -97,6 +99,9 @@ spec:
           args:
             - --control={{ include "mica.gatewayRunDir" . }}/control.sock
             - --keys=/etc/sluice/keys
+            {{- if not $gw.keySecretName }}
+            - --create-key
+            {{- end }}
             - --state=/var/lib/sluice/state
             - --proxy-port={{ $gw.proxyPort }}
             - --llm-port={{ $gw.llmPort }}
@@ -106,9 +111,7 @@ spec:
             {{- with $gw.transparent.tlsPort }}
             - --transparent-tls-port={{ . }}
             {{- end }}
-            {{- if include "mica.gatewayTCP" . }}
             - --transparent-tcp-port={{ $gw.transparent.tcpPort }}
-            {{- end }}
             {{- with $gw.maxConnections }}
             - --max-connections={{ if kindIs "float64" . }}{{ int64 . }}{{ else }}{{ . }}{{ end }}
             {{- end }}
@@ -146,6 +149,9 @@ spec:
             - --token-broker-cert-file=/etc/sluice/token-broker-client/tls.crt
             - --token-broker-key-file=/etc/sluice/token-broker-client/tls.key
             {{- end }}
+            {{- range $i, $ca := $gw.destinationCAs }}
+            - {{ printf "--destination-ca-file=%s=/etc/sluice/destination-ca/%d/ca.crt" (join "," $ca.hosts) $i | quote }}
+            {{- end }}
           securityContext:
             {{- toYaml $gw.securityContext | nindent 12 }}
           {{- with $gw.resources }}
@@ -159,7 +165,7 @@ spec:
               mountPath: /var/lib/sluice/state
             - name: keys
               mountPath: /etc/sluice/keys
-              readOnly: true
+              readOnly: {{ if $gw.keySecretName }}true{{ else }}false{{ end }}
             {{- if or $gw.events.tokenSecretName $gw.events.audience }}
             - name: events-token
               mountPath: /etc/sluice/events
@@ -185,6 +191,12 @@ spec:
               mountPath: /etc/sluice/token-broker-client
               readOnly: true
             {{- end }}
+            {{- /* The whole directory: a subPath mount is never updated. */}}
+            {{- range $i, $ca := $gw.destinationCAs }}
+            - name: destination-ca-{{ $i }}
+              mountPath: /etc/sluice/destination-ca/{{ $i }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: run
           hostPath:
@@ -195,10 +207,13 @@ spec:
           hostPath:
             path: /var/lib/sluice/state
             type: DirectoryOrCreate
+        {{- with $gw.keySecretName }}
         - name: keys-secret
           secret:
-            secretName: {{ $gw.keySecretName }}
+            secretName: {{ . }}
             defaultMode: 0400
+        {{- end }}
+        {{- /* In memory, with the operator's keys copied or with one the gateway makes at each start (ADR 0260). */}}
         - name: keys
           emptyDir:
             medium: Memory
@@ -255,6 +270,16 @@ spec:
                 path: ca.crt
         {{- end }}
         {{- end }}
+        {{- /* The roots of the destinations' own CAs. Without its ConfigMap or key the gateway starts, and refuses those destinations alone. */}}
+        {{- range $i, $ca := $gw.destinationCAs }}
+        - name: destination-ca-{{ $i }}
+          configMap:
+            name: {{ $ca.configMap | quote }}
+            optional: true
+            items:
+              - key: {{ $ca.key | quote }}
+                path: ca.crt
+        {{- end }}
         {{- with .Values.tokenBroker.clientCertificate }}
         {{- if .secret }}
         {{- /* The gateway's client certificate and key for the broker, such as the cluster's X.509-SVID, from a Secret the operator keeps in this namespace; the gateway reads them again at each new connection. */}}
@@ -269,4 +294,3 @@ spec:
                 path: tls.key
         {{- end }}
         {{- end }}
-{{- end }}

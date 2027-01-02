@@ -35,18 +35,16 @@ func (n *node) guestClock(t *testing.T, ctx context.Context, machine, id string)
 // origin's.
 func TestE2E_ARestoredGuestHasTheHostsClockAndTheNewMachinesNetwork(t *testing.T) {
 	const gap = 5 * time.Second
-	n := startNode(t)
+	n := startEgressNode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	n.arm(t)
 	pulled := n.pullBootable(t, "catchup")
-	listener := listenOnHost(t)
-	policy := func() *v1alpha2.NetworkPolicy {
-		return &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{tcpAllow(gateway, listener.port)}}
-	}
+	// The listener stands where the egress gateway would, the one destination a Machine reaches.
+	listener := listenOnHost(t, egressProxy)
 	target := fmt.Sprintf("%s:%d", gateway, listener.port)
 
-	originAddress := n.policyMachine(t, ctx, "origin", pulled.Digest, policy())
+	originAddress := n.policyMachine(t, ctx, "origin", pulled.Digest, &v1alpha2.NetworkPolicy{})
 	originClock := n.guestClock(t, ctx, "origin", "origin-now")
 
 	_, err := n.client.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: "origin"})
@@ -61,7 +59,7 @@ func TestE2E_ARestoredGuestHasTheHostsClockAndTheNewMachinesNetwork(t *testing.T
 	defer cancelRestore()
 	before := time.Now()
 	restored, err := n.client.RestoreMachine(restoreCtx, &v1alpha2.RestoreMachineRequest{
-		MachineId: "copy", RequestId: "restore-copy", SnapshotId: "snap", NetworkPolicy: policy(),
+		MachineId: "copy", RequestId: "restore-copy", SnapshotId: "snap", NetworkPolicy: &v1alpha2.NetworkPolicy{},
 	})
 	require.NoError(t, err)
 	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, restored.Machine.State)
@@ -75,7 +73,7 @@ func TestE2E_ARestoredGuestHasTheHostsClockAndTheNewMachinesNetwork(t *testing.T
 	assert.False(t, guest.Before(before), "the guest's clock %s is %s behind the host's reading before the restore", guest, before.Sub(guest))
 	assert.False(t, guest.After(after), "the guest's clock %s is %s ahead of the host's reading after the exec", guest, guest.Sub(after))
 
-	assert.Equal(t, "connected", n.guestDial(t, ctx, "copy", "dial-host", target), "the restored guest reaches the address its policy allows")
+	assert.Equal(t, "connected", n.guestDial(t, ctx, "copy", "dial-host", target), "the restored guest reaches the address of the egress gateway")
 	require.Eventually(t, func() bool { return listener.connections(newAddress) == 1 }, 10*time.Second, 100*time.Millisecond,
 		"the listener saw one connection from the restored Machine's new address %s", newAddress)
 	assert.Zero(t, listener.connections(originAddress), "the control: the dial did not leave from the origin's address %s, the one the snapshot's guest holds", originAddress)

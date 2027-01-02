@@ -94,7 +94,7 @@ func Check(root fs.FS, k Kernel, stateDir string, integrity Integrity) []Result 
 		h.feature("nf_tables' netdev family", symbol{"CONFIG_NF_TABLES_NETDEV", ""}),
 		h.feature("nf_tables' inet family", symbol{"CONFIG_NF_TABLES_INET", ""}),
 		h.feature("connection tracking", symbol{"CONFIG_NF_CONNTRACK", "nf_conntrack"}, symbol{"CONFIG_NFT_CT", "nft_ct"}),
-		h.feature("NAT", symbol{"CONFIG_NF_NAT", "nf_nat"}, symbol{"CONFIG_NFT_NAT", "nft_nat"}, symbol{"CONFIG_NFT_MASQ", "nft_masq"}),
+		h.feature("NAT", symbol{"CONFIG_NF_NAT", "nf_nat"}, symbol{"CONFIG_NFT_NAT", "nft_nat"}),
 		h.forwarding(),
 		h.kvm(),
 		h.feature("tun", symbol{"CONFIG_TUN", "tun"}),

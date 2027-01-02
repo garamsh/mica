@@ -33,11 +33,11 @@ func TestExec_PassesTheRequestsCommandEnvironmentWorkingDirectoryAndUser(t *test
 
 	_, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).Exec(context.Background(), &v1alpha2.ExecRequest{
 		ExecId: "e", RequestId: "r", MachineId: "m", Command: []string{"x", "y"},
-		Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff",
+		Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", AdditionalGids: []uint32{0, 2000},
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, machine.ExecSpec{Command: []string{"x", "y"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff"}, m.spec)
+	assert.Equal(t, machine.ExecSpec{Command: []string{"x", "y"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", AdditionalGIDs: []uint32{0, 2000}}, m.spec)
 }
 
 // The time the guest stamped goes to the client as it is kept, and a record

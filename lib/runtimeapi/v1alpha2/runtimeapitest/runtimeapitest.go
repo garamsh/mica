@@ -40,14 +40,17 @@ type Config struct {
 	// RootDiskBytes is each Machine's root disk size; zero is 256 MiB.
 	RootDiskBytes uint64
 	// ExecPrefix is what comes before a program's name in each command Exec and ExecDefaults
-	// run, nothing when the programs are found by name. They run seven: "echo WORDS..." prints
+	// run, nothing when the programs are found by name. They run eleven: "echo WORDS..." prints
 	// the words joined by spaces and a newline on stdout and exits 0, "exit N" exits with code N,
 	// "copy" writes what it reads on stdin to stdout and exits 0 at the end of its input, "wait"
 	// runs until a signal ends it, "getenv NAME" prints the value of the environment variable
 	// and a newline and exits 0, or exits 1 printing nothing where it is not set, "cwd" prints
 	// the working directory and a newline and exits 0, and "id" prints "uid=U gid=G" and a
-	// newline, its real user and group IDs, and exits 0. Each ends by the default action of
-	// SIGTERM and SIGKILL.
+	// newline, its real user and group IDs, and exits 0. Four change a file in its place and exit 0:
+	// "put FILE WORDS..." writes the words, joined by spaces, over its first bytes, "append FILE
+	// WORDS..." adds them and a newline at its end, "cut FILE N" leaves its first N bytes, and "mode
+	// FILE MODE" gives it the mode, in octal. Each ends by the default action of SIGTERM and
+	// SIGKILL.
 	ExecPrefix []string
 	// ImageEnv is environment variables the config of ImageDigest sets, by name, at least one,
 	// which ExecDefaults checks an exec has under the Machine's and the request's.
@@ -121,6 +124,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Disks", func(t *testing.T) { Disks(t, cfg) })
 	t.Run("Snapshots", func(t *testing.T) { Snapshots(t, cfg) })
 	t.Run("RestoreCgroup", func(t *testing.T) { RestoreCgroup(t, cfg) })
+	t.Run("RestoredCommands", func(t *testing.T) { RestoredCommands(t, cfg) })
 	t.Run("RestoreHostname", func(t *testing.T) { RestoreHostname(t, cfg) })
 	t.Run("Images", func(t *testing.T) { Images(t, cfg) })
 	t.Run("RemoveImage", func(t *testing.T) { RemoveImage(t, cfg) })
@@ -129,6 +133,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Resources", func(t *testing.T) { Resources(t, cfg) })
 	t.Run("MachineFence", func(t *testing.T) { MachineFence(t, cfg) })
 	t.Run("Files", func(t *testing.T) { Files(t, cfg) })
+	t.Run("WholeRead", func(t *testing.T) { WholeRead(t, cfg) })
 	t.Run("RemoveFile", func(t *testing.T) { RemoveFile(t, cfg) })
 	t.Run("Exec", func(t *testing.T) { Exec(t, cfg) })
 	t.Run("ExecDefaults", func(t *testing.T) { ExecDefaults(t, cfg) })
@@ -137,6 +142,8 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Probes", func(t *testing.T) { Probes(t, cfg) })
 	t.Run("DiskStreams", func(t *testing.T) { DiskStreams(t, cfg) })
 	t.Run("Console", func(t *testing.T) { Console(t, cfg) })
+	t.Run("GuestPort", func(t *testing.T) { GuestPort(t, cfg) })
+	t.Run("SharedMemory", func(t *testing.T) { SharedMemory(t, cfg) })
 	t.Run("PullImage", func(t *testing.T) { PullImage(t, cfg) })
 	t.Run("PullDockerImage", func(t *testing.T) { PullDockerImage(t, cfg) })
 	t.Run("RunningDisks", func(t *testing.T) { RunningDisks(t, cfg) })

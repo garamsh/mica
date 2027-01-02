@@ -7,7 +7,10 @@
 # tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh verified them against their
 # pins (ADR 0090): vmm/firecracker/ (firecracker, LICENSE, NOTICE, THIRD-PARTY and version, the
 # upstream tag) and vmm/cloud_hypervisor/ (cloud-hypervisor, Apache-2.0.txt, BSD-3-Clause.txt and
-# version). The script writes guest.json, which names each guest file by its path on the host and
+# version). Each may hold the earlier versions this release restores a saved VM with (ADR 0234),
+# restores/<version>/<binary>, which the VMM's package installs beside its own and its vmm.json
+# names; their licence notices are the ones above, which fetch.sh verified them against. The script
+# writes guest.json, which names each guest file by its path on the host and
 # its SHA-256, SOURCES, which says where the kernel's source is, and each VMM's vmm.json, which
 # names its binary by its path on the host, its SHA-256 and the upstream version, beside copies of
 # them. Every file is dated SOURCE_DATE_EPOCH of image/build.env, so the packages do not depend on
@@ -91,10 +94,29 @@ vmm_version() {
 FIRECRACKER_VERSION=$(vmm_version firecracker)
 CLOUD_HYPERVISOR_VERSION=$(vmm_version cloud_hypervisor)
 export FIRECRACKER_VERSION CLOUD_HYPERVISOR_VERSION
+# vmm_entry prints the members of a manifest that name the binary at vmm/<relative> of the inputs.
+vmm_entry() {
+  printf '"version": "%s", "path": "/usr/lib/mica/vmm/%s", "sha256": "%s"' "$1" "$2" \
+    "$(sha256sum "$work/in/vmm/$2" | cut -d' ' -f1)"
+}
 vmm_manifest() {
-  local dir=$1 bin=$2 version=$3
-  printf '{"version": "%s", "path": "/usr/lib/mica/vmm/%s/%s", "sha256": "%s"}\n' "$version" "$dir" "$bin" \
-    "$(sha256sum "$work/in/vmm/$dir/$bin" | cut -d' ' -f1)" >"$work/in/vmm/$dir/vmm.json"
+  local dir=$1 bin=$2 version=$3 restores="" d v
+  for d in "$inputs/vmm/$dir/restores"/*/; do
+    [ -d "$d" ] || continue
+    v=$(basename "$d")
+    if ! printf '%s' "$v" | grep -Eq '^v[0-9][0-9A-Za-z.]*$' || [ "$v" = "$version" ]; then
+      echo "packages: vmm/$dir/restores/$v is not the tag of an earlier version" >&2
+      exit 1
+    fi
+    if [ ! -f "$d$bin" ]; then
+      echo "packages: $d$bin is missing" >&2
+      exit 1
+    fi
+    mkdir -p "$work/in/vmm/$dir/restores/$v"
+    cp "$d$bin" "$work/in/vmm/$dir/restores/$v/$bin"
+    restores="$restores${restores:+, }{$(vmm_entry "$v" "$dir/restores/$v/$bin")}"
+  done
+  printf '{%s%s}\n' "$(vmm_entry "$version" "$dir/$bin")" "${restores:+, \"restores\": [$restores]}" >"$work/in/vmm/$dir/vmm.json"
 }
 vmm_manifest firecracker firecracker "$FIRECRACKER_VERSION"
 vmm_manifest cloud_hypervisor cloud-hypervisor "$CLOUD_HYPERVISOR_VERSION"
@@ -133,13 +155,29 @@ for p in "${packages[@]}"; do
       "$here/scripts/$s.sh" >"$dir/scripts/$s"
     chmod 0755 "$dir/scripts/$s"
   done
+  config=$here/nfpm/$name.yaml
+  # A VMM package's contents are its last key, so the binaries it restores follow them.
+  case $name in
+    mica-vmm-firecracker) vmm=firecracker ;;
+    mica-vmm-cloud-hypervisor) vmm=cloud_hypervisor ;;
+    *) vmm= ;;
+  esac
+  if [ -n "$vmm" ]; then
+    config=$dir/nfpm.yaml
+    cp "$here/nfpm/$name.yaml" "$config"
+    for f in "$work/in/vmm/$vmm/restores"/*/*; do
+      [ -f "$f" ] || continue
+      printf '  - src: %s\n    dst: /usr/lib/mica/vmm/%s/%s\n    file_info: {mode: 0755}\n' \
+        "$f" "$vmm" "${f#"$work/in/vmm/$vmm/"}" >>"$config"
+    done
+  fi
   for format in deb rpm archlinux; do
     pkg_version=$DEB_VERSION
     if [ "$format" = archlinux ]; then
       pkg_version=$arch_pkgver
     fi
     (cd "$dir" && INPUTS=$work/in PACKAGING=$here PKG_VERSION=$pkg_version "$work/nfpm" package \
-      --config "$here/nfpm/$name.yaml" --packager "$format" --target "$out/" >/dev/null)
+      --config "$config" --packager "$format" --target "$out/" >/dev/null)
   done
 done
 

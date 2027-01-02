@@ -200,7 +200,12 @@ func (n *node) snapshotLayers(t *testing.T, id string) []ociDescriptor {
 // output and the exit code.
 func (n *node) exec(t *testing.T, ctx context.Context, machine, id string, command ...string) (string, int32) {
 	t.Helper()
-	started, err := n.client.Exec(ctx, &v1alpha2.ExecRequest{ExecId: id, RequestId: "exec-" + id, MachineId: machine, Command: command})
+	return n.execAs(t, ctx, machine, id, "", command...)
+}
+
+func (n *node) execAs(t *testing.T, ctx context.Context, machine, id, user string, command ...string) (string, int32) {
+	t.Helper()
+	started, err := n.client.Exec(ctx, &v1alpha2.ExecRequest{ExecId: id, RequestId: "exec-" + id, MachineId: machine, Command: command, User: user})
 	require.NoError(t, err)
 	require.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_STARTED, started.Record.Status, started.Record.Reason)
 

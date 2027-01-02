@@ -1,4 +1,4 @@
-.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking ci release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check breaking e2e-covered go-cache ci ci-go ci-repo ci-rust ci-scripts release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work. nfpm alone, a tool that
 # ships in nothing, builds with the go line of tooling/nfpm/go.mod (packaging/build.sh).
@@ -18,9 +18,10 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-kubernetes and test-controller. vet, go fix and govulncheck
-# read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real
+# test-cloud-hypervisor, test-e2e, test-devices, test-h264, test-screen, test-kubernetes,
+# test-kubernetes-upgrade, test-host-upgrade, test-first-computer, test-controller, test-display-plugin, test-wayland-plugin, test-sound-plugin, test-elements-plugin and test-desk-plugins.
+# vet, go fix and govulncheck read the files behind them in a pass of their own.
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,devices_real,e2e_real,envtest_real,kubernetes_real,kubernetes_upgrade,host_upgrade,plugins_real,ffmpeg_real,chrome_real,computer_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -45,8 +46,8 @@ endef
 
 # The Rust workspaces every check covers, each a directory holding a virtual manifest, and the
 # binary crates of them that ship, as workspace:crate, built for the static musl target.
-RUST_WORKSPACES := guest-agent converter lib/initrd
-RUST_BINARIES := guest-agent:guest-agent converter:converter
+RUST_WORKSPACES := guest-agent converter drivers lib/initrd
+RUST_BINARIES := guest-agent:guest-agent converter:converter drivers:device-driver
 RUST_TARGET := $(shell uname -m)-unknown-linux-musl
 # The pinned erofs-utils tools, built by converter/mkfs-erofs/build.sh. mkfs.erofs goes into the
 # converter's initrd; the tests read what it writes with fsck.erofs.
@@ -74,17 +75,27 @@ endef
 # by the PM with the other pins (.github/workflows/ci.yml).
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
+# What make ci runs, listed once, by the ci.yml job that runs it. A check is added to one of these
+# lists and to nothing else: lint, format, test, build and ci are made from them. The initrd job
+# takes the targets of build-initrd from its matrix, which lint-filters compares.
+CI_GO := lint-go lint-vuln format-go generate-check test-go build-go
+CI_REPO := lint-imports lint-modules lint-shell lint-filters test-glob breaking build-bin
+CI_RUST := lint-rust format-rust test-rust build-rust
+CI_INITRD := build-initrd
+CI_SCRIPTS := test-scripts
+CI_TARGETS := $(CI_GO) $(CI_REPO) $(CI_RUST) $(CI_INITRD) $(CI_SCRIPTS)
+
 # lint is go mod tidy -diff over every module (it fails, and changes nothing, when go.mod or go.sum
 # is not tidy); go vet and go fix -diff over every module, the second pass with REAL_TAGS; buf lint
 # where a module or workspace has a buf.yaml; clippy over every Rust workspace; shellcheck over the
 # scripts of image/ and packaging/ (it must be installed; the GitHub-hosted runner has it); and
 # govulncheck over every module, with REAL_TAGS. No golangci-lint is configured: the repository holds no //nolint
 # directive.
-lint: lint-go lint-rust lint-shell lint-vuln lint-filters
+lint: $(filter lint-%,$(CI_TARGETS))
 
-# The five parts of lint, each a name of its own so that a pipeline runs only the parts a change
+# The parts of lint, each a name of its own so that a pipeline runs only the parts a change
 # needs: lint-go and lint-vuln over the modules MODULES names (every module of go.work by default),
-# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts, lint-filters over the CI path filters.
+# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts, lint-imports and lint-modules over every module, lint-filters over ci.yml.
 lint-go:
 	$(call each_module, (cd "$$dir" && go mod tidy -diff))
 	$(call each_module, $(count_packages); (cd "$$dir" && go vet ./... && go vet -tags $(REAL_TAGS) ./... && \
@@ -116,6 +127,21 @@ lint-shell:
 lint-vuln:
 	$(call each_module, (cd "$$dir" && go run $(GOVULNCHECK) -tags $(REAL_TAGS) ./...))
 
+# go-cache fills the module cache and the build cache that every job of ci.yml restores: what the
+# parts of CI_GO, the tests of the VM jobs and the builds of the programs compile, and the pinned
+# tools they run. It runs no test or tool: go test and go run hand each built binary to true.
+go-cache:
+	$(call each_module, (cd "$$dir" && GOWORK=off go mod download && \
+	  go test -race -exec true ./... && go test -tags $(REAL_TAGS) -exec true ./... && \
+	  go vet ./... && go vet -tags $(REAL_TAGS) ./... && \
+	  GOWORK=off go build -o /dev/null ./... && CGO_ENABLED=0 go build -o /dev/null ./... && \
+	  CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /dev/null ./...))
+	cd tooling/protogen && $(TOOL_ENV) go mod download && $(TOOL_ENV) go build tool
+	cd tooling/nfpm && GOWORK=off GOTOOLCHAIN=$$(sed -n 's/^go /go/p' go.mod) go build -o /dev/null github.com/goreleaser/nfpm/v2/cmd/nfpm
+	go run -exec true $(GOVULNCHECK)
+	go run -exec true $(SETUP_ENVTEST)
+	go run -exec true $(GOTESPLIT)
+
 # lint-filters fails when a Go test reads a file outside its own module that the path filter of the
 # CI group running it does not list: a pull request that changes only that file would skip the test.
 # It reads the literal paths of the test files and the filters of .github/workflows/ci.yml, and
@@ -144,7 +170,7 @@ lint-modules:
 deps-sync:
 	cd tooling/importcheck && GOWORK=off go run ./cmd/modcheck -root $(CURDIR) -fix $(addprefix -published ,$(PUBLISHED_MODULES))
 
-format: format-go format-rust
+format: $(filter format-%,$(CI_TARGETS))
 
 format-go:
 	$(call each_module, \
@@ -200,7 +226,7 @@ TEST_TIMEOUT ?= 60m
 # RUST_WORKSPACES names, channel-binaries and test-go over the modules MODULES names. test-rust
 # reads erofs-utils and test-go, for mica, reads it too, so a run of either names erofs-utils
 # before it; channel-binaries is for the daemon's tests.
-test: erofs-utils test-glob test-rust test-scripts channel-binaries test-go
+test: erofs-utils channel-binaries $(filter test-%,$(CI_TARGETS))
 
 test-glob:
 	@cmp $(GLOB_CASES)
@@ -210,6 +236,8 @@ test-rust:
 	$(call each_rust, $(count_members); $(CARGO) test --workspace --locked)
 
 test-scripts:
+	python3 -I .github/scripts/release-ci-run-test.py
+	python3 -I .github/scripts/ci-passed-test.py
 	packaging/release-index-test.sh
 	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
@@ -220,6 +248,9 @@ test-scripts:
 	packaging/bundle/talos-image-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
+	plugins/wayland/install-test.sh
+	plugins/sound/install-test.sh
+	plugins/elements/install-test.sh
 	plugins/git-trailer/install-test.sh
 	plugins/node/install-test.sh
 	plugins/python/install-test.sh
@@ -227,6 +258,7 @@ test-scripts:
 	plugins/rust/install-test.sh
 	plugins/docker/install-test.sh
 	plugins/release-test.sh
+	e2e/kubernetes/first-computer.sh check
 
 channel-binaries:
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
@@ -241,15 +273,15 @@ test-go:
 # websockify (plugins/display/display-test.sh). It needs docker and the network, so it is not part
 # of ci.
 .PHONY: test-display
-test-display:
+test-display: device-driver
 	plugins/display/display-test.sh
 
-# test-plugins installs the Features of the default plugins node, python, go, rust, docker and git-trailer for
-# real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
+# test-plugins installs the Features of the plugins node, python, go, rust, docker, sound, elements,
+# git-trailer and wayland for real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
 # checks that each wrote nothing a plugin build refuses and runs what it installed as a user
 # (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
 .PHONY: test-plugins
-test-plugins:
+test-plugins: device-driver
 	plugins/real-install-test.sh
 
 # GUEST_VMLINUX is the guest kernel the Driver tests and the e2e tests boot: the one make guest-kernel
@@ -355,34 +387,73 @@ E2E_DRIVER ?= firecracker
 # below the e2e job's timeout in ci.yml, which runs the target once per Driver, so a hung test fails
 # its run with the log printed instead of the job being cancelled before the log is.
 E2E_TIMEOUT ?= 30m
+# The VMM versions before the ones lib/release boots, which test-e2e saves a VM with, as the release
+# before did, and restores under this tree (ADR 0234). tooling/*/fetch.sh pins each; a VMM bump
+# moves its line to the version it leaves.
+E2E_PREVIOUS_FIRECRACKER := v1.16.2
+E2E_PREVIOUS_CLOUD_HYPERVISOR := v54.0
+# sluice builds the egress gateway's program at the version the node agent's client is of, which
+# test-e2e and plugins/release.sh node-start run.
+SLUICE_VERSION := $(shell awk '$$1 == "github.com/garamsh/sluice/egressapi" { print $$2 }' host/go.mod)
+SLUICE := e2e/target/sluice-$(SLUICE_VERSION)
+.PHONY: sluice
+sluice: $(SLUICE)
+	@echo "$(CURDIR)/$(SLUICE)"
+$(SLUICE):
+	@set -e; mkdir -p $(@D); rm -rf e2e/target/sluice-source; \
+	git -c advice.detachedHead=false clone -q --depth 1 --branch "$(SLUICE_VERSION)" https://github.com/garamsh/sluice e2e/target/sluice-source; \
+	(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o "$(CURDIR)/$(SLUICE)" ./cmd/sluice); \
+	rm -rf e2e/target/sluice-source
 .PHONY: converter-initrd test-e2e
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
 
-test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
+# E2E_SHARD of E2E_SHARDS runs one part of the e2e package's tests, split by gotesplit, which reads
+# their names from the sources (go test -list would run TestMain); the host's test runs in the first. E2E_INPUTS names what builds the
+# initrds; ci sets it empty and gives a shard the ones its initrd job built.
+E2E_SHARDS ?= 1
+E2E_SHARD ?= 0
+E2E_INPUTS ?= guest-initrd converter-initrd
+# Run from source at this version: the module checksum database verifies it. Moved by the PM.
+GOTESPLIT := github.com/Songmu/gotesplit/cmd/gotesplit@v0.5.0
+
+test-e2e: $(E2E_INPUTS) $(GUEST_VMLINUX) $(SLUICE)
 	@set -e; \
 	mkdir -p e2e/target; \
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
 	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mica-v2 ./cmd/containerd-shim-mica-v2); \
-	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node); \
-	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
-	rm -rf e2e/target/sluice-source; git clone -q https://github.com/garamsh/sluice e2e/target/sluice-source; \
-	git -C e2e/target/sluice-source checkout -q "$$v"; \
-	(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/sluice ./cmd/sluice); \
-	export MICA_E2E_SLUICE=$(CURDIR)/e2e/target/sluice; \
+	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-host ./cmd/mica-host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real -o $(CURDIR)/e2e/target/node.test ./internal/node); \
+	(cd mica && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica ./cmd/mica); \
+	export MICA_E2E_MICA=$(CURDIR)/e2e/target/mica; \
+	export MICA_E2E_SLUICE=$(CURDIR)/$(SLUICE); \
 	tooling/containerd/fetch.sh tooling/containerd/target; \
 	set -a; . tooling/containerd/target/inputs.env; set +a; \
 	export MICA_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mica-v2; \
 	export MICA_E2E_MICA_NODE=$(CURDIR)/e2e/target/mica-node; \
+	export MICA_E2E_MICA_HOST=$(CURDIR)/e2e/target/mica-host; \
+	export MICA_E2E_DEVICE_READER=$(CURDIR)/e2e/target/mica-device-reader; \
+	export MICA_E2E_NODE_TEST=$(CURDIR)/e2e/target/node.test; \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
-	tooling/firecracker/fetch.sh tooling/firecracker/target; \
-	set -a; . tooling/firecracker/target/inputs.env; set +a; \
+	tooling/$(E2E_DRIVER)/fetch.sh tooling/$(E2E_DRIVER)/target; \
+	set -a; . tooling/$(E2E_DRIVER)/target/inputs.env; set +a; \
 	$(guest_kernel_env); \
-	if [ "$(E2E_DRIVER)" = cloud-hypervisor ]; then \
-		tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
-		set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
-	fi; \
 	export MICA_E2E_DRIVER=$(E2E_DRIVER); \
+	if [ "$(E2E_DRIVER)" = firecracker ]; then \
+		previous=$(E2E_PREVIOUS_FIRECRACKER); tooling=firecracker; name=MICA_FIRECRACKER; \
+	else \
+		previous=$(E2E_PREVIOUS_CLOUD_HYPERVISOR); tooling=cloud-hypervisor; name=MICA_CLOUD_HYPERVISOR; \
+	fi; \
+	FETCH_DL=tooling/$$tooling/target/dl tooling/$$tooling/fetch.sh tooling/$$tooling/target/previous $$previous; \
+	export MICA_E2E_PREVIOUS_VMM=$$(. tooling/$$tooling/target/previous/inputs.env; eval echo \$$$$name); \
+	export MICA_E2E_PREVIOUS_VMM_SHA256=$$(. tooling/$$tooling/target/previous/inputs.env; eval echo \$$$${name}_SHA256); \
+	export MICA_E2E_PREVIOUS_VMM_VERSION=$${previous#v}; \
+	mkdir -p e2e/target/_previous; \
+	sed -e 's/^\(\tFirecrackerVersion *= \)"[^"]*"/\1"$(patsubst v%,%,$(E2E_PREVIOUS_FIRECRACKER))"/' \
+		-e 's/^\(\tCloudHypervisorVersion *= \)"[^"]*"/\1"$(patsubst v%,%,$(E2E_PREVIOUS_CLOUD_HYPERVISOR))"/' \
+		lib/release/vmm.go >e2e/target/_previous/vmm.go; \
+	printf '{"Replace": {"%s": "%s"}}\n' $(CURDIR)/lib/release/vmm.go $(CURDIR)/e2e/target/_previous/vmm.go >e2e/target/previous-overlay.json; \
+	(cd daemon && CGO_ENABLED=0 go build -overlay=$(CURDIR)/e2e/target/previous-overlay.json -o $(CURDIR)/e2e/target/micad-previous ./cmd/micad); \
+	export MICA_E2E_PREVIOUS_MICAD=$(CURDIR)/e2e/target/micad-previous; \
 	export MICA_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
 	export MICA_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	export MICA_E2E_CONVERTER_INITRD=$(CURDIR)/converter/target/initrd.cpio; \
@@ -391,13 +462,27 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	export MICA_E2E_SUPERVISOR=$(CURDIR)/e2e/target/micad-supervisor; \
 	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd e2e && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_' ./...) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd e2e && go run $(GOTESPLIT) -list-mode=ast -total $(E2E_SHARDS) -index $(E2E_SHARD) ./... -- -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_') >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	root=; [ "$$(id -u)" = 0 ] || root='-exec=sudo -n -E'; \
-	if ! (cd host && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) $${root:+"$$root"} -run '^TestE2E_' ./internal/node/) >>"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if [ "$(E2E_SHARD)" = 0 ] && ! (cd host && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) $${root:+"$$root"} -run '^TestE2E_' ./internal/node/) >>"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
+	grep -oE '^--- (PASS|SKIP): TestE2E_[A-Za-z0-9_]+' "$$log" | awk '{print $$3}' >e2e/target/ran-$(E2E_DRIVER)-$(E2E_SHARD).txt || true; \
 	n=$$(grep -c '^--- PASS: TestE2E_' "$$log" || true); \
-	echo "$@: $$n test(s) passed under $(E2E_DRIVER), selected by -run '^TestE2E_' under the e2e_real tag"; \
+	echo "$@: $$n test(s) passed under $(E2E_DRIVER), shard $(E2E_SHARD) of $(E2E_SHARDS) of the TestE2E_ tests under the e2e_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
+
+# e2e-covered fails when a TestE2E_ function ran in no shard: E2E_RAN holds the ran-<driver>-<shard>
+# files the shards of both Drivers wrote.
+E2E_RAN ?= e2e/target
+e2e-covered:
+	@set -e; \
+	want=$$(sed -nE 's/^func (TestE2E_[A-Za-z0-9_]+)\(.*/\1/p' e2e/*_test.go host/internal/node/*_test.go | sort); \
+	test -n "$$want" || { echo "$@: no TestE2E_ function found" >&2; exit 1; }; \
+	for driver in firecracker cloud-hypervisor; do \
+		missing=$$(for t in $$want; do grep -qxF "$$t" $(E2E_RAN)/ran-$$driver-*.txt || echo "$$t"; done); \
+		test -z "$$missing" || { echo "$@: $$driver: in no shard:" $$missing >&2; exit 1; }; \
+		echo "$@: $$driver: each of $$(printf '%s\n' "$$want" | wc -l) TestE2E_ function(s) ran in a shard"; \
+	done
 
 # build builds every module on its own, outside the workspace, so a module that builds only with
 # go.work's help fails here. Its output goes to /dev/null: a module of one main package would
@@ -405,7 +490,7 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 # amd64 host.
 # build is its parts in order: build-go over the modules MODULES names, build-bin over mica, build-rust over the workspaces RUST_WORKSPACES names, and
 # build-initrd, which builds each initrd twice and compares.
-build: build-go build-bin build-rust build-initrd
+build: $(filter build-%,$(CI_TARGETS))
 
 build-go:
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
@@ -570,12 +655,7 @@ packages: guest-initrd converter-initrd $(PACKAGES_KERNEL)
 	cp converter/target/initrd.cpio $(PACKAGE_INPUTS)/guest/converter-initrd.cpio; \
 	tooling/firecracker/fetch.sh $(VMM_FETCH)/firecracker; \
 	tooling/cloud-hypervisor/fetch.sh $(VMM_FETCH)/cloud-hypervisor; \
-	mkdir -p $(PACKAGE_INPUTS)/vmm/firecracker $(PACKAGE_INPUTS)/vmm/cloud_hypervisor; \
-	. $(VMM_FETCH)/firecracker/inputs.env; . $(VMM_FETCH)/cloud-hypervisor/inputs.env; \
-	cp "$$MICA_FIRECRACKER" $(VMM_FETCH)/firecracker/firecracker-notices/* $(PACKAGE_INPUTS)/vmm/firecracker/; \
-	echo "$$MICA_FIRECRACKER_VERSION" >$(PACKAGE_INPUTS)/vmm/firecracker/version; \
-	cp "$$MICA_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
-	echo "$$MICA_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
+	packaging/vmm-inputs.sh $(VMM_FETCH)/firecracker $(VMM_FETCH)/cloud-hypervisor $(PACKAGE_INPUTS); \
 	RELEASES_URL="$(RELEASES_URL)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
 	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(PACKAGE_INPUTS)/bin/containerd-shim-mica-v2 $(TALOS_EXTENSION_DIR); \
 	cd tooling/packages && go run ./cmd/mica-pkgcheck $(PACKAGES_DIR) "$(VERSION)"
@@ -591,6 +671,140 @@ REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
+# device-driver builds the device driver and leaves it in the Features display, sound, elements and wayland, whose
+# install.sh installs it: mica plugin build takes nothing but a Feature's directory. Git ignores it there.
+.PHONY: device-driver
+device-driver:
+	cd drivers && cargo build --release --locked --target $(RUST_TARGET) --bin mica-device-driver
+	for id in display sound elements wayland; do install -D -m 0755 drivers/target/$(RUST_TARGET)/release/mica-device-driver plugins/$$id/bin/mica-device-driver || exit 1; done
+
+# test-devices runs the drivers of a computer's devices (drivers/) on real X screens, Wayland
+# compositors and sound servers, and on the elements of real programs: the tests of e2e/devices/, the
+# Driver contract's suite among them. It needs Xvfb, sway with Xwayland, PipeWire with WirePlumber 0.4,
+# pacat, D-Bus's daemon, at-spi2-core, Python 3 with PyGObject, GTK 3 and GTK 4, Google Chrome and
+# Firefox, and neither root nor a VM, and it is not part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
+.PHONY: test-devices
+test-devices:
+	cd drivers && cargo build --locked --bin mica-device-driver-unix
+	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	export MICA_DEVICE_DRIVER=$(CURDIR)/drivers/target/debug/mica-device-driver-unix; \
+	if ! (cd e2e && go test -tags devices_real -count=1 -v -timeout 5m ./devices) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	grep '^ *--- ' "$$log"; \
+	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by the devices_real tag in e2e/devices"; \
+	[ "$$n" -gt 0 ]
+
+# test-h264 decodes with ffmpeg what the encoder of a computer's screen writes, and compares every sample
+# with what the encoder takes a decoder to have (host/internal/devices/h264/). It needs ffmpeg, and it is
+# not part of ci: the pipeline runs it in the job of the host's Go module.
+.PHONY: test-h264
+test-h264:
+	cd host && go test -tags ffmpeg_real -count=1 ./internal/devices/h264
+
+# test-screen opens the page of mica computer screen in Chrome and works a fake computer with its mouse and
+# keyboard (mica/internal/screen/). It needs Chrome, which CHROME names (google-chrome without it), and it
+# is not part of ci: the pipeline runs it in the job of the mica Go module.
+.PHONY: test-screen
+test-screen:
+	cd mica && go test -tags chrome_real -count=10 -run '^TestChrome' -v ./internal/screen
+
+# test-display-plugin starts the display plugin of the image layout DISPLAY_LAYOUT, which mica plugin build
+# made, in VMs of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: its drivers
+# answer in e2e/plugins, and with the node agent of host/internal/node, which turns them on by a Sandbox's
+# list, they pass the Computer contract's suite. The log says how long a click and a wake take until a
+# client has their picture. It runs as root. It is not part of ci:
+# .github/workflows/plugins.yml runs it on the plugin it built.
+DISPLAY_TEST := $(CURDIR)/e2e/target/display
+.PHONY: test-display-plugin
+test-display-plugin:
+	@set -e; mkdir -p $(DISPLAY_TEST)/reader; log=$(DISPLAY_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(DISPLAY_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(DISPLAY_TEST)/node.test ./internal/node); \
+	(cd e2e && CGO_ENABLED=0 go build -o $(DISPLAY_TEST)/window ./testdata/window); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT); \
+	export DEVICE_READER=$(DISPLAY_TEST)/reader/mica-device-reader DISPLAY_WINDOW=$(DISPLAY_TEST)/window; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m -run '^TestTheDisplayPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd $(DISPLAY_TEST) && ./node.test -test.run '^TestDisplayPlugin_' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	for test in TestTheDisplayPluginServesItsScreenAndItsDrivers TestDisplayPlugin_PassesTheComputerContract TestDisplayPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen; do \
+	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
+	done; \
+	echo "$@: the display plugin passed its test and the Computer contract's"
+
+# test-wayland-plugin starts the wayland plugin of the image layout WAYLAND_LAYOUT as test-display-plugin
+# starts the display plugin, with the same scenarios, and turns both on in one computer, where the drivers
+# of the later one stay off. The log says what test-display-plugin's says of the display plugin.
+WAYLAND_TEST := $(CURDIR)/e2e/target/wayland
+.PHONY: test-wayland-plugin
+test-wayland-plugin:
+	@set -e; mkdir -p $(WAYLAND_TEST)/reader; log=$(WAYLAND_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(WAYLAND_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(WAYLAND_TEST)/node.test ./internal/node); \
+	(cd e2e && CGO_ENABLED=0 go build -o $(WAYLAND_TEST)/ ./testdata/window ./testdata/waylandwindow); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) WAYLAND_LAYOUT=$(WAYLAND_LAYOUT); \
+	export DEVICE_READER=$(WAYLAND_TEST)/reader/mica-device-reader DISPLAY_WINDOW=$(WAYLAND_TEST)/window WAYLAND_WINDOW=$(WAYLAND_TEST)/waylandwindow; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 10m -run '^TestTheWaylandPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd $(WAYLAND_TEST) && ./node.test -test.run '^TestWaylandPlugin_' -test.v -test.parallel 4 -test.timeout 20m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	for test in TestTheWaylandPluginServesItsScreenAndItsDrivers TestWaylandPlugin_PassesTheComputerContract TestWaylandPlugin_AndTheDisplayPluginShareNoComputer TestWaylandPlugin_SaysHowLongAClickAndAWakeTakeToBeSeen; do \
+	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
+	done; \
+	echo "$@: the wayland plugin passed its test and the Computer contract's"
+
+# test-sound-plugin starts the sound plugin of the image layout SOUND_LAYOUT, which mica plugin build made,
+# in VMs of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: its drivers pass the
+# Driver contract's suite, and a program in the VM plays and records with them (e2e/plugins). The log says
+# how long sound takes each way and what memory the drivers and their sound server have. It runs as root. It
+# is not part of ci: .github/workflows/plugins.yml runs it on the plugin it built.
+SOUND_TEST := $(CURDIR)/e2e/target/sound
+.PHONY: test-sound-plugin
+test-sound-plugin:
+	@set -e; mkdir -p $(SOUND_TEST)/reader; log=$(SOUND_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(SOUND_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(SOUND_TEST)/node.test ./internal/node); \
+	(cd e2e && CGO_ENABLED=0 go build -o $(SOUND_TEST)/sound ./plugins/sound); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) SOUND_LAYOUT=$(SOUND_LAYOUT) SOUND_PROGRAM=$(SOUND_TEST)/sound DEVICE_READER=$(SOUND_TEST)/reader/mica-device-reader; \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 15m -run '^TestTheSoundPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	if ! (cd $(SOUND_TEST) && ./node.test -test.run '^TestSoundPlugin_' -test.v -test.timeout 10m) >>$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	for test in TestTheSoundPluginServesItsSpeakerAndItsMicrophone TestSoundPlugin_SaysHowLongSoundTakesThroughASession; do \
+	  grep -q "^--- PASS: $$test " $$log || { echo "$@: $$test did not run" >&2; exit 1; }; \
+	done; \
+	echo "$@: the sound plugin passed its test and the Driver contract's"
+
+# test-elements-plugin starts the elements plugin of the image layout ELEMENTS_LAYOUT beside the display
+# plugin of DISPLAY_LAYOUT, which mica plugin build made, in VMs of the micad that serves at MICAD_SOCKET and
+# has its layers in MICAD_LAYERS: its driver passes the Driver contract's suite on a dialog that the test
+# installs in the VM from the base's packages, which it reaches through the egress gateway at EGRESS_CONTROL,
+# and presses its button (e2e/plugins). The log says how long a
+# reading takes and what memory the driver and its bus have. It runs as root. It is not part of ci:
+# .github/workflows/plugins.yml runs it on the plugins it built.
+ELEMENTS_TEST := $(CURDIR)/e2e/target/elements
+.PHONY: test-elements-plugin
+test-elements-plugin:
+	@set -e; mkdir -p $(ELEMENTS_TEST); log=$(ELEMENTS_TEST)/log; \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) EGRESS_CONTROL=$(EGRESS_CONTROL) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
+	if ! (cd e2e && go test -tags plugins_real -count=1 -v -timeout 15m -run '^TestTheElementsPlugin' ./plugins) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	grep -q "^--- PASS: TestTheElementsPluginReadsAndPressesWhatTheScreenShows " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
+	echo "$@: the elements plugin passed its test and the Driver contract's"
+
+# test-desk-plugins turns on the display, the sound and the elements plugins of the image layouts
+# DISPLAY_LAYOUT, SOUND_LAYOUT and ELEMENTS_LAYOUT, which mica plugin build made, by a Sandbox's list in one
+# VM of the micad that serves at MICAD_SOCKET and has its layers in MICAD_LAYERS: in a session with that
+# computer their drivers pass what the Computer contract's suite asks of the speaker, the microphone and the
+# elements (host/internal/node). The test's window is of the base's packages, which the VM reaches through the
+# egress gateway at EGRESS_CONTROL. It runs as root. It is not part of ci: .github/workflows/plugins.yml runs it
+# on the plugins it built.
+DESK_TEST := $(CURDIR)/e2e/target/desk
+.PHONY: test-desk-plugins
+test-desk-plugins:
+	@set -e; mkdir -p $(DESK_TEST)/reader; log=$(DESK_TEST)/log; \
+	(cd host && CGO_ENABLED=0 go build -o $(DESK_TEST)/reader/mica-device-reader ./cmd/mica-device-reader && CGO_ENABLED=0 go test -c -tags e2e_real,plugins_real -o $(DESK_TEST)/node.test ./internal/node); \
+	export MICAD_SOCKET=$(MICAD_SOCKET) MICAD_LAYERS=$(MICAD_LAYERS) EGRESS_CONTROL=$(EGRESS_CONTROL) DISPLAY_LAYOUT=$(DISPLAY_LAYOUT) SOUND_LAYOUT=$(SOUND_LAYOUT) ELEMENTS_LAYOUT=$(ELEMENTS_LAYOUT); \
+	export DEVICE_READER=$(DESK_TEST)/reader/mica-device-reader ELEMENTS_WINDOW=$(CURDIR)/e2e/testdata/elements/window.py; \
+	if ! (cd $(DESK_TEST) && ./node.test -test.run '^TestDesk_' -test.v -test.timeout 15m) >$$log 2>&1; then cat $$log; exit 1; fi; \
+	cat $$log; \
+	grep -q "^--- PASS: TestDesk_PassesTheComputerContractWithEveryDevice " $$log || { echo "$@: the test did not run" >&2; exit 1; }; \
+	echo "$@: the three plugins passed the Computer contract's suite"
+
 # test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
 # the package mica-node and the chart, built from this tree) and runs the tests of e2e/kubernetes/ on
 # it, Pods of mica-light with a claim among them. It changes the whole machine and takes nothing
@@ -599,25 +813,89 @@ repository:
 # kernel test-e2e boots, which is built only when it is missing.
 KUBERNETES_OUT := $(BUILD)/kubernetes
 KUBERNETES_VERSION := v0.0.0
+KUBERNETES_NODE := sudo MICA_DISPOSABLE_MACHINE=1 e2e/kubernetes/node.sh
+# kubernetes_tree <version>: the arguments node.sh takes the tree's MICA by: the version, and its
+# packages, chart and images.
+kubernetes_tree = $(1) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(1).tgz $(KUBERNETES_OUT)/images
+
+define require_disposable_machine
+@if [ "$$MICA_DISPOSABLE_MACHINE" != 1 ]; then \
+  echo "$@: this installs a Kubernetes node on this machine and takes nothing back; set MICA_DISPOSABLE_MACHINE=1 on one that is thrown away" >&2; exit 1; fi
+endef
+
+# build_kubernetes_tree <version>: what kubernetes_tree names.
+define build_kubernetes_tree
+$(MAKE) packages VERSION=$(1) PACKAGES_KERNEL=$(GUEST_VMLINUX)
+$(MAKE) bundle VERSION=$(1)
+@set -e; mkdir -p $(KUBERNETES_OUT); \
+docker buildx create --name mica-kubernetes --driver docker-container >/dev/null; \
+BUILDX_BUILDER=mica-kubernetes packaging/bundle/images.sh $(1) $(PACKAGES_DIR) $(KUBERNETES_OUT)/images; \
+docker buildx rm mica-kubernetes
+endef
+
+# run_kubernetes_tests <build tag>,<node.sh's arguments of the MICA to install>,<time limit>,<environment>
+define run_kubernetes_tests
+tooling/k3s/fetch.sh tooling/k3s/target
+@set -e; \
+(cd e2e && go test -c -tags $(1) -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes && CGO_ENABLED=0 go build -o $(KUBERNETES_OUT)/ ./kubernetes/ask ./kubernetes/app); \
+log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+$(KUBERNETES_NODE) $(2) tooling/k3s/target $(CURDIR)/build/test-images || { $(KUBERNETES_NODE) logs; exit 1; }; \
+sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(4) $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout $(3) 2>&1 | tee "$$log"; \
+n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
+echo "$@: $$n test(s) passed, selected by the $(1) tag in e2e/kubernetes"; \
+if [ "$$n" -eq 0 ] || grep -q '^FAIL\|^panic:\|^--- FAIL' "$$log" || ! grep -q '^PASS$$' "$$log"; then $(KUBERNETES_NODE) logs; exit 1; fi
+endef
+
 .PHONY: test-kubernetes
 test-kubernetes:
-	@if [ "$$MICA_DISPOSABLE_MACHINE" != 1 ]; then \
-	  echo "$@: this installs a Kubernetes node on this machine and takes nothing back; set MICA_DISPOSABLE_MACHINE=1 on one that is thrown away" >&2; exit 1; fi
-	$(MAKE) packages VERSION=$(KUBERNETES_VERSION) PACKAGES_KERNEL=$(GUEST_VMLINUX)
-	$(MAKE) bundle VERSION=$(KUBERNETES_VERSION)
+	$(require_disposable_machine)
+	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
+	$(call run_kubernetes_tests,kubernetes_real,$(call kubernetes_tree,$(KUBERNETES_VERSION)),30m,MICA_CHART=$(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz)
+
+# test-kubernetes-upgrade makes this machine a node of the release before this tree's
+# (tooling/previous-release/fetch.sh) as test-kubernetes makes one of the tree, and upgrades it to the
+# tree by the steps of docs/operations/cluster-upgrade.md under running and saved VMs. The tree is
+# built as the first release of the next minor, since the upgrade's checks go by the versions. It
+# needs what test-kubernetes needs, and skopeo.
+PREVIOUS_RELEASE = $(shell tooling/previous-release/fetch.sh version)
+PREVIOUS_RELEASE_DIR = $(CURDIR)/tooling/previous-release/target/$(PREVIOUS_RELEASE)
+KUBERNETES_BEFORE = $(PREVIOUS_RELEASE) $(PREVIOUS_RELEASE_DIR) $(PREVIOUS_RELEASE_DIR)/mica-chart-$(PREVIOUS_RELEASE).tgz $(PREVIOUS_RELEASE_DIR)
+UPGRADE_VERSION = $(shell tooling/previous-release/fetch.sh next)
+.PHONY: test-kubernetes-upgrade
+test-kubernetes-upgrade:
+	$(require_disposable_machine)
+	tooling/previous-release/fetch.sh tooling/previous-release/target
+	$(call build_kubernetes_tree,$(UPGRADE_VERSION))
+	$(call run_kubernetes_tests,kubernetes_upgrade,$(KUBERNETES_BEFORE),40m,UPGRADE_FROM="$(KUBERNETES_BEFORE)" UPGRADE_TO="$(call kubernetes_tree,$(UPGRADE_VERSION))")
+
+# test-host-upgrade installs the release before's packages on this machine, has systemd run micad
+# with Machines, upgrades the packages to the tree's and goes back, by docs/operations/upgrade.md, on
+# each VMM. It needs what test-kubernetes-upgrade needs but helm.
+.PHONY: test-host-upgrade
+test-host-upgrade:
+	$(require_disposable_machine)
+	tooling/previous-release/fetch.sh tooling/previous-release/target
+	$(MAKE) packages VERSION=$(UPGRADE_VERSION) PACKAGES_KERNEL=$(GUEST_VMLINUX)
+	sudo e2e/kubernetes/registry.sh $(CURDIR)/build/test-images
+	@set -e; mkdir -p $(BUILD)/host; \
+	(cd e2e && go test -c -tags host_upgrade -o $(BUILD)/host/host.test ./host); \
+	image=$$(grep -oE 'registry\.test:5443/library/busybox@sha256:[0-9a-f]{64}' e2e/kubernetes/cluster_test.go); \
+	sudo MICA_DISPOSABLE_MACHINE=1 UPGRADE_IMAGE="$$image" UPGRADE_FROM="$(PREVIOUS_RELEASE) $(PREVIOUS_RELEASE_DIR)" \
+	  UPGRADE_TO="$(UPGRADE_VERSION) $(PACKAGES_DIR)" $(BUILD)/host/host.test -test.v -test.timeout 30m
+
+# test-first-computer runs the commands of docs/operations/first-computer.md on this machine, from nothing
+# of Kubernetes to a computer whose screen Chrome clicks and types in, before and after its sleep
+# (e2e/kubernetes/first-computer.sh). DISPLAY_LAYOUT is the plugin display as mica plugin build leaves it.
+# It needs what test-kubernetes needs, skopeo and Chrome, and runs in .github/workflows/plugins.yml.
+.PHONY: test-first-computer
+test-first-computer:
+	$(require_disposable_machine)
+	@test -d "$(DISPLAY_LAYOUT)" || { echo "$@: DISPLAY_LAYOUT names no image layout" >&2; exit 1; }
+	$(call build_kubernetes_tree,$(KUBERNETES_VERSION))
 	tooling/k3s/fetch.sh tooling/k3s/target
-	@set -e; mkdir -p $(KUBERNETES_OUT); \
-	docker buildx create --name mica-kubernetes --driver docker-container >/dev/null; \
-	BUILDX_BUILDER=mica-kubernetes packaging/bundle/images.sh $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(KUBERNETES_OUT)/images; \
-	docker buildx rm mica-kubernetes; \
-	(cd e2e && go test -c -tags kubernetes_real -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes); \
-	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	node="sudo MICA_DISPOSABLE_MACHINE=1 e2e/kubernetes/node.sh"; \
-	$$node $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz $(KUBERNETES_OUT)/images tooling/k3s/target || { $$node logs; exit 1; }; \
-	sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout 20m 2>&1 | tee "$$log"; \
-	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by the kubernetes_real tag in e2e/kubernetes"; \
-	if [ "$$n" -eq 0 ] || grep -q '^FAIL\|^panic:\|^--- FAIL' "$$log" || ! grep -q '^PASS$$' "$$log"; then $$node logs; exit 1; fi
+	cd mica && go test -c -tags computer_real -o $(KUBERNETES_OUT)/screen.test ./internal/screen
+	e2e/kubernetes/first-computer.sh $(call kubernetes_tree,$(KUBERNETES_VERSION)) $(CURDIR)/tooling/k3s/target $(CURDIR)/build/test-images \
+	  $(abspath $(DISPLAY_LAYOUT)) $(KUBERNETES_OUT)/screen.test || { $(KUBERNETES_NODE) logs; exit 1; }
 
 # bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
 # assets, into $(BUNDLE_DIR) for VERSION: the chart as mica-chart-<VERSION>.tgz, the same objects
@@ -723,4 +1001,11 @@ sign-release:
 	@test -n "$(VERSION)" || { echo "$@: VERSION is not set; it is the tag of the release in $(RELEASE_DIR)" >&2; exit 2; }
 	cd tooling/packages && go run ./cmd/mica-pkgsign -time "$(SIGN_TIME)" $(CURDIR)/$(RELEASE_DIR) "$(VERSION)"
 
-ci: lint lint-imports lint-modules format generate-check breaking test build
+# ci is every target of the CI_ lists, and ci.yml's jobs run the same lists through ci-go, ci-repo,
+# ci-rust and ci-scripts.
+ci: lint format $(filter-out lint-% format-% test-% build-%,$(CI_TARGETS)) test build
+
+ci-go: $(CI_GO)
+ci-repo: $(CI_REPO)
+ci-rust: $(CI_RUST)
+ci-scripts: $(CI_SCRIPTS)

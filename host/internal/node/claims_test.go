@@ -153,10 +153,10 @@ func TestAClaimNeedsTheReleaseThatAddedIt(t *testing.T) {
 	root := t.TempDir()
 	mountFor(t, root, "uid-1")
 	require.NoError(t, shim.SetClaims(fakeClaims{"data": testClaim()}, "/kubelet", root))
-	rt.release = claimRelease - 1
+	rt.set(func() { rt.release = claimRelease - 1 })
 	err := createSandbox(t, api)
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
-	rt.release = claimRelease
+	rt.set(func() { rt.release = claimRelease })
 	require.NoError(t, createSandbox(t, api))
 }
 
@@ -288,13 +288,13 @@ func TestAVMWokenAfterItsSnapshotIsNotEnded(t *testing.T) {
 func TestAFailedSuspendWithAClaimEndsByTheStopThatWritesOut(t *testing.T) {
 	f := newClaimFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
-	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+	f.rt.set(func() { f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full") })
 	for range maxSuspendAttempts - 1 {
 		require.Error(t, f.endPod(t, "pod-1", "ctr-1"))
 		assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-1"), "it runs on")
 	}
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
-	assert.Len(t, callsWith(f.rt, "StopContainer"), 1, "its container is asked to end")
+	assert.Len(t, callsWith(f.rt, "SignalExec entrypoint"), 1, "its container is asked to end")
 	assert.Equal(t, StopGrace, f.rt.graces["pod-1"], "and the guest has the time to write out")
 	assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
 }
@@ -352,7 +352,7 @@ func TestAPodBootsColdWhenItsClaimChangedSinceTheSuspend(t *testing.T) {
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	at := f.nextPod(t)
-	f.rt.restoreErr = v1alpha2.NewStaleVolume("the disk has changed since the snapshot", "work")
+	f.rt.set(func() { f.rt.restoreErr = v1alpha2.NewStaleVolume("the disk has changed since the snapshot", "work") })
 
 	f.startNext(t)
 	created := f.rt.created["pod-2"]
@@ -386,7 +386,7 @@ func TestARestoreRefusedForAnotherReasonDoesNotBoot(t *testing.T) {
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	f.nextPod(t)
 	f.sandbox().OperatingMode = "Running"
-	f.rt.restoreErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "no memory")
+	f.rt.set(func() { f.rt.restoreErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "no memory") })
 	_, err := f.client.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "pod-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: uidSpec("uid-2")})
 	require.NoError(t, err)
 	_, err = f.client.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "pod-2"})

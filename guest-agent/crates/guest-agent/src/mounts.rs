@@ -155,6 +155,14 @@ impl Mounts for LinuxMounts {
             MsFlags::MS_NOSUID | MsFlags::MS_NOEXEC,
             Some(DEVPTS_OPTIONS),
         )?;
+        // What shm_open names files in, which programs of any user share.
+        mount_at(
+            Some("tmpfs"),
+            Path::new("/dev/shm"),
+            Some("tmpfs"),
+            MsFlags::MS_NOSUID | MsFlags::MS_NODEV,
+            Some("mode=1777"),
+        )?;
         // Current kernels attach /dev/console to init before it runs; attaching it again through
         // devtmpfs covers a kernel that did not. With no console configured it cannot be
         // opened, and the agent then has no stream to report on.

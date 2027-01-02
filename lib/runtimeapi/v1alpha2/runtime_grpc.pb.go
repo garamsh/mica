@@ -49,6 +49,9 @@ const (
 	RuntimeService_AttachLayer_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/AttachLayer"
 	RuntimeService_DetachLayer_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/DetachLayer"
 	RuntimeService_ApplyPlugins_FullMethodName         = "/mica.runtime.v1alpha2.RuntimeService/ApplyPlugins"
+	RuntimeService_AttachSharedMemory_FullMethodName   = "/mica.runtime.v1alpha2.RuntimeService/AttachSharedMemory"
+	RuntimeService_DetachSharedMemory_FullMethodName   = "/mica.runtime.v1alpha2.RuntimeService/DetachSharedMemory"
+	RuntimeService_OpenSharedMemory_FullMethodName     = "/mica.runtime.v1alpha2.RuntimeService/OpenSharedMemory"
 	RuntimeService_SetNetworkPolicy_FullMethodName     = "/mica.runtime.v1alpha2.RuntimeService/SetNetworkPolicy"
 	RuntimeService_GetRuntimeInfo_FullMethodName       = "/mica.runtime.v1alpha2.RuntimeService/GetRuntimeInfo"
 	RuntimeService_InspectMachine_FullMethodName       = "/mica.runtime.v1alpha2.RuntimeService/InspectMachine"
@@ -66,7 +69,9 @@ const (
 	RuntimeService_ListFiles_FullMethodName            = "/mica.runtime.v1alpha2.RuntimeService/ListFiles"
 	RuntimeService_SearchFiles_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/SearchFiles"
 	RuntimeService_Console_FullMethodName              = "/mica.runtime.v1alpha2.RuntimeService/Console"
+	RuntimeService_ConnectGuestPort_FullMethodName     = "/mica.runtime.v1alpha2.RuntimeService/ConnectGuestPort"
 	RuntimeService_PullImage_FullMethodName            = "/mica.runtime.v1alpha2.RuntimeService/PullImage"
+	RuntimeService_GetImagePull_FullMethodName         = "/mica.runtime.v1alpha2.RuntimeService/GetImagePull"
 	RuntimeService_ListImages_FullMethodName           = "/mica.runtime.v1alpha2.RuntimeService/ListImages"
 	RuntimeService_RemoveImage_FullMethodName          = "/mica.runtime.v1alpha2.RuntimeService/RemoveImage"
 	RuntimeService_AddBootSet_FullMethodName           = "/mica.runtime.v1alpha2.RuntimeService/AddBootSet"
@@ -116,6 +121,10 @@ type RuntimeServiceClient interface {
 	AttachLayer(ctx context.Context, in *AttachLayerRequest, opts ...grpc.CallOption) (*AttachLayerResponse, error)
 	DetachLayer(ctx context.Context, in *DetachLayerRequest, opts ...grpc.CallOption) (*DetachLayerResponse, error)
 	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
+	// Memory a guest shares with the host.
+	AttachSharedMemory(ctx context.Context, in *AttachSharedMemoryRequest, opts ...grpc.CallOption) (*AttachSharedMemoryResponse, error)
+	DetachSharedMemory(ctx context.Context, in *DetachSharedMemoryRequest, opts ...grpc.CallOption) (*DetachSharedMemoryResponse, error)
+	OpenSharedMemory(ctx context.Context, in *OpenSharedMemoryRequest, opts ...grpc.CallOption) (*OpenSharedMemoryResponse, error)
 	// Network policy (release 3).
 	SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
@@ -136,8 +145,11 @@ type RuntimeServiceClient interface {
 	ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error)
 	SearchFiles(ctx context.Context, in *SearchFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SearchFilesResponse], error)
 	Console(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsoleRequest, ConsoleResponse], error)
+	ConnectGuestPort(ctx context.Context, in *ConnectGuestPortRequest, opts ...grpc.CallOption) (*ConnectGuestPortResponse, error)
 	// Images.
 	PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*PullImageResponse, error)
+	// Release 21 (runtime-api.md, RA-205).
+	GetImagePull(ctx context.Context, in *GetImagePullRequest, opts ...grpc.CallOption) (*GetImagePullResponse, error)
 	ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error)
 	RemoveImage(ctx context.Context, in *RemoveImageRequest, opts ...grpc.CallOption) (*RemoveImageResponse, error)
 	// Boot sets (ADR 0063).
@@ -441,6 +453,36 @@ func (c *runtimeServiceClient) ApplyPlugins(ctx context.Context, in *ApplyPlugin
 	return out, nil
 }
 
+func (c *runtimeServiceClient) AttachSharedMemory(ctx context.Context, in *AttachSharedMemoryRequest, opts ...grpc.CallOption) (*AttachSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AttachSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_AttachSharedMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) DetachSharedMemory(ctx context.Context, in *DetachSharedMemoryRequest, opts ...grpc.CallOption) (*DetachSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DetachSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_DetachSharedMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) OpenSharedMemory(ctx context.Context, in *OpenSharedMemoryRequest, opts ...grpc.CallOption) (*OpenSharedMemoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenSharedMemoryResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_OpenSharedMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetNetworkPolicyResponse)
@@ -662,10 +704,30 @@ func (c *runtimeServiceClient) Console(ctx context.Context, opts ...grpc.CallOpt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type RuntimeService_ConsoleClient = grpc.BidiStreamingClient[ConsoleRequest, ConsoleResponse]
 
+func (c *runtimeServiceClient) ConnectGuestPort(ctx context.Context, in *ConnectGuestPortRequest, opts ...grpc.CallOption) (*ConnectGuestPortResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectGuestPortResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_ConnectGuestPort_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*PullImageResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PullImageResponse)
 	err := c.cc.Invoke(ctx, RuntimeService_PullImage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) GetImagePull(ctx context.Context, in *GetImagePullRequest, opts ...grpc.CallOption) (*GetImagePullResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetImagePullResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_GetImagePull_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -794,6 +856,10 @@ type RuntimeServiceServer interface {
 	AttachLayer(context.Context, *AttachLayerRequest) (*AttachLayerResponse, error)
 	DetachLayer(context.Context, *DetachLayerRequest) (*DetachLayerResponse, error)
 	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
+	// Memory a guest shares with the host.
+	AttachSharedMemory(context.Context, *AttachSharedMemoryRequest) (*AttachSharedMemoryResponse, error)
+	DetachSharedMemory(context.Context, *DetachSharedMemoryRequest) (*DetachSharedMemoryResponse, error)
+	OpenSharedMemory(context.Context, *OpenSharedMemoryRequest) (*OpenSharedMemoryResponse, error)
 	// Network policy (release 3).
 	SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
@@ -814,8 +880,11 @@ type RuntimeServiceServer interface {
 	ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error
 	SearchFiles(*SearchFilesRequest, grpc.ServerStreamingServer[SearchFilesResponse]) error
 	Console(grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]) error
+	ConnectGuestPort(context.Context, *ConnectGuestPortRequest) (*ConnectGuestPortResponse, error)
 	// Images.
 	PullImage(context.Context, *PullImageRequest) (*PullImageResponse, error)
+	// Release 21 (runtime-api.md, RA-205).
+	GetImagePull(context.Context, *GetImagePullRequest) (*GetImagePullResponse, error)
 	ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error)
 	RemoveImage(context.Context, *RemoveImageRequest) (*RemoveImageResponse, error)
 	// Boot sets (ADR 0063).
@@ -918,6 +987,15 @@ func (UnimplementedRuntimeServiceServer) DetachLayer(context.Context, *DetachLay
 func (UnimplementedRuntimeServiceServer) ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplyPlugins not implemented")
 }
+func (UnimplementedRuntimeServiceServer) AttachSharedMemory(context.Context, *AttachSharedMemoryRequest) (*AttachSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AttachSharedMemory not implemented")
+}
+func (UnimplementedRuntimeServiceServer) DetachSharedMemory(context.Context, *DetachSharedMemoryRequest) (*DetachSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DetachSharedMemory not implemented")
+}
+func (UnimplementedRuntimeServiceServer) OpenSharedMemory(context.Context, *OpenSharedMemoryRequest) (*OpenSharedMemoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenSharedMemory not implemented")
+}
 func (UnimplementedRuntimeServiceServer) SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetNetworkPolicy not implemented")
 }
@@ -969,8 +1047,14 @@ func (UnimplementedRuntimeServiceServer) SearchFiles(*SearchFilesRequest, grpc.S
 func (UnimplementedRuntimeServiceServer) Console(grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]) error {
 	return status.Error(codes.Unimplemented, "method Console not implemented")
 }
+func (UnimplementedRuntimeServiceServer) ConnectGuestPort(context.Context, *ConnectGuestPortRequest) (*ConnectGuestPortResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConnectGuestPort not implemented")
+}
 func (UnimplementedRuntimeServiceServer) PullImage(context.Context, *PullImageRequest) (*PullImageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PullImage not implemented")
+}
+func (UnimplementedRuntimeServiceServer) GetImagePull(context.Context, *GetImagePullRequest) (*GetImagePullResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetImagePull not implemented")
 }
 func (UnimplementedRuntimeServiceServer) ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListImages not implemented")
@@ -1485,6 +1569,60 @@ func _RuntimeService_ApplyPlugins_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_AttachSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AttachSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).AttachSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_AttachSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).AttachSharedMemory(ctx, req.(*AttachSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_DetachSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DetachSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).DetachSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_DetachSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).DetachSharedMemory(ctx, req.(*DetachSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_OpenSharedMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenSharedMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).OpenSharedMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_OpenSharedMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).OpenSharedMemory(ctx, req.(*OpenSharedMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_SetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetNetworkPolicyRequest)
 	if err := dec(in); err != nil {
@@ -1734,6 +1872,24 @@ func _RuntimeService_Console_Handler(srv interface{}, stream grpc.ServerStream) 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type RuntimeService_ConsoleServer = grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]
 
+func _RuntimeService_ConnectGuestPort_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConnectGuestPortRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).ConnectGuestPort(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_ConnectGuestPort_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).ConnectGuestPort(ctx, req.(*ConnectGuestPortRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_PullImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PullImageRequest)
 	if err := dec(in); err != nil {
@@ -1748,6 +1904,24 @@ func _RuntimeService_PullImage_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RuntimeServiceServer).PullImage(ctx, req.(*PullImageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_GetImagePull_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetImagePullRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).GetImagePull(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_GetImagePull_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).GetImagePull(ctx, req.(*GetImagePullRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1993,6 +2167,18 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RuntimeService_ApplyPlugins_Handler,
 		},
 		{
+			MethodName: "AttachSharedMemory",
+			Handler:    _RuntimeService_AttachSharedMemory_Handler,
+		},
+		{
+			MethodName: "DetachSharedMemory",
+			Handler:    _RuntimeService_DetachSharedMemory_Handler,
+		},
+		{
+			MethodName: "OpenSharedMemory",
+			Handler:    _RuntimeService_OpenSharedMemory_Handler,
+		},
+		{
 			MethodName: "SetNetworkPolicy",
 			Handler:    _RuntimeService_SetNetworkPolicy_Handler,
 		},
@@ -2033,8 +2219,16 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RuntimeService_RemoveFile_Handler,
 		},
 		{
+			MethodName: "ConnectGuestPort",
+			Handler:    _RuntimeService_ConnectGuestPort_Handler,
+		},
+		{
 			MethodName: "PullImage",
 			Handler:    _RuntimeService_PullImage_Handler,
+		},
+		{
+			MethodName: "GetImagePull",
+			Handler:    _RuntimeService_GetImagePull_Handler,
 		},
 		{
 			MethodName: "ListImages",

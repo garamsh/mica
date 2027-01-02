@@ -128,6 +128,8 @@ type Templates struct {
 	servicesTimeout time.Duration
 	log             *slog.Logger
 	now             func() time.Time
+	// wakes are the restores of claimed Sandboxes, by the sandbox's id.
+	wakes apart[string]
 
 	mu      sync.Mutex
 	pending map[string]templateJob
@@ -162,10 +164,11 @@ func NewTemplates(shim *Shim, sandboxes SandboxWriter, templates TemplateReader,
 // every interval until ctx ends and neither waiting for the other: a snapshot
 // takes as long as its template's VM needs to be ready.
 func (t *Templates) Run(ctx context.Context) {
-	var wakes sync.WaitGroup
-	wakes.Go(func() { t.every(ctx, t.wakeClaimed) })
+	defer t.wakes.wait()
+	var waking sync.WaitGroup
+	waking.Go(func() { t.every(ctx, t.wakeClaimed) })
 	t.every(ctx, t.makeSnapshots)
-	wakes.Wait()
+	waking.Wait()
 }
 
 // every calls pass now and every interval until ctx ends.
@@ -182,21 +185,25 @@ func (t *Templates) every(ctx context.Context, pass func(context.Context)) {
 	}
 }
 
-// wakeClaimed restores the VM of each warm pool's Sandbox a claim adopted or
-// that is gone.
+// wakeClaimed starts the restore of the VM of each warm pool's Sandbox a claim
+// adopted or that is gone.
 func (t *Templates) wakeClaimed(ctx context.Context) {
 	for _, sandbox := range t.pooled() {
-		obj, err := t.sandboxes.Sandbox(ctx, sandbox.ref)
-		if err != nil && !errors.Is(err, ErrSandboxNotFound) {
-			t.log.Warn("read a warm pool's Sandbox", "sandbox", sandbox.ref, "error", err)
-			continue
-		}
-		if _, pooled := obj.Labels[labelWarmPool]; pooled && err == nil {
-			continue
-		}
-		if err := t.shim.wakeFor(ctx, sandbox.id); err != nil {
-			t.log.Warn("restore a claimed Sandbox from its template snapshot", "sandbox", sandbox.ref, "error", err)
-		}
+		t.wakes.start(sandbox.id, func() { t.wakeIfClaimed(ctx, sandbox) })
+	}
+}
+
+func (t *Templates) wakeIfClaimed(ctx context.Context, sandbox pooledVM) {
+	obj, err := t.sandboxes.Sandbox(ctx, sandbox.ref)
+	if err != nil && !errors.Is(err, ErrSandboxNotFound) {
+		t.log.Warn("read a warm pool's Sandbox", "sandbox", sandbox.ref, "error", err)
+		return
+	}
+	if _, pooled := obj.Labels[labelWarmPool]; pooled && err == nil {
+		return
+	}
+	if err := t.shim.wakeFor(ctx, sandbox.id); err != nil {
+		t.log.Warn("restore a claimed Sandbox from its template snapshot", "sandbox", sandbox.ref, "error", err)
 	}
 }
 
@@ -491,6 +498,7 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 	}
 	spec := job.plan.spec
 	raw, err := json.Marshal(struct {
+		Form                       int
 		Template, Handler, Plugins string
 		Kernel                     string
 		Drivers                    []string
@@ -501,7 +509,7 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 		Share                      bool
 		CPUs                       uint32
 		MemoryBytes, RootDiskBytes uint64
-	}{job.template, job.handler, combination(job.baked), kernel, drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, spec.SecurityContext, job.plan.layout.Containers, job.plan.share,
+	}{templateKeyForm, job.template, job.handler, combination(job.baked), kernel, drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, spec.SecurityContext, job.plan.layout.Containers, job.plan.share,
 		job.plan.size.resources.GetCpuCount(), job.plan.size.resources.GetMemoryBytes(), job.plan.size.rootDiskBytes})
 	if err != nil {
 		return "", fmt.Errorf("encode the template's key: %w", err)
@@ -526,9 +534,11 @@ func keyedRuntime(info *v1alpha2.GetRuntimeInfoResponse) (drivers []string, kern
 	return drivers, kernel
 }
 
-// templateKeyForm is raised when templateKey takes another input, so the
-// snapshots made under the keys of before are reclaimed.
-const templateKeyForm = 1
+// templateKeyForm is raised when templateKey takes another input, or the node
+// agent makes a template's VM otherwise from the same input, so the snapshots
+// made under the keys of before are reclaimed. 2: a container is made with its
+// additional groups.
+const templateKeyForm = 2
 
 // templatesMadeBy names templateKeyForm and what a key takes from a handler.
 // No key names a snapshot made under another value again.
@@ -624,7 +634,7 @@ func (t *Templates) run(ctx context.Context, runtime v1alpha2.RuntimeServiceClie
 		if err := t.shim.pullImage(ctx, runtime, t.shim.podOf(job.sandboxID), &v1alpha2.ImageRef{Repository: c.repository, Digest: req.GetImageDigest()}); err != nil {
 			return err
 		}
-		if _, err := runtime.CreateContainer(ctx, req); err != nil {
+		if err := t.shim.createInRuntime(ctx, runtime, job.handler, req); err != nil {
 			return runtimeError("create container "+req.GetName()+" in machine "+id, err)
 		}
 		if _, err := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: id, Name: req.GetName()}); err != nil {

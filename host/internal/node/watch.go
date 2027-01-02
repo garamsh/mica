@@ -73,13 +73,13 @@ func (s *Shim) watch(sandboxID string) {
 			case m.GetState() == v1alpha2.MachineState_MACHINE_STATE_FAULTED:
 				exitStatus, faulted = exitVMFaulted, "the Machine is faulted: "+m.GetLastFailureReason()
 			default:
-				s.settle(sandboxID, machineID, m)
+				s.settle(sandboxID, machineID, epoch, m)
 				continue
 			}
 			if s.movedOn(sandboxID, machineID, epoch) {
 				continue
 			}
-			s.settle(sandboxID, machineID, m)
+			s.settle(sandboxID, machineID, epoch, m)
 			s.mu.Lock()
 			if cur, ok := s.recs.Containers[sandboxID]; ok && cur.Proc.Status == statusRunning && cur.Disk == nil && cur.MachineID == machineID {
 				if cur.Proc.Signalled != 0 {
@@ -98,7 +98,7 @@ func (s *Shim) watch(sandboxID string) {
 						continue
 					}
 					s.log.Warn("container ended with no exit of its own", "container", ctr.ID, "machine", machineID, "exit_status", exitVMFaulted, "reason", faulted)
-					s.stop(ctr.ID, "", ctr.Proc, exitVMFaulted)
+					s.stopWithVM(ctr)
 				}
 				s.stop(sandboxID, "", cur.Proc, exitStatus)
 				if err := s.save(); err != nil {
@@ -115,8 +115,9 @@ func (s *Shim) watch(sandboxID string) {
 // process Machine m, the sandbox's as the machineID of it, reports Exited, with
 // the exit it recorded, once the relay of the container's output has reached
 // the end micad holds, so the output is in its stdio paths before the exit is
-// answered.
-func (s *Shim) settle(sandboxID, machineID string, m *v1alpha2.Machine) {
+// answered. An end read before the count of the Machine's restarts passed epoch
+// may be of a process that has been started again since, and is left.
+func (s *Shim) settle(sandboxID, machineID string, epoch uint64, m *v1alpha2.Machine) {
 	for _, held := range m.GetContainers() {
 		if held.GetState() != v1alpha2.ContainerState_CONTAINER_STATE_EXITED {
 			continue
@@ -142,15 +143,23 @@ func (s *Shim) settle(sandboxID, machineID string, m *v1alpha2.Machine) {
 			}
 		}
 		s.mu.Lock()
-		if cur, ok := s.recs.Containers[ended.ID]; ok && cur == ended && cur.Proc.Status == statusRunning {
+		if cur, ok := s.recs.Containers[ended.ID]; ok && cur == ended && cur.Proc.Status == statusRunning && s.restarts[machineID] == epoch {
 			code, faulted := containerExit(held.GetExit())
 			if cur.Proc.Signalled != 0 && faulted != "" {
 				code, faulted = signalExitOffset+cur.Proc.Signalled, ""
 			}
+			withVM := endedWithVM(held.GetExit())
+			if withVM && faulted == "" && cur.Proc.Signalled == 0 {
+				faulted = held.GetExit().GetReason()
+			}
 			if faulted != "" {
 				s.log.Warn("container ended with no exit of its own", "container", cur.ID, "machine", machineID, "exit_status", code, "reason", faulted)
 			}
-			s.stop(cur.ID, "", cur.Proc, code)
+			if withVM {
+				s.stopWithVM(cur)
+			} else {
+				s.stop(cur.ID, "", cur.Proc, code)
+			}
 			if err := s.save(); err != nil {
 				s.log.Warn("save records", "error", err)
 			}
@@ -358,6 +367,20 @@ func containerExit(r *v1alpha2.ExecRecord) (uint32, string) {
 		return exitVMFaulted, "the container was cut short: " + r.GetReason()
 	default:
 		return execExitStatus(r), ""
+	}
+}
+
+// endedWithVM answers whether a container's exit is its VM's end and not its
+// own: cut short, or the exit that micad gives a container whose VM ended under
+// it, which carries a reason where a process's own exit has none.
+func endedWithVM(r *v1alpha2.ExecRecord) bool {
+	switch r.GetStatus() {
+	case v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
+		return true
+	case v1alpha2.ExecStatus_EXEC_STATUS_EXITED:
+		return r.GetExitCode() == exitVMFaulted && r.GetReason() != ""
+	default:
+		return false
 	}
 }
 

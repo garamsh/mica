@@ -96,7 +96,7 @@ func TestPool_AMachineTakesASlotAndThePoolIsFilledAgain(t *testing.T) {
 		before := freeSlots(t)
 
 		w := watchLinks(t)
-		g := l.start("m", egressTo(5000))
+		g := l.start("m", ingressOn(5000))
 		slotTap, ok := slotHolding(before, g.identity.Addresses)
 		require.True(t, ok, "the Machine's addresses %v are a slot's", g.identity.Addresses)
 		w.settle(t)
@@ -112,8 +112,8 @@ func TestPool_AMachineTakesASlotAndThePoolIsFilledAgain(t *testing.T) {
 		up, chainsThen := w.wasUp(g.tap)
 		require.True(t, up)
 		assert.Contains(t, chainsThen, g.tap, "the rules were committed before the link came up")
-		assert.True(t, g.reaches(t, g.to4(outside4, 5000), outside4, 5000), "the Machine's traffic passes as its policy allows")
-		assert.False(t, g.reaches(t, g.to4(outside4, 6000), outside4, 6000), "and nothing else")
+		assert.True(t, g.admits(t, outside4, 5000), "the Machine's traffic passes as its policy allows")
+		assert.False(t, g.admits(t, outside4, 6000), "and nothing else")
 
 		require.True(t, eventually(func() bool { return len(freeSlots(t)) == 2 }), "the pool is filled again")
 		for name, addrs := range freeSlots(t) {
@@ -143,7 +143,7 @@ func TestPool_AReleasedSlotLosesItsRulesAndIsTakenAgainFirst(t *testing.T) {
 		l := newPoolLab(t, pooled(dualStack(), 1))
 		ctx := context.Background()
 
-		first := l.start("first", egressTo(5000))
+		first := l.start("first", ingressOn(5000))
 		index := first.linkIndex
 		require.True(t, eventually(func() bool { return len(freeSlots(t)) == 1 }), "the pool is filled again")
 
@@ -164,11 +164,11 @@ func TestPool_AReleasedSlotLosesItsRulesAndIsTakenAgainFirst(t *testing.T) {
 			assert.Equal(t, unix.RTPROT_KERNEL, int(r.Protocol), "no route of the Machine's is left: %s", r.Dst)
 		}
 
-		second := l.start("second", egressTo(6000))
+		second := l.start("second", ingressOn(6000))
 		assert.ElementsMatch(t, first.identity.Addresses, second.identity.Addresses, "the next Machine takes the returned slot")
 		assert.Equal(t, index, second.linkIndex)
-		assert.True(t, second.reaches(t, second.to4(outside4, 6000), outside4, 6000), "under its own policy")
-		assert.False(t, second.reaches(t, second.to4(outside4, 5000), outside4, 5000), "not the one before it")
+		assert.True(t, second.admits(t, outside4, 6000), "under its own policy")
+		assert.False(t, second.admits(t, outside4, 5000), "not the one before it")
 	})
 }
 
@@ -176,7 +176,7 @@ func TestPool_AWithdrawnMachineKeepsItsSlotAndTakesItBackAtTheNextApply(t *testi
 	inNamespace(t, func(t *testing.T) {
 		l := newPoolLab(t, pooled(dualStack(), 1))
 		ctx := context.Background()
-		g := l.start("m", egressTo(5000))
+		g := l.start("m", ingressOn(5000))
 		require.True(t, eventually(func() bool { return len(freeSlots(t)) == 1 }))
 
 		g.endVMM()
@@ -187,7 +187,7 @@ func TestPool_AWithdrawnMachineKeepsItsSlotAndTakesItBackAtTheNextApply(t *testi
 		require.NoError(t, err)
 		assert.NotElementsMatch(t, g.identity.Addresses, other.Addresses, "a withdrawn Machine's slot is not given to another")
 
-		tap, err := l.net.Apply(ctx, g.id, vmmUser, egressTo(5000))
+		tap, err := l.net.Apply(ctx, g.id, vmmUser, ingressOn(5000))
 		require.NoError(t, err)
 		assert.Equal(t, g.linkIndex, linkNamed(t, tap).Attrs().Index, "the next Apply takes the same device")
 	})
@@ -220,7 +220,7 @@ func TestPool_ARestartFindsTheSlotsAgainFromTheKernelAndTheRecords(t *testing.T)
 	inNamespace(t, func(t *testing.T) {
 		l := newPoolLab(t, pooled(dualStack(), 2))
 		ctx := context.Background()
-		policy := egressTo(5000)
+		policy := ingressOn(5000)
 		running := l.start("running", policy)
 		stopped := l.start("stopped", policy)
 		require.True(t, eventually(func() bool { return len(freeSlots(t)) == 2 }))
@@ -236,7 +236,7 @@ func TestPool_ARestartFindsTheSlotsAgainFromTheKernelAndTheRecords(t *testing.T)
 		assert.Empty(t, lost)
 
 		assert.NotNil(t, linkNamed(t, running.tap), "the running Machine keeps its tap")
-		assert.True(t, running.reaches(t, running.to4(outside4, 5000), outside4, 5000))
+		assert.True(t, running.admits(t, outside4, 5000))
 		assert.Nil(t, linkNamed(t, stopped.tap), "the stopped Machine's tap is gone")
 		slots := freeSlots(t)
 		_, ok := slotHolding(slots, stopped.identity.Addresses)

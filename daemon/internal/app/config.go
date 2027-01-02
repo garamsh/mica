@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -25,6 +26,8 @@ import (
 	"github.com/garamsh/mica/daemon/internal/image"
 	"github.com/garamsh/mica/daemon/internal/imagestore"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
+	handoverclient "github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -107,6 +110,9 @@ type Config struct {
 	// attach plugin layers by digest (ADR 0180). Without it the layer calls
 	// and Apply plugins are refused.
 	Layers *LayersConfig `json:"layers,omitempty"`
+	// SharedMemory, when set, lets a Machine's guest share memory with the host.
+	// Without it no VMM is started with a directory for one.
+	SharedMemory *SharedMemoryConfig `json:"shared_memory,omitempty"`
 	// Supervision, when set, starts a real micad-supervisor per Machine in place
 	// of the in-memory substitute.
 	Supervision *SupervisionConfig `json:"supervision,omitempty"`
@@ -289,6 +295,15 @@ type RegistryConfig struct {
 	// does. A mirror gets no credential a call brings; over https it gets the
 	// node's own credential for the mirror's host, over http none.
 	Mirrors map[string][]string `json:"mirrors,omitempty"`
+	// LayerDirectory is the absolute path of a directory holding blobs as an
+	// OCI image layout does, blobs/sha256/<hex>, such as containerd's content
+	// store: a layer found there, which the registry says the pull may read, is
+	// not fetched (ADR 0241).
+	LayerDirectory string `json:"layer_directory,omitempty"`
+	// LayerDirectoryRegistries are the registry hosts whose images' layers are
+	// read from LayerDirectory, which each is trusted to answer for; with none
+	// it is not read.
+	LayerDirectoryRegistries []string `json:"layer_directory_registries,omitempty"`
 }
 
 // callTimeout returns the configured bound, or the default when none is set.
@@ -384,6 +399,10 @@ type DiskConfig struct {
 type VMMConfig struct {
 	Binary       string `json:"binary"`
 	BinarySHA256 string `json:"binary_sha256"`
+	// Restores are the VMMs of earlier versions the node restores a snapshot
+	// with, each the version that made it (ADR 0234). mica gen micad-config
+	// fills it from a package's vmm.json.
+	Restores []RestoredVMMConfig `json:"restores"`
 	// Kernels are the guest kernels the node offers, by name; a name is 1 to
 	// 63 characters of lowercase letters, digits and "-". A Machine records
 	// the name it is created with and boots the file the name maps to.
@@ -396,6 +415,23 @@ type VMMConfig struct {
 	// BootSets are the kernel and initrd pairs the node offers an OS-form
 	// Machine by name (ADR 0058); a name is as a kernel's. None is allowed.
 	BootSets map[string]BootSetConfig `json:"boot_sets"`
+}
+
+// RestoredVMMConfig is a VMM of another version: its version, and its binary
+// by absolute path and SHA-256 in hex.
+type RestoredVMMConfig struct {
+	Version      string `json:"version"`
+	Binary       string `json:"binary"`
+	BinarySHA256 string `json:"binary_sha256"`
+}
+
+// restores are Restores as the Drivers take them.
+func (c VMMConfig) restores() []vmmconfig.Executable {
+	var out []vmmconfig.Executable
+	for _, r := range c.Restores {
+		out = append(out, vmmconfig.Executable{Version: r.Version, Binary: r.Binary, SHA256: r.BinarySHA256})
+	}
+	return out
 }
 
 // BootSetConfig is one boot set: a kernel and an initrd, each by absolute path
@@ -491,7 +527,7 @@ func (c VMMConfig) checkKernels() error {
 // and the node's userfaultfd device, where its kernel offers one (ADR 0177).
 func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 	return firecracker.Config{
-		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
+		Binary: c.Binary, BinarySHA256: c.BinarySHA256, Restores: c.restores(),
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
 		Userfaultfd: firecracker.UserfaultfdDevice(),
@@ -502,7 +538,7 @@ func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 // directories.
 func (c VMMConfig) cloudHypervisor(dirs cloudhypervisor.RunDirs) cloudhypervisor.Config {
 	return cloudhypervisor.Config{
-		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
+		Binary: c.Binary, BinarySHA256: c.BinarySHA256, Restores: c.restores(),
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
 	}
@@ -576,19 +612,17 @@ type NetworkConfig struct {
 	IPv6Prefix string `json:"ipv6_prefix"`
 	// Resolvers are the addresses the guest is told to resolve names with.
 	Resolvers []string `json:"resolvers"`
-	// NoMasquerade are CIDRs, in the families the node serves, that traffic
-	// from a Machine reaches with the Machine's own source address (ADR 0049).
-	NoMasquerade []string `json:"no_masquerade"`
-	// AllowPrefixes are CIDRs inside the private, shared and link-local
-	// ranges that a Machine's new connections may still reach (ADR 0114).
-	// Empty by default, which keeps those ranges closed.
+	// NoMasquerade and AllowPrefixes said how what a Machine opened by its
+	// own policy left the node. Nothing does now (ADR 0262), so a value is
+	// refused, naming the field.
+	NoMasquerade  []string `json:"no_masquerade"`
 	AllowPrefixes []string `json:"allow_prefixes"`
 	// SlotPool is how many network slots the node keeps prepared, each a tap
 	// with its addresses, so a Machine that asks for no address starts
 	// without making them (ADR 0118 item 2). Zero, the default, keeps none.
 	SlotPool int `json:"slot_pool"`
-	// Gateway is the egress gateway every Machine of the node leaves
-	// through (ADR 0118 item 7); absent, the node sends none there.
+	// Gateway is the egress gateway, the only way out of the node's Machines
+	// (ADR 0262); absent, they reach nothing.
 	Gateway *GatewayConfig `json:"gateway"`
 }
 
@@ -606,7 +640,7 @@ type GatewayConfig struct {
 	// its proxy and its LLM listener.
 	Ports []uint16 `json:"ports"`
 	// TCPPort is the gateway's listener the rest of a Machine's TCP but port
-	// 25 is sent to; 0 sends none there.
+	// 25 is sent to. It is required.
 	TCPPort uint16 `json:"tcp_port"`
 }
 
@@ -636,19 +670,13 @@ func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error)
 		}
 		out.Resolvers = append(out.Resolvers, a)
 	}
-	for _, s := range c.NoMasquerade {
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			return out, fmt.Errorf("network.no_masquerade: %w", err)
+	for _, gone := range []struct {
+		field  string
+		values []string
+	}{{"no_masquerade", c.NoMasquerade}, {"allow_prefixes", c.AllowPrefixes}} {
+		if len(gone.values) > 0 {
+			return out, fmt.Errorf("network.%s is no setting any more: a Machine reaches nothing but the egress gateway of network.gateway; take it out and allow the destination in the gateway's table", gone.field)
 		}
-		out.NoMasquerade = append(out.NoMasquerade, p)
-	}
-	for _, s := range c.AllowPrefixes {
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			return out, fmt.Errorf("network.allow_prefixes: %w", err)
-		}
-		out.AllowPrefixes = append(out.AllowPrefixes, p)
 	}
 	if g := c.Gateway; g != nil {
 		if out.Gateway.Address, err = netip.ParseAddr(g.Address); err != nil {
@@ -679,6 +707,18 @@ type HostDirectoryConfig struct {
 	Root string `json:"root"`
 	// Virtiofsd is the absolute path of the virtiofsd that serves a share.
 	Virtiofsd string `json:"virtiofsd"`
+}
+
+// SharedMemoryConfig is where the memory guests share with the host is and how
+// much of it the node gives.
+type SharedMemoryConfig struct {
+	// Directory is the absolute, clean path of a directory micad makes, on which
+	// each Machine gets a tmpfs of its own. A micad in a container needs it on a
+	// mount that propagates to the host, or the next one finds none of them.
+	Directory string `json:"directory"`
+	// MaxBytes is the most memory all Machines share together. The memory runtime
+	// info reports for the node is less by it.
+	MaxBytes uint64 `json:"max_bytes"`
 }
 
 // LayersConfig is the node's layer directory (ADR 0180 item 1).
@@ -746,6 +786,9 @@ func ParseConfig(raw []byte) (Config, error) {
 	return c, nil
 }
 
+// maxSocketPath is what the address of a Unix socket holds beside its final zero.
+const maxSocketPath = 107
+
 func (c Config) check() error {
 	if c.MetricsAddress != "" {
 		if _, _, err := net.SplitHostPort(c.MetricsAddress); err != nil {
@@ -755,6 +798,8 @@ func (c Config) check() error {
 	switch {
 	case !filepath.IsAbs(c.Socket.Path):
 		return fmt.Errorf("socket.path %q is not an absolute path", c.Socket.Path)
+	case len(handoverclient.Socket(c.Socket.Path)) > maxSocketPath:
+		return fmt.Errorf("socket.path %q is too long: with the %q of the second socket it may have %d bytes", c.Socket.Path, handoverclient.Socket(""), maxSocketPath)
 	case !filepath.IsAbs(c.StateDir):
 		return fmt.Errorf("state_dir %q is not an absolute path", c.StateDir)
 	case c.Driver != DriverMemory && c.Driver != DriverFirecracker && c.Driver != DriverCloudHypervisor:
@@ -787,6 +832,10 @@ func (c Config) check() error {
 		return fmt.Errorf("host_directory.virtiofsd %q is not an absolute path", c.HostDirectory.Virtiofsd)
 	case c.Layers != nil && (!filepath.IsAbs(c.Layers.Directory) || filepath.Clean(c.Layers.Directory) != c.Layers.Directory):
 		return fmt.Errorf("layers.directory %q is not an absolute, clean path", c.Layers.Directory)
+	case c.SharedMemory != nil && (!filepath.IsAbs(c.SharedMemory.Directory) || filepath.Clean(c.SharedMemory.Directory) != c.SharedMemory.Directory || c.SharedMemory.Directory == "/"):
+		return fmt.Errorf("shared_memory.directory %q is not an absolute, clean path other than /", c.SharedMemory.Directory)
+	case c.SharedMemory != nil && c.SharedMemory.MaxBytes == 0:
+		return errors.New("shared_memory.max_bytes is 0: a node that shares no memory has no shared_memory section")
 	case c.Driver == DriverMemory && c.Registry != nil:
 		return fmt.Errorf("the registry section is for a real driver, not %q", c.Driver)
 	case c.Driver == DriverMemory && c.ImageStore != nil:

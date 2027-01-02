@@ -51,10 +51,7 @@ func ipv6Ready(t *testing.T, link netlink.Link) bool {
 func TestGuest_ARouterAdvertisementIsDropped(t *testing.T) {
 	inNamespace(t, func(t *testing.T) {
 		l := newLab(t, dualStack())
-		// The policy allows every ICMPv6 packet to every address, the host's
-		// among them, so that nothing but the tap's own check stops the
-		// advertisement: the inet chains would drop it otherwise.
-		g := l.start("m", machine.NetworkPolicy{Egress: []machine.NetworkRule{allow("::/0", machine.ProtocolICMPv6)}})
+		g := l.start("m", machine.NetworkPolicy{})
 
 		// A bare tap, with nothing to filter it, is the control: it shows that
 		// the host would act on this advertisement, here by taking a default
@@ -95,6 +92,7 @@ func TestGuest_ARouterAdvertisementIsDropped(t *testing.T) {
 		require.True(t, g.port.receives(func(s seen) bool { return s.icmpType == typeNeighbourAdvert && s.dst == g.ll6 }),
 			"the host answers a solicitation sent after the advertisement")
 		assert.False(t, defaultRouterVia(t, g.linkIndex, g.ll6), "an advertisement from the Machine's tap is dropped")
+		assert.False(t, g.passesTap(t, routerAdvert(g.mac, g.ll6)), "at the tap, before the chains that drop what a Machine opens")
 	})
 }
 

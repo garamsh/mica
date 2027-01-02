@@ -4,7 +4,6 @@ holds the digest of.
 */}}
 {{- define "mica.micadConfigData" -}}
 {{- $state := clean .Values.node.stateDir -}}
-{{- $egress := include "mica.egressControl" . -}}
   {{- range $h, $handler := .Values.node.handlers }}
   {{- $vmm := $handler.driver | replace "-" "_" }}
   {{- $defaults := dict
@@ -27,17 +26,25 @@ holds the digest of.
     "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
     "layers" (dict "directory" (printf "%s/mica-node/plugins/sha256" $state))
   }}
+  {{- with $.Values.node.devices.sharedMemoryBytes }}
+  {{- $_ := set $set "shared_memory" (dict "directory" (printf "%s/%s" (include "mica.sharedMemoryDir" $) $h) "max_bytes" (int64 .)) }}
+  {{- end }}
+  {{- $registry := dict }}
   {{- with $.Values.node.registryMirrors }}
-  {{- $_ := set $set "registry" (dict "mirrors" (deepCopy .)) }}
+  {{- $_ := set $registry "mirrors" (deepCopy .) }}
+  {{- end }}
+  {{- with $.Values.node.containerdContentDir }}
+  {{- $_ := set $registry "layer_directory" (clean .) }}
+  {{- with $.Values.node.containerdContentRegistries }}
+  {{- $_ := set $registry "layer_directory_registries" . }}
+  {{- end }}
+  {{- end }}
+  {{- with $registry }}
+  {{- $_ := set $set "registry" . }}
   {{- end }}
   {{- $t := $.Values.gateway.transparent }}
-  {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
-  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
-  {{- if include "mica.gatewayTCP" $ }}
-  {{- $_ := set $gateway "tcp_port" $t.tcpPort }}
-  {{- end }}
+  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "tcp_port" $t.tcpPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
   {{- $_ := set $set "network" (dict "gateway" $gateway) }}
-  {{- end }}
   {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
   {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}
   {{- $doc = $doc | replace "{{" "{{\"{{\"}}" }}
@@ -67,7 +74,6 @@ reaches mica-node at /run/mica/node/shim.sock.
 */ -}}
 {{- $ns := .Release.Namespace -}}
 {{- $state := clean .Values.node.stateDir -}}
-{{- $egress := include "mica.egressControl" . -}}
 {{- $nodeConfig := and .Values.node.nodeAPI.tlsSecretName true -}}
 {{- if and .Values.node.metricsAddress (not $nodeConfig) -}}
 {{- fail "node.metricsAddress is set in mica-node's configuration file, which needs node.nodeAPI.tlsSecretName" -}}
@@ -192,7 +198,6 @@ subjects:
   - kind: ServiceAccount
     name: mica-node
     namespace: {{ $ns }}
-{{- if .Values.gateway.enabled }}
 ---
 {{- /* The ModelProviders' keys, which mica-node alone reads and seals to the gateway's key (ADR 0229). */}}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -222,7 +227,6 @@ subjects:
   - kind: ServiceAccount
     name: mica-node
     namespace: {{ $ns }}
-{{- end }}
 ---
 {{- /*
 Each handler's micad configuration template: the image's files by default, under the handler's own
@@ -258,6 +262,7 @@ data:
       "authentication" .Values.node.nodeAPI.authentication
       "authorization" .Values.node.nodeAPI.authorization
       "preview" .Values.node.nodeAPI.preview
+      "sessions" .Values.node.nodeAPI.sessions
     }}
     {{- $cfg := dict "nodeAPI" $api }}
     {{- with .Values.node.metricsAddress }}{{- $_ := set $cfg "metricsAddress" . }}{{- end }}
@@ -289,6 +294,8 @@ spec:
       annotations:
         # micad reads its configuration when it starts, so a change to it restarts the Pods.
         checksum/micad-config: {{ include "mica.micadConfigData" . | sha256sum }}
+        # mica-node reads whether it serves sessions when it starts.
+        checksum/sessions: {{ .Values.node.nodeAPI.sessions | toJson | sha256sum }}
     spec:
       serviceAccountName: mica-node
       hostNetwork: true
@@ -353,6 +360,9 @@ spec:
             - --kubelet-kubeconfig={{ . }}
             {{- end }}
             - --kubelet-root={{ clean .Values.node.kubelet.rootDir }}
+            {{- if .Values.node.prepareImages }}
+            - --cri-socket={{ clean .Values.node.containerdRunDir }}/containerd.sock
+            {{- end }}
             {{- with .Values.node.diskAfter }}
             - --disk-after={{ . }}
             {{- end }}
@@ -368,6 +378,9 @@ spec:
             {{- with .Values.node.templateDiskBudget }}
             - --template-disk-budget={{ . }}
             {{- end }}
+            {{- with .Values.node.wakePortRange }}
+            - --wake-port-range={{ . }}
+            {{- end }}
             {{- with .Values.node.machineDefaults }}
             {{- with .vcpus }}
             - --default-vcpus={{ . }}
@@ -379,7 +392,15 @@ spec:
             - --default-root-disk={{ . }}
             {{- end }}
             {{- end }}
-            {{- if $egress }}
+            {{- with .Values.node.devices }}
+            {{- if .enabled }}
+            - --device-reader=/usr/libexec/mica/device-reader/mica-device-reader
+            - --device-reader-cgroup=/sys/fs/cgroup/mica-device-readers
+            - --device-reader-users={{ int64 .users.first }}:{{ int64 .users.count }}
+            - --device-memory-limit={{ .memoryLimit }}
+            - --device-readers-memory-limit={{ .readersMemoryLimit }}
+            {{- end }}
+            {{- end }}
             - --egress-control={{ include "mica.gatewayRunDir" . }}/control.sock
             - --egress-listen={{ .Values.gateway.listenAddress }}
             - --egress-secret-namespace={{ .Values.gateway.namespace }}
@@ -389,6 +410,8 @@ spec:
             {{- with .Values.node.egressInternal }}
             - --egress-internal={{ join "," . }}
             {{- end }}
+            {{- if .Values.gateway.containerSockets.enabled }}
+            - --container-sockets={{ include "mica.socketDriverDir" . }}/csi.sock
             {{- end }}
           env:
             - name: NODE_NAME
@@ -424,6 +447,10 @@ spec:
               mountPath: /host
               readOnly: true
               mountPropagation: HostToContainer
+            {{- if .Values.node.devices.enabled }}
+            - name: cgroup
+              mountPath: /sys/fs/cgroup
+            {{- end }}
             {{- with .Values.node.kubelet }}
             {{- if .kubeconfig }}
             - name: kubelet-kubeconfig
@@ -434,10 +461,8 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
-            {{- if $egress }}
             - name: run-gateway
               mountPath: {{ include "mica.gatewayRunDir" . }}
-            {{- end }}
             {{- if $nodeConfig }}
             - name: node-config
               mountPath: /etc/mica-node/config
@@ -446,6 +471,38 @@ spec:
               mountPath: /etc/mica-node/tls
               readOnly: true
             {{- end }}
+            {{- /* The kubelet sees the mounts mica-node makes below a Pod's directory. */}}
+            {{- if .Values.gateway.containerSockets.enabled }}
+            - name: kubelet-pods
+              mountPath: {{ clean .Values.node.kubelet.rootDir }}/pods
+              mountPropagation: Bidirectional
+            - name: socket-driver
+              mountPath: {{ include "mica.socketDriverDir" . }}
+            {{- end }}
+        {{- /* It names the driver's socket to the kubelet, and runs as root for the two directories alone. */}}
+        {{- if .Values.gateway.containerSockets.enabled }}
+        - name: socket-driver-registrar
+          {{- with .Values.gateway.containerSockets.registrar.image }}
+          image: {{ printf "%s:%s" .repository .tag }}
+          imagePullPolicy: {{ .pullPolicy }}
+          {{- end }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path={{ include "mica.socketDriverDir" . }}/csi.sock
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: socket-driver
+              mountPath: /csi
+            - name: kubelet-plugins-registry
+              mountPath: /registration
+        {{- end }}
         {{- range $h, $_ := .Values.node.handlers }}
         - name: {{ $h }}
           image: {{ include "mica.image" (dict "image" $.Values.node.image "root" $) }}
@@ -470,9 +527,21 @@ spec:
             - name: kubelet-pods
               mountPath: {{ clean $.Values.node.kubelet.rootDir }}/pods
               mountPropagation: HostToContainer
+            {{- /* micad mounts each VM's memory below it. On the node too, the mounts outlive the
+            container, as the VMs do, and the next one finds them. */}}
+            {{- if $.Values.node.devices.sharedMemoryBytes }}
+            - name: shared-memory
+              mountPath: {{ include "mica.sharedMemoryDir" $ }}
+              mountPropagation: Bidirectional
+            {{- end }}
             - name: micad-rendered-config
               mountPath: {{ include "mica.renderedConfigDir" $ }}
               readOnly: true
+            {{- with $.Values.node.containerdContentDir }}
+            - name: containerd-content
+              mountPath: {{ clean . }}
+              readOnly: true
+            {{- end }}
         {{- end }}
       volumes:
         - name: state
@@ -499,6 +568,12 @@ spec:
           hostPath:
             path: /sys/fs/cgroup
             type: Directory
+        {{- if .Values.node.devices.sharedMemoryBytes }}
+        - name: shared-memory
+          hostPath:
+            path: {{ include "mica.sharedMemoryDir" . }}
+            type: DirectoryOrCreate
+        {{- end }}
         - name: lib-modules
           hostPath:
             path: /lib/modules
@@ -507,6 +582,12 @@ spec:
           hostPath:
             path: {{ clean .Values.node.kubelet.rootDir }}/pods
             type: Directory
+        {{- with .Values.node.containerdContentDir }}
+        - name: containerd-content
+          hostPath:
+            path: {{ clean . }}
+            type: Directory
+        {{- end }}
         - name: micad-config
           configMap:
             name: micad-config
@@ -524,11 +605,19 @@ spec:
             type: Directory
         {{- end }}
         {{- end }}
-        {{- if $egress }}
         - name: run-gateway
           hostPath:
             path: {{ include "mica.gatewayRunDir" . }}
             type: DirectoryOrCreate
+        {{- if .Values.gateway.containerSockets.enabled }}
+        - name: socket-driver
+          hostPath:
+            path: {{ include "mica.socketDriverDir" . }}
+            type: DirectoryOrCreate
+        - name: kubelet-plugins-registry
+          hostPath:
+            path: {{ clean .Values.node.kubelet.rootDir }}/plugins_registry
+            type: Directory
         {{- end }}
         {{- if $nodeConfig }}
         - name: node-config
@@ -540,7 +629,7 @@ spec:
         {{- end }}
 ---
 {{- /*
-The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19,
+The rights to call the node API by Kubernetes RBAC, bound to nobody (lib/capabilityapi, NAPI-19,
 ADR 0194 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in
 each namespace whose Sandboxes the program reaches. It holds no sandboxes/restart: the node API
 serves no restart call, and the name is reserved by the specification.
@@ -553,7 +642,7 @@ metadata:
     {{- include "mica.labels" . | nindent 4 }}
 rules:
   - apiGroups: [agents.x-k8s.io]
-    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy]
+    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy{{ if .Values.node.prepareImages }}, sandboxes/prepare{{ end }}]
     verbs: [create]
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes/ports]
@@ -561,3 +650,37 @@ rules:
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes/files]
     verbs: [get, update]
+{{- /*
+The rights to a Sandbox's sessions by Kubernetes RBAC, one ClusterRole for each role of the Computer
+contract, bound to nobody (docs/architecture/computer.md §Rights). They are apart from
+sandbox-node-api so that no binding of it gains them. RBAC does not see the actor a caller acts
+through, so the person's is for a program that opens it for a person alone.
+*/}}
+{{- range $role := list "agent" "person" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sandbox-sessions-{{ $role }}
+  labels:
+    {{- include "mica.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/describe]
+    verbs: [get]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/{{ $role }}, sandboxes/process]
+    verbs: [create]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/monitor, sandboxes/elements]
+    verbs: [get, update]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/speaker]
+    verbs: [get]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/pointer, sandboxes/keyboard, sandboxes/microphone]
+    verbs: [update]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/halt]
+    verbs: [create, delete]
+{{- end }}
