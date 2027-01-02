@@ -122,6 +122,9 @@ func serve(t *testing.T, onSocket bool, s computertest.Scenario, broken ...compu
 	}
 	c := computerfake.New(options)
 	t.Cleanup(c.Close)
+	if s.Name == "Unchanged" {
+		c.DrawLate()
+	}
 	for _, f := range broken {
 		c.Break(f)
 	}

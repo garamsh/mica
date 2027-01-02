@@ -168,6 +168,8 @@ type Computer struct {
 	expired map[string]bool
 	proofs  *dpop.Verifier
 	faults  map[fault]bool
+	// drawsLate has a click show the pointer where it came to, and what the program drew soon after.
+	drawsLate bool
 	// arrivals numbers the halts of the computer as they arrive, and lastHalt is the latest carried out.
 	arrivals, lastHalt uint64
 }

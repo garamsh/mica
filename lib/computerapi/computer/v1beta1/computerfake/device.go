@@ -389,7 +389,14 @@ func (c *Computer) point(a *pointerv1beta1.Action) {
 	case *pointerv1beta1.Action_Release:
 		desk.held = slices.DeleteFunc(desk.held, func(b uint32) bool { return b == r.Release.GetButton() })
 	case *pointerv1beta1.Action_Click:
+		left := rect{desk.x, desk.y, 1, 1}
 		to(r.Click.GetAt())
+		if c.drawsLate {
+			desk.fill(left, [3]byte{0x40, 0x40, 0x40})
+			desk.fill(rect{desk.x, desk.y, 1, 1}, [3]byte{0xff, 0xff, 0xff})
+			time.AfterFunc(lateDraw, c.drawLate)
+			return
+		}
 		for range max(r.Click.GetCount(), 1) {
 			desk.click()
 		}
@@ -415,7 +422,18 @@ func (c *Computer) element(a *elementsv1beta1.Action) {
 	}
 }
 
-// shown hands what an action changed on the desk to every watch.
+// lateDraw is how long after the pointer's move a program draws for a click, where it draws late.
+const lateDraw = time.Millisecond
+
+func (c *Computer) drawLate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.desk.begin()
+	c.desk.click()
+	c.shown(nil)
+}
+
+// shown hands what an action, or no action, changed on the desk to every watch.
 func (c *Computer) shown(a *action) {
 	damage := c.desk.damage()
 	if len(damage) == 0 {
@@ -425,7 +443,7 @@ func (c *Computer) shown(a *action) {
 		for _, l := range s.leases {
 			if l.watch != nil {
 				l.watch.changed(damage)
-				if s == a.s {
+				if a != nil && s == a.s {
 					l.watch.causes = append(l.watch.causes, a.act.GetKey())
 				}
 			}
