@@ -19,6 +19,7 @@ import (
 	"github.com/garamsh/mica/host/internal/onehost/administration"
 	"github.com/garamsh/mica/host/internal/onehost/admission"
 	"github.com/garamsh/mica/host/internal/onehost/clientsocket"
+	"github.com/garamsh/mica/host/internal/onehost/signatures"
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/lib/hostapi"
 	"github.com/garamsh/mica/lib/nodeapi"
@@ -37,14 +38,14 @@ const (
 )
 
 // signatures answers as it is told, and counts.
-type signatures struct {
+type fakeSignatures struct {
 	refusals []admission.Refusal
 	err      error
 	during   func()
 	asked    int
 }
 
-func (s *signatures) Check(context.Context, *v1beta1.Sandbox) ([]admission.Refusal, error) {
+func (s *fakeSignatures) Check(context.Context, *v1beta1.Sandbox) ([]admission.Refusal, error) {
 	s.asked++
 	if s.during != nil {
 		s.during()
@@ -57,7 +58,7 @@ type host struct {
 	dir        string
 	store      *store.Store
 	sockets    *clientsocket.Sockets
-	signatures *signatures
+	signatures *fakeSignatures
 	changes    int
 	handler    http.Handler
 }
@@ -68,7 +69,7 @@ func newHost(t *testing.T) *host {
 	dir, err := os.MkdirTemp("", "host")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	h := &host{t: t, dir: filepath.Join(dir, "sandboxes"), signatures: &signatures{}}
+	h := &host{t: t, dir: filepath.Join(dir, "sandboxes"), signatures: &fakeSignatures{}}
 	held, err := store.Open(h.dir)
 	require.NoError(t, err)
 	t.Cleanup(held.Close)
@@ -207,6 +208,14 @@ func TestPut_MakesNothingOfAnImageThatIsNotTrusted(t *testing.T) {
 	assert.NotEmpty(t, w.Header().Get("Retry-After"))
 	assert.Empty(t, h.store.List(""))
 	assert.Zero(t, h.changes)
+}
+
+func TestPut_RefusesAnImageThatItsRegistryDoesNotHave(t *testing.T) {
+	h := newHost(t)
+	h.signatures.err = &signatures.MissingError{Missing: []admission.Refusal{{Field: "spec.podTemplate.spec.containers[0].image", Reason: "no such image"}}}
+	refused := h.problem(h.call("PUT", ws, wanted), hostapi.ProblemSandboxRefused)
+	assert.Equal(t, []hostapi.Refusal{{Field: "spec.podTemplate.spec.containers[0].image", Reason: "no such image"}}, refused.Refusals)
+	assert.Empty(t, h.store.List(""))
 }
 
 // Another put may come while the signatures are read.

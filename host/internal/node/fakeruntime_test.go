@@ -324,12 +324,22 @@ func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
 	}
 }
 
-// endContainers ends the running containers of a machine that went down, as
-// micad does: each exits 255.
+// The reasons micad gives the end of a container whose Machine ended, by which it starts one again.
+const (
+	endedUnder     = "the Machine ended under the container"
+	endedUnstarted = "the Machine ended before the container started"
+)
+
+// endContainers ends the containers of a machine that went down, as micad does:
+// a running one exits 255, and a created one did not start.
 func (f *fakeRuntime) endContainers(id string) {
 	for _, c := range f.ctrs[id] {
-		if c.exec != nil && c.exec.record == nil {
-			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: exitVMFaulted, Reason: "the Machine ended under the container"})
+		switch {
+		case c.exec == nil:
+			c.exec = &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec, Container: c.req.GetName()}, done: make(chan struct{})}
+			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: endedUnstarted})
+		case c.exec.record == nil:
+			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: exitVMFaulted, Reason: endedUnder})
 		}
 	}
 }
@@ -373,7 +383,7 @@ func (f *fakeRuntime) StartContainer(_ context.Context, req *v1alpha2.StartConta
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container not startable")
 	}
 	// A container the Machine's end cut short starts again on its kept layer (RA-195).
-	if c.exec != nil && c.exec.record != nil && endedWithVM(c.exec.record) {
+	if c.exec != nil && (c.exec.record.GetReason() == endedUnder || c.exec.record.GetReason() == endedUnstarted) {
 		c.exec = nil
 	}
 	if c.exec != nil {

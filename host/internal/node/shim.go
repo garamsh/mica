@@ -991,7 +991,9 @@ func (s *Shim) start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 // started and then exited (ADR 0193 item 1.5). A Kill of the container
 // meanwhile is answered first: what started for it is stopped and the Start is
 // refused. A container an earlier node agent made may have been started by it
-// and not recorded so, and is looked for in the Machine the same way.
+// and not recorded so, and is looked for in the Machine the same way. One that
+// was not started when its VM ended is started now: micad answers which that is,
+// and refuses one whose own program did not start.
 func (s *Shim) startContainer(ctx context.Context, c *container) error {
 	sandbox := s.recs.Containers[c.SandboxID]
 	if sandbox != nil && sandbox.FromTemplate != nil && sandbox.FromTemplate.Pooled && sandbox.Disk != nil {
@@ -1006,16 +1008,20 @@ func (s *Shim) startContainer(ctx context.Context, c *container) error {
 	s.busy[k] = "starting"
 	s.mu.Unlock()
 	var err error
-	start := true
+	start, asks := true, false
 	if adopted || takenUp {
 		var resp *v1alpha2.InspectMachineResponse
 		if resp, err = runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID}); err == nil {
 			held := slices.IndexFunc(resp.GetMachine().GetContainers(), func(c *v1alpha2.Container) bool { return c.GetName() == name })
 			start = held < 0 && takenUp || held >= 0 && resp.GetMachine().GetContainers()[held].GetState() == v1alpha2.ContainerState_CONTAINER_STATE_CREATED
+			asks = held >= 0 && takenUp && resp.GetMachine().GetContainers()[held].GetExit().GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED
 		}
 	}
-	if err == nil && start {
+	if err == nil && (start || asks) {
 		_, err = runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: machineID, Name: name})
+		if asks && v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
+			err = nil
+		}
 	}
 	s.mu.Lock()
 	delete(s.busy, k)

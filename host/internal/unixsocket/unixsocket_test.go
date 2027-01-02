@@ -60,4 +60,12 @@ func TestListen_LeavesWhatIsNoSocketOfAnEarlierRun(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(path, "held"), 0o700))
 	_, err := unixsocket.Listen(path, 0o600)
 	require.ErrorContains(t, err, "remove the old socket")
+
+	file := filepath.Join(dir(t), "a.sock")
+	require.NoError(t, os.WriteFile(file, []byte("kept"), 0o600))
+	_, err = unixsocket.Listen(file, 0o600)
+	require.ErrorContains(t, err, "is no socket")
+	held, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, "kept", string(held))
 }

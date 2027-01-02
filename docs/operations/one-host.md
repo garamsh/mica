@@ -38,7 +38,7 @@ Whoever opens the administration socket may make and delete every computer of th
 
 With `requireSignature`, an image names its registry as well as its digest, and a Sandbox is refused while a registry does not answer.
 
-A kept computer follows the trust policy of now. Its images are checked when `mica-host` starts and before each start of its VM. One that the policy refuses does not run: its VM is stopped, its disk is kept, and its condition `Ready` names each image and why. It runs again on its disk once the policy allows it. While a registry does not answer, a VM that runs runs on, and nothing else of the computer is started.
+A kept computer follows the trust policy of now. Its images are checked when `mica-host` starts and before each start of its VM. One that the policy refuses does not run: its VM is stopped, its disk is kept, and its condition `Ready` names each image and why. It runs again on its disk once the policy allows it. While a registry does not answer, or no longer has the image, a VM that runs runs on, and nothing else of the computer is started.
 
 ## Making a computer
 
@@ -76,6 +76,7 @@ host --request DELETE "$sandbox"
 - The `PUT` answers once the Sandbox is kept. The computer runs when its condition `Ready` is `True`. Until then the condition's message says what is done or what stands in the way, and `mica-host` tries again by itself.
 - A Sandbox with a field that one host cannot serve is refused whole, with each such field and what to write in its place, and nothing is made. Claims, Secrets, Services, service accounts, templates and the kubelet's probes are among them.
 - A second `PUT` changes the labels and annotations alone. For any other change, delete the computer and make another.
+- The `sizeLimit` of an `emptyDir` with the medium `Memory` is its size. That of one on the disk is added to the size of the computer's disk, and nothing stops the volume at it.
 - The `DELETE` answers when the delete has begun. The computer and its disk are gone when a `GET` answers 404.
 
 The calls and their problems are listed in `lib/hostapi`.
@@ -118,8 +119,8 @@ curl --silent --unix-socket /run/mica-host/clients/helper/computer.sock \
 | What ended | What becomes of the computers |
 |---|---|
 | `mica-host` | they run on, and the next `mica-host` takes them up. A delete that had begun is finished. The client sockets are served again at the same paths, and a client opens its session anew |
-| a computer's VM | it starts again on its disk. An `emptyDir` with the medium `Memory` is empty then |
-| a container | it starts again as the Pod's `restartPolicy` says |
+| a computer's VM | it starts again on its disk, and its containers on what they wrote. An `emptyDir` with the medium `Memory` is empty then, and an init container that had ended does not run again to fill it |
+| a container | it starts again as the Pod's `restartPolicy` says, as a new container: what it wrote outside a volume is gone, as on a cluster |
 | the host | each computer starts again on its disk once micad and `mica-host` run |
 
 A VM that no Sandbox names is left as it is, and named in the log at each start. The other way round, a Sandbox whose VM micad no longer has gets no other, since its disk would be empty: its condition `Ready` says so, and it is yours to delete and make again.

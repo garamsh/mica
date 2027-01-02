@@ -137,7 +137,8 @@ func (c *computer) vm(sandbox *v1beta1.Sandbox) node.PodVM {
 const signaturesRead = "the signatures"
 
 // allow asks the trust policy for the images of the computer, and answers an
-// error that names each it refuses, or says that a registry did not answer.
+// error that names each it refuses, or says that a registry did not answer or
+// has the image no more.
 func (c *computer) allow(ctx context.Context, sandbox *v1beta1.Sandbox) error {
 	c.trusted, c.refused = false, false
 	refusals, err := c.signatures.Check(ctx, sandbox)
@@ -154,7 +155,7 @@ func (c *computer) allow(ctx context.Context, sandbox *v1beta1.Sandbox) error {
 // bring takes the computer one step towards its Sandbox: its VM first, which
 // the trust policy allows before each of its starts, then its containers. A VM
 // that an earlier mica-host left running is stopped on its disk where the
-// policy refuses it, and runs on while a registry does not answer.
+// policy refuses it, and runs on while a registry does not say what signed it.
 func (c *computer) bring(ctx context.Context, sandbox *v1beta1.Sandbox) standing {
 	run := func(message string, do func() error) standing {
 		return c.try("", message, func() error {

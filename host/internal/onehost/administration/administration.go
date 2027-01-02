@@ -17,6 +17,7 @@ import (
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/host/internal/onehost/admission"
 	"github.com/garamsh/mica/host/internal/onehost/clientsocket"
+	"github.com/garamsh/mica/host/internal/onehost/signatures"
 	"github.com/garamsh/mica/host/internal/onehost/store"
 	"github.com/garamsh/mica/lib/hostapi"
 	"github.com/garamsh/mica/lib/nodeapi"
@@ -200,6 +201,9 @@ func (s server) keep(ctx context.Context, asked *v1beta1.Sandbox) (*v1beta1.Sand
 		return kept, made, err
 	}
 	refusals, err := s.Signatures.Check(ctx, asked)
+	if missing, ok := errors.AsType[*signatures.MissingError](err); ok {
+		refusals, err = missing.Missing, nil
+	}
 	if err != nil {
 		return nil, false, hostapi.NewProblem(hostapi.ProblemSignaturesUnavailable, err.Error())
 	}

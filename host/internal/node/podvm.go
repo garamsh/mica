@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -139,7 +140,8 @@ func (c *container) standing() Standing {
 // starts on the disk it had, or a container that ended because its VM did,
 // which starts on what it wrote (RA-196). It is refused for anything else. A
 // call that was cut off is repeated: what it had started is then found
-// running.
+// running. A container that its Machine does not start again ended for good,
+// and its Standing says so from then on.
 func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	key, isContainer := s.vmKey(id)
 	if isContainer {
@@ -175,6 +177,10 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	}
 	s.mu.Lock()
 	delete(s.busy, k)
+	if errors.Is(err, errEndedForGood) {
+		p.Exit.WithVM = false
+		return s.save()
+	}
 	if err != nil {
 		return err
 	}
@@ -226,13 +232,34 @@ func startMachineAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClien
 	return nil
 }
 
+// errEndedForGood is a container cut short in a VM that runs on, which micad
+// starts no more.
+var errEndedForGood = errors.New("the container was cut short and its VM was not")
+
 // startContainerAgain starts a container that its VM's end cut short. One that
 // ran again and has ended of itself meanwhile is refused by micad and counts as
-// started: the watch then finds the end it had.
+// started: the watch then finds the end it had. One that micad refuses and that
+// still has the end it had is errEndedForGood.
 func startContainerAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, machineID, name string) error {
-	_, err := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: machineID, Name: name})
-	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
-		return runtimeError("start container "+name+" in machine "+machineID, err)
+	_, refused := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: machineID, Name: name})
+	if refused == nil {
+		return nil
+	}
+	if v1alpha2.KindOf(refused) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
+		return runtimeError("start container "+name+" in machine "+machineID, refused)
+	}
+	resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID})
+	if err != nil {
+		return runtimeError("inspect machine "+machineID, err)
+	}
+	m := resp.GetMachine()
+	if m.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return runtimeError("start container "+name+" in machine "+machineID, refused)
+	}
+	for _, held := range m.GetContainers() {
+		if held.GetName() == name && endedWithVM(held.GetExit()) {
+			return errEndedForGood
+		}
 	}
 	return nil
 }
