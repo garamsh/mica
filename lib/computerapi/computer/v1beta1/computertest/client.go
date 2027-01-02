@@ -66,6 +66,15 @@ func (s *suite) request(cred Credential, method, path string, body []byte) (int,
 	return resp.StatusCode, resp.Header, data
 }
 
+// at is where the credential reaches the computer.
+func (s *suite) at(cred Credential) wire.Endpoint {
+	to := s.Endpoint
+	if cred.Socket != "" {
+		to.Socket = cred.Socket
+	}
+	return to
+}
+
 // do makes a call and leaves its answer to be read, all within Config.Wait.
 func (s *suite) do(cred Credential, method, path string, body io.Reader) *http.Response {
 	s.Helper()
@@ -74,13 +83,13 @@ func (s *suite) do(cred Credential, method, path string, body io.Reader) *http.R
 	req, err := http.NewRequestWithContext(ctx, method, s.Endpoint.Path(path), body)
 	require.NoError(s, err)
 	req.Header = s.headerFor(cred, method, path)
-	return s.send(req)
+	return s.send(s.at(cred), req)
 }
 
-// send makes the request and leaves its answer to be read.
-func (s *suite) send(req *http.Request) *http.Response {
+// send makes the request at the endpoint and leaves its answer to be read.
+func (s *suite) send(at wire.Endpoint, req *http.Request) *http.Response {
 	s.Helper()
-	transport := s.Endpoint.Transport()
+	transport := at.Transport()
 	s.Cleanup(transport.CloseIdleConnections)
 	resp, err := transport.RoundTrip(req)
 	require.NoError(s, err)
@@ -146,7 +155,7 @@ type media struct {
 }
 
 func (s *suite) dial(cred Credential, path string, limit int) (*wire.Conn, error) {
-	return s.Endpoint.Dial(s.Context(), path, s.header(cred, path), limit)
+	return s.at(cred).Dial(s.Context(), path, s.header(cred, path), limit)
 }
 
 func (s *suite) open(cred Credential) *session {

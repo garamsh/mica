@@ -1,8 +1,8 @@
 # One host without Kubernetes
 
-How to run computers from `Sandbox` objects on a host that is no Kubernetes node: starting `mica-host`, asking it for a computer, and what a restart leaves. Why it works as it does is in [ADR 0265](../architecture/adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md).
+How to run computers from `Sandbox` objects on a host that is no Kubernetes node: starting `mica-host`, asking it for a computer, giving a client a socket to it, and what a restart leaves. Why it works as it does is in [ADR 0265](../architecture/adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md).
 
-It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is not part of MICA v0.5.0; v0.5.1 brings it. Today a computer is made, listed, inspected and deleted. It serves no sessions, does not sleep, and has no way out to a network, and no package holds `mica-host` yet.
+It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is not part of MICA v0.5.0; v0.5.1 brings it. Today a computer is made, listed, inspected and deleted, and serves the Computer contract on client sockets, with sessions and processes. It has no devices, is not put to sleep by its `operatingMode`, and has no way out to a network, and no package holds `mica-host` yet.
 
 ## What it needs
 
@@ -30,7 +30,8 @@ It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is 
 | `runtimes` | the socket of each micad, by the `runtimeClassName` that names it | refused, and so is a file that lacks the one a kept Sandbox names |
 | `socket.path` | the administration socket | `/run/mica-host/host.sock` |
 | `socket.mode` | its permissions in octal | `0600` |
-| `state_dir` | where the Sandboxes are kept; only `mica-host`'s user reads it | `/var/lib/mica-host` |
+| `socket_dir` | where the client sockets are served | `/run/mica-host/clients` |
+| `state_dir` | where the Sandboxes and the client sockets are kept; only `mica-host`'s user reads it | `/var/lib/mica-host` |
 | `trust_policy` | the signers of images, as the `spec` of a `TrustPolicy` has them ([cluster-install.md](./cluster-install.md)) | no signature is required |
 
 Whoever opens the administration socket may make and delete every computer of the host. Give it to another user only where that user may do so.
@@ -79,11 +80,44 @@ host --request DELETE "$sandbox"
 
 The calls and their problems are listed in `lib/hostapi`.
 
+## Giving a client a socket
+
+A client uses a computer on a socket of its own, which opens the computers and the roles that it names and nothing else. The socket is the client's credential: whoever can open it is the caller, and there is no token. Two clients that are to be told apart get two sockets.
+
+```json
+{
+  "computers": [{ "namespace": "default", "name": "first" }],
+  "roles": ["agent"],
+  "user": 1000
+}
+```
+
+```sh
+socket=http://mica/v1alpha1/sockets/helper
+
+host --request PUT --data @socket.json "$socket"
+host http://mica/v1alpha1/sockets
+host --request DELETE "$socket"
+```
+
+The answer's `path` is where the socket is, `/run/mica-host/clients/helper/computer.sock`. Without `user` only `mica-host`'s own user opens it, and a `group` lets its members open it too. A box that is to use the computer is given the directory and not the socket, since a restart makes the socket anew in it.
+
+On the socket each computer serves the Computer contract ([computer.md](../architecture/computer.md)) below `/v1/namespaces/<namespace>/sandboxes/<name>`, over HTTP without TLS:
+
+```sh
+curl --silent --unix-socket /run/mica-host/clients/helper/computer.sock \
+  http://computer/v1/namespaces/default/sandboxes/first/describe/v1beta1
+```
+
+- **A computer that the socket does not name** is refused with 403, made or not. One may be named before it is made.
+- **`roles`** are those a session may take, `agent`, `person` or both. With none the socket opens no device and no process, and the base calls still run commands in the computer.
+- **A second `PUT`** changes what the socket opens. A session that lost its computer or its role ends at its next renewal, which is within a minute. A change of the user or the group ends the connections there are, and so does a `DELETE`.
+
 ## What a restart leaves
 
 | What ended | What becomes of the computers |
 |---|---|
-| `mica-host` | they run on, and the next `mica-host` takes them up. A delete that had begun is finished |
+| `mica-host` | they run on, and the next `mica-host` takes them up. A delete that had begun is finished. The client sockets are served again at the same paths, and a client opens its session anew |
 | a computer's VM | it starts again on its disk. An `emptyDir` with the medium `Memory` is empty then |
 | a container | it starts again as the Pod's `restartPolicy` says |
 | the host | each computer starts again on its disk once micad and `mica-host` run |

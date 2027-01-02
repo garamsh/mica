@@ -14,7 +14,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica,
 | [install.md](./install.md) | The packages, or what to place where by hand, the configuration, the unit and its permissions, boot sets, the first start |
 | [upgrade.md](./upgrade.md) | Replacing micad while Machines run: what survives a restart, the order, a package upgrade, a rollback |
 | [recovery.md](./recovery.md) | After a micad crash, after a host reboot, and when the state directory is damaged or lost |
-| [one-host.md](./one-host.md) | A host without Kubernetes that runs computers from `Sandbox` objects: `mica-host`, its configuration, making and deleting a computer, and what a restart leaves |
+| [one-host.md](./one-host.md) | A host without Kubernetes that runs computers from `Sandbox` objects: `mica-host`, its configuration, making and deleting a computer, giving a client a socket to it, and what a restart leaves |
 | [kubernetes-node.md](./kubernetes-node.md) | A Kubernetes node of the operator's cluster: its requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, and the `mica.garam.sh/NodeReady` condition the node agent writes |
 | [cluster-install.md](./cluster-install.md) | Installing MICA's install bundle on the operator's Kubernetes cluster: the release's bundle and its checks, what it needs first, the Secrets the operator makes, the chart's values, the signing policy, connecting to garam, and the plain manifests |
 | [persistent-volumes.md](./persistent-volumes.md) | A workspace that keeps its files in a PersistentVolumeClaim: what the cluster needs, which claims work, size and growth, suspend and a changed image, and getting the files out |
