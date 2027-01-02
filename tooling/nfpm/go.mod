@@ -5,8 +5,8 @@ go 1.27.4
 tool github.com/goreleaser/nfpm/v2/cmd/nfpm
 
 require (
-	charm.land/lipgloss/v2 v2.1.1 // indirect
-	dario.cat/mergo v1.0.2 // indirect
+	charm.land/lipgloss/v2 v2.1.2 // indirect
+	dario.cat/mergo v1.1.0 // indirect
 	github.com/AlekSi/pointer v1.2.0 // indirect
 	github.com/Masterminds/goutils v1.1.1 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
@@ -16,12 +16,12 @@ require (
 	github.com/abemedia/go-cfb v0.2.0 // indirect
 	github.com/anchore/ar v0.1.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
-	github.com/buger/jsonparser v1.7.0 // indirect
+	github.com/buger/jsonparser v1.8.0 // indirect
 	github.com/caarlos0/go-version v0.2.2 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/fang v1.0.1 // indirect
-	github.com/charmbracelet/ultraviolet v0.0.0-20260811164956-006e29f97886 // indirect
-	github.com/charmbracelet/x/ansi v0.12.2 // indirect
+	github.com/charmbracelet/ultraviolet v0.0.0-20261229025949-248a43a2084f // indirect
+	github.com/charmbracelet/x/ansi v0.12.4 // indirect
 	github.com/charmbracelet/x/exp/charmtone v0.1.1 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
@@ -41,7 +41,7 @@ require (
 	github.com/goreleaser/chglog v0.7.6 // indirect
 	github.com/goreleaser/fileglob v1.4.1 // indirect
 	github.com/goreleaser/nfpm/v2 v2.49.2 // indirect
-	github.com/huandu/xstrings v1.6.12 // indirect
+	github.com/huandu/xstrings v1.8.1 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
@@ -70,9 +70,9 @@ require (
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/ulikunitz/xz v0.5.18 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
-	github.com/xo/terminfo v1.3.1 // indirect
+	github.com/xo/terminfo v1.7.0 // indirect
 	gitlab.com/digitalxero/go-conventional-commit v1.0.7 // indirect
-	go.digitalxero.dev/go-msi v0.8.0 // indirect
+	go.digitalxero.dev/go-msi v0.9.0 // indirect
 	go.digitalxero.dev/go-msix v1.1.0 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
 	go.mozilla.org/pkcs7 v0.10.0 // indirect
