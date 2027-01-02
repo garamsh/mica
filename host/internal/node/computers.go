@@ -358,6 +358,22 @@ func (c *Computers) wake(key string) {
 	}
 }
 
+// end turns off the devices of a VM that ended, whose sessions ended with it. Those of its next run are
+// turned on once its plugins are merged.
+func (c *Computers) end(key string) {
+	if c == nil {
+		return
+	}
+	defer c.shim.sleep.turning(key)()
+	c.mu.Lock()
+	h := c.held[key]
+	delete(c.held, key)
+	c.mu.Unlock()
+	if h != nil {
+		c.turnOff(h)
+	}
+}
+
 // keep turns off the devices of every VM that running does not name.
 func (c *Computers) keep(running map[string]bool) {
 	if c == nil {
