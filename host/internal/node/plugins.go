@@ -141,6 +141,12 @@ type pluginEntry struct {
 	Devices map[string]json.RawMessage `json:"devices,omitempty"`
 }
 
+// CheckPlugins answers why value is no plugin list, nil when it is one.
+func CheckPlugins(value string) error {
+	_, err := parsePlugins(value)
+	return err
+}
+
 // parsePlugins reads a plugin list: a JSON array of at most maxPlugins
 // entries, each with a name the Guest Agent takes, given once, and a ref. A
 // ref without a sha256 digest is kept, unpinned, so that its plugin alone is

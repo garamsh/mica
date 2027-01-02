@@ -4,7 +4,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"math"
 	"path/filepath"
 	"strconv"
@@ -12,10 +11,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/confine"
 	"github.com/garamsh/mica/host/internal/node"
-	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 )
 
 // deviceFlags are the flags of the devices that plugins have drivers of.
@@ -31,60 +28,37 @@ func addDeviceFlags(f *flag.FlagSet) deviceFlags {
 	}
 }
 
-// deviceConfig is what the flags say.
-type deviceConfig struct {
-	confine.Config
-	memoryBytes uint64
-}
-
 // config reads the flags. It answers false when no device is to be turned on.
-func (f deviceFlags) config() (deviceConfig, bool, error) {
+func (f deviceFlags) config() (node.ReaderConfig, bool, error) {
 	if *f.reader == "" {
 		if *f.cgroup != "" || *f.users != "" {
-			return deviceConfig{}, false, errors.New("--device-reader-cgroup and --device-reader-users are of --device-reader, which is not given")
+			return node.ReaderConfig{}, false, errors.New("--device-reader-cgroup and --device-reader-users are of --device-reader, which is not given")
 		}
-		return deviceConfig{}, false, nil
+		return node.ReaderConfig{}, false, nil
 	}
 	if !filepath.IsAbs(*f.cgroup) {
-		return deviceConfig{}, false, fmt.Errorf("--device-reader-cgroup %q is not an absolute path", *f.cgroup)
+		return node.ReaderConfig{}, false, fmt.Errorf("--device-reader-cgroup %q is not an absolute path", *f.cgroup)
 	}
 	first, count, _ := strings.Cut(*f.users, ":")
 	from, err := strconv.ParseUint(first, 10, 32)
 	of, err2 := strconv.ParseUint(count, 10, 32)
 	if err != nil || err2 != nil || from == 0 || of == 0 || from+of > math.MaxUint32 {
-		return deviceConfig{}, false, fmt.Errorf("--device-reader-users %q is not first:count, both above 0", *f.users)
+		return node.ReaderConfig{}, false, fmt.Errorf("--device-reader-users %q is not first:count, both above 0", *f.users)
 	}
 	m, err := resource.ParseQuantity(*f.memory)
 	if err != nil || m.Sign() <= 0 {
-		return deviceConfig{}, false, fmt.Errorf("--device-memory-limit %q is not a quantity above 0", *f.memory)
+		return node.ReaderConfig{}, false, fmt.Errorf("--device-memory-limit %q is not a quantity above 0", *f.memory)
 	}
 	all, err := resource.ParseQuantity(*f.readers)
 	if err != nil || all.Sign() <= 0 {
-		return deviceConfig{}, false, fmt.Errorf("--device-readers-memory-limit %q is not a quantity above 0", *f.readers)
+		return node.ReaderConfig{}, false, fmt.Errorf("--device-readers-memory-limit %q is not a quantity above 0", *f.readers)
 	}
-	// So that one VM's process meets its own limit before that of all.
-	if one := computer.MemoryLimit(uint64(m.Value()) / driverv1beta1.MinSlots); uint64(all.Value()) < one {
-		return deviceConfig{}, false, fmt.Errorf("--device-readers-memory-limit %s is below %d bytes, what the process of one VM may take with --device-memory-limit %s", *f.readers, one, *f.memory)
+	cfg := node.ReaderConfig{
+		Config:            confine.Config{Program: *f.reader, Cgroup: *f.cgroup, MemoryBytes: uint64(all.Value()), Users: confine.Users{First: uint32(from), Count: uint32(of)}},
+		DeviceMemoryBytes: uint64(m.Value()),
 	}
-	return deviceConfig{
-		Config:      confine.Config{Program: *f.reader, Cgroup: *f.cgroup, MemoryBytes: uint64(all.Value()), Users: confine.Users{First: uint32(from), Count: uint32(of)}},
-		memoryBytes: uint64(m.Value()),
-	}, true, nil
-}
-
-// newComputers answers the Computers of shim's VMs and what ends them.
-func newComputers(shim *node.Shim, cfg deviceConfig, runtimes handlerSockets, log *slog.Logger) (*node.Computers, func(), error) {
-	starter, err := confine.New(cfg.Config)
-	if err != nil {
-		return nil, nil, fmt.Errorf("--device-reader: %w", err)
+	if one := cfg.OneVM(); cfg.MemoryBytes < one {
+		return node.ReaderConfig{}, false, fmt.Errorf("--device-readers-memory-limit %s is below %d bytes, what the process of one VM may take with --device-memory-limit %s", *f.readers, one, *f.memory)
 	}
-	computers := node.NewComputers(shim, node.ComputerOptions{
-		Start:       node.Confined(starter),
-		MemoryBytes: cfg.memoryBytes,
-		Sockets:     runtimes,
-	}, log)
-	return computers, func() {
-		computers.Close()
-		starter.Close()
-	}, nil
+	return cfg, true, nil
 }

@@ -85,6 +85,8 @@ type Plugins struct {
 // which one runs at a time, has it alone but for what the Plugins' mu guards.
 type pluginVM struct {
 	machineID string
+	// boots is heldVM's.
+	boots int
 	// applied is the list the VM's guest merged last, as appliedKey names it,
 	// empty when none is known, as after one that failed; unsupported is set
 	// once the runtime refused its restart nested virtualization.
@@ -113,7 +115,8 @@ type pluginVM struct {
 }
 
 // NewPlugins answers the Plugins of shim's VMs, opening the cache in
-// opts.Dir. It is called before the shim serves anything.
+// opts.Dir. templates is nil where there are no SandboxTemplates. It is called
+// before the shim serves anything.
 func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, opts PluginOptions, log *slog.Logger) (*Plugins, error) {
 	cache, err := openPluginCache(opts.Dir)
 	if err != nil {
@@ -197,16 +200,27 @@ func (p *Plugins) look(ctx context.Context) {
 
 // vmOf answers what is kept of the Sandbox's VM for a work that begins, anew for
 // another Machine than the last.
-func (p *Plugins) vmOf(sandbox nodeapi.Sandbox, machineID string) *pluginVM {
+func (p *Plugins) vmOf(sandbox nodeapi.Sandbox, h heldVM) *pluginVM {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	vm := p.vms[sandbox]
-	if vm == nil || vm.machineID != machineID {
-		vm = &pluginVM{machineID: machineID, refused: map[string]string{}, into: map[string]bool{}}
+	if vm == nil || vm.machineID != h.machineID {
+		vm = &pluginVM{machineID: h.machineID, boots: h.boots, refused: map[string]string{}, into: map[string]bool{}}
 		p.vms[sandbox] = vm
+	}
+	if vm.boots != h.boots {
+		vm.boots = h.boots
+		vm.forgetMerged()
 	}
 	vm.listed = false
 	return vm
+}
+
+// forgetMerged has vm be one whose guest booted again and merged nothing.
+func (vm *pluginVM) forgetMerged() {
+	vm.applied = ""
+	clear(vm.into)
+	clear(vm.refused)
 }
 
 // takeList has vm want the plugins of wanted and answers their states and those
@@ -233,11 +247,11 @@ func (p *Plugins) setReported(sandbox nodeapi.Sandbox, on bool) {
 // list answers the plugin list that applies to the Sandbox obj and where it
 // is written, false when neither the Sandbox nor its SandboxTemplate has one.
 func (p *Plugins) list(ctx context.Context, sandbox nodeapi.Sandbox, obj SandboxObject) (string, string, bool, error) {
-	if value, ok := obj.Annotations[annotationPlugins]; ok {
-		return value, "the Sandbox's " + annotationPlugins, true, nil
+	if value, ok := obj.Annotations[AnnotationPlugins]; ok {
+		return value, "the Sandbox's " + AnnotationPlugins, true, nil
 	}
 	name := obj.Annotations[annotationTemplateRef]
-	if name == "" {
+	if name == "" || p.templates == nil {
 		return "", "", false, nil
 	}
 	tmpl, err := p.templates.SandboxTemplate(ctx, sandbox.Namespace, name)
@@ -247,15 +261,15 @@ func (p *Plugins) list(ctx context.Context, sandbox nodeapi.Sandbox, obj Sandbox
 	if err != nil {
 		return "", "", false, fmt.Errorf("read the SandboxTemplate %s/%s: %w", sandbox.Namespace, name, err)
 	}
-	value, ok := tmpl.Annotations[annotationPlugins]
-	return value, "the SandboxTemplate " + name + "'s " + annotationPlugins, ok, nil
+	value, ok := tmpl.Annotations[AnnotationPlugins]
+	return value, "the SandboxTemplate " + name + "'s " + AnnotationPlugins, ok, nil
 }
 
 // reconcile writes the state of the plugins the Sandbox's list wants. A list
 // that is not ADR 0122 item 9's form sets ConditionPlugins false and leaves
 // the statuses as they were.
 func (p *Plugins) reconcile(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM) error {
-	vm := p.vmOf(sandbox, h.machineID)
+	vm := p.vmOf(sandbox, h)
 	obj, err := p.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
 		p.takeList(ctx, vm, nil)

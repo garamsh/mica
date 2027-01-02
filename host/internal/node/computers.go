@@ -16,6 +16,7 @@ import (
 	"github.com/garamsh/mica/host/internal/devices/computer"
 	"github.com/garamsh/mica/host/internal/devices/confine"
 	"github.com/garamsh/mica/host/internal/node/session"
+	driverv1beta1 "github.com/garamsh/mica/lib/computerapi/driver/v1beta1"
 	"github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -60,6 +61,33 @@ func Confined(starter *confine.Starter) func(name string, memoryBytes uint64) (n
 		}
 		return conn, p, nil
 	}
+}
+
+// ReaderConfig is how the processes that read the guests are run, and the most
+// shared memory the devices of one VM may declare.
+type ReaderConfig struct {
+	confine.Config
+	DeviceMemoryBytes uint64
+}
+
+// OneVM is the most memory that the process of one VM may take. The limit of
+// all of them is no lower, so that each meets its own first.
+func (c ReaderConfig) OneVM() uint64 {
+	return computer.MemoryLimit(c.DeviceMemoryBytes / driverv1beta1.MinSlots)
+}
+
+// OpenComputers answers the Computers of shim's VMs, whose guests are read as
+// cfg says, and what ends them. sockets are the runtime API's, by handler.
+func OpenComputers(shim *Shim, cfg ReaderConfig, sockets map[string]string, log *slog.Logger) (*Computers, func(), error) {
+	starter, err := confine.New(cfg.Config)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the device reader: %w", err)
+	}
+	computers := NewComputers(shim, ComputerOptions{Start: Confined(starter), MemoryBytes: cfg.DeviceMemoryBytes, Sockets: sockets}, log)
+	return computers, func() {
+		computers.Close()
+		starter.Close()
+	}, nil
 }
 
 // Computers holds the devices of each VM that has any turned on. A VM with none has no process and no
@@ -327,6 +355,22 @@ func (c *Computers) wake(key string) {
 	c.mu.Unlock()
 	if slept {
 		h.Wake()
+	}
+}
+
+// end turns off the devices of a VM that ended, whose sessions ended with it. Those of its next run are
+// turned on once its plugins are merged.
+func (c *Computers) end(key string) {
+	if c == nil {
+		return
+	}
+	defer c.shim.sleep.turning(key)()
+	c.mu.Lock()
+	h := c.held[key]
+	delete(c.held, key)
+	c.mu.Unlock()
+	if h != nil {
+		c.turnOff(h)
 	}
 }
 

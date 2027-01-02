@@ -253,7 +253,7 @@ func (f *devicesFixture) want(t *testing.T, entries ...map[string]any) {
 	t.Helper()
 	raw, err := json.Marshal(entries)
 	require.NoError(t, err)
-	f.sandboxes.objects[ws1].Annotations = map[string]string{annotationPlugins: string(raw)}
+	f.sandboxes.objects[ws1].Annotations = map[string]string{AnnotationPlugins: string(raw)}
 	f.settle(t)
 }
 
@@ -512,6 +512,29 @@ func TestDevices_GoWithTheirVM(t *testing.T) {
 	f.plugins.pass(t.Context())
 	_, running := f.processes()
 	assert.Zero(t, running)
+}
+
+// The sessions of the run that ended are gone, and new ones number their actions from one again, which
+// devices that outlived the run would refuse.
+func TestDevices_AVMStartedAgainHasItsDevicesAnew(t *testing.T) {
+	f := newDevices(t)
+	f.drivers.listen(5001, aPointer, "pointerd")
+	p := withDrivers(t, f, "input", "["+pointerd+"]", "/bin/pointerd")
+	f.want(t, listed("input", p, wantedDevices{aPointer: map[string]any{}}))
+	f.eventually(t, "input", "is up")
+	h := f.plugins.shim.heldVMs()[ws1]
+	before := f.plugins.computers.held[h.key].Computer
+
+	f.rt.setState(h.machineID, v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	reaches(t, f.plugins.shim, h.key, PhaseEnded)
+	require.NoError(t, f.plugins.shim.StartAgain(t.Context(), h.key))
+	_, running := f.processes()
+	assert.Zero(t, running, "the devices outlive their VM")
+	require.NoError(t, f.plugins.shim.StartAgain(t.Context(), "ctr-1"))
+	f.eventually(t, "input", "is up")
+	assert.NotSame(t, before, f.plugins.computers.held[h.key].Computer)
+	started, running := f.processes()
+	assert.Equal(t, []int{2, 1}, []int{started, running})
 }
 
 func TestDevices_AMonitorIsGivenNewMemoryEachTime(t *testing.T) {

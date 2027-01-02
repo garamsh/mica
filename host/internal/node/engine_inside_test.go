@@ -50,7 +50,7 @@ func TestPlugins_MarksASandboxBeforeAnEngineIsMergedAndNeverUnmarksIt(t *testing
 	assert.True(t, marked(ws1))
 	assert.False(t, marked(ws2))
 
-	f.sandboxes.objects[ws1].Annotations[annotationPlugins] = "[" + entry("codex", engine, false) + "]"
+	f.sandboxes.objects[ws1].Annotations[AnnotationPlugins] = "[" + entry("codex", engine, false) + "]"
 	f.settle(t)
 	assert.Empty(t, merged())
 	assert.True(t, marked(ws1), "what was signed in to is still in the VM")

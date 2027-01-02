@@ -2,7 +2,7 @@
 
 How to run computers from `Sandbox` objects on a host that is no Kubernetes node: starting `mica-host`, asking it for a computer, giving a client a socket to it, and what a restart leaves. Why it works as it does is in [ADR 0265](../architecture/adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md).
 
-It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is not part of MICA v0.5.0; v0.5.1 brings it. Today a computer is made, listed, inspected and deleted, and serves the Computer contract on client sockets, with sessions and processes. It sleeps on the disk while its `operatingMode` is `Suspended`. It has no devices and no way out to a network, and no package holds `mica-host` yet.
+It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is not part of MICA v0.5.0; v0.5.1 brings it. Today a computer is made, listed, inspected and deleted, and serves the Computer contract on client sockets, with sessions and processes. It sleeps on the disk while its `operatingMode` is `Suspended`. It has the plugins that it lists, with their devices. It has no way out to a network, and no package holds `mica-host` yet.
 
 ## What it needs
 
@@ -32,7 +32,8 @@ It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is 
 | `socket.mode` | its permissions in octal | `0600` |
 | `socket_dir` | where the client sockets are served, a directory for `mica-host` alone: one that holds something else is refused | `/run/mica-host/clients` |
 | `state_dir` | where the Sandboxes and the client sockets are kept; only `mica-host`'s user reads it | `/var/lib/mica-host` |
-| `trust_policy` | the signers of images, as the `spec` of a `TrustPolicy` has them ([cluster-install.md](./cluster-install.md)) | no signature is required |
+| `trust_policy` | the signers of images and plugins, as the `spec` of a `TrustPolicy` has them ([cluster-install.md](./cluster-install.md)) | no signature is required |
+| `devices` | how the devices that plugins bring are read, see [Plugins and devices](#plugins-and-devices) | no device is turned on |
 
 Whoever opens the administration socket may make and delete every computer of the host. Give it to another user only where that user may do so.
 
@@ -89,6 +90,41 @@ The calls and their problems are listed in `lib/hostapi`.
 - A computer that is not running yet, or whose VM ended, is not started while it is `Suspended`.
 - The trust policy is asked before a computer is woken, as before a start. One that it refuses sleeps on.
 - A `DELETE` ends a `Suspended` computer as it sleeps: its containers are not told to end.
+
+## Plugins and devices
+
+A computer gets its plugins as on a cluster: the annotation `sandbox.garam.sh/plugins` of the `Sandbox` lists them, and a `PUT` with another list changes them while the computer runs. Where each stands is in the annotation `sandbox.garam.sh/plugins-status`, and the condition `sandbox.garam.sh/Plugins` is `True` once all are applied and their devices are up. A new value of `sandbox.garam.sh/restart-requested` starts the computer again, for a plugin that asks for it.
+
+```json
+"metadata": {
+  "annotations": {
+    "sandbox.garam.sh/plugins": "[{\"name\": \"display\", \"ref\": \"registry.garam.sh/mica/plugins/display@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"devices\": {\"monitor/v1beta1\": {}, \"pointer/v1beta1\": {}, \"keyboard/v1beta1\": {}}}]"
+  }
+}
+```
+
+`mica-host` keeps the plugins in `<state_dir>/plugins`, where micad reads them. So micad's own configuration ([install.md](./install.md)) names that directory, which is on the file system of micad's `state_dir`, and for a monitor it has the shared memory of devices:
+
+```json
+"layers": { "directory": "/var/lib/mica-host/plugins/sha256" },
+"shared_memory": { "directory": "/run/mica/shared-memory", "max_bytes": 1073741824 }
+```
+
+A device also needs the program `mica-device-reader`, built with `cd host && CGO_ENABLED=0 go build ./cmd/mica-device-reader` and alone in a directory that only root writes. It reads what the guest sends, in a confined process for each computer, and `devices` of `/etc/mica/host.json` says how:
+
+```json
+"devices": {
+  "reader": "/usr/libexec/mica/device-reader/mica-device-reader",
+  "cgroup": "/sys/fs/cgroup/mica-device-readers",
+  "users": { "first": 200000, "count": 64 }
+}
+```
+
+- **`cgroup`** is a directory in the cgroup v2 hierarchy for those processes alone. What runs there is ended when `mica-host` starts.
+- **`users`** are user numbers that nothing else on the host runs as. Each process is another one, so `count` is the most computers with devices.
+- **`memory_limit`** is the most shared memory the devices of a computer may have, `64Mi` without it, and **`readers_memory_limit`** the most memory the processes have together, `4Gi` without it.
+
+A client reaches the devices in its session ([computer.md](../architecture/computer.md)), and a socket with no role opens none.
 
 ## Giving a client a socket
 

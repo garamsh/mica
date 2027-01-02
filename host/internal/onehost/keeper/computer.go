@@ -183,7 +183,9 @@ func (c *computer) bring(ctx context.Context, sandbox *v1beta1.Sandbox) standing
 		return c.suspend(ctx, at, held)
 	}
 	switch {
-	case at.Held && at.Phase == node.PhaseRunning:
+	case (at.Held || at.Asleep != "") && at.Phase == node.PhaseRunning:
+		// One asleep and not held is one whose wake mica-host's end cut short:
+		// nothing else of one host puts a VM to sleep.
 		return c.turn("resume", "the VM is woken", func() error {
 			if err := c.allow(ctx, sandbox); err != nil {
 				return err

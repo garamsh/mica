@@ -268,6 +268,7 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	s.busy[k] = "starting"
 	s.mu.Unlock()
 	if c.Kind == kindSandbox {
+		s.computers.end(id)
 		err = startMachineAgain(ctx, runtime, machineID)
 	} else {
 		err = startContainerAgain(ctx, runtime, machineID, name)
@@ -284,7 +285,10 @@ func (s *Shim) StartAgain(ctx context.Context, id string) error {
 	// What was read of the Machine before this start is of the run that ended.
 	s.restarts[machineID] += 2
 	p.Status, p.Exit, p.Relayed = statusRunning, nil, 0
-	c.Held = false
+	if c.Kind == kindSandbox {
+		c.Held = false
+		c.boots++
+	}
 	s.done[k] = make(chan struct{})
 	if c.Kind == kindSandbox {
 		s.watch(id)
