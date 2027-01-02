@@ -51,7 +51,7 @@ func (a *NodeAPI) prepare(w http.ResponseWriter, r *http.Request, t *callTarget)
 		problem(nodeapi.ProblemInvalidRequest, "the body is not a prepare request: "+err.Error())
 		return
 	}
-	repository, digest, err := splitImage(req.Image)
+	repository, digest, err := SplitImage(req.Image)
 	if err != nil {
 		problem(nodeapi.ProblemInvalidRequest, err.Error())
 		return

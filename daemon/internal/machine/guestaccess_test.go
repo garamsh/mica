@@ -387,8 +387,12 @@ func TestReadFile(t *testing.T) {
 	requireKind(t, e.svc.ReadFile(ctx, "m", "/missing", noop), machine.ErrNotFound)
 	requireKind(t, e.svc.ReadFile(ctx, "m", "/dev/x", noop), machine.ErrInvalid)
 	requireKind(t, e.svc.ReadFile(ctx, "m", "", noop), machine.ErrInvalid)
+	e.guest.FailAt("read-file", fmt.Errorf("%w: /f", machine.ErrFileChanged))
+	require.ErrorIs(t, e.svc.ReadFile(ctx, "m", "/f", noop), machine.ErrFileChanged, "a change is told from any other failure")
 	e.guest.FailAt("read-file", errBoom)
-	requireKind(t, e.svc.ReadFile(ctx, "m", "/f", noop), machine.ErrFailed)
+	err := e.svc.ReadFile(ctx, "m", "/f", noop)
+	requireKind(t, err, machine.ErrFailed)
+	require.NotErrorIs(t, err, machine.ErrFileChanged)
 	e.requireState(t, "m", machine.StateRunning)
 }
 

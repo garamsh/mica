@@ -58,6 +58,32 @@ func StaleVolume(err error) (string, bool) {
 	return "", false
 }
 
+// NewFileChanged returns the failed error that ends a Read file whose file's
+// content changed while it was read.
+func NewFileChanged(reason string) error {
+	st := status.New(codes.Internal, reason)
+	withDetail, err := st.WithDetails(&Failure{Kind: OutcomeKind_OUTCOME_KIND_FAILED, Reason: reason, FileChanged: true})
+	if err != nil {
+		return st.Err()
+	}
+	return withDetail.Err()
+}
+
+// FileChanged reports whether the error ended a Read file because the file's
+// content changed while it was read.
+func FileChanged(err error) bool {
+	var withStatus interface{ GRPCStatus() *status.Status }
+	if err == nil || !errors.As(err, &withStatus) {
+		return false
+	}
+	for _, detail := range withStatus.GRPCStatus().Details() {
+		if failure, ok := detail.(*Failure); ok && failure.GetFileChanged() {
+			return true
+		}
+	}
+	return false
+}
+
 // NewOutputGone returns the failed-precondition error that answers a read of
 // exec output before the earliest offset still held, carrying that offset as
 // an OutputGone detail beside the Failure.

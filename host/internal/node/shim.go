@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,6 +187,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		if c.Proc.Status != statusStopped {
 			s.done[procKey{c.ID, ""}] = make(chan struct{})
 		}
+		c.takenUp = c.Proc.Status == statusCreated
 		for id, p := range c.Execs {
 			if p.Status != statusStopped {
 				s.done[procKey{c.ID, id}] = make(chan struct{})
@@ -371,6 +371,16 @@ func (s *Shim) stop(containerID, execID string, p *process, exitStatus uint32) {
 	}
 }
 
+// stopWithVM records that a container ended because its VM did, so that it can
+// be run again on what it wrote. The caller holds s.mu and saves.
+func (s *Shim) stopWithVM(c *container) {
+	if c.Proc.Status == statusStopped {
+		return
+	}
+	s.stop(c.ID, "", c.Proc, exitVMFaulted)
+	c.Proc.Exit.WithVM = true
+}
+
 // release wakes a process's waiters and forgets its channel. The caller
 // holds s.mu.
 func (s *Shim) release(k procKey) {
@@ -469,17 +479,23 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	}
 	if req.GetKind() == v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX {
 		c.Kind, c.Pod, c.MachineID, c.NetNS = kindSandbox, spec.pod(), c.ID, spec.networkNamespace()
-		return s.createSandbox(ctx, runtime, c, spec)
+		return s.createSandbox(ctx, runtime, c, spec.Annotations, func() (*podPlan, error) { return s.planPod(ctx, spec) })
 	}
 	c.Kind = kindContainer
-	return s.createContainer(ctx, runtime, c, spec)
+	run, err := spec.containerRun()
+	if err != nil {
+		return nil, err
+	}
+	// containerd states the input beside the spec, by its path.
+	run.Stdin = c.Proc.Stdio.Stdin != ""
+	return s.createContainer(ctx, runtime, c, run)
 }
 
 // createSandbox holds a sandbox and, unless its VM is restored at its start,
-// creates the Pod's Machine, sized by the Pod and holding its volumes. The
+// creates the Pod's Machine, sized by the plan and holding its volumes. The
 // restore is decided here, from the Pod's images: the Sandbox's suspend
 // snapshot, then its SandboxSnapshot, then its template's snapshot.
-func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, spec *ociSpec) (*v1alpha1.CreateResponse, error) {
+func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, annotations map[string]string, planned func() (*podPlan, error)) (*v1alpha1.CreateResponse, error) {
 	info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
 	if err != nil {
 		return nil, runtimeError("read runtime info", err)
@@ -489,10 +505,10 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 	}
 	// The Pod's probes are the main container's, but their annotation is the
 	// Pod's, so a malformed one is refused before a VM is made or restored.
-	if _, err := spec.probes(); err != nil {
+	if _, err := ProbesOf(annotations); err != nil {
 		return nil, invalid(err)
 	}
-	plan, err := s.planPod(ctx, spec)
+	plan, err := planned()
 	if err != nil {
 		return nil, planError(err)
 	}
@@ -558,36 +574,21 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 // createContainer creates a container in its Pod's running VM, or adopts the
 // one a restored VM already runs of its Kubernetes name and image (ADR 0193
 // item 1.5), and holds it.
-func (s *Shim) createContainer(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, spec *ociSpec) (*v1alpha1.CreateResponse, error) {
-	if spec.Process == nil || len(spec.Process.Args) == 0 {
-		return nil, invalid(errors.New("the spec has no process args"))
-	}
-	env, err := spec.Process.envMap()
-	if err != nil {
-		return nil, invalid(err)
-	}
-	repository, digest, err := spec.imageRef()
+func (s *Shim) createContainer(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, run ContainerRun) (*v1alpha1.CreateResponse, error) {
+	repository, digest, err := SplitImage(run.Image)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
-	probes, err := spec.probes()
-	if err != nil {
-		return nil, invalid(err)
-	}
-	name := spec.Annotations[annotationContainerName]
-	if name == "" {
-		return nil, invalid(fmt.Errorf("the spec has no %s annotation", annotationContainerName))
-	}
-	c.Name, c.KubernetesName, c.ImageDigest = c.ID, name, digest
-	req, err := s.containerRequest(c, spec, env, probes)
+	c.Name, c.KubernetesName, c.ImageDigest = c.ID, run.Name, digest
+	req, err := s.containerRequest(c, run)
 	if errors.Is(err, errNonRoot) {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err != nil {
 		return nil, invalid(err)
 	}
-	if run, err := protojson.Marshal(req); err == nil {
-		c.Run = run
+	if asked, err := protojson.Marshal(req); err == nil {
+		c.Run = asked
 	}
 	if _, err := s.hold(c); err != nil {
 		return nil, err
@@ -724,20 +725,9 @@ func (s *Shim) untaken(c *container, m *v1alpha2.Machine) string {
 }
 
 // containerRequest answers the runtime API's request that creates c's
-// container from its spec: the process, the limits, the capabilities, no new
-// privileges and a read-only root as containerd wrote them, and the mounts of
-// the Pod's volumes its Pod's spec names. The probes are the main
-// container's.
-func (s *Shim) containerRequest(c *container, spec *ociSpec, env map[string]string, probes []*v1alpha2.Probe) (*v1alpha2.CreateContainerRequest, error) {
-	proc := spec.Process
-	envVars := make([]*v1alpha2.EnvVar, 0, len(env))
-	for _, name := range slices.Sorted(maps.Keys(env)) {
-		envVars = append(envVars, &v1alpha2.EnvVar{Name: name, Value: env[name]})
-	}
-	cpu, memory, err := spec.containerLimits()
-	if err != nil {
-		return nil, err
-	}
+// container as run says, with the mounts of the Pod's volumes its Pod's spec
+// names. The probes are the main container's.
+func (s *Shim) containerRequest(c *container, run ContainerRun) (*v1alpha2.CreateContainerRequest, error) {
 	s.mu.Lock()
 	sandbox := s.recs.Containers[c.SandboxID]
 	var layout *podLayout
@@ -748,37 +738,14 @@ func (s *Shim) containerRequest(c *container, spec *ociSpec, env map[string]stri
 	// With no Layout the first container made is the main one.
 	main := cmp.Or(s.mainLocked(sandbox), c.KubernetesName) == c.KubernetesName
 	s.mu.Unlock()
-	req := &v1alpha2.CreateContainerRequest{
-		MachineId:        machineID,
-		RequestId:        "create-" + c.ID,
-		Name:             c.ID,
-		KubernetesName:   c.KubernetesName,
-		ImageDigest:      c.ImageDigest,
-		Command:          proc.Args,
-		Env:              envVars,
-		User:             proc.user(),
-		AdditionalGids:   proc.User.AdditionalGids,
-		WorkingDir:       proc.Cwd,
-		Capabilities:     proc.capabilities(),
-		CapabilitiesSet:  true,
-		CpuLimitMillis:   cpu,
-		MemoryLimitBytes: memory,
-		Stdin:            c.Proc.Stdio.Stdin != "",
-		NoNewPrivileges:  proc.NoNewPrivileges,
-		ReadOnlyRoot:     spec.Root != nil && spec.Root.Readonly,
-	}
+	req := run.request()
+	req.MachineId, req.RequestId, req.Name, req.ImageDigest = machineID, "create-"+c.ID, c.ID, c.ImageDigest
 	if main {
-		req.Probes = probes
-	}
-	if proc.Terminal {
-		req.Terminal = &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
-		if cs := proc.ConsoleSize; cs != nil && cs.Height > 0 && cs.Width > 0 {
-			req.Terminal = &v1alpha2.TerminalSize{Rows: cs.Height, Columns: cs.Width}
-		}
+		req.Probes = run.Probes
 	}
 	if layout != nil {
 		if held, ok := layout.find(c.KubernetesName); ok {
-			if held.RunAsNonRoot && proc.User.UID == 0 {
+			if held.RunAsNonRoot && run.root() {
 				return nil, errRunsAsRoot(c.KubernetesName)
 			}
 			req.WritableLayerBytes = held.Ephemeral
@@ -1023,7 +990,8 @@ func (s *Shim) start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 // created: a running one is answered running, and one that exited is answered
 // started and then exited (ADR 0193 item 1.5). A Kill of the container
 // meanwhile is answered first: what started for it is stopped and the Start is
-// refused.
+// refused. A container an earlier node agent made may have been started by it
+// and not recorded so, and is looked for in the Machine the same way.
 func (s *Shim) startContainer(ctx context.Context, c *container) error {
 	sandbox := s.recs.Containers[c.SandboxID]
 	if sandbox != nil && sandbox.FromTemplate != nil && sandbox.FromTemplate.Pooled && sandbox.Disk != nil {
@@ -1033,18 +1001,17 @@ func (s *Shim) startContainer(ctx context.Context, c *container) error {
 		return status.Errorf(codes.FailedPrecondition, "the VM of sandbox %q is not running", c.SandboxID)
 	}
 	runtime, machineID, name, adopted := s.runtimes[c.Handler], sandbox.MachineID, c.Name, c.Name != c.ID
+	takenUp := c.takenUp
 	k := procKey{c.ID, ""}
 	s.busy[k] = "starting"
 	s.mu.Unlock()
 	var err error
 	start := true
-	if adopted {
-		start = false
+	if adopted || takenUp {
 		var resp *v1alpha2.InspectMachineResponse
 		if resp, err = runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID}); err == nil {
-			for _, held := range resp.GetMachine().GetContainers() {
-				start = start || held.GetName() == name && held.GetState() == v1alpha2.ContainerState_CONTAINER_STATE_CREATED
-			}
+			held := slices.IndexFunc(resp.GetMachine().GetContainers(), func(c *v1alpha2.Container) bool { return c.GetName() == name })
+			start = held < 0 && takenUp || held >= 0 && resp.GetMachine().GetContainers()[held].GetState() == v1alpha2.ContainerState_CONTAINER_STATE_CREATED
 		}
 	}
 	if err == nil && start {
@@ -1435,14 +1402,14 @@ func (s *Shim) stopContainer(id, machineID, name string) {
 		s.mu.Unlock()
 		return
 	}
-	runtime, sandboxID := s.runtimes[c.Handler], c.SandboxID
+	runtime, sandboxID, epoch := s.runtimes[c.Handler], c.SandboxID, s.restarts[machineID]
 	s.mu.Unlock()
 	resp, err := runtime.StopContainer(s.ctx, &v1alpha2.StopContainerRequest{MachineId: machineID, Name: name, Signal: sigKill, GracePeriod: durationpb.New(0)})
 	if err != nil {
 		s.log.Warn("stop container", "machine", machineID, "container", name, "error", err)
 		return
 	}
-	s.settle(sandboxID, machineID, resp.GetMachine())
+	s.settle(sandboxID, machineID, epoch, resp.GetMachine())
 }
 
 // Wait answers once the process has exited.

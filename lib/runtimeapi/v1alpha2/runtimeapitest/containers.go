@@ -327,6 +327,7 @@ func Containers(t *testing.T, cfg Config) {
 		r.stop(id)
 		done := r.awaitContainer(id, "tail", v1alpha2.ContainerState_CONTAINER_STATE_EXITED)
 		assert.EqualValues(t, 255, done.GetExit().GetExitCode(), "a container in a VM that ended under it is 255")
+		assert.NotEmpty(t, done.GetExit().GetReason(), "and says why, which a process that ended with 255 does not")
 		if r.info().GetRelease() >= 14 {
 			t.Run("restart", func(t *testing.T) {
 				r.start(id)

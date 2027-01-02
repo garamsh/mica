@@ -186,7 +186,7 @@ func (s *Server) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPluginsReque
 			if err != nil {
 				reason = err.Error()
 			} else {
-				reason = s.startProgram(e, asked, run)
+				reason = s.startProgram(sc, e, asked, run)
 			}
 			if reason != "" {
 				e.record = &v1alpha2.ExecRecord{ExecId: id, Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: reason}
