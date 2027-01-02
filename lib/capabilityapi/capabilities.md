@@ -94,7 +94,7 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 **Enables.**
 - Condition `sandbox.garam.sh/Sleep` on the Sandbox while it sleeps.
-- Pod annotation `sandbox.garam.sh/wake-ports`: node ports that wake the sandbox on a connection.
+- Pod annotation `sandbox.garam.sh/wake-ports`: node ports, of a range the operator sets, that wake the sandbox on a connection.
 - With `node-api`: the `wake` and `pause` calls, and any node API call waking a sleeping sandbox first.
 
 **Without it.** A sandbox never sleeps by itself. `pause` may still be served by `node-api`, but the caller cannot assume a sleep keeps memory, and no `Sleep` condition or wake port is served.

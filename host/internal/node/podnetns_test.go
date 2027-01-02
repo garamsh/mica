@@ -112,7 +112,7 @@ func newForwardingProxy(t *testing.T, withNetNS bool, ports ...int) (*WakeProxy,
 	pod.Spec.Containers[0].Ports = append(pod.Spec.Containers[0].Ports, corev1.ContainerPort{ContainerPort: 5353, Protocol: corev1.ProtocolUDP})
 	pods.pods["team-a/ws-1"] = pod
 	root, netns := hostRootWithNetNS(t)
-	p := NewWakeProxy(shim, pods, "127.0.0.1", root, time.Hour, testLog())
+	p := NewWakeProxy(shim, pods, "127.0.0.1", root, anyPort, time.Hour, testLog())
 	p.dialGuest = dialUnmarked
 	f := &fakeNetNS{}
 	p.listenIn = f.listen
@@ -283,7 +283,7 @@ func TestWakeProxyMarksItsConnectionToTheGuest(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer lis.Close()
-	p := NewWakeProxy(nil, nil, "127.0.0.1", "/", time.Hour, testLog())
+	p := NewWakeProxy(nil, nil, "127.0.0.1", "/", anyPort, time.Hour, testLog())
 
 	conn, err := p.dialGuest(context.Background(), lis.Addr().String())
 	require.NoError(t, err)
@@ -307,7 +307,7 @@ func TestWakeProxyRefusesAConnectionItCannotMark(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer lis.Close()
-	p := NewWakeProxy(nil, nil, "127.0.0.1", "/", time.Hour, testLog())
+	p := NewWakeProxy(nil, nil, "127.0.0.1", "/", anyPort, time.Hour, testLog())
 
 	_, err = p.dialGuest(context.Background(), lis.Addr().String())
 	assert.ErrorIs(t, err, unix.EPERM, "the connection is refused, not passed unmarked")

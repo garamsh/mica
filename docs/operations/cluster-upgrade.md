@@ -74,6 +74,7 @@ helm upgrade mica oci://registry.garam.sh/mica/charts/mica --version <version> \
 
 **From v0.4.2 or earlier:** every workspace goes out through the egress gateway, which is always installed ([ADR 0260](../architecture/adr/0260-the-chart-always-installs-the-egress-gateway-which-makes-a-key-of-its-own-in-memory-where-the-operator-names-none-and-micad-holds-its-address-on-the-node-amending-adr-0120-item-2-and-adr-0173-item-1.md)). Before the upgrade:
 
+- The node ports of `sandbox.garam.sh/wake-ports` are chosen from `node.wakePortRange`, `30000-32767` by default. Where a Pod names one outside it, change the Pod's or set the range.
 - Take `gateway.enabled` out of your values. The chart refuses it, `true` as well. It also refuses the values of the release before by `--reuse-values`, which hold it: use `--values`, or `--reset-then-reuse-values`.
 - A workspace that used no gateway, with `gateway.enabled: false` or no `gateway.listenAddress`, reaches what its `EgressPolicy` allows from the upgrade on, and nothing without one. To have one reach nothing, name no policy for it.
 - If you made the Secret `sluice-keys` and want the gateway to go on using it, set `gateway.keySecretName: sluice-keys`, which was the default. Without it each gateway makes a key of its own, and the providers' keys are sealed to it with nothing for you to do.
