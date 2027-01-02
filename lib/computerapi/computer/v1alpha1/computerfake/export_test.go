@@ -12,6 +12,13 @@ func (c *Computer) Break(f Fault) {
 	c.faults[f] = true
 }
 
+// DrawLate has programs draw for a click only after the pointer was seen to move, as real ones do.
+func (c *Computer) DrawLate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.drawsLate = true
+}
+
 // Faults are every fault there is, by the name a test gives it.
 func Faults() map[string]Fault { return faultNames }
 

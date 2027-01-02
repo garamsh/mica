@@ -367,8 +367,18 @@ func checkUnchanged(s *suite) {
 	}
 	a := c.checked(first.GetObservation())
 	c.done(a)
-	// What the click changed is on the screen once a frame shows it.
 	after := c.frameShowing(a.GetKey(), first.GetObservation())
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(c.checked(first.GetObservation())))
-	c.done(c.checked(after.GetObservation()))
+	// The first frame after the click may show only that the pointer moved, and the next one what the
+	// program drew. A click is refused only where a newer frame follows.
+	for {
+		again := c.checked(after.GetObservation())
+		why := c.ask(acting(again)).GetRefusal()
+		if why == nil {
+			c.ended(again.GetKey(), computerv1alpha1.Outcome_OUTCOME_DONE)
+			return
+		}
+		require.Equal(s, computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE.String(), why.GetReason().String())
+		after = c.frame(after.GetObservation(), 0)
+	}
 }

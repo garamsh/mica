@@ -221,6 +221,9 @@ apt-get update && apt-get install -y --no-install-recommends python3-gi gir1.2-g
 			t.Run("elements-v1alpha1", func(t *testing.T) {
 				drivertest.Run(t, drivertest.Config{
 					Kind: declared[0].Kind, Change: asks("change"), Fill: asks("fill"),
+					// A reading takes up to 2 seconds while the program fills its window. The driver then rests
+					// four times as long, and the reading that shows it full takes up to 2 more.
+					Wait: 15 * time.Second,
 					Dial: func(context.Context) (net.Conn, error) {
 						_, raw, err := m.connect(declared[0].Port)
 						return raw, err
