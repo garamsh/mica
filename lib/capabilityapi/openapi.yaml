@@ -154,6 +154,7 @@ paths:
       summary: Apply a patch from a base digest to an expected one. Action sandbox.file.write.
       requestBody:
         required: true
+        description: At most 8 MiB (8388608 bytes); over it is file-too-large.
         content:
           application/json:
             schema:

@@ -262,6 +262,33 @@ func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
 
 // A patch whose file is at neither digest is file-conflict, and a patch micad
 // refuses because the VM stopped after it was woken is sandbox-not-running.
+func TestNodeAPIFilePatchBodyLimit(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	digest := "sha256:" + strings.Repeat("0", 64)
+	body := `{"baseDigest":"` + digest + `","expectedDigest":"` + digest + `","patch":"cGF0Y2g="}`
+	path := sandboxPath + "/file?path=/work/a.go"
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", path, "data").StatusCode)
+	padded := func(n int) string { return body[:len(body)-1] + strings.Repeat(" ", n-len(body)) + "}" }
+
+	resp := send(t, srv, http.MethodPatch, "alice", path, padded(nodeapi.MaxPatchBytes))
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, "control: a body at the limit is taken")
+
+	resp = send(t, srv, http.MethodPatch, "alice", path, padded(nodeapi.MaxPatchBytes+1))
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileTooLarge.TypeURI(), problemOf(t, resp).Type)
+
+	// A body of no stated length is counted as it is read.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, srv.URL+path, io.MultiReader(strings.NewReader(padded(nodeapi.MaxPatchBytes+1))))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer alice")
+	resp, err = srv.Client().Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileTooLarge.TypeURI(), problemOf(t, resp).Type)
+	assert.Len(t, rt.patches, 1, "only the body at the limit reached the runtime")
+}
+
 func TestNodeAPIFilePatchConflict(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
 	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.go", "data").StatusCode)

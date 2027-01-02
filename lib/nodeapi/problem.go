@@ -47,7 +47,8 @@ const (
 	// ProblemFileChanged: a file whose content changed while it was read,
 	// known before the answer began; the same read may find it whole.
 	ProblemFileChanged ProblemName = "file-changed"
-	// ProblemFileTooLarge: a file write's body is above MaxFileBytes.
+	// ProblemFileTooLarge: a file write's body is above MaxFileBytes, or a
+	// patch's above MaxPatchBytes.
 	ProblemFileTooLarge ProblemName = "file-too-large"
 	// ProblemFileNotRemovable: a file removal names a directory that holds
 	// anything, or the Sandbox's guest agent does not serve the removal; the
