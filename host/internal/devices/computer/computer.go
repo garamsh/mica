@@ -160,8 +160,10 @@ type device struct {
 	check *driver.Relayed
 	gone  chan struct{}
 	up    bool
-	since time.Time
-	held  bool
+	// listened says that the Listener's call for the Up of this attachment has returned.
+	listened bool
+	since    time.Time
+	held     bool
 	// largest is the monitor's largest picture.
 	largest *monitorv1beta1.Size
 	// trees is what the sequence of an event of this attachment is added to for the ID of its tree.
@@ -297,6 +299,8 @@ func (c *Computer) Capabilities() []*computerv1beta1.Capability {
 
 // State is how a device is.
 type State struct {
+	// Up is a device that is up and that the Listener was told so of, so that who learns it here is
+	// not refused by what the Listener keeps.
 	Up bool
 	// GivenUp is one that is not opened again until a wake.
 	GivenUp bool
@@ -311,7 +315,7 @@ func (c *Computer) States() map[string]State {
 	defer c.mu.Unlock()
 	all := map[string]State{}
 	for name, d := range c.devs {
-		all[name] = State{Up: d.up, GivenUp: d.over, Detail: d.detail}
+		all[name] = State{Up: d.up && d.listened, GivenUp: d.over, Detail: d.detail}
 	}
 	return all
 }
@@ -496,7 +500,15 @@ func (c *Computer) wentUp(d *device, ready *driverv1beta1.Ready) {
 	case *driverv1beta1.Ready_Elements:
 		d.desc.Detail = &computerv1beta1.Capability_Elements{Elements: r.Elements}
 	}
-	c.change(func() { c.cfg.Listener.Up(d.Capability) })
+	gone := d.gone
+	c.change(func() {
+		c.cfg.Listener.Up(d.Capability)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if d.gone == gone { // It did not end meanwhile.
+			d.listened = true
+		}
+	})
 	if d.held {
 		c.proc.send(&readerapi.Hold{Device: d.Capability, Held: true})
 	}
@@ -525,7 +537,7 @@ func (c *Computer) wentDown(d *device) {
 	if !d.up {
 		return
 	}
-	d.up = false
+	d.up, d.listened = false, false
 	for _, id := range d.check.Left() {
 		delete(c.acts, id)
 		c.notify(func() {
