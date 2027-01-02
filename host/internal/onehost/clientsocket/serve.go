@@ -69,14 +69,7 @@ func (s *Sockets) server() *http.Server {
 func (s *Sockets) Serve(api http.Handler) error {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	// Others pass through it to the directory that is theirs, and do not list it.
-	if err := os.MkdirAll(s.served, 0o711); err != nil {
-		return fmt.Errorf("make the directory the client sockets are served in: %w", err)
-	}
-	if err := os.Chmod(s.served, 0o711); err != nil {
-		return fmt.Errorf("the directory the client sockets are served in: %w", err)
-	}
-	left, err := os.ReadDir(s.served)
+	left, err := takeDir(s.served)
 	if err != nil {
 		return fmt.Errorf("the directory the client sockets are served in: %w", err)
 	}
@@ -92,6 +85,30 @@ func (s *Sockets) Serve(api http.Handler) error {
 		}
 	}
 	return nil
+}
+
+// takeDir makes the directory the sockets are served in, or takes one that is
+// empty, and marks it. It answers what is in it. One with something in it and no
+// mark is another's, whose mode and directories are not to be changed.
+func takeDir(dir string) ([]os.DirEntry, error) {
+	// Others pass through it to the directory that is theirs, and do not list it.
+	if err := os.MkdirAll(dir, 0o711); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	marked := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == mark })
+	if !marked && len(entries) > 0 {
+		return nil, fmt.Errorf("%s holds %s, which is not mica-host's: it has to be a directory of its own", dir, entries[0].Name())
+	}
+	if !marked {
+		if err := os.WriteFile(filepath.Join(dir, mark), nil, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return entries, os.Chmod(dir, 0o711)
 }
 
 // start serves the socket, which is left as it is when it is served. The

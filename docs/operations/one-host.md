@@ -30,7 +30,7 @@ It is being built ([#1591](https://github.com/garamsh/mica/issues/1591)). It is 
 | `runtimes` | the socket of each micad, by the `runtimeClassName` that names it | refused, and so is a file that lacks the one a kept Sandbox names |
 | `socket.path` | the administration socket | `/run/mica-host/host.sock` |
 | `socket.mode` | its permissions in octal | `0600` |
-| `socket_dir` | where the client sockets are served | `/run/mica-host/clients` |
+| `socket_dir` | where the client sockets are served, a directory for `mica-host` alone: one that holds something else is refused | `/run/mica-host/clients` |
 | `state_dir` | where the Sandboxes and the client sockets are kept; only `mica-host`'s user reads it | `/var/lib/mica-host` |
 | `trust_policy` | the signers of images and plugins, as the `spec` of a `TrustPolicy` has them ([cluster-install.md](./cluster-install.md)) | no signature is required |
 | `devices` | how the devices that plugins bring are read, see [Plugins and devices](#plugins-and-devices) | no device is turned on |
