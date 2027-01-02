@@ -126,6 +126,16 @@ func (c *computer) try(what, message string, do func() error) standing {
 	return standing{message: message + p.problem, stuck: p.problem != ""}
 }
 
+// turn is try for what the Sandbox's operatingMode asks, which rests only after
+// it failed: a computer may be suspended and woken as often as is asked.
+func (c *computer) turn(what, message string, do func() error) standing {
+	stands := c.try(what, message, do)
+	if stands.again {
+		delete(c.paces, what)
+	}
+	return stands
+}
+
 // vm names the computer's VM.
 func (c *computer) vm(sandbox *v1beta1.Sandbox) node.PodVM {
 	vm := node.PodVM{ID: c.id(), Namespace: c.ref.Namespace, Name: c.ref.Name, UID: c.id()}
@@ -174,7 +184,12 @@ func (c *computer) bring(ctx context.Context, sandbox *v1beta1.Sandbox) standing
 	}
 	switch {
 	case at.Held && at.Phase == node.PhaseRunning:
-		return run("the VM is woken", func() error { return c.vms.ResumeVM(ctx, c.id()) })
+		return c.turn("resume", "the VM is woken", func() error {
+			if err := c.allow(ctx, sandbox); err != nil {
+				return err
+			}
+			return c.vms.ResumeVM(ctx, c.id())
+		})
 	case !held:
 		return run("the VM is made", func() error {
 			if err := c.vms.CreateVM(ctx, c.vm(sandbox)); err != nil {
@@ -216,7 +231,7 @@ func (c *computer) suspend(ctx context.Context, at node.Standing, held bool) sta
 	if at.Held && at.Asleep == node.ReasonNodeSnapshot {
 		return standing{suspended: true, message: "the computer is suspended, and its VM sleeps on the disk"}
 	}
-	stands := c.try("suspend", "the VM is put to sleep on the disk", func() error { return c.vms.SuspendVM(ctx, c.id()) })
+	stands := c.turn("suspend", "the VM is put to sleep on the disk", func() error { return c.vms.SuspendVM(ctx, c.id()) })
 	now, _ := c.vms.Standing(c.id())
 	stands.suspended = now.Held && now.Asleep == node.ReasonNodeSnapshot
 	return stands

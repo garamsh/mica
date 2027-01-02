@@ -330,6 +330,23 @@ func TestRun_SuspendsAComputerUntilItIsToRun(t *testing.T) {
 	})
 }
 
+func TestRun_TurnsAComputerAsOftenAsItIsAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
+		h := oneHost(t, pod)
+		defer func() { h.stop() }()
+		rest(time.Minute)
+		for range 10 {
+			h.vms.taken()
+			h.putAs(pod, v1beta1.SandboxOperatingModeSuspended)
+			rest(lookEvery)
+			h.put(pod)
+			rest(lookEvery)
+			require.Equal(t, []string{"suspend vm", "resume vm"}, h.vms.taken())
+		}
+	})
+}
+
 func TestRun_StartsNothingOfASuspendedComputer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pod := corev1.PodSpec{Containers: []corev1.Container{container("ws")}}
