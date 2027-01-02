@@ -36,7 +36,10 @@ func TestE2E_AClientSocketOfOneHostPassesTheComputerContract(t *testing.T) {
 		}}},
 	}
 	like := computertest.Config{Agent: computertest.Credential{Socket: "one"}}
-	has := []string{computerapi.CapabilitySession, computerapi.CapabilityProcess}
+	has := []string{
+		computerapi.CapabilityExec, computerapi.CapabilityTerminal, computerapi.CapabilityFiles, computerapi.CapabilityPorts, computerapi.CapabilitySleep,
+		computerapi.CapabilitySession, computerapi.CapabilityProcess,
+	}
 	scenarios := slices.Concat(computertest.Scenarios(computertest.PartBase), computertest.Scenarios(computertest.PartSession))
 	for i, scenario := range slices.DeleteFunc(scenarios, func(s computertest.Scenario) bool { return !s.Applies(like, has) }) {
 		t.Run(string(scenario.Part)+"/"+scenario.Name, func(t *testing.T) {
@@ -46,12 +49,11 @@ func TestE2E_AClientSocketOfOneHostPassesTheComputerContract(t *testing.T) {
 			defer cancel()
 			code, _ := h.call(t, ctx, http.MethodPut, name, sandbox)
 			require.Equal(t, http.StatusCreated, code)
+			t.Cleanup(func() { h.remove(t, name) })
 			h.waitCondition(t, ctx, name, "Ready")
 			cfg := h.suite(t, name)
 			require.ElementsMatch(t, has, described(t, cfg), "a missing capability is absent from describe")
 			scenario.Check(t, cfg)
-			code, _ = h.call(t, ctx, http.MethodDelete, name, nil)
-			require.Equal(t, http.StatusAccepted, code)
 		})
 	}
 }
@@ -91,10 +93,24 @@ func described(t *testing.T, cfg computertest.Config) []string {
 	return names
 }
 
+// remove deletes the Sandbox and waits until its computer is gone, so that the ones of the tests that
+// failed do not take the host's memory from the others.
+func (h *oneHost) remove(t *testing.T, name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	code, _ := h.call(t, ctx, http.MethodDelete, name, nil)
+	require.Equal(t, http.StatusAccepted, code)
+	for code != http.StatusNotFound {
+		time.Sleep(200 * time.Millisecond)
+		code, _ = h.call(t, ctx, http.MethodGet, name, nil)
+	}
+}
+
 // waitCondition waits until the condition of the Sandbox is True.
 func (h *oneHost) waitCondition(t *testing.T, ctx context.Context, name, wanted string) {
 	t.Helper()
 	for at := "no condition"; ; time.Sleep(200 * time.Millisecond) {
+		require.NoError(t, ctx.Err(), "the Sandbox %s is not %s: %s", name, wanted, at)
 		code, sandbox := h.call(t, ctx, http.MethodGet, name, nil)
 		require.Equal(t, http.StatusOK, code)
 		for _, condition := range sandbox.Status.Conditions {
@@ -106,7 +122,6 @@ func (h *oneHost) waitCondition(t *testing.T, ctx context.Context, name, wanted 
 			}
 			at = condition.Message
 		}
-		require.NoError(t, ctx.Err(), "the Sandbox %s is not %s: %s", name, wanted, at)
 	}
 }
 

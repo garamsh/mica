@@ -341,12 +341,7 @@ func TestE2E_OneHostSuspendsAComputerUntilItIsToRun(t *testing.T) {
 	code, _ = h.call(t, ctx, http.MethodPut, "ws", as("Suspended"))
 	require.Equal(t, http.StatusOK, code)
 	h.waitCondition(t, ctx, "ws", "Suspended")
-	code, _ = h.call(t, ctx, http.MethodDelete, "ws", nil)
-	require.Equal(t, http.StatusAccepted, code)
-	require.Eventually(t, func() bool {
-		code, _ := h.call(t, ctx, http.MethodGet, "ws", nil)
-		return code == http.StatusNotFound
-	}, 2*time.Minute, 200*time.Millisecond, "the deleted Sandbox is still there")
+	h.remove(t, "ws")
 	assert.Empty(t, h.vms(t, ctx))
 	assert.Empty(t, n.listedSnapshots(t, ctx))
 	assert.Empty(t, n.entries(t, "disks"))
