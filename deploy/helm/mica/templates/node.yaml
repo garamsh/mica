@@ -626,7 +626,7 @@ spec:
         {{- end }}
 ---
 {{- /*
-The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19,
+The rights to call the node API by Kubernetes RBAC, bound to nobody (lib/capabilityapi, NAPI-19,
 ADR 0194 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in
 each namespace whose Sandboxes the program reaches. It holds no sandboxes/restart: the node API
 serves no restart call, and the name is reserved by the specification.
