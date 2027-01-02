@@ -8,11 +8,11 @@ What `dev` has of it is in the other responsibility documents, which the left co
 
 | Built | Missing |
 |---|---|
-| The Computer contract, its fake and its suite, and the session with its processes and six devices, from the node agent, on a Unix socket and over WebSocket ([computer.md](./computer.md)) | its names as `v1beta1`; `copy` |
-| The Driver contract and its suite, the drivers of the screen, the pointer and the keyboard on X and on a Wayland compositor, of sound and of the elements, on both VMMs, and the plugins `display`, `sound` and `elements` ([device-driver.md](./device-driver.md)) | a plugin with the Wayland compositor; `touch`, `camera` and `clipboard`, which MICA v0.5.0 does not have |
-| On a cluster: the whole way from a bare machine to a screen ([first-computer.md](../operations/first-computer.md)) | One host without Kubernetes ([#1086](https://github.com/garamsh/mica/issues/1086)) |
+| The Computer contract, its fake and its suite, and the session with its processes and six devices, from the node agent, on a Unix socket and over WebSocket, under their `v1beta1` names ([computer.md](./computer.md)) | `copy`, which is not a part of the contract in MICA v0.5.0: a cluster makes copies of a computer by `SandboxSnapshot` |
+| The Driver contract and its suite, the drivers of the screen, the pointer and the keyboard on X and on a Wayland compositor, of sound and of the elements, on both VMMs, and the plugins `display`, `sound`, `elements` and `wayland`, the last built from the tree and published by no release ([device-driver.md](./device-driver.md)) | `touch`, `camera` and `clipboard`, which MICA v0.5.0 does not have |
+| On a cluster: the whole way from a bare machine to a screen ([first-computer.md](../operations/first-computer.md)). On one host without Kubernetes, making, listing and deleting a computer ([one-host.md](../operations/one-host.md)) | The rest of one host: its sessions, sleep, a way out to a network and a package, from MICA v0.5.1 on ([#1086](https://github.com/garamsh/mica/issues/1086)) |
 | The gateway as each computer's only way out (§sluice, the door of each box) | sluice's settings in MICA's own configuration on one host; a write token for a place after a person's yes |
-| Restore by a later VMM version that the release names, and the upgrade from the release before ([cluster-upgrade.md](../operations/cluster-upgrade.md)) | an open-source licence (§Open questions) |
+| Restore by a later VMM version that the release names, and the upgrade from the release before ([cluster-upgrade.md](../operations/cluster-upgrade.md)) | nothing |
 | `display/v1` and `plugins/engines`, as before | their removal, after garam's screen page uses the session and Adam's images have the engines |
 | Measurements on CI's runner | those of a quiet machine and of the whole path with Adam ([#1358](https://github.com/garamsh/mica/issues/1358)) |
 
@@ -110,7 +110,7 @@ MICA serves the same Computer contract there and takes the same `Sandbox` object
 
 `mica-host`, a program beside micad, serves it ([ADR 0265](./adr/0265-one-host-is-served-by-mica-host-a-program-beside-micad-that-shares-the-node-agents-code-keeps-each-sandbox-in-a-file-and-gives-each-client-a-socket-of-its-own-adding-to-adr-0216-and-adr-0213-item-12.md)). It shares the node agent's code, keeps each `Sandbox` in a file, refuses by its name what one host cannot serve, and gives each client a socket that opens only the computers and the roles it names.
 
-It is in MICA v0.5.0, built as a part of step 3 after the session ([#1086](https://github.com/garamsh/mica/issues/1086)), before Adam and MICA are joined on one PC.
+It is not in MICA v0.5.0, which has no more of it than making, listing and deleting a computer; MICA v0.5.1 brings it, adding to v0.5.0 and changing nothing of it. It is built as a part of step 3 after the session ([#1086](https://github.com/garamsh/mica/issues/1086)), before Adam and MICA are joined on one PC.
 
 Adam's PC sandbox, without a VM (bubblewrap on Linux, Seatbelt on macOS), lives in adam as a connection plugin with commands and files. It does not serve MICA's contract ([ADR 0217](./adr/0217-the-desktop-os-sandbox-belongs-to-adam-engine-plugins-move-to-adams-images-and-mcp-is-an-adapter-at-the-computer-contracts-edge-amending-adr-0123-adr-0124-items-2-7-and-9-and-adr-0183-item-1.md)). MCP is not the inner contract; an MCP adapter at the Computer contract's edge is added if a client wants one.
 
@@ -217,7 +217,7 @@ Each step ends with something that runs, and garam works after each. The whole o
 | Step | MICA's part | Issues |
 |---|---|---|
 | 0 | this design, its evidence and its records; issues rewritten; the rename to MICA ([ADR 0212](./adr/0212-the-project-is-mica-its-daemon-micad-and-its-command-mica-with-no-alias-of-an-earlier-name-and-a-node-of-v0-1-x-is-emptied-and-installed-again-amending-adr-0188-item-7.md)). No product code | |
-| 1 | the Computer and Driver contracts, their fakes and conformance suites; the capability specification moves here; the licence is chosen, since others need it to use the suites | [#1371](https://github.com/garamsh/mica/issues/1371) |
+| 1 | the Computer and Driver contracts, their fakes and conformance suites; the capability specification moves here | [#1371](https://github.com/garamsh/mica/issues/1371) |
 | 3 | the session with `process`, `monitor`, `pointer` and `keyboard` on both VMMs, sleep and wake, tested by MICA's own command line; after the session, one host without Kubernetes; `display/v1` stays. Can run beside Adam's step 2 | [#1372](https://github.com/garamsh/mica/issues/1372), [#1373](https://github.com/garamsh/mica/issues/1373), [#1374](https://github.com/garamsh/mica/issues/1374), [#1086](https://github.com/garamsh/mica/issues/1086) |
 | 4 | Adam uses a MICA computer through its connection plugin, and the whole path is measured | |
 | 6 | garam moves over: the screen page onto the session, then `display/v1` is deleted | |
@@ -244,4 +244,3 @@ The reasons and the options each decision rejected are in ADRs 0213 to 0219, and
 
 - p99 on a quiet machine, the first frame after a wake, and 1, 4 and 8 copies are not measured. CI's runner has measured the memory of 1, 4 and 8 copies ([workspace.md](./workspace.md)), the element tree ([evidence/elements.md](./evidence/elements.md)) and the sound of the speaker and the microphone ([evidence/drivers.md](./evidence/drivers.md) section 7). The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
 - What Adam's connection adds to the path is expected to be about 10 µs each way and is measured in step 4.
-- This repository carries no open-source licence ([ADR 0085](./adr/0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); step 1 chooses one.

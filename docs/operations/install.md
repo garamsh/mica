@@ -61,10 +61,10 @@ Every package of a release depends on the others it needs at that exact version,
    sudo dnf install micad
    ```
 
-   A pre-release is in neither; install it from its files, as the rest of this step and step 2 say. For example, the Debian packages of `v0.1.0`:
+   A pre-release is in neither; install it from its files, as the rest of this step and step 2 say. For example, the Debian packages of `v0.5.0`:
 
    ```
-   tag=v0.1.0
+   tag=v0.5.0
    base=https://dl.garam.sh/mica/$tag
    mkdir mica-$tag && cd mica-$tag
    curl -fsSLO "$base/SHA256SUMS" -O "$base/SHA256SUMS.asc" -O "$base/SHA256SUMS.sigstore.json" -O "$base/mica.asc"
